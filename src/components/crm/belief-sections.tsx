@@ -15,8 +15,9 @@ import type {
 import {
   describeSpeaker, describeMove, extractBeliefDates, formatDay } from './belief-model'
 import { EpistemicStatusBadge } from './belief-status'
-import { DocumentLink } from './made-links'
 import { EvidenceSourceLink, SOURCE_LINK } from './evidence-source'
+import { DraftRow } from './stale-drafts'
+import type { DraftRecord } from './stale-drafts'
 import { Link } from '@tanstack/react-router'
 import { DetailsRow } from './twenty/details-row'
 import { SkeletonLine } from './twenty/skeleton-line'
@@ -118,7 +119,14 @@ export function WhyPanel({ assessment }: { assessment: BeliefAssessmentView }) {
   )
 }
 
-export function UsesPanel({ uses }: { uses: readonly BeliefUse[] }) {
+export function UsesPanel({
+  uses,
+  record,
+}: {
+  uses: readonly BeliefUse[]
+  /** The record the belief is bound to, so a new draft starts from it. */
+  record?: DraftRecord
+}) {
   if (!uses.length) {
     return <p className="text-xs text-ink-muted">Nothing has used this yet.</p>
   }
@@ -131,18 +139,21 @@ export function UsesPanel({ uses }: { uses: readonly BeliefUse[] }) {
         >
           <div className="flex items-center justify-between gap-2">
             {use.targetKind === 'draft' ? (
-              <DocumentLink
-                documentId={use.targetId}
-                className="font-medium text-ink underline underline-offset-2"
-              >
-                {use.title ? `Open draft: ${use.title}` : 'Open draft'}
-              </DocumentLink>
+              <DraftRow
+                draftId={use.targetId}
+                stale={use.stale}
+                record={record}
+                named={use.title ?? 'this draft'}
+                label={use.title ? `Open draft: ${use.title}` : 'Open draft'}
+              />
             ) : (
               <span className="font-medium text-ink">
                 {USE_WORDS[use.targetKind]}
               </span>
             )}
-            {use.stale && <Tag tone="ochre">Used an earlier version</Tag>}
+            {use.stale && use.targetKind !== 'draft' && (
+              <Tag tone="ochre">Used an earlier version</Tag>
+            )}
           </div>
           <p className="text-ink-muted">{use.summary}</p>
           {(use.threadId || use.runId) && (

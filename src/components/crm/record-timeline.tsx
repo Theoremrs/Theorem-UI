@@ -187,6 +187,9 @@ function ActivityItem({
         </p>
         <StaleDrafts
           draftIds={entry.staleDraftIds}
+          record={
+            entry.recordRef ? parseEvidence(entry.recordRef) : undefined
+          }
           about={`${predicateWords(entry.predicate)}, ${formatDay(entry.recordedAt)}`}
         />
         <Button

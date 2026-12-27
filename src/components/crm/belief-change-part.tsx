@@ -3,6 +3,7 @@ import type { DataMessagePartComponent } from '@assistant-ui/react'
 import { History } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
+  formatDay,
   ACTIVITY_CATEGORY_LABELS,
   decodeBeliefChangePart,
 } from './belief-model'
@@ -68,17 +69,18 @@ export function BeliefChangeCard({ entry }: { entry: BeliefActivityEntry }) {
           {predicateWords(entry.predicate)}
         </span>
         <span className="text-ink-muted tabular-nums">
-          Recorded {entry.recordedAt}
+          Recorded {formatDay(entry.recordedAt)}
         </span>
       </div>
       <p className="text-[13px] leading-5 text-ink">{entry.summary}</p>
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-ink-muted tabular-nums">
-        {entry.validFrom && <span>Applies from {entry.validFrom}</span>}
-        {entry.occurredAt && <span>Occurred {entry.occurredAt}</span>}
+        {entry.validFrom && <span>Applies from {formatDay(entry.validFrom)}</span>}
+        {entry.occurredAt && <span>Occurred {formatDay(entry.occurredAt)}</span>}
         {entry.affectedCount > 0 && <span>{entry.affectedCount} affected</span>}
       </div>
       <StaleDrafts
         draftIds={entry.staleDraftIds}
+        record={entry.recordRef ? parseEvidence(entry.recordRef) : undefined}
         about={predicateWords(entry.predicate)}
       />
       <BeliefChangeActions entry={entry} />

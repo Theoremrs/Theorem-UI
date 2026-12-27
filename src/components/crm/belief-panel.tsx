@@ -481,7 +481,10 @@ function Sections({
         />
       </Section>
       <Section {...section('Used in')}>
-        <UsesPanel uses={shown?.uses ?? []} />
+        <UsesPanel
+          uses={shown?.uses ?? []}
+          record={shown?.crmFieldRef ?? undefined}
+        />
       </Section>
     </>
   )

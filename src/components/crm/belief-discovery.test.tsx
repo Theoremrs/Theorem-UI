@@ -459,7 +459,8 @@ test('BeliefChangePart renders stale draft alert and dates', async () => {
   ))
   await waitFor(() => container.textContent.includes('Corrected'))
   expect(container.textContent).toContain('1 unsent draft needs review')
-  expect(container.textContent).toContain('2026-11-23')
+  expect(container.textContent).toContain('Applies from Nov 23, 2026')
+  expect(container.textContent).not.toContain('2026-11-23')
 })
 
 test('BeliefChangePart opens the belief and links the record', async () => {

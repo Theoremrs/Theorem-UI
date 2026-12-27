@@ -6,10 +6,14 @@ import {
 } from '@tanstack/react-query'
 import { TheoremError } from '@theoremharness/sdk'
 import { AlertTriangle } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { markDraftSent } from '@/lib/theorem/memory'
+import { useAskTheorem } from './ask-theorem'
 import { describeDispatchError, formatStaleDraftAlert } from './belief-model'
 import { DocumentLink } from './made-links'
+import { recordReference } from './reference'
+import { Tag } from './twenty/tag'
 import { useOnline } from './use-online'
 
 const SENT_KEY = ['theorem', 'draft-sent'] as const
@@ -37,17 +41,52 @@ const isOutOfDate = (error: unknown) => {
   return OUT_OF_DATE.has(String((body as { code?: unknown } | undefined)?.code))
 }
 
-function StaleDraftRow({
+/** The record a draft was about, where the page knows it. */
+export interface DraftRecord {
+  objectType: string
+  recordId: string
+}
+
+function WriteAgain({ record, named }: { record: DraftRecord; named: string }) {
+  const ask = useAskTheorem()
+  return (
+    <Button
+      size="xs"
+      variant="outline"
+      aria-label={`Write a new draft to replace ${named}`}
+      onClick={() =>
+        ask(
+          recordReference(
+            record.objectType,
+            record.recordId,
+            record.objectType,
+          ),
+        )
+      }
+    >
+      Write a new draft
+    </Button>
+  )
+}
+
+export function DraftRow({
   draftId,
-  position,
-  about,
+  label,
+  named,
+  stale,
+  record,
+  children,
 }: {
   draftId: string
-  position: number
-  /** What changed, so a draft listed under two events is told apart. */
-  about?: string
+  /** What the link that opens it says. */
+  label: ReactNode
+  /** What tells this draft apart from the others, for its buttons. */
+  named: string
+  /** Built on a value that has since changed, as far as the page knows. */
+  stale: boolean
+  record?: DraftRecord
+  children?: ReactNode
 }) {
-  const named = about ? `draft ${position}, ${about}` : `draft ${position}`
   const queryClient = useQueryClient()
   const recorded = useSentDrafts().has(draftId)
   const online = useOnline()
@@ -60,32 +99,44 @@ function StaleDraftRow({
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ['theorem', 'memory'] }),
   })
+  const outOfDate = stale || isOutOfDate(send.error)
   return (
-    <li className="flex flex-col items-start gap-1">
+    <span className="flex flex-col items-start gap-1">
       <span className="flex flex-wrap items-center gap-2">
         <DocumentLink
           documentId={draftId}
           className="text-xs font-medium text-ink underline underline-offset-2"
         >
-          {`Open draft ${position}`}
-          {about && <span className="sr-only">, {about}</span>}
+          {label}
         </DocumentLink>
         {recorded ? (
           <span role="status" className="text-ink-muted">
             Marked as sent
           </span>
         ) : (
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={send.isPending || !online}
-            // Each draft's button is told apart, and says why it was refused.
-            aria-label={`Mark as sent: ${named}`}
-            aria-describedby={send.error ? `${draftId}:refused` : undefined}
-            onClick={() => send.mutate({ draftId, acknowledgeStale: false })}
-          >
-            Mark as sent
-          </Button>
+          <>
+            {outOfDate && <Tag tone="ochre">Out of date</Tag>}
+            {outOfDate && record && (
+              <WriteAgain record={record} named={named} />
+            )}
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={send.isPending || !online}
+              // Each draft's button is told apart, and says why it was refused.
+              aria-label={
+                outOfDate
+                  ? `I already sent ${named}`
+                  : `Mark as sent: ${named}`
+              }
+              aria-describedby={send.error ? `${draftId}:refused` : undefined}
+              onClick={() =>
+                send.mutate({ draftId, acknowledgeStale: outOfDate })
+              }
+            >
+              {outOfDate ? 'I already sent it' : 'Mark as sent'}
+            </Button>
+          </>
         )}
       </span>
       {send.error && !recorded && (
@@ -93,34 +144,26 @@ function StaleDraftRow({
           {describeDispatchError(send.error)}
         </span>
       )}
-      {isOutOfDate(send.error) && !recorded && (
-        <span className="flex flex-col items-start gap-1">
-          <span className="text-ink-muted">
-            If the message is already out, this records that it went with the
-            old value. Nothing is sent from here.
-          </span>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={send.isPending || !online}
-            aria-label={`I already sent ${named}`}
-            onClick={() => send.mutate({ draftId, acknowledgeStale: true })}
-          >
-            I already sent it
-          </Button>
+      {outOfDate && !recorded && (
+        <span className="text-ink-muted">
+          If the message is already out, “I already sent it” records that it went
+          with the old value. Nothing is sent from here.
         </span>
       )}
-    </li>
+      {children}
+    </span>
   )
 }
 
-/** Drafts written from a belief that has since changed: open one, or say it went out. */
+/** Drafts written from a belief that has since changed: open one, write it again, or say it went out. */
 export function StaleDrafts({
   draftIds,
   about,
+  record,
 }: {
   draftIds: readonly string[]
   about?: string
+  record?: DraftRecord
 }) {
   const sent = useSentDrafts()
   const alert = formatStaleDraftAlert(draftIds.filter((id) => !sent.has(id)))
@@ -135,12 +178,23 @@ export function StaleDrafts({
       )}
       <ul className="flex flex-col gap-1 ps-5">
         {draftIds.map((id, index) => (
-          <StaleDraftRow
-            key={id}
-            draftId={id}
-            position={index + 1}
-            about={about}
-          />
+          <li key={id}>
+            <DraftRow
+              draftId={id}
+              stale
+              record={record}
+              // What changed, so a draft listed under two events is told apart.
+              named={
+                about ? `draft ${index + 1}, ${about}` : `draft ${index + 1}`
+              }
+              label={
+                <>
+                  {`Open draft ${index + 1}`}
+                  {about && <span className="sr-only">, {about}</span>}
+                </>
+              }
+            />
+          </li>
         ))}
       </ul>
     </div>

@@ -1,3 +1,5 @@
+import { useComposerReferences } from '@/components/chat/composer-references'
+import { recordReference } from './reference'
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import {
   buttonNamed,
@@ -135,10 +137,12 @@ test('E-12: a row shows the older and the new value and opens the belief by its 
   ).toBe(true)
 })
 
-test('E-12: a stale draft opens and is marked as sent by the person, with no ids on screen', async () => {
+test('a stale draft is called out of date and is never offered as simply sent', async () => {
   const seen = feed([entry()])
   const { container } = await mountTimeline()
-  await waitFor(() => buttonNamed(container, 'Mark as sent'))
+  await waitFor(() => buttonNamed(container, 'I already sent it'))
+  expect(buttonNamed(container, 'Mark as sent')).toBeUndefined()
+  expect(container.textContent).toContain('Out of date')
   expect(container.textContent).not.toContain('draft:noor-1')
   expect(container.textContent).toContain('1 unsent draft needs review')
   expect(
@@ -146,32 +150,25 @@ test('E-12: a stale draft opens and is marked as sent by the person, with no ids
       'a[href*="draft%3Anoor-1"], a[href*="draft:noor-1"]',
     ),
   ).not.toBeNull()
-  await click(buttonNamed(container, 'Mark as sent')!)
+  await click(buttonNamed(container, 'I already sent it')!)
   await waitFor(() => container.textContent.includes('Marked as sent'))
   const dispatch = seen.find((r) => r.url.pathname.endsWith('/dispatch'))!
   expect(dispatch.method).toBe('POST')
   expect(dispatch.url.pathname).toBe(
     '/api/memory/v1/drafts/draft%3Anoor-1/dispatch',
   )
+  expect(dispatch.body).toMatchObject({ acknowledgeStale: true })
 })
 
-test('E-12: a draft built on an older value says why it was not marked as sent', async () => {
-  stubTheorem(({ url }) =>
-    url.pathname === '/api/memory/v1/beliefs'
-      ? {
-          beliefs: [],
-          activity: [entry()],
-          queryMeta: { branch: 'main', policyEpoch: 1 },
-        }
-      : url.pathname.endsWith('/dispatch')
-        ? problem(409, 'basis superseded', 'draft_basis_stale')
-        : undefined,
-  )
+test('a new draft is started in the chat, with the record the old one was about', async () => {
+  feed([entry({ recordRef: 'record:Commitment/commitment:materials@9' })])
   const { container } = await mountTimeline()
-  await waitFor(() => buttonNamed(container, 'Mark as sent'))
-  await click(buttonNamed(container, 'Mark as sent')!)
-  await waitFor(() => container.textContent.includes('older value'))
-  expect(container.textContent).not.toContain('Marked as sent')
+  await click(
+    await waitFor(() => buttonNamed(container, 'Write a new draft')),
+  )
+  expect(useComposerReferences.getState().references).toEqual([
+    recordReference('Commitment', 'commitment:materials', 'Commitment'),
+  ])
 })
 
 test('E-12: the change card in chat opens the belief by its issue even without a record reference', async () => {
@@ -207,8 +204,8 @@ test.each([
         : undefined,
   )
   const { container } = await mountTimeline()
-  await waitFor(() => buttonNamed(container, 'Mark as sent'))
-  await click(buttonNamed(container, 'Mark as sent')!)
+  await waitFor(() => buttonNamed(container, 'I already sent it'))
+  await click(buttonNamed(container, 'I already sent it')!)
   await waitFor(() => container.textContent.includes(words))
 })
 
@@ -262,17 +259,14 @@ test('A5: a draft already sent from an older value can be recorded as sent, once
         : undefined,
   )
   const { container } = await mountTimeline()
-  await waitFor(() => buttonNamed(container, 'Mark as sent'))
-  expect(buttonNamed(container, 'I already sent it')).toBeUndefined()
-  await click(buttonNamed(container, 'Mark as sent')!)
-  await click(await waitFor(() => buttonNamed(container, 'I already sent it')))
+  await click(
+    await waitFor(() => buttonNamed(container, 'I already sent it')),
+  )
   await waitFor(() => !container.textContent.includes('unsent draft'))
-  expect(container.textContent).not.toContain('Mark as sent')
+  expect(buttonNamed(container, 'I already sent it')).toBeUndefined()
   expect(
-    seen.filter((r) => r.url.pathname.endsWith('/dispatch')).at(-1)!.body,
-  ).toMatchObject({
-    acknowledgeStale: true,
-  })
+    seen.filter((r) => r.url.pathname.endsWith('/dispatch')),
+  ).toHaveLength(1)
 })
 
 test('A10: one change is one entry, joined by the revision the receipt names, never by its words', async () => {
@@ -345,10 +339,10 @@ test('drafts listed under two events are told apart, and a field edit says it is
   const { container } = await mountTimeline()
   await waitFor(
     () =>
-      container.querySelectorAll('[aria-label^="Mark as sent"]').length === 2,
+      container.querySelectorAll('[aria-label^="I already sent"]').length === 2,
   )
   const names = [
-    ...container.querySelectorAll('[aria-label^="Mark as sent"]'),
+    ...container.querySelectorAll('[aria-label^="I already sent"]'),
   ].map((b) => b.getAttribute('aria-label'))
   expect(new Set(names).size).toBe(2)
   expect(names[0]).toContain('Due')

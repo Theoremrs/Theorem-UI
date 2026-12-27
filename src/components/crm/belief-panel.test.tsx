@@ -479,3 +479,38 @@ test('the server\'s account key reads as you, and its scope word as plain words'
   expect(container.textContent).not.toContain('identity:b73a')
   expect(container.textContent).not.toContain('standing')
 })
+
+test('Used in lets a current draft be marked as sent, and says so when it has gone out of date', async () => {
+  const use = {
+    useId: 'use:1',
+    targetKind: 'draft' as const,
+    targetId: 'draft:noor-1',
+    title: 'Workshop materials',
+    usedAt: '2026-11-26T15:00:00Z',
+    revisionUsed: 1,
+    stale: false,
+    summary: 'Unsent draft to Noor.',
+  }
+  const seen = stubTheorem(({ url, body }) =>
+    url.pathname.includes('/explain/')
+      ? sampleAssessment({
+          uses: [use, { ...use, useId: 'use:2', targetId: 'draft:old', title: 'Old list', stale: true }],
+        })
+      : url.pathname.endsWith('/dispatch')
+        ? body?.acknowledgeStale
+          ? { status: 'marked_sent' }
+          : problem(409, 'basis superseded', 'draft_basis_stale')
+        : undefined,
+  )
+  const { container } = await open()
+  await waitFor(() => buttonNamed(container, 'Used in'))
+  await section(container, 'Used in')
+  await waitFor(() => container.textContent.includes('Open draft: Workshop materials'))
+  // The one built on an older value is already called out of date.
+  expect(container.querySelectorAll('[aria-label^="Mark as sent"]')).toHaveLength(1)
+  expect(container.querySelectorAll('[aria-label^="I already sent"]')).toHaveLength(1)
+  await click(buttonNamed(container, 'Mark as sent')!)
+  await waitFor(() => container.querySelectorAll('[aria-label^="I already sent"]').length === 2)
+  expect(container.textContent).toContain('older value')
+  expect(seen.filter((r) => r.url.pathname.endsWith('/dispatch'))).toHaveLength(1)
+})
