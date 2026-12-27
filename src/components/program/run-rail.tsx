@@ -305,6 +305,7 @@ export function RunRail() {
           )}
           <RunOutputs
             outputs={outputs}
+            live={Boolean(record.data && isLiveRun(record.data.status))}
             origin={{
               runId,
               programId: receipt?.program_id ?? record.data?.program_id,

@@ -429,6 +429,29 @@ export const mixedValue = (value: unknown): MixedValue | undefined =>
 export const publishedValue = (value: unknown): MixedValue | undefined =>
   publishedAs(value) ? artifactValue(value) : undefined
 
+export type RecordingValue = {
+  recordingId: string
+  samples: number
+  parts: number
+  contentDigest?: string
+}
+
+/** Recorded motion: where every part and the camera were, sample by sample. */
+export const recordingValue = (value: unknown): RecordingValue | undefined => {
+  const found = record(value)
+  const recordingId = text(found.recordingId)
+  const samples = number(found.samples)
+  const parts = number(found.parts)
+  if (!recordingId || samples === undefined || parts === undefined)
+    return undefined
+  return {
+    recordingId,
+    samples,
+    parts,
+    contentDigest: text(found.contentDigest),
+  }
+}
+
 /** The content digest an asset id carries (`asset:sha256:<hex>`). */
 export const assetDigest = (assetId: string) =>
   assetId.startsWith('asset:') ? assetId.slice('asset:'.length) : assetId

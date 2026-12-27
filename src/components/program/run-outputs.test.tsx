@@ -181,3 +181,54 @@ describe('RunOutputs video, sources, image, and unknown media handling', () => {
     expect(container.querySelector('video')).toBeNull()
   })
 })
+
+describe('RunOutputs while a run goes on and after', () => {
+  const outputs = [
+    {
+      name: 'motion',
+      nodeId: 'motion',
+      port: 'recording',
+      kind: 'recording',
+      value: {
+        recordingId: 'film:abc',
+        samples: 994,
+        parts: 16,
+        contentDigest: 'sha256:motion',
+      },
+    },
+    {
+      name: 'film',
+      nodeId: 'film',
+      port: 'asset',
+      kind: 'media',
+      value: null,
+    },
+  ]
+  const shown = async (live: boolean) => {
+    fake = installMediaFake({
+      tools: {
+        catalog: () => ({ catalog: { entries: [] }, published_blocks: [] }),
+      },
+    })
+    return view(
+      <RunOutputs
+        origin={{ runId: 'run-1' }}
+        outputs={outputs}
+        live={live}
+      />,
+    )
+  }
+
+  test('a result still to come is not an error, and a recording says what it holds', async () => {
+    const { container } = await shown(true)
+    expect(container.querySelector('[role=alert]')).toBeNull()
+    expect(container.textContent).toContain('film: not made yet')
+    expect(container.textContent).toContain('994 samples of 16 parts')
+    expect(container.textContent).toContain('film:abc')
+  })
+
+  test('a run that ended without a result says so', async () => {
+    const { container } = await shown(false)
+    expect(container.textContent).toContain('film: not made in this run')
+  })
+})

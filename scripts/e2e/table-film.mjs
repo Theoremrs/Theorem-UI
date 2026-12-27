@@ -10,7 +10,7 @@
 //   THEOREM_SERVER=<binary> THEOREM_JS_CELL=<worker> \
 //   THEOREM_BLENDER=<Blender> THEOREM_BLENDER_RESOURCES=<profile with Sverchok> \
 //   THEOREM_FFMPEG=<ffmpeg> THEOREM_FFPROBE=<ffprobe> \
-//   FILM_OUT=<folder> [FILM_QUALITY=draft|final] [FILM_CASES=S,T] \
+//   FILM_OUT=<folder> [FILM_QUALITY=draft|final] [FILM_CASES=S,T] [FILM_CLIP=20-22] \
 //   E2E_CHROMIUM=<chrome> node scripts/e2e/table-film.mjs
 //
 // FILM_OUT keeps the films, their sources, the run records and the screenshots.
@@ -21,6 +21,8 @@ import { join, resolve } from 'node:path'
 const OUT = resolve(process.env.FILM_OUT ?? 'film-out')
 const QUALITY = process.env.FILM_QUALITY ?? 'draft'
 const CASES = (process.env.FILM_CASES ?? 'S,T').split(',')
+/** Only these seconds of the film, to check the way through it quickly. */
+const CLIP = process.env.FILM_CLIP?.split('-')
 const LONGEST_MS = QUALITY === 'final' ? 4 * 3600_000 : 3600_000
 process.env.SHOTS = join(OUT, 'screens')
 mkdirSync(process.env.SHOTS, { recursive: true })
@@ -83,6 +85,14 @@ async function choose(id, title, value) {
         ?.textContent.trim() === value,
     [id, title, value],
   )
+}
+
+/** Types a number into a setting on a block. */
+async function type(id, title, value) {
+  await showControls(page, id)
+  const field = node(page, id).getByRole('textbox', { name: title })
+  await field.fill(value)
+  await field.press('Enter')
 }
 
 /** Presses Run and waits for the end, looking at the progress bar on the way. */
@@ -286,11 +296,11 @@ async function film(name) {
     ) && kept.every((source) => source.assetId.endsWith(source.sha256)),
     kept.map((source) => source.label).join(', '),
   )
-  const slot = artifact.artifact.mediaSlots.film
+  const slot = artifact.mediaSlots.film
   check(
     `${name}: the artifact holds the film and its sources`,
-    slot?.assetId === made.assetId && artifact.artifact.sources?.length > 0,
-    `${slot?.assetId} with ${artifact.artifact.sources?.length} sources`,
+    slot?.assetId === made.assetId && artifact.sources?.length > 0,
+    `${slot?.assetId} with ${artifact.sources?.length} sources`,
   )
   const middle = Math.round((motion.firstTick + motion.lastTick) / 2)
   const state = (await inspectAt(motion, middle)).state
@@ -317,6 +327,10 @@ await startFrom(page, STARTER)
 await page.waitForTimeout(1500)
 await shot(page, 'graph')
 await choose('render', 'Quality', QUALITY)
+if (CLIP) {
+  await type('render', 'From (s)', CLIP[0])
+  await type('render', 'To (s)', CLIP[1])
+}
 for (const writes of CASES) {
   await choose('work', 'Migrate writes', writes)
   await film(`writes-${writes.toLowerCase()}`)
@@ -393,7 +407,7 @@ if (process.env.FILM_CANCEL !== '0') {
   )
   check(
     'and nothing after it ran',
-    !outputOf(now, 'film') && !outputOf(now, 'artifact')?.artifactId,
+    !outputOf(now, 'film') && !outputOf(now, 'artifact'),
   )
   await shot(page, 'cancelled')
 }

@@ -285,7 +285,11 @@ export function ProgramRunCard({
           {result.data.program_id !== part.programId && (
             <p role="status">From a later version of this graph.</p>
           )}
-          <RunOutputs outputs={result.data.outputs} origin={origin} />
+          <RunOutputs
+            outputs={result.data.outputs}
+            origin={origin}
+            live={isLiveRun(result.data.status)}
+          />
           {status === 'finished' &&
             result.data.program_id === part.programId &&
             result.data.run_id === runId &&

@@ -19,6 +19,7 @@ import { assetUrl } from '@/lib/program/media-api'
 import {
   assetDigest,
   downloadFilename,
+  recordingValue,
   mediaValue,
   mixedValue,
   publishedValue,
@@ -257,9 +258,12 @@ function ArtifactOutput({
 export function RunOutputs({
   outputs,
   origin,
+  live = false,
 }: {
   outputs: Array<ProgramOutput>
   origin: RunOrigin
+  /** The run is still going, so a result that is missing may yet come. */
+  live?: boolean
 }) {
   const operations = useOperations()
   const named = outputs.map((output) => {
@@ -285,8 +289,10 @@ export function RunOutputs({
         const media = mixed ? undefined : mediaValue(output.value)
         const video = mixed || media ? undefined : videoValue(output.value)
         const published = publishedValue(output.value)
+        const recording = recordingValue(output.value)
+        const missing = output.value === undefined || output.value === null
         const unknownType =
-          mixed || media || video || published
+          mixed || media || video || published || recording
             ? undefined
             : unsupportedMediaType(output.value)
         return (
@@ -325,6 +331,23 @@ export function RunOutputs({
                   ]}
                 />
               </div>
+            ) : recording ? (
+              <div className="flex flex-col gap-1">
+                <p className="text-xs text-ink">
+                  {name}: {recording.samples} samples of {recording.parts} parts
+                </p>
+                <Provenance
+                  rows={[
+                    ...originRows(output, origin),
+                    ['Recording', recording.recordingId],
+                    ['Digest', recording.contentDigest],
+                  ]}
+                />
+              </div>
+            ) : missing ? (
+              <p className="text-xs text-ink-muted">
+                {name}: {live ? 'not made yet' : 'not made in this run'}
+              </p>
             ) : unknownType ? (
               <p role="alert" className="text-xs text-destructive">
                 {output.name} has unsupported media type {unknownType} and
