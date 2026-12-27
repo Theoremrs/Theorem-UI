@@ -403,6 +403,20 @@ if (process.env.E2E_CONTEXT_STANDIN) {
     }),
   )
   serverEnv.OPENROUTER_API_KEY = secret.testProviderKey
+  // On the person's own machine, what a local-only source says may go to a
+  // model on that machine and nowhere else. The stand-in is that model, so an
+  // import is analysed and Theorem has something to ask about.
+  if (localHome) {
+    Object.assign(serverEnv, {
+      THEOREM_AGENT_HEADS: 'standin',
+      THEOREM_AGENT_HEAD_STANDIN_PROVIDER: 'openai',
+      THEOREM_AGENT_HEAD_STANDIN_MODEL: 'standin',
+      THEOREM_AGENT_HEAD_STANDIN_TRANSPORT: 'local',
+      THEOREM_AGENT_HEAD_STANDIN_CREDENTIAL_REF: 'none',
+      THEOREM_EXTRACTION_HEAD: 'standin',
+      THEOREM_LOCAL_OPENAI_URL: `${STANDIN}/v1/chat/completions`,
+    })
+  }
 }
 
 // The server does not start without a web search provider. One named in
