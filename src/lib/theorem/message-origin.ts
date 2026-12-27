@@ -210,25 +210,6 @@ export function originLabelParts(origin: DisplayOrigin): {
     : { prefix: 'Not written by you' }
 }
 
-/** What the chat says above a message with an origin, as plain text. */
-export function originLabel(origin: DisplayOrigin): string {
-  const { prefix, name } = originLabelParts(origin)
-  return name ? `${prefix}${name}` : prefix
-}
-
-/**
- * Strict reader for an outgoing App/card origin (`{ kind: 'app' | 'card', name }`).
- * Use `readDisplayOrigin` for displaying stored messages.
- */
-export function readOrigin(value: unknown): MessageOrigin | undefined {
-  if (!value || typeof value !== 'object') return undefined
-  const { kind, name } = value as Record<string, unknown>
-  if ((kind !== 'app' && kind !== 'card') || typeof name !== 'string')
-    return undefined
-  const cleaned = cleanOriginName(name)
-  return cleaned ? { kind, name: cleaned } : undefined
-}
-
 /**
  * Outgoing wire origin derived from a message's stored or display origin.
  * Only App and card origins may be sent on a turn; other stored origins

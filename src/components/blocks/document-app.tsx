@@ -88,6 +88,11 @@ import type { RuntimeSurface } from '@/components/artifacts/artifact-runtime'
 import { cn } from '@/lib/utils'
 import { AppAskConfirm } from './app-ask-confirm'
 import type { PendingAppAsk } from './app-ask-confirm'
+import {
+  publishPendingAsk,
+  readAskConversation,
+  useHasExternalAskHost,
+} from './app-ask-slots'
 import { AppElement } from './app-element'
 import { AppProblems } from './app-problems'
 import { BlockFrame, detectExplicitReadinessPolicy } from './block-frame'
@@ -896,31 +901,6 @@ const CLOSED: DossierState = { available: false, running: false, messages: [] }
 /** Active waiting ask request id per App document: at most one waiting request per App. */
 const activeAskByApp = new Map<string, string>()
 
-/** Per-mounted-runtime queue bucket keys when no durable conversation id exists yet. */
-const runtimeBucketIds = new WeakMap<object, string>()
-const DEFAULT_UNSET_THREAD_ID = 'DEFAULT_THREAD_ID'
-
-function runtimeBucketKey(aui: ReturnType<typeof useAui>): string {
-  const existing = runtimeBucketIds.get(aui)
-  if (existing) return existing
-  const id = `runtime:${crypto.randomUUID()}`
-  runtimeBucketIds.set(aui, id)
-  return id
-}
-
-function readRuntimeConversation(
-  aui: ReturnType<typeof useAui>,
-): string | undefined {
-  if (!aui.thread.source) return undefined
-  const mainThreadId = aui.threads.source
-    ? aui.threads.getState().mainThreadId
-    : undefined
-  if (mainThreadId && mainThreadId !== DEFAULT_UNSET_THREAD_ID) {
-    return mainThreadId
-  }
-  return runtimeBucketKey(aui)
-}
-
 function readRuntimeRunning(aui: ReturnType<typeof useAui>): boolean {
   if (!aui.thread.source) return false
   return aui.thread.getState().isRunning
@@ -934,6 +914,7 @@ interface WaitingAsk {
   readonly resolve: () => void
   readonly reject: (error: Error) => void
   readonly stopAbort: () => void
+  readonly unpublish: () => void
 }
 
 /**
@@ -962,9 +943,9 @@ function useAppDossier(
   const running = useAuiState((s) => s.optional.thread?.isRunning ?? false)
   const mainThreadId = useAuiState((s) => s.optional.threads?.mainThreadId)
   const conversation = threadShown
-    ? mainThreadId && mainThreadId !== DEFAULT_UNSET_THREAD_ID
+    ? mainThreadId && mainThreadId !== 'DEFAULT_THREAD_ID'
       ? mainThreadId
-      : runtimeBucketKey(aui)
+      : readAskConversation(aui)
     : undefined
   const runtimeRef = useRef({ aui, openSource, elsewhere, appRunning })
   useLayoutEffect(() => {
@@ -980,6 +961,7 @@ function useAppDossier(
       if (waitingRef.current !== target) return false
       waitingRef.current = undefined
       target.stopAbort()
+      target.unpublish()
       if (activeAskByApp.get(app.documentId) === target.id)
         activeAskByApp.delete(app.documentId)
       setPendingAsk((current) =>
@@ -1004,8 +986,11 @@ function useAppDossier(
     [cancelWaiting],
   )
   const cancelWaitingRef = useRef(cancelWaiting)
+  const cancelPendingAskRef = useRef(cancelPendingAsk)
+  const confirmPendingAskRef = useRef<() => void>(() => {})
   useLayoutEffect(() => {
     cancelWaitingRef.current = cancelWaiting
+    cancelPendingAskRef.current = cancelPendingAsk
   })
   const dropAppQueue = useCallback(() => {
     dropQueuedForDocument(app.documentId)
@@ -1027,7 +1012,7 @@ function useAppDossier(
         throw new Error('The App was closed.')
       if (!liveAui.thread.source)
         throw new Error('This App is not shown in a conversation.')
-      const liveConversation = readRuntimeConversation(liveAui)
+      const liveConversation = readAskConversation(liveAui)
       if (!liveConversation || question.conversation !== liveConversation)
         throw new Error('The conversation it was asked in is no longer the one open.')
       const { running: revision, binding } = question.asked
@@ -1116,7 +1101,7 @@ function useAppDossier(
           )
         }
         const origin = messageOrigin('app', app.getSnapshot()?.title)
-        const askedConversation = readRuntimeConversation(liveAui)
+        const askedConversation = readAskConversation(liveAui)
         if (!askedConversation)
           return Promise.reject(
             new Error('This App is not shown in a conversation.'),
@@ -1138,6 +1123,15 @@ function useAppDossier(
                 : 'The App closed before the message was sent.'
             cancelWaitingRef.current(waiting, reason)
           }
+          const unpublish = publishPendingAsk({
+            id,
+            documentId: app.documentId,
+            conversation: askedConversation,
+            origin,
+            text: snapshotText,
+            onSend: () => confirmPendingAskRef.current(),
+            onCancel: () => cancelPendingAskRef.current('Cancelled by user.'),
+          })
           const waiting: WaitingAsk = {
             id,
             origin,
@@ -1146,11 +1140,18 @@ function useAppDossier(
             resolve,
             reject,
             stopAbort: () => signal?.removeEventListener('abort', onAbort),
+            unpublish,
           }
           waitingRef.current = waiting
           activeAskByApp.set(app.documentId, id)
           signal?.addEventListener('abort', onAbort, { once: true })
-          setPendingAsk({ id, origin, text: snapshotText })
+          setPendingAsk({
+            id,
+            documentId: app.documentId,
+            conversation: askedConversation,
+            origin,
+            text: snapshotText,
+          })
         })
       },
       source(name: string) {
@@ -1171,7 +1172,7 @@ function useAppDossier(
       waiting.reject(new Error('The App was closed.'))
       return
     }
-    const liveConversation = readRuntimeConversation(liveAui)
+    const liveConversation = readAskConversation(liveAui)
     if (
       isElsewhere ||
       !liveAui.thread.source ||
@@ -1194,11 +1195,14 @@ function useAppDossier(
       waiting.reject(error instanceof Error ? error : new Error(String(error)))
     }
   }, [clearWaiting, dossier])
+  useLayoutEffect(() => {
+    confirmPendingAskRef.current = confirmPendingAsk
+  })
   // Switching threads or leaving the conversation cancels any waiting request.
   useEffect(() => {
     const waiting = waitingRef.current
     if (!waiting) return
-    const liveConversation = readRuntimeConversation(aui)
+    const liveConversation = readAskConversation(aui)
     if (waiting.conversation !== liveConversation || elsewhere || !threadShown) {
       cancelWaiting(
         waiting,
@@ -1246,7 +1250,7 @@ function useAppDossier(
   useEffect(() => {
     if (running || elsewhere || !appRunning) return
     if (readRuntimeRunning(aui)) return
-    const liveConversation = readRuntimeConversation(aui)
+    const liveConversation = readAskConversation(aui)
     if (!liveConversation) return
     const next = queued(liveConversation, app.documentId).find(
       (question) =>
@@ -1268,6 +1272,7 @@ function useAppDossier(
   }, [dossier, messages, available, app.documentId, held])
   return {
     dossier,
+    conversation,
     pendingAsk,
     confirmPendingAsk,
     cancelPendingAsk,
@@ -1318,6 +1323,7 @@ export function DocumentAppView({
   const displayedRef = useRef<Displayed>({})
   const {
     dossier,
+    conversation,
     pendingAsk,
     confirmPendingAsk,
     cancelPendingAsk,
@@ -1331,6 +1337,9 @@ export function DocumentAppView({
     displayedRef,
     running,
     elsewhere,
+  )
+  const externalAskHost = useHasExternalAskHost(
+    pendingAsk?.conversation ?? conversation,
   )
   const wasRunningRef = useRef(running)
   useEffect(() => {
@@ -1424,7 +1433,7 @@ export function DocumentAppView({
         hosted={hosted}
         receipts={receipts}
       />
-      {running && (
+      {running && !externalAskHost && (
         <AppAskConfirm
           pending={pendingAsk}
           onSend={confirmPendingAsk}

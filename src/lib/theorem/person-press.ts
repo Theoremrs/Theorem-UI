@@ -1,13 +1,56 @@
 // SOURCING: none. Single-use interaction gate for a presented card: allows one
 // action only while a trusted person event inside the card is being delivered.
 
-const ACCEPTED = new Set(['click', 'change', 'input', 'submit', 'pointerup', 'keydown', 'keyup'])
-const IGNORED_KEYS = new Set(['Tab', 'Escape', 'Shift', 'Control', 'Alt', 'Meta', 'CapsLock'])
-const ARROW_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'])
-const EDIT_KEYS = new Set(['ArrowUp', 'ArrowDown', 'Backspace', 'Delete', 'Home', 'End', 'PageUp', 'PageDown'])
-const NON_TEXT_TYPES = new Set(['button', 'checkbox', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'])
+const ACCEPTED = new Set([
+  'click',
+  'change',
+  'input',
+  'submit',
+  'pointerup',
+  'keydown',
+  'keyup',
+])
+const IGNORED_KEYS = new Set([
+  'Tab',
+  'Escape',
+  'Shift',
+  'Control',
+  'Alt',
+  'Meta',
+  'CapsLock',
+])
+const ARROW_KEYS = new Set([
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+])
+const EDIT_KEYS = new Set([
+  'ArrowUp',
+  'ArrowDown',
+  'Backspace',
+  'Delete',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+])
+const NON_TEXT_TYPES = new Set([
+  'button',
+  'checkbox',
+  'hidden',
+  'image',
+  'radio',
+  'range',
+  'reset',
+  'submit',
+])
 
-export interface NativePressEventLike {
+interface NativePressEventLike {
   readonly type?: string
   readonly isTrusted: boolean
   readonly key?: string
@@ -64,7 +107,9 @@ export function createPressGate() {
     const container = event.currentTarget ?? null
     if (
       container instanceof Element &&
-      (!(target instanceof Node) || target === container || !container.contains(target))
+      (!(target instanceof Node) ||
+        target === container ||
+        !container.contains(target))
     ) {
       return
     }
@@ -95,7 +140,11 @@ export function createPressGate() {
         (native.altKey ?? event.altKey) ||
         (native.ctrlKey ?? event.ctrlKey) ||
         (native.metaKey ?? event.metaKey)
-      if (!modified && (key.length === 1 || EDIT_KEYS.has(key)) && isEditableInput(target)) {
+      if (
+        !modified &&
+        (key.length === 1 || EDIT_KEYS.has(key)) &&
+        isEditableInput(target)
+      ) {
         editedTargets.add(target)
       }
       if (ARROW_KEYS.has(key)) return

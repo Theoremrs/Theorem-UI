@@ -854,17 +854,45 @@ test('card undoable buttons isolate trust per mounted button without adding layo
     await flushCountdowns()
     expect(sent).toHaveLength(2)
 
-    // 2. Cancel via click, then an untrusted start: refused when countdown ends.
-    await press(btnA, true)
+    // 2. Untrusted click on an idle undo button neither starts a countdown nor dispatches.
+    await press(btnA, false)
     await nextTask()
-    await press(btnA, true) // cancels countdown
-    await nextTask()
-    await press(btnA, false) // untrusted restart
-    await nextTask()
+    expect(btnA.textContent).toBe('Delete A')
+    expect(countdowns).toHaveLength(0)
     await flushCountdowns()
     expect(sent).toHaveLength(2)
 
-    // 3. Cancel via Escape, then an untrusted start: refused when countdown ends.
+    // 3. Untrusted click or untrusted Escape during an active countdown cannot cancel it.
+    await press(btnA, true)
+    await nextTask()
+    await press(btnA, false) // untrusted click must not cancel
+    await nextTask()
+    await act(async () => {
+      const fakeEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+      Object.defineProperty(fakeEsc, 'isTrusted', { value: false })
+      btnA.dispatchEvent(fakeEsc)
+    })
+    await nextTask()
+    await flushCountdowns()
+    expect(sent).toHaveLength(3)
+
+    // 4. Trusted click cancels countdown (without leaving it armed); untrusted restart is refused,
+    //    while a subsequent trusted click starts and dispatches cleanly.
+    await press(btnA, true)
+    await nextTask()
+    await press(btnA, true) // trusted cancel
+    await nextTask()
+    await press(btnA, false) // untrusted restart must not start
+    await nextTask()
+    await flushCountdowns()
+    expect(sent).toHaveLength(3)
+    await press(btnA, true) // trusted restart must dispatch
+    await nextTask()
+    await flushCountdowns()
+    expect(sent).toHaveLength(4)
+
+    // 5. Trusted Escape cancels countdown and resets trust so a subsequent trusted click
+    //    re-arms cleanly, while an untrusted restart stays refused.
     await press(btnB, true)
     await nextTask()
     await act(async () => {
@@ -876,7 +904,11 @@ test('card undoable buttons isolate trust per mounted button without adding layo
     await press(btnB, false)
     await nextTask()
     await flushCountdowns()
-    expect(sent).toHaveLength(2)
+    expect(sent).toHaveLength(4)
+    await press(btnB, true)
+    await nextTask()
+    await flushCountdowns()
+    expect(sent).toHaveLength(5)
   } finally {
     timerSpy.mockRestore()
   }

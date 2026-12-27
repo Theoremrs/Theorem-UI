@@ -1,5 +1,7 @@
-// SOURCING: bun:test over the pure view logic in ./organization
-import { describe, expect, test } from 'bun:test'
+// SOURCING: bun:test over the pure view logic and thread edits in ./organization
+import { describe, expect, spyOn, test } from 'bun:test'
+import { createElement } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   applyPlacement,
   nestByOrigin,
@@ -11,9 +13,12 @@ import {
   projectToOpenIn,
   rehome,
   sessionLists,
+  useThreadEdits,
 } from './organization'
 import type { Membership, ProjectEntry, ThreadEntry } from './organization'
+import { subscribeRefusedOriginCleared, theorem } from './client'
 import type { Theorem } from './client'
+import { cleanup, render } from '../../../test/blocks/render'
 
 const project = (
   projectId: string,
@@ -517,5 +522,56 @@ describe('rehome', () => {
       memberships: [{ projectId: 'b', by: 'user', implicit: true, atMs: 4 }],
     })
     expect(rehome(t, 'inbox', 'inbox').memberships).toEqual([])
+  })
+})
+
+describe('useThreadEdits.remove', () => {
+  test('clears refused-origin sends only after thread delete succeeds', async () => {
+    const cleared: string[] = []
+    const stop = subscribeRefusedOriginCleared((id) => cleared.push(id))
+    const client = theorem()
+    const bootSpy = spyOn(client.session, 'bootstrap').mockResolvedValue({
+      csrfToken: 'csrf',
+      tenantId: 't-1',
+      principalId: 'p-1',
+    } as never)
+    const getSpy = spyOn(client.chat.threads, 'get').mockResolvedValue({
+      thread: { revision: 1 },
+      messages: [],
+    } as never)
+    let shouldFail = true
+    const deleteSpy = spyOn(client.chat.threads, 'delete').mockImplementation(
+      (async () => {
+        if (shouldFail) throw new Error('delete refused')
+        return {}
+      }) as never,
+    )
+    let edits: ReturnType<typeof useThreadEdits> | undefined
+    function Probe() {
+      edits = useThreadEdits()
+      return null
+    }
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    })
+    try {
+      await render(
+        createElement(QueryClientProvider, { client: queryClient }, createElement(Probe)),
+      )
+      await expect(edits!.remove.mutateAsync('thread-fail')).rejects.toThrow(
+        'delete refused',
+      )
+      expect(cleared).toEqual([])
+
+      shouldFail = false
+      await edits!.remove.mutateAsync('thread-ok')
+      expect(cleared).toEqual(['thread-ok'])
+    } finally {
+      await cleanup()
+      stop()
+      deleteSpy.mockRestore()
+      getSpy.mockRestore()
+      bootSpy.mockRestore()
+    }
   })
 })

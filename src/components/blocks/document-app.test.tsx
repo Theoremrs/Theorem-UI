@@ -24,6 +24,7 @@ import { bootstrap, theorem } from '@/lib/theorem/client'
 import { useDossierQueue } from '@/lib/theorem/dossier-queue'
 import { ORIGIN_METADATA } from '@/lib/theorem/message-origin'
 import { AppAskConfirm } from './app-ask-confirm'
+import { ArtifactRuntimeHostAppAsk, ComposerAppAsk } from './app-ask-slots'
 import { connectAppFrame } from '../../../test/blocks/app-frame'
 import { appDocumentFixture } from '../../../test/blocks/app-documents'
 import {
@@ -319,92 +320,61 @@ function keyOn(
   })
 }
 
-function makeRect(left: number, top: number, width: number, height: number): DOMRect {
-  return {
-    left,
-    top,
-    width,
-    height,
-    right: left + width,
-    bottom: top + height,
-    x: left,
-    y: top,
-    toJSON: () => ({}),
-  }
-}
-
 /**
- * Gives AppAskConfirm elements non-zero on-screen geometry in happy-dom (which
- * has no layout engine) and captures its 100 ms interval so tests can step
- * consecutive checks deterministically without altering product code.
+ * Captures the 500 ms settle timeout used by AppAskConfirm so tests can verify
+ * early refusal and exact unlock timing without sleeping half a second.
  */
-function installAskLayoutHarness(
-  getRect?: (el: HTMLElement) => DOMRect | undefined,
-) {
-  const origRect = HTMLElement.prototype.getBoundingClientRect
-  const rectSpy = spyOn(
-    HTMLElement.prototype,
-    'getBoundingClientRect',
-  ).mockImplementation(function (this: HTMLElement) {
-    const custom = getRect?.(this)
-    if (custom) return custom
-    if (this.closest('[data-slot="app-ask-confirm"]')) {
-      if (this.tagName === 'P') return makeRect(20, 20, 300, 20)
-      if (this.getAttribute('data-slot') === 'app-ask-text')
-        return makeRect(20, 48, 300, 60)
-      if (this.tagName === 'BUTTON') return makeRect(20, 120, 60, 24)
-    }
-    return origRect.call(this)
-  })
+function installAskTimers() {
   const callbacks = new Map<number, () => void>()
   let nextHandle = 900_000
-  const realSetInterval = globalThis.setInterval
-  const realClearInterval = globalThis.clearInterval
-  const setIntSpy = spyOn(globalThis, 'setInterval').mockImplementation(((
+  const realSetTimeout = globalThis.setTimeout
+  const realClearTimeout = globalThis.clearTimeout
+  const setSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((
     fn: (...args: unknown[]) => void,
     ms?: number,
     ...args: unknown[]
   ) => {
-    if (ms === 100) {
+    if (ms === 500) {
       const id = ++nextHandle
       callbacks.set(id, () => fn(...args))
-      return id as unknown as ReturnType<typeof setInterval>
+      return id as unknown as ReturnType<typeof setTimeout>
     }
-    return realSetInterval(fn, ms, ...args)
-  }) as typeof setInterval)
-  const clearIntSpy = spyOn(globalThis, 'clearInterval').mockImplementation(((
-    id: ReturnType<typeof setInterval>,
+    return realSetTimeout(fn, ms, ...args)
+  }) as typeof setTimeout)
+  const clearSpy = spyOn(globalThis, 'clearTimeout').mockImplementation(((
+    id: ReturnType<typeof setTimeout>,
   ) => {
     if (typeof id === 'number' && callbacks.has(id)) {
       callbacks.delete(id)
       return
     }
-    realClearInterval(id)
-  }) as typeof clearInterval)
+    realClearTimeout(id)
+  }) as typeof clearTimeout)
 
-  const tick = async () => {
-    await act(async () => {
-      for (const fn of [...callbacks.values()]) fn()
-    })
+  return {
+    pendingCount: () => callbacks.size,
+    flush: async () => {
+      await act(async () => {
+        const list = [...callbacks.entries()]
+        callbacks.clear()
+        for (const [, fn] of list) fn()
+      })
+    },
+    restore: () => {
+      setSpy.mockRestore()
+      clearSpy.mockRestore()
+    },
   }
-  const restore = () => {
-    rectSpy.mockRestore()
-    setIntSpy.mockRestore()
-    clearIntSpy.mockRestore()
-  }
-  return { tick, restore }
 }
 
-/** Asks through the App frame, then confirms with a trusted Send press after the cooldown. */
+/** Asks through the App frame, then confirms with a trusted Send press after the 500 ms wait. */
 async function askAndConfirm(
   container: ParentNode,
   frame: Frame,
   text: string,
   context: Record<string, unknown> = {},
 ) {
-  let now = 10_000
-  const clock = spyOn(performance, 'now').mockImplementation(() => now)
-  const harness = installAskLayoutHarness()
+  const timers = installAskTimers()
   try {
     const pending = call<PageMethods, 'dossier.ask'>(frame.rpc, 'dossier.ask', {
       text,
@@ -413,15 +383,11 @@ async function askAndConfirm(
     const confirm = await waitFor(() =>
       container.querySelector('[data-slot="app-ask-confirm"]'),
     )
-    for (let i = 0; i < 5; i += 1) {
-      now += 100
-      await harness.tick()
-    }
+    await timers.flush()
     await press(buttonNamed(confirm, 'Send')!, true)
     await pending
   } finally {
-    harness.restore()
-    clock.mockRestore()
+    timers.restore()
   }
 }
 
@@ -680,10 +646,8 @@ test('an App ask shows the full plain text outside the frame, keeps focus away, 
   const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation((html) =>
     originalHosted(html, esbuild),
   )
-  let now = 20_000
-  const clock = spyOn(performance, 'now').mockImplementation(() => now)
   const frames: Array<Frame> = []
-  const harness = installAskLayoutHarness()
+  let timers: ReturnType<typeof installAskTimers> | undefined
   try {
     const view = await render(
       <Conversation threadId="thread-a" running={false} sent={sent}>
@@ -693,6 +657,7 @@ test('an App ask shows the full plain text outside the frame, keeps focus away, 
     )
     const frame = await connectAppFrame(view.container)
     frames.push(frame)
+    timers = installAskTimers()
     const composer = view.container.querySelector('textarea')!
     await act(async () => composer.focus())
     expect(document.activeElement).toBe(composer)
@@ -734,22 +699,20 @@ test('an App ask shows the full plain text outside the frame, keeps focus away, 
     expect(sent).toHaveLength(0)
 
     const sendButton = buttonNamed(confirm, 'Send')!
-    // Trusted click within the first 500 ms is ignored.
-    for (const delta of [100, 100, 100, 100, 99]) {
-      now += delta
-      await harness.tick()
-    }
+    // Before 500 ms elapse, Send is aria-disabled and ignores presses without taking focus.
+    expect(sendButton.getAttribute('aria-disabled')).toBe('true')
+    expect(sendButton.disabled).toBe(false)
     await press(sendButton, true)
     expect(sent).toHaveLength(0)
     expect(view.container.querySelector('[data-slot="app-ask-confirm"]')).not.toBeNull()
 
-    // Untrusted click after 500 ms is still ignored.
-    now += 1
-    await harness.tick()
+    // After 500 ms, untrusted clicks are still ignored.
+    await timers.flush()
+    expect(sendButton.getAttribute('aria-disabled')).toBeNull()
     await press(sendButton, false)
     expect(sent).toHaveLength(0)
 
-    // Trusted click at >= 500 ms sends the exact snapshot and resolves the App's promise.
+    // Trusted click after 500 ms sends the exact snapshot and resolves the App's promise.
     await press(sendButton, true)
     await askPromise
     expect(sent).toHaveLength(1)
@@ -764,9 +727,8 @@ test('an App ask shows the full plain text outside the frame, keeps focus away, 
     expect(view.container.querySelector('[data-slot="app-ask-confirm"]')).toBeNull()
     expect(liveRegion.textContent).toBe('')
   } finally {
-    harness.restore()
+    timers?.restore()
     for (const frame of frames) frame.close()
-    clock.mockRestore()
     compile.mockRestore()
   }
 }, 30_000)
@@ -932,8 +894,6 @@ test('an agent pressing an App control through app.control can only open the sam
   const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation((html) =>
     originalHosted(html, esbuild),
   )
-  let now = 30_000
-  const clock = spyOn(performance, 'now').mockImplementation(() => now)
   const frames: Array<Frame> = []
   try {
     const mounted = await appInConversation(app, sent, {
@@ -962,7 +922,7 @@ test('an agent pressing an App control through app.control can only open the sam
     )
 
     // The agent invokes the App's control through app.control (`controlApp`).
-    const harness = installAskLayoutHarness()
+    const timers = installAskTimers()
     try {
       const invoked = await answerAppRequest({
         runId: 'run-control',
@@ -995,17 +955,14 @@ test('an agent pressing an App control through app.control can only open the sam
       expect(trySend.outcome).toBe('rejected')
       expect(sent).toHaveLength(0)
 
-      // Only the person's own trusted press of Send after the cooldown posts it.
-      for (let i = 0; i < 5; i += 1) {
-        now += 100
-        await harness.tick()
-      }
+      // Only the person's own trusted press of Send after the 500 ms wait posts it.
+      await timers.flush()
       await press(buttonNamed(confirm, 'Send')!, false)
       expect(sent).toHaveLength(0)
       await press(buttonNamed(confirm, 'Send')!, true)
       await pendingAsk
     } finally {
-      harness.restore()
+      timers.restore()
     }
     expect(sent).toHaveLength(1)
     expect(askedText(sent[0]!)).toBe('Prompt triggered via app.control')
@@ -1015,356 +972,269 @@ test('an agent pressing an App control through app.control can only open the sam
     })
   } finally {
     for (const frame of frames) frame.close()
-    clock.mockRestore()
     compile.mockRestore()
   }
 }, 30_000)
 
-test('AppAskConfirm restarts its 500 ms wait on name change, focus, gap > 300 ms, or movement; enforces keyboard rules; puts Send before Cancel; and shows overflow', async () => {
-  let now = 50_000
+test('AppAskConfirm waits 500 ms while visible, restarts on visibilitychange/pageshow/change/account switch, clears on pagehide, keeps focus with aria-disabled, blocks pre-held keys, and uses a bounded scrollable text box', async () => {
   let sentCount = 0
   let cancelCount = 0
-  let sendTop = 120
-  const harness = installAskLayoutHarness((el) =>
-    el.tagName === 'BUTTON' && el.textContent === 'Send'
-      ? makeRect(20, sendTop, 60, 24)
-      : undefined,
+  let visibilityState: DocumentVisibilityState = 'hidden'
+  const savedVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    get: () => visibilityState,
+  })
+
+  let currentPrincipal = 'person-a'
+  const bootSpy = spyOn(theorem().session, 'bootstrap').mockImplementation(
+    (() =>
+      Promise.resolve({
+        csrfToken: 'csrf',
+        tenantId: 'tenant-1',
+        principalId: currentPrincipal,
+      })) as never,
   )
-  const stepWait = async (ms: number) => {
-    let remaining = ms
-    while (remaining > 0) {
-      const delta = Math.min(100, remaining)
-      now += delta
-      remaining -= delta
-      await harness.tick()
-    }
-  }
-  const pending = {
+  const timers = installAskTimers()
+  const basePending = {
     id: 'ask-1',
+    documentId: 'doc-1',
     origin: { kind: 'app' as const, name: 'LongUnbrokenAppNameWithoutSpaces'.repeat(3) },
     text: 'Line 1\nLine 2\nLine 3',
   }
   try {
+    await bootstrap(true)
     const view = await render(
       <AppAskConfirm
-        pending={pending}
+        pending={basePending}
         onSend={() => {
           sentCount += 1
         }}
         onCancel={() => {
           cancelCount += 1
         }}
-        now={() => now}
       />,
     )
     const section = view.container.querySelector<HTMLElement>(
       '[data-slot="app-ask-confirm"]',
     )!
-    expect(section.querySelector('bdi')?.textContent).toBe(pending.origin.name)
-    // DOM order: Send comes before Cancel so Shift+Tab from the App lands on Cancel.
+    expect(section.querySelector('bdi')?.textContent).toBe(basePending.origin.name)
     const buttons = [...section.querySelectorAll('button')]
     expect(buttons.map((b) => b.textContent)).toEqual(['Send', 'Cancel'])
     const sendBtn = buttons[0]!
+    const cancelBtn = buttons[1]!
 
-    // 1. Name change restarts the 500 ms wait.
-    await stepWait(500)
+    // 1. Page starts hidden: timer does not start, Send is aria-disabled (not native disabled), Cancel works immediately.
+    expect(sendBtn.disabled).toBe(false)
+    expect(sendBtn.getAttribute('aria-disabled')).toBe('true')
+    expect(timers.pendingCount()).toBe(0)
+    await press(cancelBtn, true)
+    expect(cancelCount).toBe(1)
+
+    // 2. Becoming visible starts the 500 ms wait; hiding cancels it; visible again restarts it.
+    visibilityState = 'visible'
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')))
+    expect(timers.pendingCount()).toBe(1)
+    visibilityState = 'hidden'
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')))
+    expect(timers.pendingCount()).toBe(0)
+    visibilityState = 'visible'
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')))
+    await timers.flush()
+    expect(sendBtn.getAttribute('aria-disabled')).toBeNull()
+
+    // 3. pagehide clears readiness and pageshow restarts 500 ms from zero.
+    await act(async () => window.dispatchEvent(new Event('pagehide')))
+    expect(sendBtn.getAttribute('aria-disabled')).toBe('true')
+    expect(timers.pendingCount()).toBe(0)
+    await act(async () => window.dispatchEvent(new Event('pageshow')))
+    expect(sendBtn.getAttribute('aria-disabled')).toBe('true')
+    expect(timers.pendingCount()).toBe(1)
+    await timers.flush()
+    expect(sendBtn.getAttribute('aria-disabled')).toBeNull()
+
+    // 4. Changing App name or documentId restarts the 500 ms wait WITHOUT blurring focus.
+    sendBtn.focus()
+    expect(document.activeElement).toBe(sendBtn)
     await view.rerender(
       <AppAskConfirm
-        pending={{ ...pending, origin: { kind: 'app', name: 'Renamed App' } }}
+        pending={{ ...basePending, origin: { kind: 'app', name: 'Renamed App' } }}
         onSend={() => {
           sentCount += 1
         }}
         onCancel={() => {
           cancelCount += 1
         }}
-        now={() => now}
       />,
     )
-    await stepWait(499)
-    await press(sendBtn, true)
-    expect(sentCount).toBe(0)
+    expect(sendBtn.getAttribute('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(sendBtn)
+    await timers.flush()
+    expect(sendBtn.getAttribute('aria-disabled')).toBeNull()
 
-    // 2. Window focus restarts the 500 ms wait.
-    await stepWait(100)
+    await view.rerender(
+      <AppAskConfirm
+        pending={{ ...basePending, documentId: 'doc-2', origin: { kind: 'app', name: 'Renamed App' } }}
+        onSend={() => {
+          sentCount += 1
+        }}
+        onCancel={() => {
+          cancelCount += 1
+        }}
+      />,
+    )
+    expect(sendBtn.getAttribute('aria-disabled')).toBe('true')
+    await timers.flush()
+    expect(sendBtn.getAttribute('aria-disabled')).toBeNull()
+
+    // 5. Account switch restarts the 500 ms wait.
+    currentPrincipal = 'person-b'
     await act(async () => {
-      window.dispatchEvent(new Event('focus'))
+      await bootstrap(true)
     })
-    await stepWait(499)
-    await press(sendBtn, true)
+    expect(sendBtn.getAttribute('aria-disabled')).toBe('true')
+    await timers.flush()
+    expect(sendBtn.getAttribute('aria-disabled')).toBeNull()
+
+    // 6. Keys: Space pressed before ready (or repeated Enter/Space without fresh arm) never sends;
+    //    a fresh Space press held into repeat after ready still sends.
+    await act(async () => window.dispatchEvent(new Event('pageshow')))
+    await keyOn(sendBtn, ' ', { trusted: true, repeat: false })
+    await timers.flush()
+    await press(sendBtn, true, 0)
     expect(sentCount).toBe(0)
 
-    // 3. Gap > 300 ms without a check (hidden tab, sleep, restored page) restarts the 500 ms wait.
-    await stepWait(100)
-    now += 350
-    await press(sendBtn, true)
-    expect(sentCount).toBe(0)
-    await stepWait(499)
-    await press(sendBtn, true)
-    expect(sentCount).toBe(0)
-
-    // 4. Send button moving > 1 px on screen restarts the 500 ms wait.
-    await stepWait(100)
-    sendTop = 160
-    await press(sendBtn, true)
-    expect(sentCount).toBe(0)
-    await stepWait(499)
-    await press(sendBtn, true)
-    expect(sentCount).toBe(0)
-
-    // 5. Keyboard rules on Send:
-    // - repeated keydown is ignored
-    await stepWait(1)
     await keyOn(sendBtn, 'Enter', { trusted: true, repeat: true })
     await press(sendBtn, true, 0)
     expect(sentCount).toBe(0)
 
-    // - keydown before wait ends + click after wait ends is ignored
-    await act(async () => {
-      window.dispatchEvent(new Event('focus'))
-    })
-    await stepWait(200)
     await keyOn(sendBtn, ' ', { trusted: true, repeat: false })
-    await stepWait(400)
-    await press(sendBtn, true, 0)
-    expect(sentCount).toBe(0)
-
-    // - keydown after wait ends, cleared by blur before click, is ignored
-    sendBtn.focus()
-    await keyOn(sendBtn, 'Enter', { trusted: true, repeat: false })
-    await act(async () => {
-      sendBtn.blur()
-      sendBtn.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
-    })
-    await press(sendBtn, true, 0)
-    expect(sentCount).toBe(0)
-
-    // - non-repeated Enter after wait ends sends
-    await keyOn(sendBtn, 'Enter', { trusted: true, repeat: false })
+    await keyOn(sendBtn, ' ', { trusted: true, repeat: true })
     await press(sendBtn, true, 0)
     expect(sentCount).toBe(1)
 
-    // - non-repeated Space after wait ends sends
-    await keyOn(sendBtn, ' ', { trusted: true, repeat: false })
+    await keyOn(sendBtn, 'Enter', { trusted: true, repeat: false })
     await press(sendBtn, true, 0)
     expect(sentCount).toBe(2)
 
-    // - assistive technology click (detail === 0, trusted, no preceding pointerdown or keydown)
-    //   is ignored before the wait ends and accepted once the wait has passed.
-    await act(async () => {
-      window.dispatchEvent(new Event('focus'))
-    })
-    await stepWait(499)
-    await press(sendBtn, true, 0)
-    expect(sentCount).toBe(2)
-    await stepWait(1)
-    await press(sendBtn, true, 0)
-    expect(sentCount).toBe(3)
-
-    // 6. Scroll indicator shows when message overflows and keeps a fixed-height slot once scrolled to bottom.
-    const textBox = section.querySelector<HTMLElement>(
-      '[data-slot="app-ask-text"]',
-    )!
+    // 7. Bounded responsive height and fixed-height scroll hint slot.
+    const textBox = section.querySelector<HTMLElement>('[data-slot="app-ask-text"]')!
+    expect(textBox.className).toContain('max-h-[min(12rem,30dvh)]')
     let scrollTop = 0
-    Object.defineProperty(textBox, 'scrollHeight', {
-      configurable: true,
-      get: () => 400,
-    })
-    Object.defineProperty(textBox, 'clientHeight', {
-      configurable: true,
-      get: () => 120,
-    })
-    Object.defineProperty(textBox, 'scrollTop', {
-      configurable: true,
-      get: () => scrollTop,
-    })
-    await act(async () => {
-      textBox.dispatchEvent(new Event('scroll'))
-    })
+    Object.defineProperty(textBox, 'scrollHeight', { configurable: true, get: () => 400 })
+    Object.defineProperty(textBox, 'clientHeight', { configurable: true, get: () => 120 })
+    Object.defineProperty(textBox, 'scrollTop', { configurable: true, get: () => scrollTop })
+    await act(async () => textBox.dispatchEvent(new Event('scroll')))
     const moreHint = section.querySelector('[data-slot="app-ask-more"]')
     expect(moreHint?.textContent).toContain('More below')
     const hintSlot = moreHint?.parentElement
     expect(hintSlot?.className).toContain('min-h-4')
     scrollTop = 280
-    await act(async () => {
-      textBox.dispatchEvent(new Event('scroll'))
-    })
+    await act(async () => textBox.dispatchEvent(new Event('scroll')))
     expect(section.querySelector('[data-slot="app-ask-more"]')).toBeNull()
     expect(hintSlot?.querySelector('[aria-hidden="true"]')).not.toBeNull()
-    expect(cancelCount).toBe(0)
   } finally {
-    harness.restore()
+    timers.restore()
+    bootSpy.mockRestore()
+    if (savedVisibility) Object.defineProperty(document, 'visibilityState', savedVisibility)
+    else delete (document as { visibilityState?: unknown }).visibilityState
   }
 })
 
-test('AppAskConfirm checks readability of heading, text box, and Send (opacity, viewport, coverage, tooltips) and always allows Cancel', async () => {
-  let now = 80_000
-  let sentCount = 0
-  let cancelCount = 0
-  const headingRect = makeRect(20, 20, 300, 20)
-  let textRect = makeRect(20, 48, 300, 60)
-  let sendRect = makeRect(20, 120, 60, 24)
-  const harness = installAskLayoutHarness((el) => {
-    if (!el.closest('[data-slot="app-ask-confirm"]')) return undefined
-    if (el.tagName === 'P') return headingRect
-    if (el.getAttribute('data-slot') === 'app-ask-text') return textRect
-    if (el.tagName === 'BUTTON' && el.textContent === 'Send') return sendRect
-    return undefined
-  })
-  const stepWait = async (ms: number) => {
-    let remaining = ms
-    while (remaining > 0) {
-      const delta = Math.min(100, remaining)
-      now += delta
-      remaining -= delta
-      await harness.tick()
-    }
-  }
-
-  const cover = document.createElement('div')
-  document.body.append(cover)
-  let hitMode: 'none' | 'cover-text' | 'cover-send' | 'tooltip-send-center' = 'none'
-  const savedElementFromPoint = Object.getOwnPropertyDescriptor(
-    document,
-    'elementFromPoint',
+test('AppAskConfirm renders in exactly one fixed place: composer slot when visible, runtime-host strip when composer is hidden', async () => {
+  const store = await appDocumentFixture()
+  await store.remote('<p>Shortlist</p>')
+  const app = new AppDocument('app-document', store.api, store.change)
+  const sent: Array<AppendMessage> = []
+  const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation((html) =>
+    originalHosted(html, esbuild),
   )
+  const frames: Array<Frame> = []
+  let timers: ReturnType<typeof installAskTimers> | undefined
   try {
     const view = await render(
-      <div
-        data-slot="host-shell"
-        data-visible="false"
-        style={{ visibility: 'hidden' }}
-        inert
-      >
-        <div data-slot="opacity-outer" style={{ opacity: 1 }}>
-          <div data-slot="opacity-inner" style={{ opacity: 1 }}>
-            <AppAskConfirm
-              pending={{
-                id: 'ask-hidden',
-                origin: { kind: 'app', name: 'App' },
-                text: 'Wait until actually readable',
-              }}
-              onSend={() => {
-                sentCount += 1
-              }}
-              onCancel={() => {
-                cancelCount += 1
-              }}
-              now={() => now}
-            />
-          </div>
+      <Conversation threadId="thread-a" running={false} sent={sent}>
+        <div data-slot="app-column">
+          <DocumentAppView app={app} initiallyRunning />
         </div>
-      </div>,
+        <div data-slot="thread-wrap">
+          <ComposerAppAsk />
+        </div>
+        <ArtifactRuntimeHostAppAsk />
+      </Conversation>,
     )
-    const shell = view.container.querySelector<HTMLElement>('[data-slot="host-shell"]')!
-    const outer = view.container.querySelector<HTMLElement>('[data-slot="opacity-outer"]')!
-    const inner = view.container.querySelector<HTMLElement>('[data-slot="opacity-inner"]')!
-    const section = view.container.querySelector<HTMLElement>('[data-slot="app-ask-confirm"]')!
-    const heading = section.querySelector('p')!
-    const textBox = section.querySelector<HTMLElement>('[data-slot="app-ask-text"]')!
-    const sendBtn = buttonNamed(section, 'Send')!
-    const cancelBtn = buttonNamed(section, 'Cancel')!
+    const frame = await connectAppFrame(view.container)
+    frames.push(frame)
+    timers = installAskTimers()
 
-    Object.defineProperty(document, 'elementFromPoint', {
-      configurable: true,
-      value: (x: number, y: number) => {
-        if (hitMode === 'cover-text' && y >= textRect.top && y <= textRect.bottom) return cover
-        if (hitMode === 'cover-send' && y >= sendRect.top && y <= sendRect.bottom) return cover
-        if (hitMode === 'tooltip-send-center') {
-          const cx = sendRect.left + sendRect.width / 2
-          const cy = sendRect.top + sendRect.height / 2
-          if (Math.abs(x - cx) < 2 && Math.abs(y - cy) < 2) return cover
-        }
-        if (y >= headingRect.top && y <= headingRect.bottom) return heading
-        if (y >= textRect.top && y <= textRect.bottom) return textBox
-        return sendBtn
-      },
+    const askPromise = call<PageMethods, 'dossier.ask'>(frame.rpc, 'dossier.ask', {
+      text: 'Fixed-place prompt',
+      context: {},
     })
 
-    expect(section.textContent).toContain('This App wants to send this message to the chat:')
-    expect(view.container.querySelector('[role="status"]')?.textContent).toBe(
-      'This App wants to send a message to this chat.',
+    // 1. Composer visible: rendered ONLY inside ComposerAppAsk (not inside DocumentAppView or runtime host).
+    const inComposer = await waitFor(() =>
+      view.container.querySelector<HTMLElement>(
+        '[data-slot="composer-app-ask"] [data-slot="app-ask-confirm"]',
+      ),
+    )
+    expect(view.container.querySelectorAll('[data-slot="app-ask-confirm"]')).toHaveLength(1)
+    expect(
+      view.container.querySelector('[data-slot="app-column"] [data-slot="app-ask-confirm"]'),
+    ).toBeNull()
+    expect(view.container.querySelector('[data-slot="artifact-runtime-app-ask"]')).toBeNull()
+    expect(inComposer.querySelector('[data-slot="app-ask-text"]')?.textContent).toBe(
+      'Fixed-place prompt',
     )
 
-    // 1. Two seconds while hidden and inert: none of that time counts.
-    await stepWait(2_000)
+    // 2. Composer hidden (e.g. Page AppModule / another mode): ownership transfers to ArtifactRuntimeHostAppAsk.
+    const threadWrap = view.container.querySelector<HTMLElement>('[data-slot="thread-wrap"]')!
     await act(async () => {
-      shell.removeAttribute('inert')
-      shell.setAttribute('data-visible', 'true')
-      shell.style.visibility = 'visible'
+      threadWrap.hidden = true
     })
-    await press(sendBtn, true, 0)
-    expect(sentCount).toBe(0)
-    await stepWait(499)
-    await press(sendBtn, true, 0)
-    expect(sentCount).toBe(0)
-    await stepWait(1)
-    await press(sendBtn, true, 0)
-    expect(sentCount).toBe(1)
+    const inHost = await waitFor(() =>
+      view.container.querySelector<HTMLElement>(
+        '[data-slot="artifact-runtime-app-ask"] [data-slot="app-ask-confirm"]',
+      ),
+    )
+    expect(view.container.querySelectorAll('[data-slot="app-ask-confirm"]')).toHaveLength(1)
+    expect(inHost.closest('[data-runtime-exclusion]')).not.toBeNull()
 
-    // 2. Combined ancestor opacity < 0.5 (0.7 * 0.7 = 0.49) blocks wait; 0 ms click after unhide fails.
-    outer.style.opacity = '0.7'
-    inner.style.opacity = '0.7'
-    await stepWait(600)
-    outer.style.opacity = '1'
-    inner.style.opacity = '1'
-    await press(sendBtn, true, 0)
-    expect(sentCount).toBe(1)
-    await stepWait(500)
-    await press(sendBtn, true, 0)
-    expect(sentCount).toBe(2)
+    // Send from the fixed runtime-host strip works after the fresh 500 ms wait.
+    await timers.flush()
+    const sendBtn = buttonNamed(inHost, 'Send')!
+    expect(sendBtn.getAttribute('aria-disabled')).toBeNull()
+    await press(sendBtn, true)
+    await askPromise
+    expect(sent).toHaveLength(1)
+    expect(askedText(sent[0]!)).toBe('Fixed-place prompt')
+    expect(view.container.querySelectorAll('[data-slot="app-ask-confirm"]')).toHaveLength(0)
 
-    // 3. Covered text box blocks Send even when Send itself is uncovered, while Cancel still works.
-    hitMode = 'cover-text'
-    await stepWait(600)
-    await press(sendBtn, true, 1)
-    expect(sentCount).toBe(2)
-    await press(cancelBtn, true, 1)
-    expect(cancelCount).toBe(1)
-    hitMode = 'none'
-    await press(sendBtn, true, 1)
-    expect(sentCount).toBe(2)
-    await stepWait(500)
-    await press(sendBtn, true, 1)
-    expect(sentCount).toBe(3)
-
-    // 4. Text box scrolled off-screen (< 1 line visible) blocks Send even when Send is visible.
-    textRect = makeRect(20, -52, 300, 60) // only 8 px (< 16 px line) visible
-    await stepWait(600)
-    await press(sendBtn, true, 1)
-    expect(sentCount).toBe(3)
-    textRect = makeRect(20, 48, 300, 60)
-    await press(sendBtn, true, 1)
-    expect(sentCount).toBe(3)
-    await stepWait(500)
-    await press(sendBtn, true, 1)
-    expect(sentCount).toBe(4)
-
-    // 5. Small tooltip overlapping only 1 of 5 points (Send center) does NOT block wait or click.
-    hitMode = 'tooltip-send-center'
-    await stepWait(600)
-    await press(sendBtn, true, 1)
-    expect(sentCount).toBe(5)
-
-    // 6. Partially visible Send (>= 8 px inside viewport) succeeds; < 8 px fails.
-    hitMode = 'none'
-    const vpHeight = window.innerHeight
-    sendRect = makeRect(20, vpHeight - 8, 60, 24)
-    await stepWait(600)
-    await press(sendBtn, true, 1)
-    expect(sentCount).toBe(6)
-    sendRect = makeRect(20, vpHeight - 4, 60, 24)
-    await stepWait(600)
-    await press(sendBtn, true, 1)
-    expect(sentCount).toBe(6)
+    // 3. Composer already hidden BEFORE a new ask arrives (e.g. switched to Page mode first):
+    //    the ask goes straight to ArtifactRuntimeHostAppAsk without landing in the hidden composer.
+    const secondPromise = call<PageMethods, 'dossier.ask'>(frame.rpc, 'dossier.ask', {
+      text: 'Asked while composer already hidden',
+      context: {},
+    })
+    const inHost2 = await waitFor(() =>
+      view.container.querySelector<HTMLElement>(
+        '[data-slot="artifact-runtime-app-ask"] [data-slot="app-ask-confirm"]',
+      ),
+    )
+    expect(view.container.querySelectorAll('[data-slot="app-ask-confirm"]')).toHaveLength(1)
+    expect(
+      view.container.querySelector('[data-slot="composer-app-ask"] [data-slot="app-ask-confirm"]'),
+    ).toBeNull()
+    await timers.flush()
+    await press(buttonNamed(inHost2, 'Send')!, true)
+    await secondPromise
+    expect(sent).toHaveLength(2)
   } finally {
-    harness.restore()
-    if (savedElementFromPoint)
-      Object.defineProperty(document, 'elementFromPoint', savedElementFromPoint)
-    else
-      delete (document as { elementFromPoint?: unknown }).elementFromPoint
-    cover.remove()
+    timers?.restore()
+    for (const frame of frames) frame.close()
+    compile.mockRestore()
   }
-})
+}, 30_000)
 
 test('AppAskConfirm renders above AppProblems so runtime notices do not shift Send', async () => {
   const store = await appDocumentFixture()

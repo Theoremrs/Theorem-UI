@@ -25,12 +25,14 @@ import { usePlanning, useWebSearch } from '@/components/chat/composer-tools'
 import { usePendingStyle } from './response-styles'
 import {
   bootstrap,
+  clearRefusedOriginSend,
   mutateThread,
   pendingSendKey,
   sweepRefusedOrigins,
   takeRefusedText,
   theorem,
 } from './client'
+import { signOut } from './sign-in'
 import { useToolSelections } from './tool-selection'
 import {
   TheoremRuntimeProvider,
@@ -2232,15 +2234,89 @@ test('refused origin send survives throwing storage in memory, drops on conversa
   expect(document.body.querySelector('[data-slot="refused-origin-send"]')).toBeNull()
   await cleanup()
 
-  // 4. Real sign-out (401 from bootstrap) sweeps all stored refused-origin records.
+  // 4. Deleting a thread via clearRefusedOriginSend removes a live mounted refused-origin card via subscribeRefusedOriginCleared.
   bootstrapPrincipal = 'person'
   await bootstrap(true)
+  const clearedThread = `thread-cleared-sub-${crypto.randomUUID()}`
+  await stageRefused(clearedThread, 'Drop on external delete')
+  await openChat(clearedThread)
+  await waitFor(() =>
+    document.body.querySelector('[data-slot="refused-origin-send"]'),
+  )
+  await act(async () => {
+    clearRefusedOriginSend(clearedThread)
+  })
+  await waitFor(
+    () => document.body.querySelector('[data-slot="refused-origin-send"]') === null,
+  )
+  await cleanup()
+
+  // 5. signOut sweeps refused-origin storage only after /auth/sign-out succeeds and notifies other tabs.
   const signOutThread = `thread-signout-${crypto.randomUUID()}`
   await stageRefused(signOutThread, 'Wipe on sign-out')
   const signOutKey = `theorem.refused-origin:${signOutThread}`
   expect(window.sessionStorage.getItem(signOutKey)).not.toBeNull()
+  const assigned: string[] = []
+  const savedLocation = window.location
+  const savedFetch = globalThis.fetch
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: { ...savedLocation, assign: (url: string) => assigned.push(url) },
+  })
+  try {
+    // Non-ok /auth/sign-out leaves stored refused-origin records untouched.
+    globalThis.fetch = (async () =>
+      new Response(null, { status: 500 })) as unknown as typeof fetch
+    await signOut()
+    expect(window.sessionStorage.getItem(signOutKey)).not.toBeNull()
+
+    // Successful /auth/sign-out sweeps refused-origin records before navigating.
+    globalThis.fetch = (async () =>
+      new Response(null, { status: 200 })) as unknown as typeof fetch
+    await signOut()
+    expect(window.sessionStorage.getItem(signOutKey)).toBeNull()
+    expect(assigned.at(-1)).toBe('/')
+  } finally {
+    globalThis.fetch = savedFetch
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: savedLocation,
+    })
+  }
+
+  // A cross-tab sign-out storage event clears both storage and any mounted card in another tab.
+  await bootstrap(true)
+  const tabThread = `thread-other-tab-${crypto.randomUUID()}`
+  await stageRefused(tabThread, 'Wipe from other tab')
+  const tabKey = `theorem.refused-origin:${tabThread}`
+  await openChat(tabThread)
+  await waitFor(() =>
+    document.body.querySelector('[data-slot="refused-origin-send"]'),
+  )
+  await act(async () => {
+    const storageEvent = new Event('storage')
+    Object.defineProperty(storageEvent, 'key', {
+      value: 'theorem.session-sign-out',
+    })
+    Object.defineProperty(storageEvent, 'newValue', {
+      value: String(Date.now()),
+    })
+    window.dispatchEvent(storageEvent)
+  })
+  await waitFor(
+    () => document.body.querySelector('[data-slot="refused-origin-send"]') === null,
+  )
+  expect(window.sessionStorage.getItem(tabKey)).toBeNull()
+  await cleanup()
+
+  // 6. Real sign-out (401 from bootstrap) sweeps all stored refused-origin records.
+  await bootstrap(true)
+  const unauthThread = `thread-401-${crypto.randomUUID()}`
+  await stageRefused(unauthThread, 'Wipe on 401')
+  const unauthKey = `theorem.refused-origin:${unauthThread}`
+  expect(window.sessionStorage.getItem(unauthKey)).not.toBeNull()
   bootstrapStatus = 401
   await expect(bootstrap(true)).rejects.toThrow()
-  expect(window.sessionStorage.getItem(signOutKey)).toBeNull()
+  expect(window.sessionStorage.getItem(unauthKey)).toBeNull()
   clearRefusedOriginSends()
 })

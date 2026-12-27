@@ -139,11 +139,25 @@ export function clearRefusedOriginSend(threadId: string) {
   sendRecovery?.clearRefusedOrigin(threadId)
 }
 
+const SIGN_OUT_SIGNAL_KEY = 'theorem.session-sign-out'
+
 /** Removes stored refused App/card sends that do not belong to `owner`, or all when `null`. */
 export function sweepRefusedOrigins(owner: SendOwner | null) {
   if (typeof window === 'undefined') return
   theorem()
   sendRecovery?.sweepRefusedOrigins(owner)
+}
+
+/** Sweeps stored refused sends for this tab and signals other open tabs after sign-out succeeds. */
+export function clearSessionOnSignOut() {
+  sweepRefusedOrigins(null)
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(SIGN_OUT_SIGNAL_KEY, String(Date.now()))
+    window.localStorage.removeItem(SIGN_OUT_SIGNAL_KEY)
+  } catch {
+    // Ignore restricted storage failures.
+  }
 }
 
 /** Only public event descriptions reach the UI; raw diagnostics stay server-side. */
@@ -225,6 +239,15 @@ function forgetSessionOnLeave() {
   })
   window.addEventListener('pageshow', (event) => {
     if (event.persisted) void bootstrap().catch(() => undefined)
+  })
+  window.addEventListener('storage', (event) => {
+    if (event.key !== SIGN_OUT_SIGNAL_KEY || !event.newValue) return
+    bootstrapGeneration++
+    authoritativeBootstrap = undefined
+    bootstrapPromise = undefined
+    latestCsrfToken = undefined
+    sweepRefusedOrigins(null)
+    publishSessionOwner(null)
   })
 }
 

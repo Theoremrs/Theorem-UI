@@ -91,19 +91,6 @@ export const sent = (question: Queued): void => {
   })
 }
 
-/** Drops every held question for one App in one conversation (e.g. when stopped). */
-export const dropQueued = (
-  conversation: string | undefined,
-  documentId: string,
-): void => {
-  const key = place(conversation, documentId)
-  if (!key) return
-  const { buckets } = useDossierQueue.getState()
-  if (!(key in buckets)) return
-  const { [key]: _, ...others } = buckets
-  useDossierQueue.setState({ buckets: others })
-}
-
 /** Drops every held question for one App across all conversations (e.g. when stopped). */
 export const dropQueuedForDocument = (documentId: string): void => {
   const suffix = `\u0000${documentId}`

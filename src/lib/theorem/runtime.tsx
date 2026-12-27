@@ -774,7 +774,7 @@ const useRefusedOriginSends = create<
   Partial<Record<string, RefusedOriginSend>>
 >(() => ({}))
 
-export function hydrateRefusedOriginSend(threadId: string) {
+function hydrateRefusedOriginSend(threadId: string) {
   if (useRefusedOriginSends.getState()[threadId]) return
   const stored = readRefusedOriginSend(threadId)
   if (!stored) return

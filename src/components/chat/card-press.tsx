@@ -6,6 +6,7 @@ import {
   createContext,
   isValidElement,
   useContext,
+  useEffect,
   useRef,
 } from 'react'
 import type { ComponentProps } from 'react'
@@ -16,12 +17,12 @@ import type {
 import { createPressGate } from '@/lib/theorem/person-press'
 import type { PressGate } from '@/lib/theorem/person-press'
 
-export interface CardPressContextValue {
+interface CardPressContextValue {
   readonly press: PressGate
   readonly allowUndo: (run: () => void) => void
 }
 
-export interface CardPressController extends CardPressContextValue {
+interface CardPressController extends CardPressContextValue {
   readonly consumeAction: () => boolean
 }
 
@@ -54,8 +55,9 @@ export const CardPressContext = createContext<CardPressContextValue | null>(
 
 /**
  * Wraps a generative UI library's `Button` for presented cards so each mounted
- * undoable button remembers whether the last click on that button passed the
- * card press gate, and lets only its own delayed `$dispatch` through once.
+ * undoable button accepts only trusted clicks and Escape keys, remembers
+ * whether the person started its active countdown, and lets only its own
+ * delayed `$dispatch` through once.
  */
 export function withCardButtonGate(
   base: GenerativeUILibrary,
@@ -75,9 +77,11 @@ export function withCardButtonGate(
           Boolean(props.undoable) &&
           !props.submit &&
           typeof props.$dispatch === 'function'
+        useEffect(() => {
+          if (!undoable) trustedClick.current = false
+        }, [undoable])
         const baseDispatch = props.$dispatch as
-          | ((action: GenerativeUIAction) => void)
-          | undefined
+          ((action: GenerativeUIAction) => void) | undefined
         const nextProps =
           undoable && baseDispatch
             ? {
@@ -90,21 +94,23 @@ export function withCardButtonGate(
               }
             : props
         const element = baseRender(nextProps)
-        if (
-          !undoable ||
-          !isValidElement<ComponentProps<'button'>>(element)
-        ) {
+        if (!undoable || !isValidElement<ComponentProps<'button'>>(element)) {
           return element
         }
         const innerOnClick = element.props.onClick
         const innerOnKeyDown = element.props.onKeyDown
         return cloneElement(element, {
           onClick: (event) => {
-            trustedClick.current = ctx.press.consume()
+            if (!ctx.press.consume()) return
+            // Clicking while counting down cancels the countdown rather than starting one.
+            trustedClick.current = !trustedClick.current
             innerOnClick?.(event)
           },
           onKeyDown: (event) => {
-            if (event.key === 'Escape') trustedClick.current = false
+            if (event.key === 'Escape') {
+              if (!event.nativeEvent.isTrusted) return
+              trustedClick.current = false
+            }
             innerOnKeyDown?.(event)
           },
         })

@@ -2,11 +2,9 @@ import { expect, test } from 'bun:test'
 import {
   cleanOriginName,
   messageOrigin,
-  originLabel,
   originLabelParts,
   outgoingOrigin,
   readDisplayOrigin,
-  readOrigin,
   validateOriginMessageText,
 } from './message-origin'
 import { createPressGate } from './person-press'
@@ -62,20 +60,26 @@ test('display origins always label non-person messages while leaving absent or n
     }),
   ).toEqual({ kind: 'app', name: 'Trip planner' })
   expect(
-    originLabel(readDisplayOrigin({ kind: 'app', name: 'Trip planner' })!),
-  ).toBe('From the App Trip planner')
+    originLabelParts(readDisplayOrigin({ kind: 'app', name: 'Trip planner' })!),
+  ).toEqual({ prefix: 'From the App ', name: 'Trip planner' })
   expect(
     originLabelParts(readDisplayOrigin({ kind: 'card', name: 'ops' })!),
   ).toEqual({ prefix: 'From the card ', name: 'ops' })
 
   // Stored app/card without a usable name falls back to "From an App" / "From a card".
-  expect(originLabel(readDisplayOrigin({ kind: 'app', name: '\u2800' })!)).toBe(
-    'From an App',
-  )
-  expect(originLabel(readDisplayOrigin({ kind: 'app' })!)).toBe('From an App')
-  expect(originLabel(readDisplayOrigin({ kind: 'card', name: '' })!)).toBe(
-    'From a card',
-  )
+  expect(
+    originLabelParts(readDisplayOrigin({ kind: 'app', name: '\u2800' })!),
+  ).toEqual({
+    prefix: 'From an App',
+  })
+  expect(originLabelParts(readDisplayOrigin({ kind: 'app' })!)).toEqual({
+    prefix: 'From an App',
+  })
+  expect(
+    originLabelParts(readDisplayOrigin({ kind: 'card', name: '' })!),
+  ).toEqual({
+    prefix: 'From a card',
+  })
 
   // Stored shapes without kind use cleaned `from`, or "Not written by you".
   expect(
@@ -88,21 +92,20 @@ test('display origins always label non-person messages while leaving absent or n
     ),
   ).toEqual({ prefix: 'From ', name: 'Workflow bot' })
   expect(
-    originLabel(readDisplayOrigin({ from: 'Scheduler', place: 'cron' })!),
-  ).toBe('From Scheduler')
+    originLabelParts(readDisplayOrigin({ from: 'Scheduler', place: 'cron' })!),
+  ).toEqual({ prefix: 'From ', name: 'Scheduler' })
   expect(
-    originLabel(readDisplayOrigin({ from: '\u200B', place: 'other' })!),
-  ).toBe('Not written by you')
-  expect(originLabel(readDisplayOrigin('unexpected-string')!)).toBe(
-    'Not written by you',
-  )
-  expect(originLabel(readDisplayOrigin({ unknown: true })!)).toBe(
-    'Not written by you',
-  )
+    originLabelParts(readDisplayOrigin({ from: '\u200B', place: 'other' })!),
+  ).toEqual({ prefix: 'Not written by you' })
+  expect(originLabelParts(readDisplayOrigin('unexpected-string')!)).toEqual({
+    prefix: 'Not written by you',
+  })
+  expect(originLabelParts(readDisplayOrigin({ unknown: true })!)).toEqual({
+    prefix: 'Not written by you',
+  })
 
   // Outgoing origin only allows app/card, never other stored shapes.
-  expect(readOrigin({ kind: 'person', name: 'x' })).toBeUndefined()
-  expect(readOrigin({ kind: 'app' })).toBeUndefined()
+  expect(outgoingOrigin({ kind: 'person', name: 'x' })).toBeUndefined()
   expect(outgoingOrigin({ kind: 'app', name: 'Planner' })).toEqual({
     kind: 'app',
     name: 'Planner',
@@ -221,9 +224,14 @@ test('card press gate allows one action per active trusted card event with no ti
 
     // Clicking non-button content inside the card (e.g. ListViewItem) works once.
     let itemAllowed = false
-    runEvent(listContent, new MouseEvent('click', { bubbles: true }), true, () => {
-      itemAllowed = gate.consume()
-    })
+    runEvent(
+      listContent,
+      new MouseEvent('click', { bubbles: true }),
+      true,
+      () => {
+        itemAllowed = gate.consume()
+      },
+    )
     expect(itemAllowed).toBe(true)
     await nextTask()
 
@@ -256,7 +264,11 @@ test('card press gate allows one action per active trusted card event with no ti
     let repeatClickAllowed = false
     runEvent(
       button,
-      new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true }),
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        repeat: true,
+        bubbles: true,
+      }),
       true,
     )
     runEvent(

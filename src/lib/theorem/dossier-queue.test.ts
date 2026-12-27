@@ -6,7 +6,6 @@ import { AppDocument } from './apps'
 import { questionBinding } from './app-dossier'
 import {
   clearDossierQueue,
-  dropQueued,
   dropQueuedForDocument,
   hold,
   queued,
@@ -21,7 +20,11 @@ const reset = () => useDossierQueue.setState({ buckets: {} })
 /** The revision a question was asked about, resolved the way asking resolves it. */
 async function asked() {
   const store = await appDocumentFixture()
-  const snapshot = await new AppDocument('app-document', store.api, store.change).load()
+  const snapshot = await new AppDocument(
+    'app-document',
+    store.api,
+    store.change,
+  ).load()
   return questionBinding({ snapshot }, snapshot, {})
 }
 
@@ -47,12 +50,28 @@ test('questions are held with the conversation and the App they were asked from'
     await askedIn('thread-a', 'doc-1', 'Why is the top row red?'),
     await askedIn('thread-a', 'doc-1', 'Add a column for price'),
   ]
-  const elsewhere = await askedIn('thread-b', 'doc-1', 'Asked in another conversation')
+  const elsewhere = await askedIn(
+    'thread-b',
+    'doc-1',
+    'Asked in another conversation',
+  )
   const otherApp = await askedIn('thread-a', 'doc-2', 'Asked of another App')
   const runtimeA = await askedIn('runtime:a', 'doc-1', 'Asked in runtime A')
   const runtimeB = await askedIn('runtime:b', 'doc-1', 'Asked in runtime B')
-  const unopened = await askedIn(undefined, 'doc-1', 'Asked where no conversation is open')
-  for (const question of [first, elsewhere, second, otherApp, runtimeA, runtimeB, unopened])
+  const unopened = await askedIn(
+    undefined,
+    'doc-1',
+    'Asked where no conversation is open',
+  )
+  for (const question of [
+    first,
+    elsewhere,
+    second,
+    otherApp,
+    runtimeA,
+    runtimeB,
+    unopened,
+  ])
     hold(question)
   // Asked first, held first: one App's questions keep the order they were asked.
   expect(queued('thread-a', 'doc-1')).toEqual([first, second])
@@ -67,7 +86,7 @@ test('questions are held with the conversation and the App they were asked from'
   expect(queued('thread-b', 'doc-2')).toEqual([])
 })
 
-test('dropQueued removes one App’s held questions, dropQueuedForDocument removes them across every conversation, and clearDossierQueue empties all buckets', async () => {
+test('dropQueuedForDocument removes one App’s held questions across every conversation and clearDossierQueue empties all buckets', async () => {
   reset()
   const a1 = await askedIn('thread-a', 'doc-1', 'one')
   const b1 = await askedIn('thread-b', 'doc-1', 'elsewhere')
@@ -75,12 +94,6 @@ test('dropQueued removes one App’s held questions, dropQueuedForDocument remov
   hold(a1)
   hold(b1)
   hold(a2)
-  dropQueued('thread-a', 'doc-1')
-  expect(queued('thread-a', 'doc-1')).toEqual([])
-  expect(queued('thread-b', 'doc-1')).toEqual([b1])
-  expect(queued('thread-a', 'doc-2')).toEqual([a2])
-
-  hold(a1)
   dropQueuedForDocument('doc-1')
   expect(queued('thread-a', 'doc-1')).toEqual([])
   expect(queued('thread-b', 'doc-1')).toEqual([])
