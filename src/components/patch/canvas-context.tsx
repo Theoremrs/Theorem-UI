@@ -116,6 +116,7 @@ export function CanvasContextHeader({
   const lastRunMap = useStore(store, (state) => state.lastRun)
   const pendingPrograms = useStore(store, (state) => state.pendingPrograms)
   const runningMap = useStore(store, (state) => state.running)
+  const starting = useStore(store, (state) => state.starting)
   const shared = useStore(store, (state) => state.view?.published === true)
   const specFor = useStore(store, (state) => state.specFor)
   const selectedIds = useOpenCanvas((state) =>
@@ -295,7 +296,7 @@ export function CanvasContextHeader({
           <div className="flex flex-wrap items-center gap-1.5">
             {singleSelected &&
               (hasRunGoing(
-                { running: runningMap, pendingPrograms },
+                { running: runningMap, pendingPrograms, starting },
                 singleSelected.id,
               ) ? (
                 <Button

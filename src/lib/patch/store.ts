@@ -81,6 +81,11 @@ export type PatchState = {
   adoptRetryable: Record<string, boolean>
   /** Why a run a grant already covered could not be started, by node. */
   startErrors: Record<string, string>
+  /**
+   * Starts under way, by node: Approve and run, Grant & start, or an auto-start, from its press
+   * until it settles. A block with one has a run going, though no run exists yet to show.
+   */
+  starting: Record<string, number>
   /** The runs whose made pictures were kept on the canvas (`node:run`): kept once, not again. */
   keptRuns: Record<string, true>
   /** Up to 8 recent output snapshots per node across runs/model switches. */
@@ -111,6 +116,10 @@ export type PatchState = {
    * whichever card it comes: the caller adds them to the canvas only when it is true.
    */
   claimKept: (nodeId: string, runId: string) => boolean
+  /** A start (approve, grant, auto-start) begins or ends for this block. Counted, so they nest. */
+  beginStart: (nodeId: string) => void
+  endStart: (nodeId: string) => void
+  isStarting: (nodeId: string) => boolean
   /**
    * Give up a pending run that finished without a picture: forget it and say so.
    * Nothing is left to collect.
@@ -634,8 +643,11 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         const pendingProgram = readPendingProgramRun(settled.detail)
         if (pendingProgram) {
           // A started run is not replaced by a new request: it is still paid for.
+          // Nor one that is being started: the answer of a Run pressed before the press of Approve
+          // may come back granted, and would start a second, different, paid run.
           if (
-            isLiveProgramRun(pendingPrograms[settled.node_id]) &&
+            (isLiveProgramRun(pendingPrograms[settled.node_id]) ||
+              get().starting[settled.node_id]) &&
             pendingProgram.state === 'awaiting_approval'
           )
             continue
@@ -1035,6 +1047,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       adoptRetryable: {},
       startErrors: {},
       keptRuns: {},
+      starting: {},
       outputHistory: {},
       undoStack: [],
       redoStack: [],
@@ -1070,6 +1083,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
               adoptRetryable: {},
               startErrors: {},
               keptRuns: {},
+              starting: {},
               outputHistory: {},
             })
             return connect(opened)
@@ -1191,6 +1205,8 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           return undefined
         // A block with a started run is waiting on it: running again would pay twice.
         if (isLiveProgramRun(get().pendingPrograms[nodeId])) return undefined
+        // Nor while an approval, a grant or an auto-start is under way: its run does not exist yet.
+        if (get().starting[nodeId]) return undefined
         // A run computes what the host holds, so it waits for edits to land first.
         try {
           await get().waitForSave()
@@ -1292,6 +1308,27 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
             : without(get().startErrors, nodeId),
         })
       },
+
+      beginStart(nodeId) {
+        set({
+          starting: {
+            ...get().starting,
+            [nodeId]: (get().starting[nodeId] ?? 0) + 1,
+          },
+        })
+      },
+
+      endStart(nodeId) {
+        const left = (get().starting[nodeId] ?? 0) - 1
+        set({
+          starting:
+            left > 0
+              ? { ...get().starting, [nodeId]: left }
+              : without(get().starting, nodeId),
+        })
+      },
+
+      isStarting: (nodeId) => (get().starting[nodeId] ?? 0) > 0,
 
       claimKept(nodeId, runId) {
         const key = `${nodeId}:${runId}`

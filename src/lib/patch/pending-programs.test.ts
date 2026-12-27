@@ -325,3 +325,73 @@ describe('W1: an interrupted run is a state a block can keep', () => {
     expect(readPendingProgramRun(detail)?.state).toBe('interrupted')
   })
 })
+
+describe('X6: a late answer of a Run does not replace the entry being started', () => {
+  test('while a start is under way the request that answers is dropped, and the run is not asked twice', async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed(PATCH)
+    let release: () => void = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const request = {
+      kind: 'program_run',
+      type: 'program_run',
+      partId: null,
+      nodeId: 'saved-2',
+      programId: 'content-2',
+      name: 'Edit image',
+      state: 'awaiting_approval',
+      proposalId: 'prop-late',
+      runId: null,
+      granted: true,
+      outputs: [],
+      effects: [],
+    }
+    const send = async (req: PatchRequest): Promise<PatchResponse> => {
+      if (req.action === 'run') {
+        await held
+        return {
+          result: 'run',
+          run: {
+            run_id: 'patch-run-late',
+            patch_id: 'p-pending',
+            done: true,
+            last_seq: 1,
+            events: [
+              {
+                seq: 1,
+                node_id: 'edit',
+                phase: 'failed',
+                settled: {
+                  node_id: 'edit',
+                  state: 'failed',
+                  elapsed_ms: 1,
+                  detail: request as unknown as JsonValue,
+                },
+              },
+            ],
+          },
+        }
+      }
+      return host.send(req)
+    }
+    const { store } = await open(send)
+    store.getState().setPendingProgram('edit', pendingRun('awaiting_approval', null, { proposalId: 'prop-1' }))
+    const pressed = store.getState().run('edit')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    // Approve is pressed while that Run is still in flight.
+    store.getState().beginStart('edit')
+    expect(store.getState().isStarting('edit')).toBe(true)
+    release()
+    await pressed
+    expect(store.getState().pendingPrograms.edit?.proposalId).toBe('prop-1')
+    expect(store.getState().pendingPrograms.edit?.granted).toBeUndefined()
+    // And a Run pressed during the start is not sent at all.
+    const runs = () => host.requests.filter((r) => r.action === 'run').length
+    expect(await store.getState().run('edit')).toBeUndefined()
+    store.getState().endStart('edit')
+    expect(store.getState().isStarting('edit')).toBe(false)
+    expect(runs()).toBe(0)
+  })
+})

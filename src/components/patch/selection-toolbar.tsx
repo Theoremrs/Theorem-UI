@@ -46,6 +46,7 @@ export function SelectionToolbar({
   const patch = usePatch((state) => state.view?.patch)
   const running = usePatch((current) => current.running)
   const pendingPrograms = usePatch((current) => current.pendingPrograms)
+  const starting = usePatch((current) => current.starting)
   const queryClient = useContext(QueryClientContext)
   const statusMap = usePatch((state) => state.view?.status)
 
@@ -62,7 +63,7 @@ export function SelectionToolbar({
   const hasOutput = single && Boolean(resultItems(statusMap?.[primary.id]))
 
   const going = selectedNodes.filter((node) =>
-    hasRunGoing({ running, pendingPrograms }, node.id),
+    hasRunGoing({ running, pendingPrograms, starting }, node.id),
   )
   const runSelected = (force: 'none' | 'target') => {
     for (const node of selectedNodes)

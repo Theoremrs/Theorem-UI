@@ -533,6 +533,72 @@ describe('MG-P0-03: NodeProgramApproval inline canvas execution', () => {
     expect(store.getState().pendingPrograms.gen).toBeUndefined()
   })
 
+  describe('X6: from the press of Approve, Grant or an auto-start until it settles, the block has a run going', () => {
+    const slowStart = (answer: () => Response | Record<string, unknown>) => {
+      let release: () => void = () => {}
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      fake = installMediaFake({
+        routes: {
+          'POST /api/environment/v1/program-approvals': async () => {
+            await held
+            return { approval_receipt_id: 'receipt-1', proposal_id: 'prop-1' }
+          },
+          'POST /api/environment/v1/program-grants': async () => {
+            await held
+            return { id: 'grant-1' }
+          },
+          'POST /api/environment/v1/program-runs': () => {
+            const out = answer()
+            return out
+          },
+          'GET /api/environment/v1/runs/:runId/program-events/stream': () =>
+            settledStream([], { status: 'finished' }),
+        },
+        tools: {
+          load: () => ({
+            node_id: 'graph-node-1',
+            program: PROGRAM,
+            content_id: 'prog-content-1',
+            layout: null,
+          }),
+          authorization: () => ({ authorization: null }),
+          run_result: () => FINISHED_RESULT,
+        },
+      })
+      return release
+    }
+
+    test('Approve and run: Run is refused while it starts, and offered again if the start fails', async () => {
+      const release = slowStart(
+        () => problem(500, 'start_failed', 'The start failed.') as unknown as Record<string, unknown>,
+      )
+      const { container, host, store } = await mountApproval(AWAITING_PENDING)
+      const { hasRunGoing } = await import('./run-control')
+      expect(hasRunGoing(store.getState(), 'gen')).toBe(false)
+      await click(await waitFor(() => buttonNamed(container, 'Approve and run')))
+      await waitFor(() => hasRunGoing(store.getState(), 'gen'))
+      const before = host.requests.filter((r) => r.action === 'run').length
+      expect(await store.getState().run('gen')).toBeUndefined()
+      expect(host.requests.filter((r) => r.action === 'run')).toHaveLength(before)
+      release()
+      await waitFor(() => container.textContent.includes('The start failed.'))
+      expect(hasRunGoing(store.getState(), 'gen')).toBe(false)
+    })
+
+    test('Grant & start: the grant being issued already counts as a run going', async () => {
+      const release = slowStart(() => ({ run_id: 'run-101' }))
+      const { container, store } = await mountApproval(AWAITING_PENDING)
+      const { hasRunGoing } = await import('./run-control')
+      await click(await waitFor(() => buttonNamed(container, 'Auto-approve…')))
+      await click(await waitFor(() => buttonNamed(document.body as unknown as Element, 'Grant 5 runs & start')))
+      await waitFor(() => hasRunGoing(store.getState(), 'gen'))
+      release()
+      await waitFor(() => store.getState().pendingPrograms.gen?.runId === 'run-101' || store.getState().pendingPrograms.gen === undefined)
+    })
+  })
+
   test('renders inline RunSettlement when a run parks in effect_unknown', async () => {
     fake = installMediaFake({
       routes: {

@@ -150,14 +150,20 @@ export function NodeProgramApproval({
 
   const grantAndRun = useMutation({
     mutationFn: async () => {
-      await issueGrant({
-        proposalId: pending.proposalId!,
-        maximumFrequency: GRANT_RUNS,
-        maximumCostMicroUsd: suggestedGrantMicroUsd,
-        expiresAtMs: Date.now() + GRANT_HOURS * 60 * 60 * 1000,
-      })
-      setGrantOpen(false)
-      return launchApprovedRun()
+      // The grant, then the start: one start from the press, so Run cannot slip in between.
+      store.getState().beginStart(patchNodeId)
+      try {
+        await issueGrant({
+          proposalId: pending.proposalId!,
+          maximumFrequency: GRANT_RUNS,
+          maximumCostMicroUsd: suggestedGrantMicroUsd,
+          expiresAtMs: Date.now() + GRANT_HOURS * 60 * 60 * 1000,
+        })
+        setGrantOpen(false)
+        return await launchApprovedRun()
+      } finally {
+        store.getState().endStart(patchNodeId)
+      }
     },
     onSettled: () => {
       void client.invalidateQueries({ queryKey: programKeys.grants() })

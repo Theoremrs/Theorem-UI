@@ -18,6 +18,22 @@ export async function startApprovedRun(args: {
   pending: PendingProgramRun
   loaded?: LoadedProgram
 }): Promise<string> {
+  const { store, nodeId } = args
+  // Until this settles the block has a run going, so Run cannot ask for a second one.
+  store.getState().beginStart(nodeId)
+  try {
+    return await start(args)
+  } finally {
+    store.getState().endStart(nodeId)
+  }
+}
+
+async function start(args: {
+  store: PatchStore
+  nodeId: string
+  pending: PendingProgramRun
+  loaded?: LoadedProgram
+}): Promise<string> {
   const { store, nodeId, pending } = args
   const loaded = args.loaded ?? (await loadProgram(pending.nodeId))
   const program = loaded.program
