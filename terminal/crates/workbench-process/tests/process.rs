@@ -5013,3 +5013,409 @@ fn auto_start_falls_back_to_native_shell_or_shows_concise_error() {
         r2.screen()
     );
 }
+
+/// Build a saved layout document holding one live `shell` bound to `s1` in workspace `w`.
+fn saved_shell_doc() -> serde_json::Value {
+    let mut r = rig();
+    r.live();
+    r.m.document()
+}
+
+/// Restore `doc` into a fresh workbench where account `a1` and workspace `w` have been named
+/// with `environment: None` (startup before capabilities report the environment epoch).
+fn restored_before_env(doc: serde_json::Value) -> Rig {
+    let mut m = model("");
+    update(
+        &mut m,
+        Msg::Host(HostMessage::AccountChanged {
+            account: "a1".into(),
+        }),
+    );
+    update(
+        &mut m,
+        Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "w".into(),
+            environment: None,
+        }),
+    );
+    m.restore(doc).expect("restores saved shell");
+    let id = shell_id(&m);
+    update(&mut m, Msg::Dock(DockMsg::FocusPanel(id.clone())));
+    Rig { m, id }
+}
+
+#[test]
+fn first_environment_while_restoring_attaches_once_and_runs() {
+    let doc = saved_shell_doc();
+    let mut r = restored_before_env(doc);
+
+    // First environment arrives while still Stage::Restoring (before any Tick).
+    let fx_env = r.host(HostMessage::WorkspaceChanged {
+        workspace: "w".into(),
+        environment: Some("e1".into()),
+    });
+    assert!(fx_env.is_empty(), "no immediate effect: {fx_env:?}");
+    assert!(
+        !r.screen().contains("The workspace changed"),
+        "first environment must not look like a workspace change: {}",
+        r.screen()
+    );
+
+    // Tick attaches exactly once; subsequent ticks emit nothing.
+    let fx_tick = r.tick();
+    assert_eq!(kinds(&fx_tick), ["attach"], "{fx_tick:?}");
+    let attach = only_attach(&fx_tick);
+    assert_eq!(attach.resource, terminal());
+    assert!(r.tick().is_empty(), "must attach only once");
+
+    let mut reply = opened(1, 7, 80, 24, "reattached");
+    reply.attachment = Some("host-att-1".into());
+    r.accept_attach(&attach, reply);
+
+    let typed = r.typed("x");
+    assert_eq!(kinds(&typed), ["input"], "{typed:?}");
+    match &typed[0].body {
+        EffectBody::TerminalInput(inp) => {
+            assert_eq!(inp.bytes, "x");
+            assert_eq!(inp.claim.attachment, "host-att-1");
+            assert_eq!(inp.claim.epoch, 1);
+        }
+        other => panic!("expected TerminalInput, got {other:?}"),
+    }
+}
+
+#[test]
+fn first_environment_while_initial_attach_in_flight_keeps_single_attachment_and_claim() {
+    let doc = saved_shell_doc();
+    let mut r = restored_before_env(doc);
+
+    // Tick starts Purpose::Initial attach before the environment is known.
+    let fx_tick = r.tick();
+    assert_eq!(kinds(&fx_tick), ["attach"], "{fx_tick:?}");
+    let attach = only_attach(&fx_tick);
+    assert_eq!(attach.generation.map(|g| g.0), Some(0));
+
+    // Keys typed while attaching cannot leave under an unaccepted epoch-0 claim.
+    assert!(
+        r.typed("early").is_empty(),
+        "must not emit input before initial attach is accepted"
+    );
+
+    // First environment arrives while Purpose::Initial attach is still in flight.
+    let mut fx_env = r.host(HostMessage::WorkspaceChanged {
+        workspace: "w".into(),
+        environment: Some("e1".into()),
+    });
+    fx_env.extend(r.tick());
+    assert!(
+        fx_env.is_empty(),
+        "must not detach or re-attach while initial attach is in flight: {fx_env:?}"
+    );
+    assert!(
+        !r.screen().contains("The workspace changed"),
+        "{}",
+        r.screen()
+    );
+    assert!(
+        r.typed("still-attaching").is_empty(),
+        "still attaching: must not emit input under epoch 0"
+    );
+
+    // Host answers the initial attach with a minted attachment name and epoch 3.
+    let mut reply = opened(3, 9, 80, 24, "reattached");
+    reply.attachment = Some("host-minted-a".into());
+    let fx_done = r.accept_attach(&attach, reply);
+    assert!(
+        !fx_done
+            .iter()
+            .any(|e| matches!(e.body, EffectBody::TerminalDetach(_))),
+        "no detach on attach completion: {fx_done:?}"
+    );
+    assert!(r.tick().is_empty(), "strictly one live attachment");
+
+    // Typed keys now flow under the host-accepted claim without loss.
+    let typed = r.typed("ok");
+    assert_eq!(kinds(&typed), ["input", "input"], "{typed:?}");
+    for (eff, expected) in typed.iter().zip(["o", "k"]) {
+        assert_eq!(eff.generation.map(|g| g.0), Some(3));
+        match &eff.body {
+            EffectBody::TerminalInput(inp) => {
+                assert_eq!(inp.bytes, expected);
+                assert_eq!(inp.claim.attachment, "host-minted-a");
+                assert_eq!(inp.claim.epoch, 3);
+            }
+            other => panic!("expected TerminalInput, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn first_environment_after_attach_accepted_keeps_live_session_and_later_restart_reconnects() {
+    let doc = saved_shell_doc();
+    let mut r = restored_before_env(doc);
+
+    let attach = only_attach(&r.tick());
+    let mut reply = opened(2, 5, 80, 24, "reattached");
+    reply.attachment = Some("host-live-a".into());
+    r.accept_attach(&attach, reply);
+
+    // First environment arrives after the pane is already live Stage::Bound.
+    let mut fx_env = r.host(HostMessage::WorkspaceChanged {
+        workspace: "w".into(),
+        environment: Some("e1".into()),
+    });
+    fx_env.extend(r.tick());
+    assert!(
+        fx_env.is_empty(),
+        "first environment must not detach an already-live terminal: {fx_env:?}"
+    );
+    assert!(
+        !r.screen().contains("The workspace changed"),
+        "{}",
+        r.screen()
+    );
+
+    let typed = r.typed("a");
+    assert_eq!(kinds(&typed), ["input"], "{typed:?}");
+    match &typed[0].body {
+        EffectBody::TerminalInput(inp) => {
+            assert_eq!(inp.bytes, "a");
+            assert_eq!(inp.claim.attachment, "host-live-a");
+            assert_eq!(inp.claim.epoch, 2);
+        }
+        other => panic!("expected TerminalInput, got {other:?}"),
+    }
+
+    // A later host restart (Some("e1") -> Some("e2")) still triggers Herdr reconnect.
+    let mut fx_restart = r.host(HostMessage::WorkspaceChanged {
+        workspace: "w".into(),
+        environment: Some("e2".into()),
+    });
+    fx_restart.extend(r.tick());
+    assert_eq!(
+        kinds(&fx_restart),
+        ["attach"],
+        "Some(e1) -> Some(e2) must still reconnect Herdr: {fx_restart:?}"
+    );
+}
+
+#[test]
+fn first_environment_while_opening_keeps_open_alive_and_applies_completion() {
+    let mut m = model("");
+    update(
+        &mut m,
+        Msg::Host(HostMessage::AccountChanged {
+            account: "a1".into(),
+        }),
+    );
+    update(
+        &mut m,
+        Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "w".into(),
+            environment: None,
+        }),
+    );
+    let _ = update(
+        &mut m,
+        Msg::Action {
+            id: ActionId::new("shell.choose"),
+            actor: Actor::Human,
+        },
+    );
+    let id = shell_id(&m);
+    update(&mut m, Msg::Dock(DockMsg::FocusPanel(id.clone())));
+    update(&mut m, data());
+    let mut r = Rig { m, id };
+
+    // Choose native-zsh profile -> emits TerminalOpen and enters Stage::Opening.
+    r.key(Key::Down);
+    r.key(Key::Down);
+    let fx_open = r.key(Key::Enter);
+    assert_eq!(kinds(&fx_open), ["open"], "{fx_open:?}");
+    let open_eff = fx_open[0].clone();
+    let open_gen = open_eff
+        .generation
+        .expect("open carries workspace generation");
+
+    // First environment arrives while Stage::Opening is in flight; bump + tick must not
+    // abandon the open or advance the panel's binding generation past `open_gen`.
+    let mut fx_env = r.host(HostMessage::WorkspaceChanged {
+        workspace: "w".into(),
+        environment: Some("e1".into()),
+    });
+    fx_env.extend(r.tick());
+    fx_env.extend(r.tick());
+    assert!(
+        fx_env.is_empty(),
+        "first environment must not abandon an in-flight open: {fx_env:?}"
+    );
+    assert!(
+        !r.screen().contains("The workspace changed"),
+        "{}",
+        r.screen()
+    );
+    assert_eq!(
+        r.m.panel(&r.id).unwrap().binding().unwrap().generation,
+        Some(open_gen),
+        "Opening binding generation must stay at the open's generation across None -> Some"
+    );
+
+    // Completion for the open arrives: must NOT be dropped as Stale::OlderGeneration.
+    let mut reply = opened(1, 11, 80, 24, "launched");
+    reply.backend = TerminalBackend::Native;
+    reply.attachment = Some("host-open-a".into());
+    let stale_before = r.m.counters().dropped;
+    let _ = r.accept_attach(&open_eff, reply);
+    assert_eq!(
+        r.m.counters().dropped,
+        stale_before,
+        "TerminalOpen completion must not be dropped as stale"
+    );
+
+    let typed = r.typed("z");
+    assert_eq!(kinds(&typed), ["input"], "{typed:?}");
+    match &typed[0].body {
+        EffectBody::TerminalInput(inp) => {
+            assert_eq!(inp.bytes, "z");
+            assert_eq!(inp.claim.attachment, "host-open-a");
+            assert_eq!(inp.claim.epoch, 1);
+        }
+        other => panic!("expected TerminalInput, got {other:?}"),
+    }
+}
+
+#[test]
+fn env_restart_env_loss_workspace_change_and_account_change_still_behave_as_before() {
+    // 1. Some("e1") -> None on live Bound detaches and returns to chooser.
+    {
+        let doc = saved_shell_doc();
+        let mut r = restored_before_env(doc);
+        let attach = only_attach(&r.tick());
+        r.accept_attach(&attach, opened(1, 1, 80, 24, "reattached"));
+        r.host(HostMessage::WorkspaceChanged {
+            workspace: "w".into(),
+            environment: Some("e1".into()),
+        });
+        let mut fx = r.host(HostMessage::WorkspaceChanged {
+            workspace: "w".into(),
+            environment: None,
+        });
+        fx.extend(r.tick());
+        assert_eq!(kinds(&fx), ["detach"], "Some -> None must detach: {fx:?}");
+        assert!(r.screen().contains("The workspace changed to w"));
+    }
+
+    // 2. Some("e1") -> Some("e2") on Opening abandons the open.
+    {
+        let mut r = rig();
+        r.key(Key::Down);
+        r.key(Key::Down);
+        assert_eq!(kinds(&r.key(Key::Enter)), ["open"]);
+        let mut fx = r.host(HostMessage::WorkspaceChanged {
+            workspace: "w".into(),
+            environment: Some("e2".into()),
+        });
+        fx.extend(r.tick());
+        assert_eq!(
+            kinds(&fx),
+            ["abandon"],
+            "Some(e1) -> Some(e2) while Opening must abandon: {fx:?}"
+        );
+    }
+
+    // 3. Workspace change ("w" -> "w2") even with None -> Some("e1") detaches Bound and
+    // leaves Restoring.
+    {
+        let doc = saved_shell_doc();
+        let mut r = restored_before_env(doc.clone());
+        let attach = only_attach(&r.tick());
+        r.accept_attach(&attach, opened(1, 1, 80, 24, "reattached"));
+        let mut fx = r.host(HostMessage::WorkspaceChanged {
+            workspace: "w2".into(),
+            environment: Some("e1".into()),
+        });
+        fx.extend(r.tick());
+        assert_eq!(
+            kinds(&fx),
+            ["detach"],
+            "workspace change None -> Some must still detach: {fx:?}"
+        );
+
+        let mut r2 = restored_before_env(doc);
+        let mut fx2 = r2.host(HostMessage::WorkspaceChanged {
+            workspace: "w2".into(),
+            environment: Some("e1".into()),
+        });
+        fx2.extend(r2.tick());
+        assert!(
+            fx2.is_empty(),
+            "workspace change while Restoring must not attach: {fx2:?}"
+        );
+        assert!(r2.screen().contains("The workspace changed to w2"));
+    }
+
+    // 4. Account change ("a1" -> "a2") with same workspace "w" and None -> Some("e1")
+    // does not attach Restoring and abandons an in-flight Opening.
+    {
+        let doc = saved_shell_doc();
+        let mut r = restored_before_env(doc);
+        r.host(HostMessage::AccountChanged {
+            account: "a2".into(),
+        });
+        let mut fx = r.host(HostMessage::WorkspaceChanged {
+            workspace: "w".into(),
+            environment: Some("e1".into()),
+        });
+        fx.extend(r.tick());
+        assert!(
+            !fx.iter()
+                .any(|e| matches!(e.body, EffectBody::TerminalAttach(_))),
+            "account change on same workspace must never attach old saved terminal: {fx:?}"
+        );
+
+        // Stage::Opening binds ResourceRef::Workspace (so AccountChanged does not close it);
+        // adopt must still abandon the open when the account changes even on the same workspace
+        // with None -> Some("e1").
+        let mut m = model("");
+        update(
+            &mut m,
+            Msg::Host(HostMessage::AccountChanged {
+                account: "a1".into(),
+            }),
+        );
+        update(
+            &mut m,
+            Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: "w".into(),
+                environment: None,
+            }),
+        );
+        let _ = update(
+            &mut m,
+            Msg::Action {
+                id: ActionId::new("shell.choose"),
+                actor: Actor::Human,
+            },
+        );
+        let id = shell_id(&m);
+        update(&mut m, Msg::Dock(DockMsg::FocusPanel(id.clone())));
+        update(&mut m, data());
+        let mut r_open = Rig { m, id };
+        r_open.key(Key::Down);
+        r_open.key(Key::Down);
+        assert_eq!(kinds(&r_open.key(Key::Enter)), ["open"]);
+        let mut fx_acct = r_open.host(HostMessage::AccountChanged {
+            account: "a2".into(),
+        });
+        fx_acct.extend(r_open.host(HostMessage::WorkspaceChanged {
+            workspace: "w".into(),
+            environment: Some("e1".into()),
+        }));
+        fx_acct.extend(r_open.tick());
+        assert_eq!(
+            kinds(&fx_acct),
+            ["abandon"],
+            "account change on same workspace with None -> Some must abandon Opening: {fx_acct:?}"
+        );
+    }
+}

@@ -290,11 +290,7 @@ impl ProcessPanel {
             }
             return;
         }
-        if same_workspace
-            && previous.environment.is_none()
-            && self.identity.environment.is_some()
-            && matches!(self.stage, Stage::Choosing)
-        {
+        if same_workspace && previous.environment.is_none() && self.identity.environment.is_some() {
             return;
         }
         if let Some(saved) = reconnect {
@@ -424,6 +420,7 @@ impl ProcessPanel {
                 self.stage = Stage::Opening(Opening {
                     choice,
                     effect,
+                    generation,
                     uncertain: None,
                     follows,
                     prefix,
@@ -1588,6 +1585,7 @@ impl Panel for ProcessPanel {
         let generation = match &self.stage {
             Stage::Bound(b) => Generation(b.epoch),
             Stage::Restoring(_) => Generation(0),
+            Stage::Opening(op) => op.generation,
             _ => self.identity.generation,
         };
         Some(Binding {
