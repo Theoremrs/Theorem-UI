@@ -1,7 +1,7 @@
 // SOURCING: SPEC-THEOREM-MEMORY-AND-DISCOVERY-1.0 §4, §6, §9 & api-contract.md §1, §3, §4 — pure domain presentation models for epistemic badges, calibration-only percentages, seven distinct dates, activity feed filtering/grouping, forget truthfulness, and fork isolation
 import { TheoremError } from '@theoremharness/sdk'
 import { describeError } from '@/lib/theorem/client'
-import { plainTime } from '@/lib/theorem/memory'
+import { plainSummary, plainTime } from '@/lib/theorem/memory'
 import type {
   ActivityCategory,
   BeliefActivityEntry,
@@ -315,7 +315,7 @@ export function decodeBeliefChangePart(
     subjectId: nonEmpty(raw.subjectId) ?? '',
     predicate: nonEmpty(raw.predicate) ?? '',
     category: raw.category as ActivityCategory,
-    summary: nonEmpty(raw.summary)!,
+    summary: plainSummary(nonEmpty(raw.summary)!),
     priorValue: raw.priorValue,
     nextValue: raw.nextValue,
     validFrom: readTime(raw.validFrom),

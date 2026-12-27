@@ -469,30 +469,47 @@ function collisionLines(collisions: readonly ArchiveCollision[]): string[] {
   )
 }
 
+/** `3 claims, 1 source revision`, leaving out what there is none of. */
+const countWords = (counts: Record<string, number>) =>
+  Object.entries(counts)
+    .filter(([, n]) => n > 0)
+    .map(([kind, n]) =>
+      counted(n, kind.replaceAll('_', ' ').replace(/s$/, '')),
+    )
+    .join(', ')
+
 /** Whose accounts the file holds, and how many of each thing. */
 function InTheFile({ preview }: { preview: ArchivePreviewResponse }) {
-  const accounts = Object.keys(preview.principalRemap)
-  const counts = Object.entries(preview.counts)
-  return (
-    <>
-      {accounts.length > 0 && (
-        <p className="text-ink-muted">
+  const { accounts } = preview
+  if (accounts?.length)
+    return (
+      <div className="text-ink-muted">
+        <p>
           {accounts.length === 1
             ? 'Account in the file that becomes yours:'
-            : 'Accounts in the file that become yours:'}{' '}
-          <span className="text-ink">{accounts.join(', ')}</span>
+            : 'Accounts in the file that become yours:'}
         </p>
-      )}
-      {counts.length > 0 && (
+        <ul>
+          {accounts.map((account) => (
+            <li key={account.id}>
+              <span className="text-ink">{account.label}</span>
+              {`: ${countWords(account.counts)}`}
+            </li>
+          ))}
+        </ul>
+      </div>
+    )
+  // A server that names no account: say how many, never their keys.
+  const unnamed = Object.keys(preview.principalRemap).length
+  return (
+    <>
+      {unnamed > 0 && (
         <p className="text-ink-muted">
-          In the file:{' '}
-          {counts
-            .map(([kind, n]) =>
-              counted(n, kind.replaceAll('_', ' ').replace(/s$/, '')),
-            )
-            .join(', ')}
+          {counted(unnamed, 'account')} in the file{' '}
+          {unnamed === 1 ? 'becomes' : 'become'} yours.
         </p>
       )}
+      <p className="text-ink-muted">In the file: {countWords(preview.counts)}</p>
     </>
   )
 }

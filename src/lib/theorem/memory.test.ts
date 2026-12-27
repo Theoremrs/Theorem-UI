@@ -532,3 +532,21 @@ test('the server\'s calendar times are read as ordinary dates, and words are lef
     Date.parse('2026-12-27T11:45:57Z'),
   )
 })
+
+test('a summary names the signed-in person as you, not by account key', async () => {
+  nextResponse = {
+    status: 200,
+    body: {
+      beliefs: [],
+      activity: [
+        { summary: 'identity:b73a7f1dfab2 corrected the package manager.' },
+        { summary: 'Noor told identity:b73a7f1dfab2 the date.' },
+      ],
+    },
+  }
+  const answer = await queryBeliefs()
+  expect(answer.activity.map((entry) => entry.summary)).toEqual([
+    'You corrected the package manager.',
+    'Noor told you the date.',
+  ])
+})

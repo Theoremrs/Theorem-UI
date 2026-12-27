@@ -240,7 +240,9 @@ test('A12: a restore shows which account and how much comes in, and is retired o
   await waitFor(() => !buttonNamed(container, 'Preview restore')!.disabled)
   await click(buttonNamed(container, 'Preview restore')!)
   await waitFor(() => container.textContent.includes('Integrity verified'))
-  expect(container.textContent).toContain('owner-old')
+  // With no names from the server, it says how many, never their keys.
+  expect(container.textContent).toContain('1 account in the file becomes yours')
+  expect(container.textContent).not.toContain('owner-old')
   expect(container.textContent).toContain('3 claims')
 
   await click(container.querySelector('[aria-label^="Confirm"]')!)
@@ -329,6 +331,29 @@ test('a ready archive and a checked one survive the layout changing under them',
   expect(narrow.container.textContent).toContain('memory.archive')
   expect(narrow.container.textContent).toContain('Integrity verified')
   expect(buttonNamed(narrow.container, 'Restore archive')!.disabled).toBe(false)
+})
+
+test('the restore check calls each account by the name the server gives it', async () => {
+  stubTheorem(({ url }) =>
+    url.pathname.endsWith('/archive/preview')
+      ? {
+          ...staged,
+          principalRemap: { 'identity:b73a': 'identity:b73a', 'identity:c1': 'identity:b73a' },
+          accounts: [
+            { id: 'identity:b73a', label: 'Avery Quinn', counts: { claims: 3, exclusions: 0 } },
+            { id: 'identity:c1', label: 'Another account', counts: { claims: 1 } },
+          ],
+        }
+      : undefined,
+  )
+  const { container } = await mountWithRouter(() => <ArchiveSections />)
+  await choose(container, new File([BYTES], 'memory.archive'))
+  await click(buttonNamed(container, 'Preview restore')!)
+  await waitFor(() => container.textContent.includes('Integrity verified'))
+  expect(container.textContent).toContain('Avery Quinn: 3 claims')
+  expect(container.textContent).toContain('Another account: 1 claim')
+  expect(container.textContent).not.toContain('identity:')
+  expect(container.textContent).not.toContain('0 exclusions')
 })
 
 test('changing the passphrase drops the preview and its confirmation', async () => {

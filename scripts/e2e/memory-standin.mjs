@@ -548,7 +548,7 @@ function previewArchive({ archiveBase64 }) {
   if (!Buffer.from(archiveBase64, 'base64').toString().includes('"standin"')) refuse(422, 'invalid_archive', 'That file is not a memory archive')
   const stagingId = `staging:${randomUUID().slice(0, 8)}`
   state.staging.set(stagingId, true)
-  return { stagingId, validIntegrity: true, principalRemap: { 'owner:old-laptop': 'standin-owner' }, collisions: [{ id: 'r1', resolution: 'keep_newer_local' }, { id: 'r2', resolution: 'keep_newer_local' }, { id: 'r3', resolution: 'keep_deletion' }, { id: 'r4', resolution: 'import_history_only' }], counts: { claims: 4 } }
+  return { stagingId, validIntegrity: true, principalRemap: { 'owner:old-laptop': 'standin-owner' }, collisions: [{ id: 'r1', resolution: 'keep_newer_local' }, { id: 'r2', resolution: 'keep_newer_local' }, { id: 'r3', resolution: 'keep_deletion' }, { id: 'r4', resolution: 'import_history_only' }], counts: { claims: 4 }, accounts: [{ id: 'owner:old-laptop', label: 'This account', counts: { claims: 4 } }] }
 }
 
 function restoreArchive({ stagingId, confirmPrincipalRemap }) {

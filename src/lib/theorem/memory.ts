@@ -22,20 +22,27 @@ export const plainTime = (value: string): string =>
       time ? `${day}${time}${offset ? '' : 'Z'}` : day,
   )
 
-/** Every time in an answer, read once, where it comes in. */
-function plainTimes(value: unknown): unknown {
-  if (typeof value === 'string') return plainTime(value)
-  if (Array.isArray(value)) return value.map(plainTimes)
+/** The server's sentences name the signed-in person by their account key. */
+export const plainSummary = (summary: string): string =>
+  summary
+    .replace(/^identity:[0-9a-f]+/, 'You')
+    .replace(/\bidentity:[0-9a-f]+/g, 'you')
+
+/** Every time and sentence in an answer, read once, where it comes in. */
+function plainAnswer(value: unknown, key?: string): unknown {
+  if (typeof value === 'string')
+    return key === 'summary' ? plainSummary(value) : plainTime(value)
+  if (Array.isArray(value)) return value.map((item) => plainAnswer(item))
   if (value === null || typeof value !== 'object') return value
   return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [key, plainTimes(item)]),
+    Object.entries(value).map(([name, item]) => [name, plainAnswer(item, name)]),
   )
 }
 
 const memoryJson = async <T>(
   path: string,
   init?: Parameters<typeof theoremJson>[1],
-): Promise<T> => plainTimes(await theoremJson<unknown>(path, init)) as T
+): Promise<T> => plainAnswer(await theoremJson<unknown>(path, init)) as T
 
 function withQuery(
   path: string,
@@ -911,10 +918,18 @@ export interface ArchiveCollision {
   resolution: 'keep_newer_local' | 'keep_deletion' | 'import_history_only'
 }
 
+export interface ArchiveAccount {
+  id: string
+  label: string
+  counts: Record<string, number>
+}
+
 export interface ArchivePreviewResponse {
   stagingId: string
   validIntegrity: boolean
   principalRemap: Record<string, string>
+  /** Whose the file holds, each by a name the server chose to show. */
+  accounts?: ArchiveAccount[]
   collisions: ArchiveCollision[]
   counts: Record<string, number>
 }
