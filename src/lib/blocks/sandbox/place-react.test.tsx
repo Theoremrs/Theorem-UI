@@ -249,11 +249,11 @@ test('a controlled input re-rendered during the hold stays painted across frames
   const rafQueue: Array<FrameRequestCallback> = []
   const origRaf = window.requestAnimationFrame
   const origCancel = window.cancelAnimationFrame
-  window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+  window.requestAnimationFrame = (cb: FrameRequestCallback) => {
     rafQueue.push(cb)
     return rafQueue.length
-  }) as typeof window.requestAnimationFrame
-  window.cancelAnimationFrame = (() => {}) as typeof window.cancelAnimationFrame
+  }
+  window.cancelAnimationFrame = () => {}
 
   try {
     const seen: Array<string> = []
