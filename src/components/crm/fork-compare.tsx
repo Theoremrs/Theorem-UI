@@ -55,7 +55,7 @@ import {
   useIncognitoMode,
 } from '@/lib/theorem/memory-session'
 import { useOnline } from './use-online'
-import { describeIsolationMode } from './belief-model'
+import { describeIsolationMode, describeScope } from './belief-model'
 import { predicateWords } from './belief-panel'
 import { release, useHeld } from './held-state'
 import { builtInName } from './model'
@@ -231,7 +231,7 @@ function ComparisonResults({
       icon: Layers,
       width: 130,
       sort: (row) => row.item.scope,
-      cell: ({ item }) => <Tag variant="outline">{item.scope}</Tag>,
+      cell: ({ item }) => <Tag variant="outline">{describeScope(item.scope)}</Tag>,
     },
     {
       key: 'change',

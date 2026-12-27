@@ -448,3 +448,34 @@ test('A10: a failed explanation can be tried again in the panel', async () => {
   await click(buttonNamed(container, 'Try again')!)
   await waitFor(() => container.textContent.includes('Friday, Dec 4'))
 })
+
+test('the server\'s account key reads as you, and its scope word as plain words', async () => {
+  const base = sampleAssessment()
+  const belief = sampleAssessment({
+    scope: 'standing',
+    subjectId: 'identity:b73a',
+    justifications: [
+      {
+        ...base.justifications[0]!,
+        premises: [
+          {
+            ...base.justifications[0]!.premises[0]!,
+            sourceRef: 'conn:cfd@2416',
+            speaker: 'identity:b73a',
+          },
+        ],
+      },
+    ],
+  })
+  stubTheorem(({ url }) =>
+    url.pathname.includes('/explain/') ? belief : undefined,
+  )
+  const { container } = await open()
+  await waitFor(() => buttonNamed(container, 'Why'))
+  expect(container.textContent).toContain('said by you.')
+  expect(container.textContent).toContain('Always')
+  await section(container, 'Why')
+  await waitFor(() => container.textContent.includes('Supporting notes'))
+  expect(container.textContent).not.toContain('identity:b73a')
+  expect(container.textContent).not.toContain('standing')
+})

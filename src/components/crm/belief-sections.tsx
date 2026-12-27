@@ -12,7 +12,8 @@ import type {
   BeliefJustification,
   BeliefUse,
 } from '@/lib/theorem/memory'
-import { describeMove, extractBeliefDates, formatDay } from './belief-model'
+import {
+  describeSpeaker, describeMove, extractBeliefDates, formatDay } from './belief-model'
 import { EpistemicStatusBadge } from './belief-status'
 import { DocumentLink } from './made-links'
 import { EvidenceSourceLink, SOURCE_LINK } from './evidence-source'
@@ -67,7 +68,10 @@ export function WhyPanel({ assessment }: { assessment: BeliefAssessmentView }) {
               >
                 {p.quote && <p className="text-ink">“{p.quote}”</p>}
                 <p>
-                  {p.speaker} ·{' '}
+                  <span className="first-letter:uppercase">
+                    {describeSpeaker(p.speaker)}
+                  </span>{' '}
+                  ·{' '}
                   {p.source ? (
                     <EvidenceSourceLink source={p.source} />
                   ) : (

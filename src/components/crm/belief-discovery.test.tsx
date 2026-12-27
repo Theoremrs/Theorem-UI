@@ -600,3 +600,12 @@ test('M03 & M08: Review Edit opens editor first, Batch Undo submits revert, Disc
     revertsReceiptId: 'rcpt:edit-1',
   })
 })
+
+test('a belief change sent in the chat carries ordinary dates', () => {
+  expect(
+    decodeBeliefChangePart({
+      receiptId: 'r', issueKey: 'i', summary: 's', category: 'learned',
+      recordedAt: '2026-12-27T11:45:57[UTC]', validFrom: '2026-11-23[UTC]',
+    }),
+  ).toMatchObject({ recordedAt: '2026-12-27T11:45:57Z', validFrom: '2026-11-23' })
+})

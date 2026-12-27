@@ -8,6 +8,35 @@ const MEMORY_API = '/api/memory/v1'
 
 /* ----------------------------------------------------------------- helpers */
 
+/**
+ * The server writes a time with its zone named after it (RFC 9557,
+ * `2026-11-23T10:00:00[UTC]`), which `Date` cannot read.
+ */
+const CALENDAR_TIME =
+  /^(\d{4}-\d{2}-\d{2})(T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?\[[A-Za-z0-9_+\-/]+\]$/
+
+export const plainTime = (value: string): string =>
+  value.replace(
+    CALENDAR_TIME,
+    (_, day: string, time?: string, offset?: string) =>
+      time ? `${day}${time}${offset ? '' : 'Z'}` : day,
+  )
+
+/** Every time in an answer, read once, where it comes in. */
+function plainTimes(value: unknown): unknown {
+  if (typeof value === 'string') return plainTime(value)
+  if (Array.isArray(value)) return value.map(plainTimes)
+  if (value === null || typeof value !== 'object') return value
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, plainTimes(item)]),
+  )
+}
+
+const memoryJson = async <T>(
+  path: string,
+  init?: Parameters<typeof theoremJson>[1],
+): Promise<T> => plainTimes(await theoremJson<unknown>(path, init)) as T
+
 function withQuery(
   path: string,
   params: Record<string, string | number | undefined>,
@@ -59,7 +88,7 @@ async function postIdempotent<TReq extends { operationId?: string }, TRes>(
     request.operationId ?? pendingOperations.get(digest!) ?? crypto.randomUUID()
   if (digest) pendingOperations.set(digest, operationId)
   const response = await memoryMutate((headers) =>
-    theoremJson<TRes>(path, {
+    memoryJson<TRes>(path, {
       method: 'POST',
       headers: { ...headers, 'Idempotency-Key': operationId },
       body: { ...request, operationId },
@@ -72,7 +101,7 @@ async function postIdempotent<TReq extends { operationId?: string }, TRes>(
 function postJson<TReq, TRes>(path: string): (request: TReq) => Promise<TRes> {
   return (request) =>
     memoryMutate((headers) =>
-      theoremJson<TRes>(path, { method: 'POST', headers, body: request }),
+      memoryJson<TRes>(path, { method: 'POST', headers, body: request }),
     )
 }
 
@@ -86,7 +115,7 @@ function getWithQueryRoute<TParams extends object, TRes>(
   path: string,
 ): (params?: TParams) => Promise<TRes> {
   return (params) =>
-    theoremJson<TRes>(
+    memoryJson<TRes>(
       withQuery(
         path,
         (params ?? {}) as Record<string, string | number | undefined>,
@@ -99,7 +128,7 @@ function getByIdRoute<TRes>(
   suffix = '',
 ): (id: string) => Promise<TRes> {
   return (id) =>
-    theoremJson<TRes>(
+    memoryJson<TRes>(
       `${MEMORY_API}/${prefix}/${encodeURIComponent(id)}${suffix}`,
     )
 }
@@ -376,7 +405,7 @@ const CONNECT = `${MEMORY_API}/sources/connect`
 export const listSourceAdapters = (node?: PairedNode) =>
   node
     ? onNode<SourceAdaptersResponse>(node, ADAPTERS)
-    : theoremJson<SourceAdaptersResponse>(ADAPTERS)
+    : memoryJson<SourceAdaptersResponse>(ADAPTERS)
 
 const previewHere = postJson<SourcePreviewRequest, SourcePreviewResponse>(
   PREVIEW,
@@ -422,7 +451,7 @@ export function observeSourceRun(
   runId: string,
   after = 0,
 ): Promise<SourceRunEventsResponse> {
-  return theoremJson<SourceRunEventsResponse>(
+  return memoryJson<SourceRunEventsResponse>(
     withQuery(`${MEMORY_API}/runs/${encodeURIComponent(runId)}/events`, {
       after,
     }),
@@ -719,7 +748,7 @@ export const getBeliefHistory = (
   issueKey: string,
   params?: BeliefHistoryParams,
 ) =>
-  theoremJson<BeliefHistoryResponse>(
+  memoryJson<BeliefHistoryResponse>(
     withQuery(`${MEMORY_API}/beliefs/${encodeURIComponent(issueKey)}/history`, {
       ...params,
     }),
@@ -839,7 +868,7 @@ export function discardMemoryFork(
   forkId: string,
 ): Promise<DiscardMemoryForkResponse> {
   return memoryMutate((headers) =>
-    theoremJson<DiscardMemoryForkResponse>(
+    memoryJson<DiscardMemoryForkResponse>(
       `${MEMORY_API}/forks/${encodeURIComponent(forkId)}`,
       { method: 'DELETE', headers },
     ),
@@ -931,14 +960,14 @@ export function closeIncognitoSession(
 ): Promise<{ purged: boolean; postExitCatchupQueued: 0 }> {
   const path = `${MEMORY_API}/incognito/${encodeURIComponent(threadId)}`
   if (options.keepalive) {
-    return theoremJson(path, {
+    return memoryJson(path, {
       method: 'DELETE',
       keepalive: true,
       headers: options.csrfToken ? { 'X-CSRF-Token': options.csrfToken } : {},
     })
   }
   return memoryMutate((headers) =>
-    theoremJson(path, { method: 'DELETE', headers }),
+    memoryJson(path, { method: 'DELETE', headers }),
   )
 }
 
@@ -971,13 +1000,13 @@ export interface MemorySettings {
 }
 
 export const getMemorySettings = () =>
-  theoremJson<MemorySettings>(`${MEMORY_API}/settings`)
+  memoryJson<MemorySettings>(`${MEMORY_API}/settings`)
 
 export const putMemorySettings = (settings: {
   generativeModelsDisabled: boolean
 }) =>
   memoryMutate((headers) =>
-    theoremJson<Partial<MemorySettings>>(`${MEMORY_API}/settings`, {
+    memoryJson<Partial<MemorySettings>>(`${MEMORY_API}/settings`, {
       method: 'PUT',
       headers,
       body: settings,

@@ -22,7 +22,8 @@ import type {
   BeliefAssessmentView,
   BeliefDecisionAction,
 } from '@/lib/theorem/memory'
-import { FORGET_EXPLANATION } from './belief-model'
+import {
+  describeScope, FORGET_EXPLANATION } from './belief-model'
 import { useMemoryNavigate } from './navigation'
 import {
   DecisionError,
@@ -56,7 +57,7 @@ const ACTIONS: ReadonlyArray<{
     action: 'only_here',
     label: 'Only here',
     will: (value, scope) =>
-      `Theorem will use “${value}” only in ${scope}, and nowhere else.`,
+      `Theorem will use “${value}” only ${describeScope(scope) === scope ? `in ${scope}` : 'here'}, and nowhere else.`,
   },
   {
     action: 'stop_using',

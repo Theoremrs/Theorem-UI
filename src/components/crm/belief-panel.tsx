@@ -27,6 +27,7 @@ import type {
 import { useMemorySettings } from '@/lib/theorem/memory-settings'
 import { BeliefMenu } from './belief-menu'
 import {
+  describeScope,
   describeCutoff,
   formatConfidenceDisplay,
   formatDay,
@@ -181,7 +182,7 @@ function Value({ assessment }: { assessment: BeliefAssessmentView }) {
           </DetailsRow>
         )}
         <DetailsRow label="Scope" startIcon={<Layers />}>
-          {assessment.scope}
+          {describeScope(assessment.scope)}
         </DetailsRow>
         {assessment.dates.validFrom && (
           <DetailsRow label="Applies since" startIcon={<Box />}>

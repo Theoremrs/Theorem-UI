@@ -1,6 +1,7 @@
 // SOURCING: SPEC-THEOREM-MEMORY-AND-DISCOVERY-1.0 §4, §6, §9 & api-contract.md §1, §3, §4 — pure domain presentation models for epistemic badges, calibration-only percentages, seven distinct dates, activity feed filtering/grouping, forget truthfulness, and fork isolation
 import { TheoremError } from '@theoremharness/sdk'
 import { describeError } from '@/lib/theorem/client'
+import { plainTime } from '@/lib/theorem/memory'
 import type {
   ActivityCategory,
   BeliefActivityEntry,
@@ -276,7 +277,12 @@ function stringArray(value: unknown): string[] {
 }
 
 function readValidTo(value: unknown): string | null | undefined {
-  return value === null ? null : nonEmpty(value)
+  return value === null ? null : readTime(value)
+}
+
+const readTime = (value: unknown): string | undefined => {
+  const text = nonEmpty(value)
+  return text && plainTime(text)
 }
 
 function unwrapPayload(data: unknown): Record<string, unknown> {
@@ -312,10 +318,10 @@ export function decodeBeliefChangePart(
     summary: nonEmpty(raw.summary)!,
     priorValue: raw.priorValue,
     nextValue: raw.nextValue,
-    validFrom: nonEmpty(raw.validFrom),
+    validFrom: readTime(raw.validFrom),
     validTo: readValidTo(raw.validTo),
-    recordedAt: nonEmpty(raw.recordedAt)!,
-    occurredAt: nonEmpty(raw.occurredAt),
+    recordedAt: readTime(raw.recordedAt)!,
+    occurredAt: readTime(raw.occurredAt),
     recordRef: nonEmpty(raw.recordRef),
     staleDraftIds: stringArray(raw.staleDraftIds),
     affectedCount:
@@ -422,6 +428,20 @@ const SOURCE_KINDS: Record<string, string> = {
   session: 'a coding session',
 }
 
+/** The server names the signed-in person by their account key. */
+export const describeSpeaker = (speaker: string): string =>
+  speaker.startsWith('identity:') ? 'you' : speaker
+
+const SCOPE_WORDS: Readonly<Record<string, string>> = {
+  standing: 'Always',
+  conversation: 'One conversation',
+  turn: 'One answer',
+}
+
+/** How far a belief reaches, in words; a place it names is already one. */
+export const describeScope = (scope: string): string =>
+  SCOPE_WORDS[scope] ?? scope
+
 /** One sentence saying where the value came from. */
 export function sourceSentence(assessment: BeliefAssessmentView): string {
   const premise = assessment.justifications[0]?.premises[0]
@@ -435,6 +455,8 @@ export function sourceSentence(assessment: BeliefAssessmentView): string {
       ? ` on ${formatDay(premise.occurredAt)}`
       : ''
   const by =
-    premise.speaker && known !== 'your note' ? `, said by ${premise.speaker}` : ''
+    premise.speaker && known !== 'your note'
+      ? `, said by ${describeSpeaker(premise.speaker)}`
+      : ''
   return `From ${named}${on}${by}.`
 }

@@ -500,3 +500,35 @@ test('section 6 routes: adapters, fork preview, history cutoff, revert, incognit
   expect(dd.url.pathname).toBe('/api/memory/v1/drafts/draft%3A1/dispatch')
   expect(dd.method).toBe('POST')
 })
+
+test('the server\'s calendar times are read as ordinary dates, and words are left alone', async () => {
+  nextResponse = {
+    status: 200,
+    body: {
+      beliefs: [
+        {
+          value: 'see [UTC]',
+          dates: {
+            validFrom: '2026-11-23[UTC]',
+            lastChangedAt: '2026-12-27T11:45:57[UTC]',
+            occurredAt: '2026-12-27T11:45:57.5+02:00[Europe/Paris]',
+            validTo: null,
+          },
+        },
+      ],
+      activity: [{ recordedAt: '2026-12-27T11:45:57[UTC]' }],
+    },
+  }
+  const answer = await queryBeliefs()
+  const [belief] = answer.beliefs
+  expect(belief!.value).toBe('see [UTC]')
+  expect(belief!.dates).toMatchObject({
+    validFrom: '2026-11-23',
+    lastChangedAt: '2026-12-27T11:45:57Z',
+    occurredAt: '2026-12-27T11:45:57.5+02:00',
+    validTo: null,
+  })
+  expect(Date.parse(answer.activity[0]!.recordedAt)).toBe(
+    Date.parse('2026-12-27T11:45:57Z'),
+  )
+})
