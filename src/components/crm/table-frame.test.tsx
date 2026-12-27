@@ -129,5 +129,5 @@ test('on a phone the table\'s own bar is in the title row, not under it', async 
   // The title already names the view.
   expect(view.container.textContent).not.toContain('All sources')
   expect(view.container.querySelectorAll('[data-crm-region="view-bar"]')).toHaveLength(1)
-  await view.unmount?.()
+  await view.unmount()
 })
