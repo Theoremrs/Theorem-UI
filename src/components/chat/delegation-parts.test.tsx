@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
+import { act } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { cleanup, click, render } from '../../../test/blocks/render'
@@ -285,7 +286,7 @@ test.each([
   ['empty', []],
   ['a string', 'src/a.ts'],
   ['an object', { length: 3 }],
-  ['not strings', [1, null, {}, ['a'], '']],
+  ['not strings', [1, null, {}, ['a'], '', '   ', '\t']],
 ])('ReviewCard names no files when paths is %s', async (_, paths) => {
   const container = await renderKept(paths)
   expect(container.textContent).toContain('Code implementer: Hook exited 1')
@@ -351,4 +352,74 @@ test('ReviewCard tells two workers with the same role apart by file', async () =
 test('ReviewCard shows control and bidi characters in a path', async () => {
   const container = await renderKept(['a\u202Egnp.exe\nb'])
   expect(files(container)).toEqual(['a\\u202Egnp.exe\\u000Ab'])
+})
+
+test('ReviewCard keeps one bulleted list, moves focus on keyboard open, and names each worker when several exist', async () => {
+  const { container } = await renderReview({
+    ...reviewPart(),
+    verdicts: [
+      {
+        delegationId: oneId,
+        verdict: 'accept',
+        roleLabel: 'Code implementer',
+      },
+      {
+        delegationId: otherId,
+        verdict: 'accept',
+        roleLabel: 'Test writer',
+      },
+    ],
+    notCommitted: [
+      { delegationId: oneId, reason: 'Hook exited 1', paths: named(5) },
+      { delegationId: otherId, reason: 'Hook exited 1', paths: named(4) },
+    ],
+  })
+  await click(container.querySelector('[data-slot="collapsible-trigger"]')!)
+
+  const firstEntry = [...container.querySelectorAll('li')].find((item) =>
+    item.textContent.startsWith('Code implementer: Hook'),
+  )!
+  const firstList = firstEntry.querySelector('ul')!
+  expect(firstList.className).toContain('list-disc')
+  expect(firstList.className).toContain('pl-4')
+
+  const moreFirst = button(firstEntry, /^Show 2 more files$/)!
+  expect(moreFirst.getAttribute('aria-label')).toBe(
+    'Show 2 more files for Code implementer',
+  )
+  const secondEntry = [...container.querySelectorAll('li')].find((item) =>
+    item.textContent.startsWith('Test writer: Hook'),
+  )!
+  const moreSecond = button(secondEntry, /^Show 1 more file$/)!
+  expect(moreSecond.getAttribute('aria-label')).toBe(
+    'Show 1 more file for Test writer',
+  )
+
+  // Keyboard/screen-reader activation (detail === 0) moves focus to the first
+  // newly revealed file inside the same single <ul>.
+  await click(moreFirst)
+  expect(firstEntry.querySelectorAll('ul')).toHaveLength(1)
+  expect(document.activeElement?.textContent).toBe('src/file-4.ts')
+  expect(moreFirst.getAttribute('aria-label')).toBe(
+    'Show fewer files for Code implementer',
+  )
+
+  // Pointer activation (detail === 1) opens without stealing focus to the list item.
+  moreSecond.focus()
+  await act(async () => {
+    moreSecond.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, detail: 1 }),
+    )
+  })
+  expect(files(secondEntry)).toEqual(named(4))
+  expect(document.activeElement === moreSecond).toBe(true)
+})
+
+test('ReviewCard cuts long paths by Unicode character without splitting surrogate pairs', async () => {
+  const emojiBoundary = `${'a'.repeat(499)}🔥${'b'.repeat(600)}`
+  const container = await renderKept([emojiBoundary])
+  const [cut] = files(container)
+  expect(() => encodeURIComponent(cut!)).not.toThrow()
+  expect(cut!.startsWith(`${'a'.repeat(499)}🔥…`)).toBe(true)
+  expect(cut!.endsWith('b'.repeat(500))).toBe(true)
 })

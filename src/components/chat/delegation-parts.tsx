@@ -10,7 +10,7 @@
 import type { DataMessagePartComponent } from '@assistant-ui/react'
 import { useTheme } from 'next-themes'
 import type { FC, ReactNode } from 'react'
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
 import {
   CollapsibleContent,
   CollapsibleRoot,
@@ -744,49 +744,81 @@ const FILES_LISTED = 50
 /** Characters kept from each end of a path too long to draw. */
 const PATH_END = 500
 
-/** Cut in the middle, so both the folder and the file name can be read. */
-const readablePath = (path: string) =>
-  visibleText(
-    path.length > PATH_END * 2
-      ? `${path.slice(0, PATH_END)}…${path.slice(-PATH_END)}`
+/** Cut in the middle by Unicode character, so both ends stay readable and valid. */
+const readablePath = (path: string) => {
+  const chars = [...path]
+  return visibleText(
+    chars.length > PATH_END * 2
+      ? `${chars.slice(0, PATH_END).join('')}…${chars.slice(-PATH_END).join('')}`
       : path,
   )
-
-const FileList: FC<{ paths: string[] }> = ({ paths }) => (
-  <ul className="flex flex-col gap-1">
-    {paths.map((path, index) => (
-      <li key={index}>
-        {/* Wrapped, not cut off: the file name is at the end. */}
-        <code className="font-mono break-all">{readablePath(path)}</code>
-      </li>
-    ))}
-  </ul>
-)
+}
 
 /** The files kept without a commit, which tell like-named workers apart. */
-function KeptFiles({ paths }: { paths: string[] }) {
+function KeptFiles({
+  paths,
+  workerLabel,
+  multipleWorkers,
+}: {
+  paths: string[]
+  workerLabel?: string
+  multipleWorkers: boolean
+}) {
+  const listId = useId()
+  const firstMoreRef = useRef<HTMLLIElement>(null)
+  const focusFirstMore = useRef(false)
   const [open, setOpen] = useState(false)
   const listed = paths.slice(0, FILES_LISTED)
-  const rest = listed.slice(FILES_SHOWN)
+  const visible = open ? listed : listed.slice(0, FILES_SHOWN)
+  const hiddenCount = listed.length - FILES_SHOWN
   const unlisted = paths.length - listed.length
+  const buttonText = open
+    ? 'Show fewer files'
+    : `Show ${hiddenCount} more ${hiddenCount === 1 ? 'file' : 'files'}`
+  const buttonAriaLabel =
+    multipleWorkers && workerLabel
+      ? `${buttonText} for ${workerLabel}`
+      : undefined
+
+  useEffect(() => {
+    if (open && focusFirstMore.current) {
+      focusFirstMore.current = false
+      firstMoreRef.current?.focus()
+    }
+  }, [open])
+
   return (
-    <div className="flex flex-col gap-1 text-xs">
-      <FileList paths={listed.slice(0, FILES_SHOWN)} />
-      {rest.length > 0 && (
-        <CollapsibleRoot
-          open={open}
-          onOpenChange={setOpen}
-          className="flex flex-col gap-1"
+    <div className="mt-1 flex min-w-0 flex-col gap-1 text-xs">
+      <ul id={listId} className="flex list-disc flex-col gap-1 pl-4">
+        {visible.map((path, index) => (
+          <li
+            key={index}
+            ref={index === FILES_SHOWN ? firstMoreRef : undefined}
+            tabIndex={index === FILES_SHOWN ? -1 : undefined}
+            className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          >
+            {/* Wrapped, not cut off: the file name is at the end. */}
+            <code className="font-mono break-all">{readablePath(path)}</code>
+          </li>
+        ))}
+      </ul>
+      {hiddenCount > 0 && (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={listId}
+          aria-label={buttonAriaLabel}
+          className="self-start py-1 text-ink-muted underline underline-offset-2 hover:text-ink"
+          onClick={(event) => {
+            const next = !open
+            // Keyboard or screen-reader activation (detail === 0) moves focus
+            // to the first newly shown file so forward navigation reads it.
+            if (next && event.detail === 0) focusFirstMore.current = true
+            setOpen(next)
+          }}
         >
-          <CollapsibleContent>
-            <FileList paths={rest} />
-          </CollapsibleContent>
-          <CollapsibleTrigger className="self-start py-1 text-ink-muted underline underline-offset-2 hover:text-ink">
-            {open
-              ? 'Show fewer files'
-              : `Show ${rest.length} more ${rest.length === 1 ? 'file' : 'files'}`}
-          </CollapsibleTrigger>
-        </CollapsibleRoot>
+          {buttonText}
+        </button>
       )}
       {unlisted > 0 && (
         <p className="text-ink-faint">{unlisted} more not listed.</p>
@@ -880,7 +912,13 @@ export const ReviewCard: DataMessagePartComponent = ({ data }) => {
                     <span className="text-ink-muted">
                       {visibleText(entry.reason)}
                     </span>
-                    {entry.paths && <KeptFiles paths={entry.paths} />}
+                    {entry.paths && (
+                      <KeptFiles
+                        paths={entry.paths}
+                        workerLabel={roleLabel}
+                        multipleWorkers={notCommitted.length > 1}
+                      />
+                    )}
                   </li>
                 )
               })}

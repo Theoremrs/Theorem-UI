@@ -70,7 +70,11 @@ function readNotCommitted(
       isString(item.delegationId) &&
       isString(item.reason)
     ) {
-      const paths = Array.isArray(item.paths) ? item.paths.filter(isString) : []
+      const paths = Array.isArray(item.paths)
+        ? item.paths.filter(
+            (path): path is string => isString(path) && path.trim().length > 0,
+          )
+        : []
       entries.push({
         delegationId: item.delegationId,
         reason: item.reason,
