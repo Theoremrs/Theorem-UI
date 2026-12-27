@@ -8,6 +8,26 @@ test('plain code numbers every row from one', () => {
   })
 })
 
+test('trailing line breaks after a joiner are still trimmed without phantom rows', () => {
+  expect(plainLines('a\u200D\n')).toEqual({
+    text: 'a\u200D',
+    lines: [{ number: 1 }],
+  })
+  const diff = diffLines('@@ -1,1 +1,1 @@\n+a\u200D\n')
+  expect(diff.text).toBe('@@ -1,1 +1,1 @@\na\u200D')
+  expect(diff.lines).toEqual([
+    { change: 'hunk' },
+    { number: 1, change: 'add' },
+  ])
+})
+
+test('many blank lines inside code do not freeze the block', () => {
+  const code = `${'\n'.repeat(128_000)}x`
+  const began = performance.now()
+  expect(plainLines(code).text).toBe(code)
+  expect(performance.now() - began).toBeLessThan(5000)
+}, 20_000)
+
 test('a unified diff reads as the new file, numbered as it numbers', () => {
   const read = diffLines(
     [

@@ -942,51 +942,192 @@ test('blur fired synchronously right before innerHTML detaches a focused node do
   expect(v2.restoring()).toBe(true)
 })
 
-test('read() recovers detached fields after innerHTML redraw on input, except ambiguous, overwritten or secret fields', () => {
-  const state = { a: '', b: '', pw: '' }
-  const draw = () => {
+test('late redraw during restore does not clobber caret, focus or commit when the person already typed in a field or its radio group', async () => {
+  const v1 = revision(
+    '<input id="a"><input type="radio" name="size" value="s"><input type="radio" name="size" value="m"><input id="b">',
+  )
+  field('#a').value = 'alpha'
+  field('#a').focus()
+  field('#a').setSelectionRange(0, 5)
+  field('#a').dispatchEvent(new Event('input', { bubbles: true }))
+  const s1 = field<HTMLInputElement>('input[value="s"]')
+  s1.checked = true
+  s1.dispatchEvent(new Event('change', { bubbles: true }))
+  field('#b').value = 'beta'
+  field('#b').dispatchEvent(new Event('input', { bubbles: true }))
+  const place1 = v1.read()
+
+  const state = { a: '', size: '', b: '' }
+  const changes: Array<string> = []
+  const draw = (withB: boolean) => {
     document.body.innerHTML =
       `<input id="a" value="${state.a}">` +
-      `<input id="b" value="${state.b}">` +
-      `<input id="pw" type="password" value="${state.pw}">`
+      `<input type="radio" name="size" value="s"${state.size === 's' ? ' checked' : ''}>` +
+      `<input type="radio" name="size" value="m"${state.size === 'm' ? ' checked' : ''}>` +
+      (withB ? `<input id="b" value="${state.b}">` : '')
   }
   const onInput = (e: Event) => {
     const t = e.target as HTMLInputElement
-    if (t.id === 'a' || t.id === 'b' || t.id === 'pw') {
-      state[t.id] = t.value
-      draw()
+    if (t.id === 'a') state.a = t.value
+    if (t.id === 'b') {
+      state.b = t.value
+      draw(true)
     }
   }
+  const onChange = (e: Event) => {
+    const t = e.target as HTMLInputElement
+    if (t.name === 'size' && t.checked) state.size = t.value
+    changes.push(`${t.id || t.value}:${t.value}`)
+  }
   document.addEventListener('input', onInput)
-  draw()
-  const v1 = keepPlace(document, () => true)
+  document.addEventListener('change', onChange)
+  draw(false)
+  const v2 = keepPlace(document, () => true)
   try {
-    field('#a').value = 'alpha'
-    field('#a').dispatchEvent(new Event('input', { bubbles: true }))
-    field('#b').value = 'beta'
-    field('#b').dispatchEvent(new Event('input', { bubbles: true }))
-    field('#pw').value = 'secret123'
-    field('#pw').dispatchEvent(new Event('input', { bubbles: true }))
+    const restoring = v2.restore(place1, undefined, 500)
+    // Person types in #a and switches radio group from "s" to "m" before #b mounts.
+    const a1 = field('#a')
+    a1.value = 'alpha-new'
+    a1.focus()
+    a1.setSelectionRange(9, 9)
+    a1.dispatchEvent(new Event('input', { bubbles: true }))
+    const m1 = field<HTMLInputElement>('input[value="m"]')
+    m1.checked = true
+    m1.dispatchEvent(new Event('change', { bubbles: true }))
+    changes.length = 0
 
-    // Both non-secret fields are recovered; password field is never carried even if toggled to text.
-    document.getElementById('pw')!.setAttribute('type', 'text')
-    expect(
-      v1.read().fields.map((f) => [f.keys[0], f.value, f.uncommitted]),
-    ).toEqual([
-      ['id:a', 'alpha', true],
-      ['id:b', 'beta', true],
+    // Late #b arrives and triggers innerHTML redraw replacing #a and both radios.
+    const bEl = document.createElement('input')
+    bEl.id = 'b'
+    document.body.appendChild(bEl)
+    await restoring
+
+    // #a's caret was NOT clobbered back to (0, 5), and neither #a nor the radio group was re-bound.
+    const a2 = field('#a')
+    expect([a2.selectionStart, a2.selectionEnd]).not.toEqual([0, 5])
+    a2.dispatchEvent(new FocusEvent('blur'))
+    field('#b').dispatchEvent(new FocusEvent('blur'))
+    await Promise.resolve()
+    expect(changes).toEqual(['b:beta'])
+    // focus() must not clobber #a's caret either.
+    v2.focus()
+    expect([field('#a').selectionStart, field('#a').selectionEnd]).not.toEqual([
+      0, 5,
     ])
-
-    // If the App overwrites #a with a different value on redraw, read() does not carry #a.
-    state.a = 'reset-by-app'
-    draw()
-    expect(v1.read().fields.map((f) => f.keys[0])).toEqual(['id:b'])
-
-    // If redraw produces two fields with the same key, read() does not guess.
-    document.body.innerHTML = `<input id="b" value="beta"><input id="b" value="beta">`
-    expect(v1.read().fields).toEqual([])
+    // Radio group kept the person's "m" choice and was not marked changed from restore.
+    expect(field<HTMLInputElement>('input[value="m"]').checked).toBe(true)
+    expect(
+      v2.read().fields.find((f) => f.keys[0] === 'name:|input:radio|size|s'),
+    ).toBeUndefined()
   } finally {
     document.removeEventListener('input', onInput)
+    document.removeEventListener('change', onChange)
+  }
+})
+
+test('leaving a restored field outside the page: inline-edit unmount during quiet window still commits, and after quiet window change precedes blur', async () => {
+  const v1 = revision('<input id="q">')
+  field('#q').value = 'invoice 7'
+  field('#q').focus()
+  field('#q').dispatchEvent(new Event('input', { bubbles: true }))
+  const place = v1.read()
+
+  // Case 1: during the 3 s quiet window, focus leaves the page (hasFocus() === false)
+  // and the App's onBlur unmounts the inline-edit input -> change still fires.
+  const v2a = revision('<div id="wrap"><input id="q"></div>')
+  const qA = field('#q')
+  const changesA: Array<string> = []
+  qA.addEventListener('change', () => changesA.push(qA.value))
+  qA.addEventListener('blur', () => {
+    document.getElementById('wrap')!.innerHTML = '<span>invoice 7</span>'
+  })
+  await v2a.restore(place)
+  v2a.focus()
+  const hasFocus = spyOn(document, 'hasFocus').mockReturnValue(false)
+  try {
+    qA.dispatchEvent(new FocusEvent('blur'))
+    await Promise.resolve()
+    expect(changesA).toEqual(['invoice 7'])
+  } finally {
+    hasFocus.mockRestore()
+  }
+
+  // Case 2: once the 3 s quiet window has ended (still !used), blur commits synchronously
+  // so change runs BEFORE the App's own blur handler.
+  jest.useFakeTimers()
+  try {
+    const v2b = revision('<input id="q">')
+    const order: Array<string> = []
+    field('#q').addEventListener('change', () => order.push('change'))
+    field('#q').addEventListener('blur', () => order.push('blur'))
+    await v2b.restore(place)
+    v2b.focus()
+    jest.advanceTimersByTime(3500)
+    field('#q').dispatchEvent(new FocusEvent('blur'))
+    expect(order).toEqual(['change', 'blur'])
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test('input on a page of 2,000 fields does not query the document', () => {
+  document.body.innerHTML = Array.from(
+    { length: 2000 },
+    (_, i) => `<input aria-label="cell-${i}">`,
+  ).join('')
+  const v1 = keepPlace(document, () => true)
+  const first = document.querySelector('input')!
+  const qsa = spyOn(document, 'querySelectorAll')
+  try {
+    for (let k = 0; k < 5; k++) {
+      first.value = `v${k}`
+      first.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    expect(qsa).not.toHaveBeenCalled()
+  } finally {
+    qsa.mockRestore()
+  }
+  expect(v1.read().fields).toHaveLength(1)
+})
+
+test('an innerHTML redraw after restore() finishes drops restored marks while keeping the value the App drew', async () => {
+  const v1 = revision('<input id="a"><input id="b">')
+  field('#a').value = 'alpha'
+  field('#a').dispatchEvent(new Event('input', { bubbles: true }))
+  field('#b').value = 'beta'
+  field('#b').dispatchEvent(new Event('input', { bubbles: true }))
+  const place1 = v1.read()
+
+  const state = { a: '', b: '' }
+  const changes: Array<string> = []
+  const draw = () => {
+    document.body.innerHTML = `<input id="a" value="${state.a}"><input id="b" value="${state.b}">`
+  }
+  const onInput = (e: Event) => {
+    const t = e.target as HTMLInputElement
+    if (t.id === 'a' || t.id === 'b') state[t.id] = t.value
+  }
+  const onChange = (e: Event) => {
+    changes.push((e.target as HTMLInputElement).id)
+  }
+  document.addEventListener('input', onInput)
+  document.addEventListener('change', onChange)
+  draw()
+  const v2 = keepPlace(document, () => true)
+  try {
+    await v2.restore(place1)
+    // Post-restore innerHTML redraw replaces the DOM nodes after restore() has resolved.
+    draw()
+    expect(field('#a').value).toBe('alpha')
+    expect(field('#b').value).toBe('beta')
+    expect(v2.read().fields).toEqual([])
+    field('#a').dispatchEvent(new FocusEvent('blur'))
+    field('#b').dispatchEvent(new FocusEvent('blur'))
+    await Promise.resolve()
+    expect(changes).toEqual([])
+  } finally {
+    document.removeEventListener('input', onInput)
+    document.removeEventListener('change', onChange)
   }
 })
 

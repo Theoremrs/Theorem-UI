@@ -8,7 +8,7 @@ import { Button } from '@/ui/button'
 import { StatusLabel } from '@/ui/status'
 import { Text } from '@/ui/text'
 import { useTheme } from '@/ui/theme'
-import { awaitsDecision, choicesOf, outcomeOf, type Approval, type Choice } from './approval'
+import { awaitsDecision, choicesOf, outcomeOf, toneOf, type Approval, type Choice } from './approval'
 
 type Local =
   | { phase: 'idle' }
@@ -64,7 +64,7 @@ export function ApprovalCard({
   }
 
   const status = !waiting ? (
-    <StatusLabel tone={approval.approved === false ? 'neutral' : 'success'} label={outcomeOf(approval)} />
+    <StatusLabel tone={toneOf(approval)} label={outcomeOf(approval)} />
   ) : local.phase === 'sending' ? (
     <StatusLabel tone="live" label={`Sending: ${local.label}`} />
   ) : local.phase === 'accepted' ? (
