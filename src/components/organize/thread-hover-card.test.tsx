@@ -8,6 +8,7 @@ import {
   SharedThreadHoverProvider,
   ThreadHoverCardTrigger,
   formatHoverModelLabel,
+  shortModelLabel,
 } from './thread-hover-card'
 import type { ThreadHoverCardData } from './thread-hover-card'
 
@@ -48,6 +49,20 @@ describe('T3-adapted sidebar ThreadHoverCard (pingdotgg/t3code@67a7cd86)', () =>
       vendor: 'openai',
       label: 'GPT-5',
     })
+    expect(formatHoverModelLabel('deepseek/deepseek-v4-pro-0813').label).toBe(
+      'DeepSeek V4 Pro 0813',
+    )
+  })
+
+  test('a row says less of a model: no Claude, no build date', () => {
+    expect(
+      [
+        'anthropic/claude-opus-4-6',
+        'deepseek/deepseek-v4-pro-0813',
+        'z-ai/glm-5.3',
+        'openai/gpt-5',
+      ].map(shortModelLabel),
+    ).toEqual(['Opus 4.6', 'DeepSeek V4 Pro', 'GLM 5.3', 'GPT-5'])
   })
 
   test('mounts zero popups at rest, preserves anchor semantics without aria-expanded, opens right-side details + linked outputs on focus/hover, and dismisses on scroll or Escape', async () => {

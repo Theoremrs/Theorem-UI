@@ -1,5 +1,9 @@
 import { expect, test } from 'bun:test'
-import { useComposerReferences } from './composer-references'
+import {
+  referenceKey,
+  referenceLabel,
+  useComposerReferences,
+} from './composer-references'
 
 test('selecting a newer revision of the same App replaces stale composer context', () => {
   useComposerReferences.setState({ references: [] })
@@ -69,4 +73,18 @@ test('different cited sources from one message coexist and repeated additions up
       .passages.map((passage: { excerpt: string }) => passage.excerpt),
   ).toEqual(['First evidence.', 'Later evidence.'])
   expect(useComposerReferences.getState().references).toHaveLength(0)
+})
+
+test('conversation references produce a stable key and Conversation fallback label', () => {
+  const ref = {
+    location: {
+      resource: {
+        kind: 'conversation' as const,
+        threadId: 'thread-abc',
+      },
+    },
+  }
+  expect(referenceKey(ref)).toBe('conversation:thread-abc')
+  expect(referenceLabel(ref)).toBe('Conversation')
+  expect(referenceLabel({ ...ref, label: 'Prior chat' })).toBe('Prior chat')
 })

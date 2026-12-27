@@ -8,7 +8,7 @@ use std::ops::Range;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
-use theorem_workbench_text::visible::{hidden, selects_emoji};
+use theorem_workbench_text::visible::hidden;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 pub(crate) fn width(text: &str) -> usize {
@@ -27,12 +27,11 @@ impl std::fmt::Debug for Withheld {
 
 /// A text a cell can hold: tabs become spaces, other control characters a mark.
 pub(crate) fn printable(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
-    for (i, &c) in chars.iter().enumerate() {
+    for c in text.chars() {
         match c {
             '\t' => out.push_str("    "),
-            c if c.is_control() || (hidden(c) && !selects_emoji(&chars, i)) => out.push('?'),
+            c if c.is_control() || hidden(c) => out.push('?'),
             c => out.push(c),
         }
     }
