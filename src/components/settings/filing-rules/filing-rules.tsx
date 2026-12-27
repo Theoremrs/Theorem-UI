@@ -1,12 +1,9 @@
 // SOURCING: @tanstack/react-query mutation over components/index/api, coss ui Empty, ui/button and ui/skeleton in the settings frame's sections
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Empty, EmptyDescription, EmptyTitle } from '@/components/coss/empty'
-import {
-  OwnerContext,
-  useSessionOwner,
-} from '@/components/connections/personal-context-owner'
+import { OwnerContext } from '@/components/connections/personal-context-owner'
 import { asOwner } from '@/components/index/account'
 import * as api from '@/components/index/api'
 import type {
@@ -16,8 +13,8 @@ import type {
 } from '@/components/index/contract'
 import {
   filingRulesKey,
-  forgetFilingRules,
   useCollections,
+  useFilingOwner,
   useFilingRules,
 } from '@/components/index/queries'
 import { SettingsSection } from '@/components/settings/settings-frame'
@@ -116,18 +113,9 @@ function NotRead({
 
 /** The person's filing rules. `linked` is the rule a link asked for. */
 export function FilingRules({ linked }: { linked?: string }) {
-  const client = useQueryClient()
-  const session = useSessionOwner()
+  const session = useFilingOwner()
   const signIn = useSignInConfigured()
   const { owner } = session
-
-  // Another account's rules, folders and drafts do not stay on the screen.
-  const held = useRef<string>(undefined)
-  useEffect(() => {
-    if (held.current !== undefined && held.current !== owner)
-      forgetFilingRules(client, held.current)
-    held.current = owner
-  }, [client, owner])
 
   return (
     <OwnerContext.Provider value={owner ?? ''}>
@@ -170,7 +158,11 @@ function Rules({ owner, linked }: { owner: string; linked?: string }) {
   // A failure whose card is no longer on the page.
   const [orphaned, setOrphaned] = useState('')
   // A new object each time, so the same place can be asked for twice.
-  const [focus, setFocus] = useState<{ id: string; ruleId: string }>()
+  const [focus, setFocus] = useState<{
+    id?: string
+    selector?: string
+    ruleId: string
+  }>()
   const patch = (ruleId: string, next: Partial<RuleState>) =>
     setStates((all) => ({ ...all, [ruleId]: { ...all[ruleId], ...next } }))
 
@@ -228,11 +220,13 @@ function Rules({ owner, linked }: { owner: string; linked?: string }) {
             failure = {
               ...failure,
               text: `${failure.text} ${
-                !now || now.version === rule.version
-                  ? 'Try again.'
-                  : action === 'save'
-                    ? 'Its current values are shown beside your changes.'
-                    : 'Its latest version is shown now. Check it, then try again.'
+                !now
+                  ? 'It is no longer there.'
+                  : now.version === rule.version
+                    ? 'Try again.'
+                    : action === 'save'
+                      ? 'Its current values are shown beside your changes.'
+                      : 'Its latest version is shown now. Check it, then try again.'
               }`,
             }
           }
@@ -271,8 +265,14 @@ function Rules({ owner, linked }: { owner: string; linked?: string }) {
     const card = document
       .getElementById(cardId(focus.ruleId))
       ?.closest('article')
-    if (!at || at === document.body || card?.contains(at))
-      document.getElementById(focus.id)?.focus()
+    if (!at || at === document.body || card?.contains(at)) {
+      const target = focus.selector
+        ? card?.querySelector<HTMLElement>(focus.selector)
+        : focus.id
+          ? document.getElementById(focus.id)
+          : null
+      target?.focus()
+    }
   }, [focus])
 
   const loaded = !!rules.data
@@ -316,6 +316,12 @@ function Rules({ owner, linked }: { owner: string; linked?: string }) {
         onRetry={() => void rules.refetch()}
       />
     )
+  if (!Array.isArray(rules.data.rules))
+    return (
+      <Unavailable title="Filing rules are not available on this server yet">
+        Nothing to set here until they are.
+      </Unavailable>
+    )
 
   const { rules: all, unreadable = [] } = rules.data
   const names = ruleNames(all)
@@ -340,9 +346,30 @@ function Rules({ owner, linked }: { owner: string; linked?: string }) {
         {stale ? '' : status.text}
       </p>
       {editedGone && (
-        <p role="alert" className="text-sm text-error-ink">
+        <p
+          role="alert"
+          className="flex flex-wrap items-center gap-2 text-sm text-error-ink"
+        >
           A rule you were editing is no longer there, so your changes to it
           cannot be saved.
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() =>
+              setStates((current) =>
+                Object.fromEntries(
+                  Object.entries(current).filter(
+                    ([id, item]) =>
+                      !item.draft ||
+                      item.busy ||
+                      all.some((rule) => rule.id === id),
+                  ),
+                ),
+              )
+            }
+          >
+            Dismiss
+          </Button>
         </p>
       )}
       {orphaned && (
@@ -400,6 +427,17 @@ function Rules({ owner, linked }: { owner: string; linked?: string }) {
                   collections={collections.data}
                   collectionsFailed={!collections.data && !!collections.error}
                   onRetryCollections={() => void collections.refetch()}
+                  onEdit={() => {
+                    patch(rule.id, {
+                      draft: {},
+                      base: rule,
+                      notice: undefined,
+                    })
+                    setFocus({
+                      selector: 'select[aria-label="Folder"]',
+                      ruleId: rule.id,
+                    })
+                  }}
                   onDraft={(draft, base) =>
                     patch(rule.id, { draft, base, notice: undefined })
                   }
@@ -411,7 +449,13 @@ function Rules({ owner, linked }: { owner: string; linked?: string }) {
                     })
                     setFocus({ id: cardId(rule.id), ruleId: rule.id })
                   }}
-                  onAct={(action, edit) => act(rule, action, edit)}
+                  onAct={(action, edit, version) =>
+                    act(
+                      version === undefined ? rule : { ...rule, version },
+                      action,
+                      edit,
+                    )
+                  }
                 />
               ))}
             </div>

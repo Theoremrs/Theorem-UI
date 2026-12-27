@@ -1,6 +1,7 @@
 // SOURCING: none — the plain-language wording of a filing rule, its order on the page and what a refusal means
 import { TheoremError } from '@theoremharness/sdk'
 import { NotSent } from '@/components/connections/personal-context-api'
+import { RulesNotServed } from '@/components/index/api'
 import type {
   FilingRule,
   FilingRulePredicate,
@@ -136,13 +137,16 @@ export function proposerText(rule: FilingRule): string {
 }
 
 export const day = (ms: number) =>
-  new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(ms)
+  Number.isFinite(ms)
+    ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(ms)
+    : ''
 
 export function filedText(rule: FilingRule): string {
   // The count covers the person's own documents, so none is not "never".
   if (!rule.filedCount) return 'No filed documents to show'
   const count = `Filed ${rule.filedCount} ${rule.filedCount === 1 ? 'document' : 'documents'}`
-  return typeof rule.lastFiledAtMs === 'number'
+  return typeof rule.lastFiledAtMs === 'number' &&
+    Number.isFinite(rule.lastFiledAtMs)
     ? `${count}, the last on ${day(rule.lastFiledAtMs)}`
     : count
 }
@@ -161,7 +165,8 @@ export const problemOf = (error: unknown) => {
 
 /** The server has no filing rule routes, as against having no such rule. */
 export const rulesNotServed = (error: unknown) =>
-  hasStatus(error, 405) ||
+  error instanceof RulesNotServed ||
+  hasStatus(error, 405, 501) ||
   (hasStatus(error, 404) &&
     !['rule_not_found', 'collection_not_found'].includes(
       problemOf(error).code ?? '',
@@ -235,7 +240,7 @@ export function moveFailureOf(error: unknown): Failure {
     }
   if (hasStatus(error, 409))
     return {
-      text: 'Nothing was moved: this document was filed again meanwhile. The list has been read again.',
+      text: 'Nothing was moved: this document was filed again meanwhile. Reading the list again.',
       reread: true,
     }
   if (hasStatus(error, 404))

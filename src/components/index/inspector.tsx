@@ -20,6 +20,7 @@ import {
   useCorrectFiling,
   useDocument,
   useFileDocument,
+  useFilingOwner,
   useFilingRules,
   useFilings,
   useSetPreference,
@@ -38,7 +39,9 @@ const TIER_TEXT: Record<FilingReceipt['tier'], string> = {
  * the plain sentence, so there is never a link to nothing.
  */
 function RuleAttribution({ ruleId }: { ruleId: string }) {
-  const listed = useFilingRules().data?.rules.some((rule) => rule.id === ruleId)
+  const { owner } = useFilingOwner()
+  const rules = useFilingRules(owner, Boolean(owner)).data?.rules
+  const listed = Array.isArray(rules) && rules.some((rule) => rule.id === ruleId)
   if (!listed) return `By the filing rule ${ruleId}.`
   return (
     <>

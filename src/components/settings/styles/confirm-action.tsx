@@ -23,6 +23,7 @@ type ConfirmActionProps = {
   destructive?: boolean
   disabled?: boolean
   triggerVariant?: ComponentProps<typeof Button>['variant']
+  onOpenChange?: (open: boolean) => void
   onConfirm: () => void
 }
 
@@ -36,11 +37,16 @@ export function ConfirmAction({
   destructive,
   disabled,
   triggerVariant = 'outline',
+  onOpenChange,
   onConfirm,
 }: ConfirmActionProps) {
   const [open, setOpen] = useState(false)
+  const changeOpen = (next: boolean) => {
+    setOpen(next)
+    onOpenChange?.(next)
+  }
   return (
-    <AlertDialog open={open} onOpenChange={setOpen}>
+    <AlertDialog open={open} onOpenChange={changeOpen}>
       <AlertDialogTrigger
         render={
           <Button
@@ -65,7 +71,7 @@ export function ConfirmAction({
           <Button
             variant={destructive ? 'destructive' : 'default'}
             onClick={() => {
-              setOpen(false)
+              changeOpen(false)
               onConfirm()
             }}
           >

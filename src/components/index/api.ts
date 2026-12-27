@@ -292,10 +292,31 @@ export const createCollection = (name: string) =>
 
 // Filing rules
 
+/** Answered by a server without filing-rule routes (HTML page or data without a list). */
+export class RulesNotServed extends Error {
+  constructor() {
+    super('Filing rules are not served by this server.')
+  }
+}
+
+const isFilingRuleList = (value: unknown): value is FilingRuleList =>
+  !!value &&
+  typeof value === 'object' &&
+  Array.isArray((value as { rules?: unknown }).rules)
+
 const rulePath = (ruleId: string) =>
   `${DOCUMENTS}/rules/${encodeURIComponent(ruleId)}`
 
-export const listFilingRules = () => get<FilingRuleList>(`${DOCUMENTS}/rules`)
+export const listFilingRules = async (): Promise<FilingRuleList> => {
+  try {
+    const data = await get<unknown>(`${DOCUMENTS}/rules`)
+    if (!isFilingRuleList(data)) throw new RulesNotServed()
+    return data
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new RulesNotServed()
+    throw error
+  }
+}
 
 export const filingRuleDocuments = (ruleId: string) =>
   get<FilingRuleDocument[]>(`${rulePath(ruleId)}/documents`)

@@ -9,7 +9,7 @@ import type {
 } from '@/components/index/contract'
 import { Pick } from '@/components/objects/views/controls'
 import { Button } from '@/components/ui/button'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { SOURCES, TEXT_CONDITIONS, conditionText, textOf } from './words'
 
 /** The server's limit on the conditions of one rule. */
@@ -125,6 +125,7 @@ export function RuleEditor({
   onSave: (edit: FilingRuleEdit) => void
   onCancel: () => void
 }) {
+  const folderId = useId()
   const destination = draft.destination ?? rule.destination
   const predicates = draft.predicates ?? rule.predicates
   const changes = changesTo(rule, draft)
@@ -158,17 +159,17 @@ export function RuleEditor({
         className="flex min-w-0 flex-col gap-3"
       >
         <div className="flex flex-col gap-1 text-sm">
-          <span aria-hidden="true">Folder</span>
+          <label htmlFor={folderId}>Folder</label>
           <Pick
-            autoFocus
+            id={folderId}
             label="Folder"
             value={destination}
             onChange={(next) => onDraft({ ...draft, destination: next })}
           >
             {!collections?.some((c) => c.collectionId === destination) && (
               <option value={destination}>
-                {!collections
-                  ? (rule.destinationName ?? 'Folder')
+                {!collections && rule.destinationName !== null
+                  ? rule.destinationName
                   : 'Folder no longer exists'}
               </option>
             )}

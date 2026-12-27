@@ -106,11 +106,12 @@ function FiledDocument({
             <bdi>{name}</bdi>
           </Link>
         )}
-        {typeof document.filedAtMs === 'number' && (
-          <span className="shrink-0 text-ink-muted">
-            {day(document.filedAtMs)}
-          </span>
-        )}
+        {typeof document.filedAtMs === 'number' &&
+          Number.isFinite(document.filedAtMs) && (
+            <span className="shrink-0 text-ink-muted">
+              {day(document.filedAtMs)}
+            </span>
+          )}
       </div>
       {(folder !== undefined || receiptId) && (
         <div className="flex flex-wrap items-center justify-between gap-2">

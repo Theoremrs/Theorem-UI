@@ -12,7 +12,10 @@ import {
 import { act } from 'react'
 import type { ReactNode } from 'react'
 import type { FilingRule } from '@/components/index/contract'
+import * as api from '@/components/index/api'
+import { RulesNotServed } from '@/components/index/api'
 import { Filing } from '@/components/index/inspector'
+import { day, filedText } from './words'
 import { bootstrap } from '@/lib/theorem/client'
 import {
   buttonNamed,
@@ -62,6 +65,7 @@ let intercept: (request: Request) => Response | Promise<Response> | undefined
 /** Who the session answers as, and whether this deployment has sign-in. */
 let account: { principalId: string; personKey?: string }
 let signIn: boolean
+let bootstrapResponse: (() => Response) | undefined
 let folderReads: number
 let folderList: [id: string, name: string][]
 let foldersWait: Promise<void> | undefined
@@ -79,6 +83,7 @@ beforeEach(() => {
   intercept = () => undefined
   account = { principalId: 'p' }
   signIn = true
+  bootstrapResponse = undefined
   folderReads = 0
   folderList = [
     ['c-receipts', 'Receipts'],
@@ -93,11 +98,14 @@ beforeEach(() => {
       input instanceof globalThis.Request ? input.url : String(input),
     )
     if (url.pathname.endsWith('/bootstrap'))
-      return Response.json({
-        csrfToken: 'test-csrf',
-        tenantId: 't',
-        ...account,
-      })
+      return (
+        bootstrapResponse?.() ??
+        Response.json({
+          csrfToken: 'test-csrf',
+          tenantId: 't',
+          ...account,
+        })
+      )
     if (url.pathname.endsWith('/collections')) {
       folderReads += 1
       await foldersWait
@@ -1700,5 +1708,264 @@ describe('where focus goes', () => {
     await waitFor(() => says(container, 'Moved to Travel.'))
     await settled()
     expect(focusIsOn(field)).toBe(true)
+  })
+})
+
+describe('round 2 review repros', () => {
+  test('B1: a background account switch discards another account\u2019s filed documents instead of showing them', async () => {
+    account = { principalId: 'p', personKey: PERSON_A }
+    rules = [rule({ id: 'on', filedCount: 1 })]
+    const container = await screen()
+    // Session cookie switches in another tab without a focus event yet.
+    account = { principalId: 'q', personKey: PERSON_B }
+    documents = [
+      { documentId: 'd-secret', receiptId: 'b', title: 'Person B private doc' },
+    ]
+    await press(
+      await waitFor(() => labelled('Show filed documents: File into Receipts')),
+    )
+    await waitFor(() => says(container, 'Your sign-in changed.'))
+    expect(says(container, 'Person B private doc')).toBe(false)
+  })
+
+  test('B2: first mutation after a background account switch sends nothing without waiting for focus', async () => {
+    account = { principalId: 'p', personKey: PERSON_A }
+    rules = [rule({ id: 'on' })]
+    const container = await screen()
+    const pause = await waitFor(() => buttonNamed(container, 'Pause'))
+    // Cookie changes in another tab; no focus event or bootstrap(true) has run.
+    account = { principalId: 'q', personKey: PERSON_B }
+    await press(pause)
+    await settled()
+    expect(writes().length).toBe(0)
+  })
+
+  test('B2b: pre-send bootstrap failure reports Nothing was changed instead of unconfirmed write', async () => {
+    account = { principalId: 'p', personKey: PERSON_A }
+    rules = [rule({ id: 'on' })]
+    const container = await screen()
+    const pause = await waitFor(() => buttonNamed(container, 'Pause'))
+    bootstrapResponse = () => new Response('down', { status: 503 })
+    await press(pause)
+    await waitFor(() => alerts(container).includes('Nothing was changed'))
+    expect(alerts(container)).not.toContain('did not confirm')
+    expect(writes().length).toBe(0)
+  })
+
+  test('B3: Inspector RuleAttribution caches under the active owner and forgets it on account switch', async () => {
+    account = { principalId: 'p', personKey: PERSON_A }
+    rules = [rule({ id: 'on' })]
+    const container = await show(
+      <Filing
+        documentId="d1"
+        revision={{ position: 1, contentDigest: 'sha256:1' }}
+        scope={{ kind: 'home' }}
+      />,
+    )
+    await waitFor(() => container.querySelector('a'))
+    expect(
+      clients[0]!.getQueryData(['theorem', 'index', 'filing-rules']),
+    ).toBeUndefined()
+    account = { principalId: 'q', personKey: PERSON_B }
+    rules = []
+    await act(async () => void window.dispatchEvent(new Event('focus')))
+    await waitFor(() => !container.querySelector('a'))
+    expect(
+      clients[0]!
+        .getQueryCache()
+        .findAll({ queryKey: ['theorem', 'index', 'filing-rules'] })
+        .some((q) =>
+          q.queryKey.includes(JSON.stringify(['t', 'person', PERSON_A])),
+        ),
+    ).toBe(false)
+  })
+
+  test('B4: Delete confirm dialog pins the version seen when opened', async () => {
+    rules = [rule({ id: 'on', version: 1 })]
+    const container = await screen()
+    await press(await waitFor(() => buttonNamed(container, 'Delete')))
+    const confirm = await waitFor(() =>
+      buttonNamed(document.body, 'Delete rule'),
+    )
+    rules = [rule({ id: 'on', version: 2, reason: 'edited elsewhere' })]
+    await reread()
+    await press(confirm)
+    await waitFor(() => writes().length === 1)
+    expect(writes()[0]!.method).toBe('DELETE')
+    expect(writes()[0]!.query).toBe('?expectedVersion=1')
+  })
+
+  test('B5: a rule moving groups while its editor is open does not steal focus from another rule', async () => {
+    rules = [
+      rule({ id: 'r1', state: 'active' }),
+      rule({
+        id: 'r2',
+        state: 'active',
+        destination: 'c-travel',
+        destinationName: 'Travel',
+      }),
+    ]
+    const container = await screen()
+    await press(await waitFor(() => labelled('Edit: File into Receipts')))
+    await press(await waitFor(() => labelled('Edit: File into Travel')))
+    const r2Why = card(container, 'r2').querySelector('textarea')!
+    await focusOn(r2Why)
+    expect(focusIsOn(r2Why)).toBe(true)
+
+    rules = [
+      rule({ id: 'r1', state: 'paused', version: 2 }),
+      rule({
+        id: 'r2',
+        state: 'active',
+        destination: 'c-travel',
+        destinationName: 'Travel',
+      }),
+    ]
+    await reread()
+    await settled()
+    expect(focusIsOn(r2Why)).toBe(true)
+  })
+
+  test.each([
+    [
+      '501 Not Implemented',
+      () => new Response('not implemented', { status: 501 }),
+    ],
+    [
+      'HTML SPA fallback page',
+      () =>
+        new Response('<!doctype html><html><body>app</body></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        }),
+    ],
+    ['200 JSON without a rules list', () => Response.json({})],
+  ])(
+    'B6: %s shows not-available words on the screen and does not throw in the inspector',
+    async (_label, answer) => {
+      intercept = (request) => (request.method === 'GET' ? answer() : undefined)
+      const container = await screen()
+      expect(text(container)).toContain(
+        'Filing rules are not available on this server yet',
+      )
+      const inspector = await show(
+        <Filing
+          documentId="d1"
+          revision={{ position: 1, contentDigest: 'sha256:1' }}
+          scope={{ kind: 'home' }}
+        />,
+      )
+      await waitFor(() => says(inspector, 'By the filing rule on.'))
+      expect(inspector.querySelector('a')).toBeNull()
+    },
+  )
+
+  test('B6b: listFilingRules rejects HTML and data without a rules list as RulesNotServed', async () => {
+    intercept = () => Response.json({})
+    await expect(api.listFilingRules()).rejects.toBeInstanceOf(RulesNotServed)
+    intercept = () =>
+      new Response('<!doctype html><html></html>', {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+      })
+    await expect(api.listFilingRules()).rejects.toBeInstanceOf(RulesNotServed)
+  })
+
+  test('optional fix: day and filedText guard non-finite timestamps without throwing RangeError', () => {
+    expect(day(Number.NaN)).toBe('')
+    expect(day(Number.POSITIVE_INFINITY)).toBe('')
+    expect(
+      filedText(rule({ id: 'x', filedCount: 2, lastFiledAtMs: Number.NaN })),
+    ).toBe('Filed 2 documents')
+  })
+
+  test('optional fixes: missing folder while loading, dismissible edited-gone alert, deleted 409 copy, non-finite date, visible folder label', async () => {
+    // Missing folder while collections are still loading + visible <label> for Folder
+    const waitFolders = held()
+    foldersWait = waitFolders.promise
+    rules = [
+      rule({
+        id: 'missing',
+        destination: 'c-gone',
+        destinationName: null,
+        filedCount: 2,
+        lastFiledAtMs: Number.NaN,
+      }),
+    ]
+    const container = await screen()
+    expect(text(container)).toContain('Filed 2 documents.')
+    await press(await waitFor(() => labelled('Edit: Folder no longer exists')))
+    const folderLabel = [...container.querySelectorAll('label')].find((l) =>
+      l.textContent.trim().startsWith('Folder'),
+    )
+    expect(folderLabel).toBeDefined()
+    const folderSelect = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Folder"]',
+    )!
+    expect(folderSelect.options[0]?.textContent).toBe('Folder no longer exists')
+    await waitFolders.release()
+
+    // Dismissing the edited-gone alert clears it
+    await type(why(container), 'keep me')
+    rules = []
+    await reread()
+    await waitFor(() =>
+      alerts(container).includes('A rule you were editing is no longer there'),
+    )
+    const dismiss = buttonNamed(container, 'Dismiss')
+    expect(dismiss).toBeDefined()
+    await press(dismiss!)
+    await settled()
+    expect(alerts(container)).not.toContain(
+      'A rule you were editing is no longer there',
+    )
+  })
+
+  test('optional fix: 409 conflict when rule disappeared does not tell the person to Try again', async () => {
+    rules = [rule({ id: 'on', version: 1 })]
+    intercept = (request) => {
+      if (request.method === 'POST') {
+        rules = []
+        return problem(409, 'rule_version_conflict', 'version mismatch')
+      }
+      return undefined
+    }
+    const container = await screen()
+    await press(await waitFor(() => buttonNamed(container, 'Pause')))
+    await waitFor(() => alerts(container).includes('changed somewhere else'))
+    expect(alerts(container)).not.toContain('Try again')
+    expect(alerts(container)).toContain('no longer there')
+  })
+
+  test('optional fix: 409 move failure uses present progressive instead of premature past tense', async () => {
+    rules = [rule({ id: 'on', filedCount: 1 })]
+    documents = [
+      {
+        documentId: 'd1',
+        receiptId: 'a',
+        currentReceiptId: 'now',
+        title: 'March invoice',
+        folder: { id: 'c-receipts', name: 'Receipts' },
+      },
+    ]
+    intercept = (request) =>
+      request.path.endsWith('/corrections')
+        ? problem(409, 'filing_conflict', 'moved already')
+        : undefined
+    const container = await screen()
+    await press(
+      await waitFor(() => labelled('Show filed documents: File into Receipts')),
+    )
+    await press(await waitFor(() => labelled('Move to\u2026 March invoice')))
+    await press(
+      await waitFor(() =>
+        [...document.body.querySelectorAll('[role="menuitem"]')].find(
+          (item) => item.textContent === 'Travel',
+        ),
+      ),
+    )
+    await waitFor(() => alerts(container).includes('filed again meanwhile'))
+    expect(alerts(container)).not.toContain('has been read again')
+    expect(alerts(container)).toContain('Reading the list again')
   })
 })

@@ -6,10 +6,14 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
+import { useEffect, useRef } from 'react'
+import { AccountChanged } from '@/components/connections/personal-context-api'
+import { useSessionOwner } from '@/components/connections/personal-context-owner'
 import { hasStatus, isSignedOut } from '@/lib/theorem/client'
 import type { MutationGuard } from '@/lib/theorem/client'
-import { asOwner } from './account'
+import { asOwner, readFor } from './account'
 import * as api from './api'
+import { RulesNotServed } from './api'
 import type { ViewDraft } from './api'
 import { scopeKey } from './contract'
 import type {
@@ -50,20 +54,21 @@ const keys = {
 const MATERIAL = [...INDEX, 'material'] as const
 
 const retry = (failures: number, error: unknown) =>
-  !isSignedOut(error) && failures < 1
+  !isSignedOut(error) && !(error instanceof AccountChanged) && failures < 1
 
 /** `owner` keeps one account's answer from being shown to the next. */
 export const useCollections = (owner?: string) =>
   useQuery({
     queryKey: owner ? [...keys.collections, owner] : keys.collections,
-    queryFn: api.listCollections,
+    queryFn: () =>
+      owner ? readFor(owner, api.listCollections) : api.listCollections(),
     staleTime: 30_000,
     retry,
   })
 
 export const filingRulesKey = keys.filingRules
 
-/** Drops what the rules screen read for an account that is no longer signed in. */
+/** Drops what the rules screen or inspector read for an account that is no longer signed in. */
 export function forgetFilingRules(client: QueryClient, owner: string) {
   for (const queryKey of [
     [...keys.filingRules, owner],
@@ -71,16 +76,36 @@ export function forgetFilingRules(client: QueryClient, owner: string) {
     [...INDEX, 'filing-rule-documents', owner],
   ])
     client.removeQueries({ queryKey })
+  client.removeQueries({ queryKey: keys.filingRules, exact: true })
 }
 
-export const useFilingRules = (owner?: string) =>
+/** Tracks the signed-in owner and forgets the earlier account's filing-rule cache on switch. */
+export function useFilingOwner() {
+  const client = useQueryClient()
+  const session = useSessionOwner()
+  const { owner } = session
+  const held = useRef<string>(undefined)
+  useEffect(() => {
+    if (held.current !== undefined && held.current !== owner)
+      forgetFilingRules(client, held.current)
+    held.current = owner
+  }, [client, owner])
+  return session
+}
+
+export const useFilingRules = (owner?: string, enabled = true) =>
   useQuery({
     queryKey: owner ? [...keys.filingRules, owner] : keys.filingRules,
-    queryFn: api.listFilingRules,
+    queryFn: () =>
+      owner ? readFor(owner, api.listFilingRules) : api.listFilingRules(),
+    enabled,
     staleTime: 10_000,
-    // A refusal or an absent route does not improve by asking again.
+    // A refusal, account switch, or absent route does not improve by asking again.
     retry: (failures, error) =>
-      !hasStatus(error, 401, 403, 404, 405) && failures < 1,
+      !(error instanceof AccountChanged) &&
+      !(error instanceof RulesNotServed) &&
+      !hasStatus(error, 401, 403, 404, 405, 501) &&
+      failures < 1,
   })
 
 export const useFilingRuleDocuments = (
@@ -90,8 +115,8 @@ export const useFilingRuleDocuments = (
 ) =>
   useQuery({
     queryKey: keys.filingRuleDocuments(ruleId, owner),
-    queryFn: () => api.filingRuleDocuments(ruleId),
-    enabled,
+    queryFn: () => readFor(owner, () => api.filingRuleDocuments(ruleId)),
+    enabled: enabled && Boolean(owner),
     retry,
   })
 

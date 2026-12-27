@@ -1,5 +1,5 @@
 // SOURCING: coss ui Badge, ui/button, the settings frame's SettingsBox and styles/confirm-action (coss AlertDialog) for delete
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
 import type {
   Collection,
@@ -57,6 +57,7 @@ export function RuleCard({
   collections,
   collectionsFailed,
   onRetryCollections,
+  onEdit,
   onDraft,
   onClose,
   onAct,
@@ -67,12 +68,14 @@ export function RuleCard({
   collections: Collection[] | undefined
   collectionsFailed: boolean
   onRetryCollections: () => void
+  onEdit: () => void
   onDraft: (draft: FilingRuleEdit, base: FilingRule) => void
   onClose: () => void
-  onAct: (action: Action, edit?: FilingRuleEdit) => void
+  onAct: (action: Action, edit?: FilingRuleEdit, version?: number) => void
 }) {
   const conditions = useId()
   const missing = useId()
+  const [confirmVersion, setConfirmVersion] = useState<number>()
   const proposal = rule.state === 'pending-consent'
   const busy = !!state.busy
   const gone = rule.destinationName === null
@@ -193,7 +196,7 @@ export function RuleCard({
                 disabled={busy}
                 aria-label={`Edit: ${name.text}`}
                 aria-describedby={conditions}
-                onClick={() => onDraft({}, rule)}
+                onClick={onEdit}
               >
                 Edit
               </Button>
@@ -217,7 +220,12 @@ export function RuleCard({
                 destructive
                 disabled={busy}
                 triggerVariant="ghost"
-                onConfirm={() => onAct('delete')}
+                onOpenChange={(open) =>
+                  setConfirmVersion(open ? rule.version : undefined)
+                }
+                onConfirm={() =>
+                  onAct('delete', undefined, confirmVersion ?? rule.version)
+                }
               />
             </div>
           </>
