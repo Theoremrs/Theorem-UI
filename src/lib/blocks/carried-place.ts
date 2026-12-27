@@ -34,7 +34,6 @@ const placeSchema = z.object({
         focused: z.boolean().optional(),
         text: z.string().max(1024).optional(),
         uncommitted: z.boolean().optional(),
-        unsaved: z.boolean().optional(),
         selection: z
           .object({
             start: z.number(),
@@ -98,12 +97,14 @@ export async function carryPlace(
   from: FrameConnection,
   to: FrameConnection,
   before?: PlaceView,
+  stop?: () => boolean,
 ): Promise<void> {
   let given: string | undefined
   const deadline = Date.now() + RESTORE_MS
   for (let round = 0; round < 3; round++) {
+    if (stop?.()) return
     const place = await readPlace(from)
-    if (!place) return
+    if (!place || stop?.()) return
     const next = JSON.stringify(place)
     if (next === given) return
     given = next
@@ -111,12 +112,12 @@ export async function carryPlace(
     await ask(
       to,
       'frame.restore_place',
-      { place, before, within, standby: true },
+      { place, before, within },
       within + PLACE_TIMEOUT_MS,
     )
   }
 }
 
-export function focusPlace(connection: FrameConnection, focus = true): void {
-  void ask(connection, 'frame.focus_place', { focus })
+export function focusPlace(connection: FrameConnection): void {
+  void ask(connection, 'frame.focus_place', {})
 }

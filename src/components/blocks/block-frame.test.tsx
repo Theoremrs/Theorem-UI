@@ -4,11 +4,12 @@ import { afterEach, expect, test } from 'bun:test'
 import { act } from 'react'
 import type { BridgeHost } from '@/lib/blocks/bridge'
 import { inlineFillHeight } from '@/lib/blocks/presentation'
-import { call } from '@/lib/blocks/sandbox/protocol'
-import type { PageMethods } from '@/lib/blocks/sandbox/protocol'
+import { call, serve } from '@/lib/blocks/sandbox/protocol'
+import type { PageMethods, SandboxMethods } from '@/lib/blocks/sandbox/protocol'
 import { StateReplica } from '@/lib/blocks/state'
-import type { FrameRoom } from './block-frame'
+import type { FrameRoom, SwapStatusSnapshot } from './block-frame'
 import { BlockFrame } from './block-frame'
+import { holdRestoreWrites } from '@/lib/blocks/sandbox/restore-writes'
 import { connectAppFrame } from '../../../test/blocks/app-frame'
 import { memoryWorkspace } from '../../../test/blocks/memory-workspace'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
@@ -180,4 +181,182 @@ test('a replacement with no readiness tag takes over only once its document has 
   await waitFor(() => !old.isConnected)
   first.close()
   next.close()
+})
+
+test('a superseded standby stops after await in verifyReady and never restores place into a stale frame', async () => {
+  let releaseCheck!: () => void
+  let checkStarted = false
+  let v2Restores = 0
+  let v3Restores = 0
+  const bridge = host()
+  const app = (src: string, verify?: () => Promise<{ ok: true }>) => (
+    <BlockFrame
+      src={src}
+      host={bridge}
+      title="App"
+      doubleBuffer
+      verifyStandbyReady={verify}
+    />
+  )
+  const { container, rerender } = await render(
+    app('https://blocks.test/v1.html'),
+  )
+  const v1 = await resized(container, { height: 300 })
+  serve<SandboxMethods, 'frame.read_place'>(v1.rpc, 'frame.read_place', () => ({
+    fields: [
+      { keys: ['id:q'], kind: 'input:text', changed: true, value: 'invoice 7' },
+    ],
+  }))
+
+  await rerender(
+    app('https://blocks.test/v2.html', async () => {
+      checkStarted = true
+      await new Promise<void>((resolve) => {
+        releaseCheck = resolve
+      })
+      return { ok: true }
+    }),
+  )
+  const standby = '[data-slot=block-frame-standby] iframe'
+  const v2 = await connectAppFrame(container, standby)
+  serve<SandboxMethods, 'frame.restore_place'>(
+    v2.rpc,
+    'frame.restore_place',
+    () => {
+      v2Restores++
+      return null
+    },
+  )
+  await act(() =>
+    call<PageMethods, 'frame.ready'>(v2.rpc, 'frame.ready', {
+      hydrated: true,
+      subjectRendered: true,
+      interactionReady: true,
+    }),
+  )
+  await waitFor(() => checkStarted)
+
+  // Supersede v2 with v3 while v2's verifyReady is awaiting.
+  await rerender(app('https://blocks.test/v3.html'))
+  const v3 = await connectAppFrame(container, standby)
+  serve<SandboxMethods, 'frame.restore_place'>(
+    v3.rpc,
+    'frame.restore_place',
+    () => {
+      v3Restores++
+      return null
+    },
+  )
+  releaseCheck()
+  await act(() =>
+    call<PageMethods, 'frame.ready'>(v3.rpc, 'frame.ready', {
+      hydrated: true,
+      subjectRendered: true,
+      interactionReady: true,
+    }),
+  )
+  await waitFor(() => v3Restores > 0)
+  expect(v2Restores).toBe(0)
+  v1.close()
+  v2.close()
+  v3.close()
+})
+
+test('open anyway during a running check stops the stale check so the new frame keeps working and saves later writes', async () => {
+  let releaseCheck!: () => void
+  let checkStarted = false
+  let v2Restores = 0
+  let v2Restoring = false
+  let status: SwapStatusSnapshot | undefined
+  const pushed: Array<number> = []
+  const state = new StateReplica({
+    load: async () => null,
+    push: async (update) => {
+      pushed.push(update.byteLength)
+    },
+    subscribe: () => () => {},
+  })
+  const bridge: BridgeHost = {
+    client: memoryWorkspace({}),
+    state,
+    run: async (target) => ({ status: 'not-wired', target, message: '' }),
+  }
+  const app = (src: string, verify?: () => Promise<{ ok: true }>) => (
+    <BlockFrame
+      src={src}
+      host={bridge}
+      title="App"
+      doubleBuffer
+      stallAfterMs={25}
+      verifyStandbyReady={verify}
+      onSwapStatus={(next) => {
+        status = next
+      }}
+    />
+  )
+  const { container, rerender } = await render(
+    app('https://blocks.test/v1.html'),
+  )
+  const v1 = await resized(container, { height: 300 })
+  serve<SandboxMethods, 'frame.read_place'>(v1.rpc, 'frame.read_place', () => ({
+    fields: [
+      { keys: ['id:q'], kind: 'input:text', changed: true, value: 'before' },
+    ],
+  }))
+
+  await rerender(
+    app('https://blocks.test/v2.html', async () => {
+      checkStarted = true
+      await new Promise<void>((resolve) => {
+        releaseCheck = resolve
+      })
+      return { ok: true }
+    }),
+  )
+  const standby = '[data-slot=block-frame-standby] iframe'
+  const v2 = await connectAppFrame(container, standby)
+  holdRestoreWrites(v2.rpc, () => v2Restoring)
+  serve<SandboxMethods, 'frame.restore_place'>(
+    v2.rpc,
+    'frame.restore_place',
+    () => {
+      v2Restores++
+      v2Restoring = true
+      return null
+    },
+  )
+  await act(() =>
+    call<PageMethods, 'frame.ready'>(v2.rpc, 'frame.ready', {
+      hydrated: true,
+      subjectRendered: true,
+      interactionReady: true,
+    }),
+  )
+  await waitFor(() => checkStarted && Boolean(status?.stalled))
+
+  // Person clicks "Open the new version anyway" while the first verifyReady is running.
+  await act(async () => {
+    status!.stalled!.openAnyway()
+  })
+  await waitFor(() => status?.preparing === false)
+  // Forced swap restored v2 once; simulate the person now using v2 (hold ended).
+  expect(v2Restores).toBe(1)
+  v2Restoring = false
+
+  // Now the stale first verifyReady resolves: it must NOT call restore_place again.
+  releaseCheck()
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  expect(v2Restores).toBe(1)
+  expect(v2Restoring).toBe(false)
+
+  // Later writes from the active v2 frame are saved cleanly.
+  await call<PageMethods, 'state.set'>(v2.rpc, 'state.set', {
+    name: 'recent',
+    key: 'last',
+    value: 'after open anyway',
+  })
+  expect(state.snapshot('recent')).toEqual({ last: 'after open anyway' })
+  expect(pushed.length).toBeGreaterThanOrEqual(1)
+  v1.close()
+  v2.close()
 })

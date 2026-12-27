@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router'
-import { cleanup, render } from '../../../test/blocks/render'
-import type { DelegationPart } from '@/lib/theorem/delegations'
-import { DelegationBody } from './delegation-parts'
+import { cleanup, click, render } from '../../../test/blocks/render'
+import type { DelegationPart, ReviewPart } from '@/lib/theorem/delegations'
+import { DelegationBody, ReviewCard } from './delegation-parts'
 
 afterEach(cleanup)
 
@@ -130,4 +130,119 @@ test('a reviewed delegation without a verdict reads as reviewed', async () => {
   const { container } = await view(reviewed)
   expect(container.textContent).toContain('Reviewed')
   expect(container.textContent).not.toContain('Discussed')
+})
+
+function reviewPart(overrides?: Partial<ReviewPart>): ReviewPart {
+  return {
+    reviewId: 'rev-test',
+    intent: { intentId: 'intent-1', revision: 1 },
+    intentOutcome: 'accepted',
+    verdicts: [
+      {
+        delegationId: '11111111-2222-4333-8444-555555555555',
+        verdict: 'accept',
+        rationale: 'Checks passed.',
+        roleLabel: 'Code implementer',
+      },
+      {
+        delegationId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+        verdict: 'accept',
+        rationale: 'Updated docs.',
+      },
+    ],
+    admissions: [],
+    summary: 'Changes verified and accepted.',
+    reviewerRole: 'front',
+    decidedAtMs: 42,
+    ...overrides,
+  }
+}
+
+async function renderReview(data: unknown) {
+  return render(
+    <ReviewCard
+      type="data"
+      name="theorem-review"
+      data={data}
+      status={{ type: 'complete' }}
+    />,
+  )
+}
+
+test('ReviewCard omits uncommitted notice and section when notCommitted is absent or empty', async () => {
+  for (const notCommitted of [undefined, []]) {
+    const { container } = await renderReview(reviewPart({ notCommitted }))
+    expect(container.textContent).toContain('Intent accepted')
+    expect(
+      container.querySelector('[data-slot="theorem-review-uncommitted-notice"]'),
+    ).toBeNull()
+    expect(container.textContent).not.toContain('without a commit')
+
+    const trigger = container.querySelector('[data-slot="collapsible-trigger"]')
+    expect(trigger).not.toBeNull()
+    await click(trigger!)
+    expect(container.textContent).not.toContain('Not committed')
+    await cleanup()
+  }
+})
+
+test('ReviewCard surfaces uncommitted changes while collapsed and details sanitized reasons when expanded', async () => {
+  const labeledId = '11111111-2222-4333-8444-555555555555'
+  const unlabeledId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+  const { container } = await renderReview(
+    reviewPart({
+      notCommitted: [
+        {
+          delegationId: labeledId,
+          reason: 'Pre-commit hook failed:\u001b[31m lint error\u001b[0m',
+        },
+        {
+          delegationId: unlabeledId,
+          reason: 'Commit blocked by \u202Espoofed\u2066 hook\nexit 1',
+        },
+      ],
+    }),
+  )
+
+  const notice = container.querySelector(
+    '[data-slot="theorem-review-uncommitted-notice"]',
+  )
+  expect(notice?.textContent).toBe('Changes kept on disk without a commit')
+  expect(container.textContent).toContain('Intent accepted')
+  expect(container.textContent).not.toContain(labeledId)
+  expect(container.textContent).not.toContain(unlabeledId)
+
+  const trigger = container.querySelector('[data-slot="collapsible-trigger"]')
+  expect(trigger).not.toBeNull()
+  await click(trigger!)
+
+  const sectionHeadings = [...container.querySelectorAll('h4')].map(
+    (heading) => heading.textContent,
+  )
+  expect(sectionHeadings).toContain('Not committed')
+
+  const expandedText = container.textContent
+  expect(expandedText.replace(/\s+/g, ' ')).toContain(
+    "These changes are still in this run's working copy on the server, but they are not in a commit. Commit them there, or ask whoever runs the server to.",
+  )
+  expect(expandedText).toContain(
+    'Code implementer: Pre-commit hook failed:\\u001B[31m lint error\\u001B[0m',
+  )
+  expect(expandedText).toContain(
+    'Commit blocked by \\u202Espoofed\\u2066 hook\\u000Aexit 1',
+  )
+  expect(expandedText).not.toContain(labeledId)
+  expect(expandedText).not.toContain(unlabeledId)
+  expect(expandedText).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+})
+
+test('ReviewCard ignores malformed notCommitted payloads at runtime', async () => {
+  const { container } = await renderReview({
+    ...reviewPart(),
+    notCommitted: 'malformed',
+  })
+  expect(container.textContent).toContain('Intent accepted')
+  expect(
+    container.querySelector('[data-slot="theorem-review-uncommitted-notice"]'),
+  ).toBeNull()
 })

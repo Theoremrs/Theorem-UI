@@ -18,7 +18,16 @@ import {
   observeHeight,
   observeSnapshots,
 } from './display'
-import { CELL_STATUS_EVENT, MAX_CELL_ERROR, MAX_CELL_SHOWS, MAX_CELL_STATUSES, MAX_FRAME_ERRORS, call, rpcOver, serve } from './protocol'
+import {
+  CELL_STATUS_EVENT,
+  MAX_CELL_ERROR,
+  MAX_CELL_SHOWS,
+  MAX_CELL_STATUSES,
+  MAX_FRAME_ERRORS,
+  call,
+  rpcOver,
+  serve,
+} from './protocol'
 import type {
   ArtifactObservation,
   CapabilityInvokeParams,
@@ -45,6 +54,7 @@ import {
   presentationNow,
   whenPresentationRead,
 } from './presentation'
+import { EDIT_SETTLE_MS, watchFrameInteractions } from './interactions'
 import { keepPlace } from './place'
 import { DroppedByRestore, holdRestoreWrites } from './restore-writes'
 import { THEME_EVENT, applyAppTheme, applyTheme } from './theme'
@@ -73,9 +83,7 @@ let chosen: ViewSelection | null = null
 let reportSelection: (event?: Event) => void = () => {}
 
 type HandoffExporter = () =>
-  | FrameHandoffSnapshot
-  | null
-  | Promise<FrameHandoffSnapshot | null>
+  FrameHandoffSnapshot | null | Promise<FrameHandoffSnapshot | null>
 type HandoffAdopter = (
   snapshot: FrameHandoffSnapshot,
 ) => FrameHandoffAdoptionResult | Promise<FrameHandoffAdoptionResult>
@@ -84,7 +92,9 @@ type HandoffDeltaExporter = (
 ) => Array<Record<string, unknown>> | Promise<Array<Record<string, unknown>>>
 type HandoffDeltaApplier = (
   deltas: Array<Record<string, unknown>>,
-) => { appliedDeltaIds: Array<string> } | Promise<{ appliedDeltaIds: Array<string> }>
+) =>
+  | { appliedDeltaIds: Array<string> }
+  | Promise<{ appliedDeltaIds: Array<string> }>
 type LiveConstructionHandler = (
   request: LiveConstructionRequest,
 ) => LiveConstructionResult | Promise<LiveConstructionResult>
@@ -174,28 +184,44 @@ const context = connectToPage().then((port) => {
     }
     return null
   })
-  serve<SandboxMethods, 'presentation.changed'>(rpc, 'presentation.changed', (presentation) => {
-    applyPresentation(presentation)
-    return null
-  })
-  serve<SandboxMethods, 'controls.list'>(rpc, 'controls.list', () => listControls())
+  serve<SandboxMethods, 'presentation.changed'>(
+    rpc,
+    'presentation.changed',
+    (presentation) => {
+      applyPresentation(presentation)
+      return null
+    },
+  )
+  serve<SandboxMethods, 'controls.list'>(rpc, 'controls.list', () =>
+    listControls(),
+  )
   serve<SandboxMethods, 'controls.act'>(rpc, 'controls.act', (act) => {
     place.release()
     return actOnControl(act)
   })
-  serve<SandboxMethods, 'frame.read_place'>(rpc, 'frame.read_place', () => place.read())
-  serve<SandboxMethods, 'frame.restore_place'>(rpc, 'frame.restore_place', async (params) => {
-    await place.restore(params.place, params.before, params.within, params.standby)
+  serve<SandboxMethods, 'frame.read_place'>(rpc, 'frame.read_place', () =>
+    place.read(),
+  )
+  serve<SandboxMethods, 'frame.restore_place'>(
+    rpc,
+    'frame.restore_place',
+    async (params) => {
+      await place.restore(params.place, params.before, params.within)
+      return null
+    },
+  )
+  serve<SandboxMethods, 'frame.focus_place'>(rpc, 'frame.focus_place', () => {
+    place.focus()
     return null
   })
-  serve<SandboxMethods, 'frame.focus_place'>(rpc, 'frame.focus_place', (params) => {
-    place.focus(params.focus)
-    return null
-  })
-  serve<SandboxMethods, 'frame.export_state'>(rpc, 'frame.export_state', async () => {
-    if (!handoffExporter) return null
-    return await handoffExporter()
-  })
+  serve<SandboxMethods, 'frame.export_state'>(
+    rpc,
+    'frame.export_state',
+    async () => {
+      if (!handoffExporter) return null
+      return await handoffExporter()
+    },
+  )
   serve<SandboxMethods, 'frame.await_adopter'>(
     rpc,
     'frame.await_adopter',
@@ -226,7 +252,10 @@ const context = connectToPage().then((port) => {
               reason:
                 'Standby candidate does not implement required simulation/construction state handoff adoption.',
             }
-          : { ok: true, summary: 'No adopter registered; optional handoff skipped.' }
+          : {
+              ok: true,
+              summary: 'No adopter registered; optional handoff skipped.',
+            }
       }
       try {
         const outcome = await handoffAdopter(snapshot)
@@ -319,7 +348,10 @@ const context = connectToPage().then((port) => {
     },
   )
   observeHeight((height, fills) => {
-    void call<PageMethods, 'frame.resize'>(rpc, 'frame.resize', { height, fills })
+    void call<PageMethods, 'frame.resize'>(rpc, 'frame.resize', {
+      height,
+      fills,
+    })
   })
   observeSnapshots((html, outline) => {
     void call<PageMethods, 'frame.snapshot'>(rpc, 'frame.snapshot', {
@@ -401,76 +433,21 @@ const context = connectToPage().then((port) => {
     ).catch(() => {})
   })
 
-  // Relay in-iframe pointer drag and IME composition lifecycle to the host so
-  // standby swaps safely defer across the iframe boundary (events inside an
-  // iframe never bubble to the parent document).
-  const activePointers = new Set<number>()
-  let pointerEngaged = false
-  let compositionEngaged = false
-  const emitInteraction = (state: FrameInteractionState) => {
-    void call<PageMethods, 'frame.interaction_state'>(
-      rpc,
-      'frame.interaction_state',
-      state,
-    ).catch(() => {})
-  }
-  const setPointerEngaged = (active: boolean) => {
-    if (pointerEngaged === active) return
-    pointerEngaged = active
-    emitInteraction({ kind: 'pointer', active })
-  }
-  const setCompositionEngaged = (active: boolean) => {
-    if (compositionEngaged === active) return
-    compositionEngaged = active
-    emitInteraction({ kind: 'composition', active })
-  }
-  const releasePointer = (pointerId: number) => {
-    if (!activePointers.delete(pointerId)) return
-    if (activePointers.size === 0) setPointerEngaged(false)
-  }
-  const clearAllInteractions = () => {
-    activePointers.clear()
-    setPointerEngaged(false)
-    setCompositionEngaged(false)
-  }
-  document.addEventListener(
-    'pointerdown',
-    (event) => {
-      if (event.pointerType === 'mouse' && event.button !== 0) return
-      activePointers.add(event.pointerId)
-      setPointerEngaged(true)
+  // Relay in-iframe pointer drag, IME composition, and recent field editing to
+  // the host so standby swaps safely defer across the iframe boundary (events
+  // inside an iframe never bubble to the parent document).
+  watchFrameInteractions(
+    document,
+    window,
+    (state: FrameInteractionState) => {
+      void call<PageMethods, 'frame.interaction_state'>(
+        rpc,
+        'frame.interaction_state',
+        state,
+      ).catch(() => {})
     },
-    true,
+    { isWriting: place.writing, settleMs: EDIT_SETTLE_MS },
   )
-  window.addEventListener(
-    'pointerup',
-    (event) => releasePointer(event.pointerId),
-    true,
-  )
-  window.addEventListener(
-    'pointercancel',
-    (event) => releasePointer(event.pointerId),
-    true,
-  )
-  document.addEventListener(
-    'lostpointercapture',
-    (event) => releasePointer(event.pointerId),
-    true,
-  )
-  document.addEventListener(
-    'compositionstart',
-    () => setCompositionEngaged(true),
-    true,
-  )
-  document.addEventListener(
-    'compositionend',
-    () => setCompositionEngaged(false),
-    true,
-  )
-  window.addEventListener('blur', clearAllInteractions)
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) clearAllInteractions()
-  })
   // A click collapses the text selection after pointerup has reported what it
   // pointed at; only a selection with text in it is news.
   document.addEventListener('selectionchange', () => {
@@ -522,7 +499,8 @@ window.addEventListener('unhandledrejection', (event) => {
 let statuses = 0
 window.addEventListener(CELL_STATUS_EVENT, (event) => {
   if (statuses++ >= MAX_CELL_STATUSES) return
-  const { cell, stage, error, shows } = (event as CustomEvent<CellStatus>).detail
+  const { cell, stage, error, shows } = (event as CustomEvent<CellStatus>)
+    .detail
   const status: CellStatus = {
     cell: cell.slice(0, 200),
     stage,
@@ -530,7 +508,9 @@ window.addEventListener(CELL_STATUS_EVENT, (event) => {
     ...(shows !== undefined && { shows: shows.slice(0, MAX_CELL_SHOWS) }),
   }
   void context
-    .then(({ cells }) => call<PageMethods, 'frame.status'>(cells.rpc, 'frame.status', status))
+    .then(({ cells }) =>
+      call<PageMethods, 'frame.status'>(cells.rpc, 'frame.status', status),
+    )
     .catch(() => {})
 })
 
@@ -553,20 +533,34 @@ const theorem = {
    */
   dossier: {
     ask: async (text: string, context: DossierContext = {}) => {
-      await call<PageMethods, 'dossier.ask'>((await context_()).rpc, 'dossier.ask', { text, context })
+      await call<PageMethods, 'dossier.ask'>(
+        (await context_()).rpc,
+        'dossier.ask',
+        { text, context },
+      )
     },
     /** Calls `listener` with the App's part of the conversation, and again when it changes. */
     watch(listener: DossierListener): () => void {
       dossierListeners.add(listener)
       if (dossierState) listener(dossierState)
       dossierWatch ??= context_()
-        .then(({ rpc }) => call<PageMethods, 'dossier.watch'>(rpc, 'dossier.watch', {}))
-        .then(tellDossier, () => tellDossier({ available: false, running: false, messages: [] }))
+        .then(({ rpc }) =>
+          call<PageMethods, 'dossier.watch'>(rpc, 'dossier.watch', {}),
+        )
+        .then(tellDossier, () =>
+          tellDossier({ available: false, running: false, messages: [] }),
+        )
       return () => dossierListeners.delete(listener)
     },
     /** Opens this App's source where `name` is written, for the person to read. */
     source: async (name: string) =>
-      (await call<PageMethods, 'dossier.source'>((await context_()).rpc, 'dossier.source', { name })).found,
+      (
+        await call<PageMethods, 'dossier.source'>(
+          (await context_()).rpc,
+          'dossier.source',
+          { name },
+        )
+      ).found,
   },
   /**
    * A model's run, cycle by cycle, written as a Rerun recording by Rerun's
@@ -574,7 +568,11 @@ const theorem = {
    */
   trace: {
     recording: async (trace: ModelTrace) =>
-      call<PageMethods, 'trace.recording'>((await context_()).rpc, 'trace.recording', trace),
+      call<PageMethods, 'trace.recording'>(
+        (await context_()).rpc,
+        'trace.recording',
+        trace,
+      ),
   },
   /**
    * Keeps runs and results beyond this open App, for this person: a question
@@ -587,33 +585,62 @@ const theorem = {
      * observations continuing from index 0 with no gaps). A run that names no
      * source is recorded as run by this App's revision.
      */
-    record: async (run: object, domain: string, observations: Array<ArtifactObservation>) =>
-      call<PageMethods, 'artifacts.record'>((await context_()).rpc, 'artifacts.record', {
-        run,
-        domain,
-        observations,
-      }),
+    record: async (
+      run: object,
+      domain: string,
+      observations: Array<ArtifactObservation>,
+    ) =>
+      call<PageMethods, 'artifacts.record'>(
+        (await context_()).rpc,
+        'artifacts.record',
+        {
+          run,
+          domain,
+          observations,
+        },
+      ),
     /** Keeps a result (a ResultRef whose `content` is the digest of `bytes`) with its bytes. */
     result: async (result: object, bytes: Uint8Array) =>
-      call<PageMethods, 'artifacts.result'>((await context_()).rpc, 'artifacts.result', { result, bytes }),
+      call<PageMethods, 'artifacts.result'>(
+        (await context_()).rpc,
+        'artifacts.result',
+        { result, bytes },
+      ),
     /** Whether a subject is held exactly; never answered with the latest instead. */
     resolve: async (subject: object) =>
-      call<PageMethods, 'artifacts.resolve'>((await context_()).rpc, 'artifacts.resolve', { subject }),
+      call<PageMethods, 'artifacts.resolve'>(
+        (await context_()).rpc,
+        'artifacts.resolve',
+        { subject },
+      ),
     /** The revision running (an ArtifactSourceRef), for a result computed now to name as its source. */
-    source: async () => call<PageMethods, 'artifacts.source'>((await context_()).rpc, 'artifacts.source', {}),
+    source: async () =>
+      call<PageMethods, 'artifacts.source'>(
+        (await context_()).rpc,
+        'artifacts.source',
+        {},
+      ),
     /**
      * A kept result and its bytes, by the result's id, from this or any other
      * conversation or App; both are checked against their digests.
      */
     open: async (id: string) =>
-      call<PageMethods, 'artifacts.open'>((await context_()).rpc, 'artifacts.open', { id }),
+      call<PageMethods, 'artifacts.open'>(
+        (await context_()).rpc,
+        'artifacts.open',
+        { id },
+      ),
     /**
      * A kept run by its id, from this or any other conversation or App: the
      * RunRef, every moment it holds in order from index 0 (each with its state
      * when one was kept, checked against its digest) and its checkpoints.
      */
     run: async (id: string) =>
-      call<PageMethods, 'artifacts.run'>((await context_()).rpc, 'artifacts.run', { id }),
+      call<PageMethods, 'artifacts.run'>(
+        (await context_()).rpc,
+        'artifacts.run',
+        { id },
+      ),
   },
   /**
    * Theorem's computations, the same calls the agent's `compute` operation
@@ -625,9 +652,17 @@ const theorem = {
    */
   compute: {
     call: async (request: { action: string; [key: string]: unknown }) =>
-      call<PageMethods, 'compute.call'>((await context_()).rpc, 'compute.call', { request }),
+      call<PageMethods, 'compute.call'>(
+        (await context_()).rpc,
+        'compute.call',
+        { request },
+      ),
     output: async (job: string, name: string) =>
-      call<PageMethods, 'compute.output'>((await context_()).rpc, 'compute.output', { job, name }),
+      call<PageMethods, 'compute.output'>(
+        (await context_()).rpc,
+        'compute.output',
+        { job, name },
+      ),
   },
   /**
    * Capability instances a page module's manifest declared and the person
@@ -638,11 +673,23 @@ const theorem = {
    */
   capability: {
     describe: async (instanceId: string) =>
-      call<PageMethods, 'capability.describe'>((await context_()).rpc, 'capability.describe', { instanceId }),
+      call<PageMethods, 'capability.describe'>(
+        (await context_()).rpc,
+        'capability.describe',
+        { instanceId },
+      ),
     query: async (request: CapabilityQueryParams) =>
-      call<PageMethods, 'capability.query'>((await context_()).rpc, 'capability.query', request),
+      call<PageMethods, 'capability.query'>(
+        (await context_()).rpc,
+        'capability.query',
+        request,
+      ),
     invoke: async (request: CapabilityInvokeParams) =>
-      call<PageMethods, 'capability.invoke'>((await context_()).rpc, 'capability.invoke', request),
+      call<PageMethods, 'capability.invoke'>(
+        (await context_()).rpc,
+        'capability.invoke',
+        request,
+      ),
   },
   /**
    * Names what the person selected in a view the DOM cannot see, such as a

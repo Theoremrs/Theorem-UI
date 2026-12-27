@@ -1,7 +1,12 @@
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
-import { plainObjective, useLiveDelegation } from './delegations'
+import {
+  plainObjective,
+  readReview,
+  useLiveDelegation,
+  visibleText,
+} from './delegations'
 import { theorem } from './client'
 import { act } from 'react'
 import type { DelegationPart } from './delegations'
@@ -190,4 +195,79 @@ test('an objective keeps the instructions written beside an id in the same aside
   expect(
     plainObjective('Tidy the page (keep the header, footer and nav; run 0b9d2f8e-6c1a-4f3e-9a7b-2c4d6e8f0a1b) today.'),
   ).toBe('Tidy the page (keep the header, footer and nav) today.')
+})
+
+function reviewPayload(extra?: Record<string, unknown>) {
+  return {
+    reviewId: 'rev-1',
+    intent: { intentId: 'intent-1', revision: 1 },
+    intentOutcome: 'accepted',
+    verdicts: [
+      {
+        delegationId: 'del-1',
+        verdict: 'accept',
+        rationale: 'Tests pass',
+        roleLabel: 'Code implementer',
+      },
+    ],
+    admissions: [],
+    summary: 'Accepted the requested edits.',
+    reviewerRole: 'front',
+    decidedAtMs: 100,
+    ...extra,
+  }
+}
+
+test('readReview preserves undefined when notCommitted is absent', () => {
+  const parsed = readReview(reviewPayload())
+  expect(parsed).toBeDefined()
+  expect(parsed?.notCommitted).toBeUndefined()
+})
+
+test('readReview keeps valid notCommitted entries', () => {
+  const parsed = readReview(
+    reviewPayload({
+      notCommitted: [
+        { delegationId: 'del-1', reason: 'Pre-commit hook failed' },
+        { delegationId: 'del-2', reason: 'Commit signing key unavailable' },
+      ],
+    }),
+  )
+  expect(parsed?.notCommitted).toEqual([
+    { delegationId: 'del-1', reason: 'Pre-commit hook failed' },
+    { delegationId: 'del-2', reason: 'Commit signing key unavailable' },
+  ])
+})
+
+test('readReview normalizes malformed notCommitted payloads without crashing', () => {
+  expect(readReview(reviewPayload({ notCommitted: null }))?.notCommitted).toBeUndefined()
+  expect(readReview(reviewPayload({ notCommitted: 'not-an-array' }))?.notCommitted).toBeUndefined()
+  expect(readReview(reviewPayload({ notCommitted: { delegationId: 'del-1', reason: 'bad' } }))?.notCommitted).toBeUndefined()
+
+  const mixed = readReview(
+    reviewPayload({
+      notCommitted: [
+        null,
+        42,
+        { delegationId: 'del-1' },
+        { delegationId: '', reason: 'Missing id' },
+        { delegationId: 'del-2', reason: '' },
+        { delegationId: 'del-3', reason: 'Hook exited 1', ignored: true },
+      ],
+    }),
+  )
+  expect(mixed?.notCommitted).toEqual([
+    { delegationId: 'del-3', reason: 'Hook exited 1' },
+  ])
+})
+
+test('visibleText escapes control and unicode bidi/format characters', () => {
+  expect(visibleText('Pre-commit hook failed (exit 1)')).toBe(
+    'Pre-commit hook failed (exit 1)',
+  )
+  expect(
+    visibleText('hook:\u001b[31m fail\u202Etxt\u2066iso\u2069\u200B\r\n\u0000\u007f'),
+  ).toBe(
+    'hook:\\u001B[31m fail\\u202Etxt\\u2066iso\\u2069\\u200B\\u000D\\u000A\\u0000\\u007F',
+  )
 })

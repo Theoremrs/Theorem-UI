@@ -1,13 +1,20 @@
 // SOURCING: bun:test over StandbySwapController: a replacement that does not
 // report ready is said to be stalled, and only the person can swap it in.
-import { describe, expect, test } from 'bun:test'
-import { StandbySwapController } from './standby-swap-controller'
+import { afterEach, describe, expect, jest, test } from 'bun:test'
+import {
+  STANDBY_STALL_MS,
+  StandbySwapController,
+} from './standby-swap-controller'
 import type {
   SwapStatusSnapshot,
   VisibleActivationReceipt,
 } from './standby-swap-controller'
 
 const pause = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms))
+
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 function swap() {
   const promoted: Array<VisibleActivationReceipt> = []
@@ -190,5 +197,110 @@ describe('a replacement that does not report ready', () => {
     expect(view.controller.active?.revision).toBe(2)
     expect(view.failures).toEqual([])
     view.controller.dispose()
+  })
+
+  test('continuous typing for 20 s does not trigger the 10 s stall notice, and pauses/resumes the stall clock', () => {
+    jest.useFakeTimers()
+    let now = 0
+    const advance = (ms: number) => {
+      now += ms
+      jest.advanceTimersByTime(ms)
+    }
+    let status: SwapStatusSnapshot | undefined
+    const controller = new StandbySwapController<string>({
+      now: () => now,
+      stallAfterMs: STANDBY_STALL_MS,
+      isVisible: () => true,
+      isHidden: () => false,
+      onPromote: () => {},
+      onStatusChange: (next) => {
+        status = next
+      },
+    })
+    const s1 = controller.beginCandidate(
+      { src: 'blob:1', revision: 1, handle: 'v1', dispose: () => {} },
+      { initialActive: true },
+    )!
+    controller.markConnected(s1.slotId)
+    controller.markLayoutReady(s1.slotId)
+
+    const s2 = controller.beginCandidate({
+      src: 'blob:2',
+      revision: 2,
+      handle: 'v2',
+      dispose: () => {},
+      readinessPolicy: SCENE,
+    })!
+    controller.markConnected(s2.slotId)
+
+    // 4 s pass before person starts typing.
+    advance(4000)
+    expect(status?.stalled).toBeUndefined()
+
+    // Person types continuously for 20 s (editing stays active the whole time).
+    controller.setIframeInteraction(s1.slotId, {
+      kind: 'editing',
+      active: true,
+    })
+    advance(20_000)
+    expect(status?.stalled).toBeUndefined()
+
+    // Editing settles: only the remaining 6 s count toward the 10 s stall notice.
+    controller.setIframeInteraction(s1.slotId, {
+      kind: 'editing',
+      active: false,
+    })
+    advance(5999)
+    expect(status?.stalled).toBeUndefined()
+    advance(1)
+    expect(status?.stalled).toMatchObject({ revision: 2, opening: false })
+    controller.dispose()
+  })
+
+  test('openAnyway swaps immediately even while editing is active', () => {
+    jest.useFakeTimers()
+    let now = 0
+    const advance = (ms: number) => {
+      now += ms
+      jest.advanceTimersByTime(ms)
+    }
+    let status: SwapStatusSnapshot | undefined
+    const controller = new StandbySwapController<string>({
+      now: () => now,
+      stallAfterMs: 50,
+      isVisible: () => true,
+      isHidden: () => false,
+      onPromote: () => {},
+      onStatusChange: (next) => {
+        status = next
+      },
+    })
+    const s1 = controller.beginCandidate(
+      { src: 'blob:1', revision: 1, handle: 'v1', dispose: () => {} },
+      { initialActive: true },
+    )!
+    controller.markConnected(s1.slotId)
+    controller.markLayoutReady(s1.slotId)
+
+    const s2 = controller.beginCandidate({
+      src: 'blob:2',
+      revision: 2,
+      handle: 'v2',
+      dispose: () => {},
+      readinessPolicy: SCENE,
+    })!
+    controller.markConnected(s2.slotId)
+    advance(50)
+    expect(status?.stalled).toBeDefined()
+
+    // Even if the person typed recently, choosing Open anyway swaps at once.
+    controller.setIframeInteraction(s1.slotId, {
+      kind: 'editing',
+      active: true,
+    })
+    status!.stalled!.openAnyway()
+    expect(controller.active?.revision).toBe(2)
+    expect(status?.stalled).toBeUndefined()
+    controller.dispose()
   })
 })

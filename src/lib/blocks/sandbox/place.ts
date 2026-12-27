@@ -7,26 +7,28 @@ import { MAX_PLACE, MAX_PLACE_FIELDS, MAX_PLACE_VALUE } from './protocol'
 import type { PlaceField, PlaceView } from './protocol'
 
 type Field = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
-type ValueField = HTMLInputElement | HTMLTextAreaElement
 
 /** Inputs whose value is text. Password, file and hidden inputs are never read. */
-const VALUE_INPUTS = new Set(
-  'color date datetime-local email month number range search tel text time url week'.split(
-    ' ',
-  ),
-)
+const VALUE_INPUTS = new Set([
+  'color',
+  'date',
+  'datetime-local',
+  'email',
+  'month',
+  'number',
+  'range',
+  'search',
+  'tel',
+  'text',
+  'time',
+  'url',
+  'week',
+])
 const PRIVATE_AUTOCOMPLETE = /password|one-time-code|\bcc-/i
 /** How long `restore` waits for what is not rendered yet, when not told. */
 const RESTORE_MS = 2000
-const QUIET_MS = 1500
-/** How recently a trusted `input` must have landed to be replayed after hold. */
-const RECENT_INPUT_MS = 5000
-/** Keys that navigate or modify rather than commit another unfocused field. */
-const NAV_KEYS = new Set(
-  'Tab Shift Control Alt Meta Escape ArrowUp ArrowDown ArrowLeft ArrowRight Home End PageUp PageDown'.split(
-    ' ',
-  ),
-)
+/** How long after a restored field's events the App may still be answering them. */
+const QUIET_MS = 3000
 const FIELDS = 'input, textarea, select'
 const ROWS =
   'li, tr, [role="row"], [role="listitem"], [role="option"], [data-row-id]'
@@ -41,90 +43,17 @@ interface Found {
   keys: Array<string>
 }
 
-interface ReplayEntry {
-  value: string
-  first: string
-  field: PlaceField
-}
-
 const tag = (element: Element) => element.tagName.toLowerCase()
-
-/** Value inputs and textareas: fields whose `input` can precede `change`. */
-const isValueField = (element: Element): element is ValueField =>
-  tag(element) === 'textarea' ||
-  (tag(element) === 'input' &&
-    VALUE_INPUTS.has((element as HTMLInputElement).type))
-
-/** Single-line value inputs where pressing Enter commits an edited value. */
-const commitsOnEnter = (element: Element): element is HTMLInputElement =>
+const isTextKind = (kind: string) =>
+  kind === 'textarea' ||
+  (kind.startsWith('input:') &&
+    kind !== 'input:checkbox' &&
+    kind !== 'input:radio')
+const commitsOnEnter = (element: Element) =>
   tag(element) === 'input' &&
-  VALUE_INPUTS.has((element as HTMLInputElement).type) &&
-  !['range', 'color'].includes((element as HTMLInputElement).type)
-
-/** Sets `value` via the native prototype setter so frameworks see a change. */
-function setNativeValue(element: Field, value: string): void {
-  const view = element.ownerDocument.defaultView!
-  const proto =
-    tag(element) === 'textarea'
-      ? view.HTMLTextAreaElement.prototype
-      : view.HTMLInputElement.prototype
-  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
-  if (setter) setter.call(element, value)
-  else element.value = value
-}
-
-function selectionOf(element: Field): PlaceField['selection'] {
-  try {
-    const {
-      selectionStart: start,
-      selectionEnd: end,
-      selectionDirection,
-    } = element as HTMLInputElement
-    if (typeof start === 'number' && typeof end === 'number')
-      return { start, end, direction: selectionDirection ?? 'none' }
-  } catch {
-    // Inputs such as `number` and `email` have no selection.
-  }
-  return undefined
-}
-
-const OTHER_EMPTY: Record<string, string> = {
-  date: '2000-01-01',
-  time: '00:00',
-  month: '2000-01',
-  week: '2000-W01',
-  'datetime-local': '2000-01-01T00:00',
-}
-
-/** A valid value different from `value`, used only when `value === first`. */
-function otherValue(element: ValueField, value: string): string {
-  const type =
-    tag(element) === 'input' ? (element as HTMLInputElement).type : ''
-  if (type === 'color') return value === '#000000' ? '#000001' : '#000000'
-  if (type === 'range') {
-    const { min, max } = element as HTMLInputElement
-    return value === (min || '0') ? max || '100' : min || '0'
-  }
-  return value === '' ? (OTHER_EMPTY[type] ?? '0') : ''
-}
-
-/** Writes `value` via the prototype setter while preserving focus, selection and scroll. */
-function paintValue(element: ValueField, value: string, nudge = false): void {
-  const focused = element.ownerDocument.activeElement === element
-  const { scrollTop, scrollLeft } = element
-  const selection = focused ? selectionOf(element) : undefined
-  if (nudge) {
-    element.value = otherValue(element, value)
-    setNativeValue(element, value)
-  } else if (element.value !== value) {
-    setNativeValue(element, value)
-  }
-  if (focused && element.ownerDocument.activeElement !== element)
-    element.focus({ preventScroll: true })
-  select(element, selection)
-  element.scrollTop = scrollTop
-  element.scrollLeft = scrollLeft
-}
+  !['checkbox', 'radio', 'range', 'color'].includes(
+    (element as HTMLInputElement).type,
+  )
 
 function kindOf(element: Field): string | null {
   if (PRIVATE_AUTOCOMPLETE.test(element.getAttribute('autocomplete') ?? ''))
@@ -304,14 +233,13 @@ function wanted({ element, kind }: Found, entry: PlaceField): string | null {
 
 /**
  * Sets a field the way the person would have: the value, then `input` and
- * (when already committed) `change`, with no key or submit event. A checkbox
- * or radio is clicked, because a click is how React learns one changed;
- * setting `checked` would show a choice the App does not hold. React hears it
- * at its root, so there the click travels on. Elsewhere it stops at the field,
- * so that a row's own click action is not set off; `input` and `change` still
- * travel.
+ * `change`, with no key or submit event. A checkbox or radio is clicked, because
+ * a click is how React learns one changed; setting `checked` would show a
+ * choice the App does not hold. React hears it at its root, so there the click
+ * travels on. Elsewhere it stops at the field, so that a row's own click action
+ * is not set off; `input` and `change` still travel.
  */
-function write(one: Found, value: string, uncommitted = false): void {
+function write(one: Found, value: string, holdCommit = false): void {
   const { element, kind } = one
   if (kind === 'input:checkbox' || kind === 'input:radio') {
     const react = Object.keys(element).some((key) => key.startsWith('__react'))
@@ -330,10 +258,18 @@ function write(one: Found, value: string, uncommitted = false): void {
     for (const option of (element as HTMLSelectElement).options)
       option.selected = chosen.includes(option.value)
   } else {
-    setNativeValue(element, value)
+    // The prototype's setter: a framework that tracks the value on the element
+    // itself would otherwise see no change in the `input` that follows.
+    const prototype =
+      tag(element) === 'textarea'
+        ? view.HTMLTextAreaElement.prototype
+        : view.HTMLInputElement.prototype
+    const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set
+    if (setter) setter.call(element, value)
+    else element.value = value
   }
   element.dispatchEvent(new view.Event('input', { bubbles: true }))
-  if (!uncommitted)
+  if (!holdCommit)
     element.dispatchEvent(new view.Event('change', { bubbles: true }))
 }
 
@@ -395,338 +331,156 @@ export function keepPlace(
   const changed = new WeakSet<Element>()
   // Changed by the person in this document, so nothing is carried over it.
   const typed = new WeakSet<Element>()
+  // Text fields typed into without a `change` yet, and restored ones still waiting for one.
   const uncommitted = new WeakSet<Element>()
-  const lastInput = new WeakMap<Element, number>()
-  const pendingCommit = new Map<ValueField, string>()
-  const toReplay = new Map<ValueField, ReplayEntry>()
+  const pendingCommit = new WeakMap<Element, string>()
   // Once a password, a field stays unread: a "show password" switch makes it text.
   const secret = new WeakSet<Element>()
   const initial = new WeakMap<Element, string>()
   const written = new WeakMap<Element, string>()
+  // What a field was shown with before the person changed it: the App may
+  // reword a row in answer to the change.
   const about = new WeakMap<Element, string>()
   let focusing: { element: HTMLElement; entry?: PlaceField } | undefined
-  let canFocus = false
   let used = false
   let adopted = false
-  let stopWaiting = () => {}
-  // While `restore` or `replayInput` sets a field, its events are not the person's.
-  let writing = false
-  let replaying = false
-  let inStandby = false
   let composing = false
+  let focusingNow = false
+  let stopWaiting = () => {}
+  // While `restore` sets a field, its events are its own, not the person's.
+  let writing = false
   let answering = false
   let quietTimer: ReturnType<typeof setTimeout> | undefined
-  let rafId: number | undefined
 
-  const own = () => writing || replaying
-  const asElement = (target: EventTarget | null): Element | null => {
-    const view = document.defaultView
-    return view && target instanceof view.Element ? target : null
-  }
-
-  const stopPaint = () => {
-    if (rafId !== undefined) {
-      document.defaultView?.cancelAnimationFrame(rafId)
-      rafId = undefined
-    }
-  }
-
-  const dropMarks = (element: ValueField) => {
-    toReplay.delete(element)
-    pendingCommit.delete(element)
-    uncommitted.delete(element)
-    changed.delete(element)
-  }
-
-  const focusField = (element: HTMLElement, entry?: PlaceField) => {
-    element.focus({ preventScroll: true })
-    if (!entry) return
-    select(element, entry.selection)
-    if (entry.scroll) {
-      element.scrollTop = entry.scroll.top
-      element.scrollLeft = entry.scroll.left
-    }
-  }
-
-  /**
-   * Resolves an `unsaved` entry to its live element (re-matching if an App
-   * redraw replaced the old node), paints carried text while untouched, and
-   * moves marks and focus/selection/scroll (while `!used`) with it.
-   */
-  const syncReplay = (
-    element: ValueField,
-    info: ReplayEntry,
-    keepInMap: boolean,
-    seen?: Set<Element>,
-  ): ValueField | null => {
-    if (secret.has(element) || typed.has(element)) {
-      toReplay.delete(element)
-      return null
-    }
-    if (element.isConnected) {
-      if (document.activeElement === element) {
-        info.field.focused = true
-        info.field.selection = selectionOf(element) ?? info.field.selection
-        if (element.scrollTop || element.scrollLeft)
-          info.field.scroll = {
-            top: element.scrollTop,
-            left: element.scrollLeft,
-          }
-      }
-      if (element.value === info.first && info.value !== info.first)
-        paintValue(element, info.value)
-      else if (element.value !== info.value) {
-        dropMarks(element)
-        return null
-      }
-      return element
-    }
-    const match = matching(info.field, fieldsOf(document))
-    if (!match) return null
-    const next = match.element
-    if (
-      !isValueField(next) ||
-      next.disabled ||
-      next.readOnly ||
-      toReplay.has(next) ||
-      seen?.has(next)
-    )
-      return null
-    const now = next.value
-    if (
-      secret.has(next) ||
-      typed.has(next) ||
-      (now !== info.first && !blank(match, now))
-    ) {
-      dropMarks(element)
-      return null
-    }
-    if (now !== info.value) paintValue(next, info.value)
-    changed.delete(element)
-    changed.add(next)
-    written.set(next, info.value)
-    initial.set(next, info.first)
-    about.set(next, about.get(element) ?? contextOf(match))
-    if (uncommitted.delete(element)) uncommitted.add(next)
-    const pending = pendingCommit.get(element)
-    if (pending !== undefined && pendingCommit.delete(element))
-      pendingCommit.set(next, pending)
-    const at = lastInput.get(element)
-    if (at !== undefined) lastInput.set(next, at)
-    if (keepInMap && toReplay.delete(element)) toReplay.set(next, info)
-    if (focusing?.element === element)
-      focusing = { element: next, entry: focusing.entry }
-    if (!used && canFocus && info.field.focused && focusing?.element !== next)
-      focusField(next, info.field)
-    return next
-  }
-
-  /** Keeps carried `unsaved` text visible across controlled re-renders or DOM redraws during hold. */
-  const keepPainted = () => {
-    if (!answering || toReplay.size === 0) return
-    for (const [element, info] of [...toReplay]) syncReplay(element, info, true)
-  }
-
-  const schedulePaint = () => {
-    const view = document.defaultView
-    if (inStandby || !answering || toReplay.size === 0 || rafId !== undefined)
-      return
-    if (!view || typeof view.requestAnimationFrame !== 'function') return
-    rafId = view.requestAnimationFrame(() => {
-      rafId = undefined
-      if (inStandby || !answering || toReplay.size === 0) return
-      keepPainted()
-      schedulePaint()
-    })
-  }
-
-  // Limits: for up to ~1.5 s after an update, UI the App computes from an
-  // `unsaved` field (a counter, a disabled button) can lag until the hold ends;
-  // an App that debounces longer than 5 s is not marked `unsaved`.
-  const replayUnsaved = () => {
-    if (inStandby || toReplay.size === 0) return
-    const view = document.defaultView
-    const fields = [...toReplay]
-    toReplay.clear()
-    const seen = new Set<Element>()
-    for (const [element, info] of fields) {
-      const target = syncReplay(element, info, false, seen)
-      if (!target) continue
-      seen.add(target)
-      lastInput.set(target, Date.now())
-      replaying = true
-      try {
-        paintValue(target, info.value, info.value === info.first)
-        if (view)
-          target.dispatchEvent(new view.Event('input', { bubbles: true }))
-      } finally {
-        replaying = false
-      }
-    }
-  }
-
-  const endHold = () => {
-    if (inStandby) return
-    stopPaint()
+  const clearQuiet = () => {
     answering = false
     if (quietTimer !== undefined) {
       clearTimeout(quietTimer)
       quietTimer = undefined
     }
-    replayUnsaved()
   }
-
   const armQuiet = () => {
     if (quietTimer !== undefined) clearTimeout(quietTimer)
-    quietTimer = undefined
     answering = true
-    if (inStandby) return
     const armedAt = Date.now()
-    // Timer-based expiry keeps debounced restore handlers ahead of expiry even
-    // if the event loop stalls past `QUIET_MS`.
+    // Expiring by timer rather than a raw wall-clock check keeps a debounced
+    // handler scheduled during `write` ahead of this expiry even if the event
+    // loop stalls past `QUIET_MS`. If this timer itself fired late after a
+    // stall, allow one short settle tick for any async follow-up.
     quietTimer = setTimeout(() => {
-      if (Date.now() - armedAt - QUIET_MS > 200) {
-        quietTimer = setTimeout(() => endHold(), 250)
+      const lateness = Date.now() - armedAt - QUIET_MS
+      if (lateness > 200) {
+        quietTimer = setTimeout(() => {
+          quietTimer = undefined
+          answering = false
+        }, 250)
         return
       }
-      endHold()
+      quietTimer = undefined
+      answering = false
     }, QUIET_MS)
   }
 
-  const commitPending = (element: ValueField) => {
-    if (!pendingCommit.delete(element)) return
-    uncommitted.delete(element)
-    if (!element.isConnected || secret.has(element)) return
-    endHold()
-    const view = element.ownerDocument.defaultView
-    if (view) element.dispatchEvent(new view.Event('change', { bubbles: true }))
-  }
-
-  const isTargetForField = (
-    element: ValueField,
-    target: EventTarget | null,
-  ): boolean => {
-    const view = document.defaultView
-    if (!view || !target || !(target instanceof view.Node)) return false
-    if (element === target || element.contains(target)) return true
-    const node = target instanceof view.Element ? target : target.parentElement
-    return node?.closest('label')?.control === element
-  }
-
-  /**
-   * Commits restored uncommitted fields that do not hold focus once the person
-   * acts elsewhere in the App (never on window blur or navigation keys).
-   * Committing on restore would trigger `change` side effects early, while
-   * waiting only for `blur` would strand text if focus could not return.
-   */
-  const commitUnfocusedPending = (target: EventTarget | null) => {
-    const active = document.activeElement
-    for (const element of [...pendingCommit.keys()]) {
-      if (!element.isConnected) pendingCommit.delete(element)
-      else if (element !== active && !isTargetForField(element, target))
-        commitPending(element)
-    }
-  }
-
   const noteSecret = (target: EventTarget | null) => {
-    if ((target as HTMLInputElement | null)?.type === 'password')
-      secret.add(target as Element)
+    const element = target as HTMLInputElement | null
+    if (element?.type === 'password') secret.add(element)
   }
   const describe = (event: Event) => {
-    const element = asElement(event.target) as Field | null
-    if (own() || !element || !element.matches(FIELDS) || changed.has(element))
-      return
+    const element = event.target as Field | null
+    // A target may be the document itself.
+    if (writing || !(element instanceof document.defaultView!.Element)) return
+    if (!element.matches(FIELDS) || changed.has(element)) return
     const kind = kindOf(element)
     if (kind) about.set(element, contextOf({ element, kind, keys: [] }))
   }
   const note = (event: Event) => {
     noteSecret(event.target)
-    const element = asElement(event.target)
-    if (own() || !element || !byPerson(event)) return
-    changed.add(element)
-    typed.add(element)
-    if (!secret.has(element) && isValueField(element)) {
-      toReplay.delete(element)
-      if (event.type === 'input') {
-        uncommitted.add(element)
-        lastInput.set(element, Date.now())
-      } else if (event.type === 'change') {
-        uncommitted.delete(element)
-        pendingCommit.delete(element)
-      }
+    if (writing || !byPerson(event)) return
+    clearQuiet()
+    const target = event.target as Field
+    changed.add(target)
+    typed.add(target)
+    if (event.type === 'change') {
+      uncommitted.delete(target)
+      pendingCommit.delete(target)
+    } else {
+      const kind = kindOf(target)
+      if (kind && isTextKind(kind)) uncommitted.add(target)
     }
-    endHold()
   }
   const engaged = (event: Event) => {
-    if (own() || !byPerson(event)) return
-    const keyEvent = event.type === 'keydown' ? (event as KeyboardEvent) : null
-    // Replay before App listeners re-render; on keydown keep `!used` during
-    // replay so a window-capture redraw still restores focus and selection.
-    if (keyEvent) endHold()
+    if (writing || !byPerson(event)) return
     used = true
-    if (!keyEvent) endHold()
-    if (!keyEvent || !NAV_KEYS.has(keyEvent.key))
-      commitUnfocusedPending(event.target)
+    clearQuiet()
   }
-  const onComposition = (active: boolean) => (event: Event) => {
-    if (byPerson(event)) composing = active
+  const commit = (element: Element) => {
+    if (!pendingCommit.delete(element)) return
+    uncommitted.delete(element)
+    clearQuiet()
+    const view = element.ownerDocument.defaultView
+    if (view) element.dispatchEvent(new view.Event('change', { bubbles: true }))
   }
-  document.addEventListener('focusin', (e) => noteSecret(e.target), true)
+  document.addEventListener(
+    'focusin',
+    (event) => noteSecret(event.target),
+    true,
+  )
   for (const type of ['focusin', 'click', 'pointerdown', 'keydown'])
     document.addEventListener(type, describe, true)
-  for (const type of ['input', 'change'])
-    document.addEventListener(type, note, true)
-  for (const type of ['pointerdown', 'keydown'])
-    document.addEventListener(type, engaged, true)
-  document.addEventListener('compositionstart', onComposition(true), true)
-  document.addEventListener('compositionend', onComposition(false), true)
+  document.addEventListener('input', note, true)
+  document.addEventListener('change', note, true)
+  document.addEventListener('pointerdown', engaged, true)
+  document.addEventListener('keydown', engaged, true)
+  document.addEventListener(
+    'compositionstart',
+    (e) => {
+      if (byPerson(e)) composing = true
+    },
+    true,
+  )
+  document.addEventListener(
+    'compositionend',
+    () => {
+      composing = false
+    },
+    true,
+  )
+  document.defaultView?.addEventListener('blur', () => {
+    composing = false
+  })
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) composing = false
   })
-  document.defaultView?.addEventListener('blur', onComposition(false))
   document.addEventListener(
     'blur',
-    (event) => {
-      if (own() || inStandby || !byPerson(event)) return
-      composing = false
-      const element = asElement(event.target)
-      // Never commit on a blur before the person has acted in this frame.
-      if (used && element && isValueField(element)) commitPending(element)
+    (e) => {
+      if (!writing && !focusingNow && byPerson(e) && e.target)
+        commit(e.target as Element)
     },
     true,
   )
+  document.addEventListener('keydown', (e) => {
+    if (writing || !byPerson(e) || e.defaultPrevented || e.key !== 'Enter')
+      return
+    if (composing || e.isComposing || e.keyCode === 229) return
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
+    const target = e.target as HTMLInputElement | null
+    if (
+      target &&
+      commitsOnEnter(target) &&
+      pendingCommit.get(target) === target.value
+    )
+      commit(target)
+  })
   document.addEventListener(
     'submit',
-    (event) => {
-      if (own() || inStandby) return
-      const form = asElement(event.target)
-      if (!form) return
-      for (const element of [...pendingCommit.keys()])
-        if (form.contains(element)) commitPending(element)
+    (e) => {
+      if (writing || !byPerson(e)) return
+      const form = e.target as HTMLFormElement | null
+      if (form?.elements) for (const el of [...form.elements]) commit(el)
     },
     true,
   )
-  document.addEventListener('keydown', (event: KeyboardEvent) => {
-    const modified =
-      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
-    const ime = composing || event.isComposing || event.keyCode === 229
-    if (
-      own() ||
-      inStandby ||
-      event.defaultPrevented ||
-      event.key !== 'Enter' ||
-      modified ||
-      ime ||
-      !byPerson(event)
-    )
-      return
-    const element = asElement(event.target)
-    if (!element || !commitsOnEnter(element)) return
-    const restored = pendingCommit.get(element)
-    if (restored === undefined) return
-    if (element.value === restored) commitPending(element)
-    else setTimeout(() => commitPending(element), 0)
-  })
 
   const remember = (fields: Array<Found>) => {
     for (const one of fields)
@@ -737,8 +491,25 @@ export function keepPlace(
   const giveFocus = () => {
     const next = focusing
     focusing = undefined
-    if (!next || used || !next.element.isConnected) return
-    focusField(next.element, next.entry)
+    if (!next || used) return
+    const target = next.element.isConnected
+      ? next.element
+      : next.entry
+        ? matching(next.entry, fieldsOf(document))?.element
+        : undefined
+    if (!target) return
+    focusingNow = true
+    try {
+      target.focus({ preventScroll: true })
+    } finally {
+      focusingNow = false
+    }
+    if (!next.entry) return
+    select(target, next.entry.selection)
+    if (next.entry.scroll) {
+      target.scrollTop = next.entry.scroll.top
+      target.scrollLeft = next.entry.scroll.left
+    }
   }
 
   return {
@@ -746,8 +517,6 @@ export function keepPlace(
     remember: () => remember(fieldsOf(document)),
 
     read(): PlaceView {
-      keepPainted()
-      const now = Date.now()
       const all = fieldsOf(document)
       const times = new Map<string, number>()
       for (const one of all)
@@ -772,23 +541,23 @@ export function keepPlace(
             entry.checked = (element as HTMLInputElement).checked
           else if (tag(element) === 'select')
             entry.selected = JSON.parse(holds(one)) as Array<string>
-          else {
-            entry.value = element.value
-            if (isValueField(element)) {
-              if (uncommitted.has(element)) entry.uncommitted = true
-              const at = lastInput.get(element)
-              if (
-                toReplay.has(element) ||
-                (at !== undefined && now - at < RECENT_INPUT_MS)
-              )
-                entry.unsaved = true
-            }
-          }
+          else entry.value = element.value
+          if (isTextKind(kind) && uncommitted.has(element))
+            entry.uncommitted = true
         }
         if (focused) {
           entry.focused = true
-          const selection = selectionOf(element)
-          if (selection) entry.selection = selection
+          const { selectionStart, selectionEnd, selectionDirection } =
+            element as HTMLInputElement
+          if (
+            typeof selectionStart === 'number' &&
+            typeof selectionEnd === 'number'
+          )
+            entry.selection = {
+              start: selectionStart,
+              end: selectionEnd,
+              direction: selectionDirection ?? 'none',
+            }
         }
         if (element.scrollTop || element.scrollLeft)
           entry.scroll = { top: element.scrollTop, left: element.scrollLeft }
@@ -825,13 +594,10 @@ export function keepPlace(
       place: PlaceView,
       before?: PlaceView,
       within = RESTORE_MS,
-      standby = false,
     ): Promise<void> {
       stopWaiting()
       focusing = undefined
       used = false
-      canFocus = !standby
-      if (standby) inStandby = true
       let pending = place.fields
       let focus = place.focus
       let scroll = place.scroll
@@ -857,10 +623,17 @@ export function keepPlace(
           one: matching(entry, fields),
         }))
         const waiting: Array<PlaceField> = []
+        let detached = false
+        let wrote = false
         for (const { entry, one } of found) {
           if (one === undefined) waiting.push(entry)
           if (!one) continue
           const { element } = one
+          if (!element.isConnected) {
+            detached = true
+            waiting.push(entry)
+            continue
+          }
           // Two entries on one field would be a guess.
           if (found.filter((other) => other.one === one).length > 1) continue
           if (taken.has(element) || secret.has(element)) continue
@@ -885,62 +658,37 @@ export function keepPlace(
             earlier.get(element)?.has(current) ||
             (late && blank(one, current)) ||
             (current === initial.get(element) && !(late && adopted))
-          const valueField = isValueField(element)
-          const wantUncommitted = valueField && entry.uncommitted === true
-          const wantUnsaved = valueField && entry.unsaved === true
-          const syncMarks = (heldValue: string, first: string) => {
-            if (!valueField) return
-            if (wantUncommitted) {
-              uncommitted.add(element)
-              pendingCommit.set(element, heldValue)
-            } else {
-              uncommitted.delete(element)
-              pendingCommit.delete(element)
-            }
-            if (wantUnsaved) {
-              toReplay.set(element, {
-                value: heldValue,
-                first,
-                field: { ...entry },
-              })
-              if (!answering) armQuiet()
-              schedulePaint()
-            } else {
-              toReplay.delete(element)
-            }
-          }
-          if (value !== null && !(element as HTMLInputElement).readOnly) {
-            const first = initial.get(element) ?? current
-            if (untouched) {
-              about.set(element, contextOf(one))
-              if (wantUnsaved) {
-                if (current !== value) {
-                  writing = true
-                  try {
-                    setNativeValue(element, value)
-                  } finally {
-                    writing = false
-                  }
-                }
-              } else if (current !== value) {
-                writing = true
-                try {
-                  write(one, value, wantUncommitted)
-                } finally {
-                  writing = false
-                  armQuiet()
-                }
+          if (
+            value !== null &&
+            !(element as HTMLInputElement).readOnly &&
+            untouched
+          ) {
+            const holdCommit = Boolean(
+              entry.uncommitted && isTextKind(one.kind),
+            )
+            about.set(element, contextOf(one))
+            if (current !== value) {
+              writing = true
+              try {
+                write(one, value, holdCommit)
+              } finally {
+                writing = false
+                armQuiet()
               }
-              // A radio's value is its group's, so each of them remembers it.
-              const now = holds(one)
-              for (const member of group) written.set(member, now)
-              changed.add(element)
-              syncMarks(now, first)
-            } else if (valueField && current === value) {
-              // Sync marks even when the App's handoff placed the value.
-              changed.add(element)
-              syncMarks(current, first)
+              wrote = true
             }
+            const live = document.contains(element)
+              ? element
+              : (matching(entry, fieldsOf(document))?.element ?? element)
+            if (holdCommit) {
+              uncommitted.add(live)
+              pendingCommit.set(live, value)
+            }
+            // A radio's value is its group's, so each of them remembers it.
+            const now = holds({ element: live, kind: one.kind, keys: one.keys })
+            for (const member of group) written.set(member, now)
+            written.set(live, now)
+            changed.add(live)
           }
           select(element, entry.selection)
           if (entry.scroll) {
@@ -950,6 +698,10 @@ export function keepPlace(
           if (entry.focused) focusing = { element, entry }
         }
         pending = waiting
+        if (detached && wrote) {
+          attempt(late)
+          return
+        }
         const target = focus && document.getElementById(focus.id)
         if (focus && target && tag(target) === focus.tag) {
           focus = undefined
@@ -1000,38 +752,23 @@ export function keepPlace(
       })
     },
 
+    /** Whether `restore` is currently writing a field. */
+    writing: (): boolean => writing,
+
     /**
      * Whether what the App does now may be its answer to a restored field. It
-     * ends a moment after the last one on the active frame, or when the person
-     * acts.
+     * ends a moment after the last one, or at once when the person acts.
      */
     restoring: (): boolean => writing || answering,
 
-    /** Something other than the restore is now driving the active App. */
+    /** Something other than the restore is now driving the App. */
     release(): void {
-      endHold()
+      clearQuiet()
     },
 
-    /**
-     * Marks a standby replacement active, starts the post-restore quiet timer
-     * if a hold is active, and puts the keyboard where it was unless `give` is
-     * false or the person has already used this document.
-     */
-    focus(give = true): void {
-      canFocus = give
-      if (!give) focusing = undefined
-      if (inStandby) {
-        inStandby = false
-        keepPainted()
-        if (answering) {
-          armQuiet()
-          schedulePaint()
-        } else if (toReplay.size > 0) {
-          replayUnsaved()
-        }
-      }
-      if (give) giveFocus()
-      else focusing = undefined
+    /** Puts the keyboard where it was, unless the person has already used this document. */
+    focus(): void {
+      giveFocus()
     },
   }
 }

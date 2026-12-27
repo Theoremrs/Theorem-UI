@@ -364,31 +364,31 @@ An `.html` file, or a folder with `index.html`, opens as an app.
 
 - **A new revision.** An artifact's App whose source is changed runs again in a
   new frame, hidden until ready, which then takes the old one's place; a change
-  that fails leaves the old frame as it was. The page relays the person's place
-  in form fields from the old frame to the new one (changed fields, focus,
-  caret, scroll; never password, file or hidden inputs), reading only its shape
-  and size. A new revision with no `theorem:readiness` tag takes over only once
-  its document has loaded; it has about two seconds more to register an adopter.
-  Fields are restored before the swap: it waits up to two seconds for ones not
-  rendered yet, and nothing is set after that. A field is matched by its id, its
-  name or a label no other has, never by position alone; a checkbox, radio or
-  field in a row whose words changed is left alone. Restoring fires the new
-  App's `input` and `change` handlers for fields the old revision already
-  committed, and `input` only for text fields the person had not committed yet
-  (firing `change` once the person commits or acts elsewhere if the browser
-  would not fire one itself). Host writes made in answer (`state`, `files`,
-  `db` changes, capability and compute actions) are not sent until 1.5 seconds
-  after the last field on the active frame or until the person acts. A text
-  field typed into within 5 seconds of the swap shows its carried text at once
-  without firing `input` while writes are held, and receives one `input` event
-  once the hold ends so delayed or dirty-checked `input` saves still run (UI
-  computed from that field can lag up to ~1.5 seconds). An App that redraws its
-  fields (for example with `innerHTML`) while standing by, during the hold, or
-  in answer to an `input` event keeps that carried text, focus, selection, and
-  commit state as long as the redrawn field still matches uniquely and has not
-  been given another value by the App or edited by the person. Everything else the
-  App holds, canvas and game state included, starts again unless it registers `theorem.handoff.registerExporter` and
-  `registerAdopter` ([the contract agents read](../../src/lib/artifacts/capabilities/records.ts),
+  that fails leaves the old frame as it was. The page waits to swap while a
+  pointer drag or text composition is active and for 3 seconds after the
+  person's last change in a form field, so the old revision's own save timers
+  can finish first; a new revision therefore shows up to 3 seconds after the
+  person stops typing, and an App that saves later than 3 seconds after the last
+  change can lose that one save (not the text on screen). The page relays the
+  person's place in form fields from the old frame to the new one (changed
+  fields, focus, caret, scroll; never password, file or hidden inputs), reading
+  only its shape and size. A new revision with no `theorem:readiness` tag takes
+  over only once its document has loaded; it has about two seconds more to
+  register an adopter. Fields are restored before the swap: it waits up to two
+  seconds for ones not rendered yet, and nothing is set after that. A field is
+  matched by its id, its name or a label no other has, never by position alone;
+  a checkbox, radio or field in a row whose words changed is left alone.
+  Restoring fires the new App's `input` and `change` handlers for fields the old
+  revision already committed, and `input` only for text fields the person had
+  not committed yet (firing that one `change` when the person leaves that field,
+  presses Enter in it, or submits its form, unless the browser already sent one;
+  if the keyboard could not be given back to the field, it stays uncommitted
+  until the person touches it). Host writes made in answer (`state`, `files`,
+  `db` changes, capability and compute actions) are not sent until 3 seconds
+  after the last field or until the person acts. Everything else the App holds,
+  canvas and game state included, starts again unless it registers
+  `theorem.handoff.registerExporter` and `registerAdopter`
+  ([the contract agents read](../../src/lib/artifacts/capabilities/records.ts),
   `library:@theorem/ui`, section `revisions`).
 
   A new revision that has not reported ready after ten seconds is not swapped

@@ -106,9 +106,13 @@ export interface AppCapabilities {
 /** A capability's refusal as the frame is told of it: a problem's code and detail. */
 export function capabilityFailure(error: unknown): CapabilityFailure {
   const body = (error as { body?: unknown } | null)?.body
-  const problem = body !== null && typeof body === 'object' ? (body as Record<string, unknown>) : {}
+  const problem =
+    body !== null && typeof body === 'object'
+      ? (body as Record<string, unknown>)
+      : {}
   return {
-    code: typeof problem.code === 'string' ? problem.code : 'capability_failure',
+    code:
+      typeof problem.code === 'string' ? problem.code : 'capability_failure',
     message:
       typeof problem.detail === 'string'
         ? problem.detail
@@ -170,7 +174,10 @@ export interface AppArtifacts {
     domain: string,
     observations: Array<ArtifactObservation>,
   ) => Promise<{ through: string | null; source: unknown }>
-  result: (result: Record<string, unknown>, bytes: Uint8Array) => Promise<{ id: string }>
+  result: (
+    result: Record<string, unknown>,
+    bytes: Uint8Array,
+  ) => Promise<{ id: string }>
   resolve: (subject: Record<string, unknown>) => Promise<ArtifactResolution>
   /** The revision running, as a result computed now names its source. */
   source: () => unknown
@@ -280,7 +287,7 @@ const params = {
     requireSceneEvidence: z.boolean().optional(),
   }),
   interactionState: z.object({
-    kind: z.enum(['pointer', 'composition']),
+    kind: z.enum(['pointer', 'composition', 'editing']),
     active: z.boolean(),
   }),
   resize: z.object({
@@ -325,19 +332,29 @@ const params = {
   }),
   result: z.strictObject({
     result: z.record(z.string(), z.json()),
-    bytes: z.instanceof(Uint8Array).refine((bytes) => bytes.length > 0 && bytes.length <= MAX_ARTIFACT_BYTES, {
-      message: `A result's bytes are 1 to ${MAX_ARTIFACT_BYTES} bytes.`,
-    }),
+    bytes: z
+      .instanceof(Uint8Array)
+      .refine(
+        (bytes) => bytes.length > 0 && bytes.length <= MAX_ARTIFACT_BYTES,
+        {
+          message: `A result's bytes are 1 to ${MAX_ARTIFACT_BYTES} bytes.`,
+        },
+      ),
   }),
   resolve: z.strictObject({ subject: z.record(z.string(), z.json()) }),
   openResult: z.strictObject({ id: z.string().regex(/^sha256:[0-9a-f]{64}$/) }),
   openRun: z.strictObject({ id: z.string().min(1).max(256) }),
   computeCall: z.strictObject({
-    request: z.record(z.string(), z.json()).refine((request) => typeof request.action === 'string', {
-      message: 'A computation call names its `action`.',
-    }),
+    request: z
+      .record(z.string(), z.json())
+      .refine((request) => typeof request.action === 'string', {
+        message: 'A computation call names its `action`.',
+      }),
   }),
-  computeOutput: z.strictObject({ job: z.string().min(1).max(200), name: z.string().min(1).max(200) }),
+  computeOutput: z.strictObject({
+    job: z.string().min(1).max(200),
+    name: z.string().min(1).max(200),
+  }),
   trace: z.strictObject({
     recordingId: z.string().trim().min(1).max(200),
     frames: z.array(
@@ -346,7 +363,10 @@ const params = {
         cause: z.string().max(2000),
         values: z.record(
           z.string().max(400),
-          z.record(z.string().max(200), z.union([z.number().finite(), z.string().max(4000)])),
+          z.record(
+            z.string().max(200),
+            z.union([z.number().finite(), z.string().max(4000)]),
+          ),
         ),
       }),
     ),
@@ -356,7 +376,14 @@ const params = {
           .array(
             z.strictObject({
               title: z.string().max(200),
-              ports: z.array(z.strictObject({ part: z.string().max(400), port: z.string().max(200) })).max(64),
+              ports: z
+                .array(
+                  z.strictObject({
+                    part: z.string().max(400),
+                    port: z.string().max(200),
+                  }),
+                )
+                .max(64),
             }),
           )
           .max(24)
@@ -663,9 +690,17 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
   })
   serve<PageMethods, 'dossier.watch'>(rpc, 'dossier.watch', () => {
     if (!host.dossier)
-      return { available: false, running: false, messages: [] } satisfies DossierState
+      return {
+        available: false,
+        running: false,
+        messages: [],
+      } satisfies DossierState
     watching ??= host.dossier.subscribe((state) => {
-      void call<SandboxMethods, 'dossier.changed'>(rpc, 'dossier.changed', state).catch(() => {})
+      void call<SandboxMethods, 'dossier.changed'>(
+        rpc,
+        'dossier.changed',
+        state,
+      ).catch(() => {})
     })
     return host.dossier.state()
   })
@@ -675,21 +710,35 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
 
   const artifacts = () => {
     if (!host.artifacts)
-      throw new BridgeDenied('This App is shown where no Theorem backend keeps runs or results.')
+      throw new BridgeDenied(
+        'This App is shown where no Theorem backend keeps runs or results.',
+      )
     return host.artifacts
   }
-  serve<PageMethods, 'artifacts.record'>(rpc, 'artifacts.record', async (raw) => {
-    const { run, domain, observations } = params.record.parse(raw)
-    return artifacts().record(run, domain, observations)
-  })
-  serve<PageMethods, 'artifacts.result'>(rpc, 'artifacts.result', async (raw) => {
-    const { result, bytes } = params.result.parse(raw)
-    return artifacts().result(result, bytes)
-  })
-  serve<PageMethods, 'artifacts.resolve'>(rpc, 'artifacts.resolve', async (raw) =>
-    artifacts().resolve(params.resolve.parse(raw).subject),
+  serve<PageMethods, 'artifacts.record'>(
+    rpc,
+    'artifacts.record',
+    async (raw) => {
+      const { run, domain, observations } = params.record.parse(raw)
+      return artifacts().record(run, domain, observations)
+    },
   )
-  serve<PageMethods, 'artifacts.source'>(rpc, 'artifacts.source', () => artifacts().source())
+  serve<PageMethods, 'artifacts.result'>(
+    rpc,
+    'artifacts.result',
+    async (raw) => {
+      const { result, bytes } = params.result.parse(raw)
+      return artifacts().result(result, bytes)
+    },
+  )
+  serve<PageMethods, 'artifacts.resolve'>(
+    rpc,
+    'artifacts.resolve',
+    async (raw) => artifacts().resolve(params.resolve.parse(raw).subject),
+  )
+  serve<PageMethods, 'artifacts.source'>(rpc, 'artifacts.source', () =>
+    artifacts().source(),
+  )
   serve<PageMethods, 'artifacts.open'>(rpc, 'artifacts.open', async (raw) =>
     artifacts().open(params.openResult.parse(raw).id),
   )
@@ -697,11 +746,15 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
     artifacts().run(params.openRun.parse(raw).id),
   )
 
-  serve<PageMethods, 'capability.describe'>(rpc, 'capability.describe', (raw) => {
-    const { instanceId } = params.capabilityDescribe.parse(raw)
-    const lent = lentCapability(host, instanceId, 'describe')
-    return capabilityOutcome(() => lent.describe(instanceId))
-  })
+  serve<PageMethods, 'capability.describe'>(
+    rpc,
+    'capability.describe',
+    (raw) => {
+      const { instanceId } = params.capabilityDescribe.parse(raw)
+      const lent = lentCapability(host, instanceId, 'describe')
+      return capabilityOutcome(() => lent.describe(instanceId))
+    },
+  )
   serve<PageMethods, 'capability.query'>(rpc, 'capability.query', (raw) => {
     const request = params.capabilityQuery.parse(raw)
     const lent = lentCapability(host, request.instanceId, 'query')
@@ -720,7 +773,9 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
 
   const compute = () => {
     if (!host.compute)
-      throw new BridgeDenied('This App is shown where no Theorem backend runs computations.')
+      throw new BridgeDenied(
+        'This App is shown where no Theorem backend runs computations.',
+      )
     return host.compute
   }
   serve<PageMethods, 'compute.call'>(rpc, 'compute.call', async (raw) =>
@@ -733,7 +788,9 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
 
   serve<PageMethods, 'trace.recording'>(rpc, 'trace.recording', async (raw) => {
     if (!host.recording)
-      throw new BridgeDenied('This App is shown where no Theorem backend writes recordings.')
+      throw new BridgeDenied(
+        'This App is shown where no Theorem backend writes recordings.',
+      )
     return host.recording(params.trace.parse(raw))
   })
 
