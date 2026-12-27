@@ -29,6 +29,7 @@ import {
   effectiveAllowRemoteModel,
   parseRoots,
   resolveTransportGuard,
+  unavailableByReason,
   validateConnectGuard,
 } from './model'
 import { OnboardingCard, STEPS } from './onboarding-card'
@@ -96,13 +97,11 @@ function AdapterChoice({
           )
         })}
       </div>
-      {adapters
-        .filter((a) => !a.available && a.unavailableReason)
-        .map((a) => (
-          <p key={a.id} className="text-ink-muted">
-            {a.label}: {a.unavailableReason}
-          </p>
-        ))}
+      {unavailableByReason(adapters).map(({ reason, labels }) => (
+        <p key={reason} className="text-ink-muted">
+          {labels}: {reason}
+        </p>
+      ))}
     </div>
   )
 }

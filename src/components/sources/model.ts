@@ -76,6 +76,33 @@ const LOCATION_WORDS: Readonly<Record<string, string>> = {
 export const describeLocation = (location: string): string =>
   LOCATION_WORDS[location] ?? location
 
+/** The server's placeholder for an account nobody named: `default:{adapter}`. */
+export const namedAccount = (accountRef: string): string | undefined =>
+  accountRef.startsWith('default:') ? undefined : accountRef
+
+export const describeAccount = (accountRef: string): string =>
+  namedAccount(accountRef) ?? 'Not named'
+
+/** A source as it is called: its kind, and whose it is when that was said. */
+export const describeSource = (label: string, accountRef: string): string =>
+  namedAccount(accountRef) ? `${label} (${accountRef})` : label
+
+/** Sources that cannot be used, gathered under the reason they share. */
+export function unavailableByReason(
+  adapters: readonly SourceAdapterView[],
+): Array<{ reason: string; labels: string }> {
+  const gathered = new Map<string, string[]>()
+  for (const adapter of adapters) {
+    if (adapter.available || !adapter.unavailableReason) continue
+    const labels = gathered.get(adapter.unavailableReason) ?? []
+    gathered.set(adapter.unavailableReason, [...labels, adapter.label])
+  }
+  return [...gathered].map(([reason, labels]) => ({
+    reason,
+    labels: labels.join(', '),
+  }))
+}
+
 export function parsePreset(value: unknown): StartingPreset | undefined {
   return STARTING_CHOICES.find((choice) => choice.preset === value)?.preset
 }

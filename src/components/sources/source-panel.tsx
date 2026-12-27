@@ -21,7 +21,12 @@ import type {
   SourceConnectionView,
   SourceRunEvent,
 } from '@/lib/theorem/memory'
-import { describeBackups, describeLocation, formatStageCounts } from './model'
+import {
+  describeAccount,
+  describeBackups,
+  describeLocation,
+  formatStageCounts,
+} from './model'
 import {
   useErasure,
   useSourceActions,
@@ -139,7 +144,7 @@ function SourceRows({ source }: { source: SourceConnectionView }) {
   return (
     <dl className="flex flex-col">
       <DetailsRow label="Account" startIcon={<AtSign />}>
-        {source.accountRef}
+        {describeAccount(source.accountRef)}
       </DetailsRow>
       <DetailsRow label="Status" startIcon={<CircleDot />}>
         <SourceStatusTag status={source.status} />

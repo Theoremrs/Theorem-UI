@@ -47,7 +47,12 @@ import type {
 } from '@/lib/theorem/memory'
 import { isNotServed } from '@/lib/theorem/passthrough'
 import { ExportArchiveSection, RestoreArchiveSection } from './archive-panel'
-import { formatStageCounts, parsePreset } from './model'
+import {
+  describeAccount,
+  describeLocation,
+  formatStageCounts,
+  parsePreset,
+} from './model'
 import { OnboardingCard, STEPS } from './onboarding-card'
 import {
   noteRun,
@@ -56,7 +61,6 @@ import {
   useSourceRun,
   useSources,
 } from './source-actions'
-import { describeLocation } from './model'
 import { SurvivingRecords } from './surviving-records'
 import { SourceMenu } from './source-menu'
 import { SourceSetupFlow } from './source-setup'
@@ -318,7 +322,7 @@ function useColumns(
       icon: AtSign,
       width: 150,
       sort: (s) => s.accountRef,
-      cell: (s) => <Tag tone="neutral">{s.accountRef}</Tag>,
+      cell: (s) => <Tag tone="neutral">{describeAccount(s.accountRef)}</Tag>,
     },
     {
       key: 'state',
@@ -562,7 +566,7 @@ function SourceList({
       label="sources"
       rows={rows}
       rowId={(s) => s.id}
-      rowLabel={(s) => s.accountRef}
+      rowLabel={(s) => describeAccount(s.accountRef)}
       columns={columns}
       filters={FILTERS}
       openId={openId}

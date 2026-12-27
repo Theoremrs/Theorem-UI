@@ -22,7 +22,7 @@ import type {
   SourceConnectionView,
   SourceControlCommand,
 } from '@/lib/theorem/memory'
-import { describeControlOutcome } from './model'
+import { describeControlOutcome, describeSource } from './model'
 import type { useSourceActions } from './source-actions'
 import { COMMANDS } from './source-status'
 
@@ -131,7 +131,7 @@ export function SourceMenu({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={`Actions for ${label}, ${source.accountRef}`}
+              aria-label={`Actions for ${describeSource(label, source.accountRef)}`}
             >
               <MoreHorizontal aria-hidden />
             </Button>
@@ -155,7 +155,7 @@ export function SourceMenu({
               void tryWithout({
                 kind: 'source',
                 id: source.id,
-                name: `${label} (${source.accountRef})`,
+                name: describeSource(label, source.accountRef),
               })
             }
           >

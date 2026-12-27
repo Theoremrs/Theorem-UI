@@ -59,6 +59,7 @@ import { describeIsolationMode } from './belief-model'
 import { predicateWords } from './belief-panel'
 import { release, useHeld } from './held-state'
 import { builtInName } from './model'
+import { namedAccount } from '@/components/sources/model'
 import { crmKeys } from './queries'
 import { useCrmRecordSearch } from './record-search'
 import { forgetKeptFork, keepFork, useKeptFork } from './kept-forks'
@@ -445,10 +446,13 @@ function SourcePicker({
   })
   const options = (sources.data ?? []).map((source) => ({
     id: source.id,
-    name: `${
+    name: [
       adapters.data?.adapters.find((item) => item.id === source.adapter)
-        ?.label ?? source.adapter
-    } · ${source.accountRef}`,
+        ?.label ?? source.adapter,
+      namedAccount(source.accountRef),
+    ]
+      .filter(Boolean)
+      .join(' · '),
   }))
   return (
     <div className="flex flex-col gap-1">

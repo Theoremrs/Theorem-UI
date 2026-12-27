@@ -538,6 +538,37 @@ test('where a preview says it is kept is said in words, not the server\'s code',
   expect(container.textContent).not.toContain('local_embedded')
 })
 
+test('tools that cannot be read for the same reason are told it once', async () => {
+  const reason = 'This node runs away from your computer and cannot read the files on it.'
+  stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/sources')) return { sources: [] }
+    if (!url.pathname.endsWith('/sources/adapters')) return undefined
+    return {
+      localProcessorAvailable: false,
+      adapters: ['Claude Code', 'Codex', 'Cursor'].map((label) => ({
+        id: label, label, kind: 'coding', transport: 'live', available: false, unavailableReason: reason,
+      })),
+    }
+  })
+  const { container } = await mountAdding()
+  await waitFor(() => radio(container, 'Codex'))
+  expect(container.textContent.split(reason)).toHaveLength(2)
+  expect(container.textContent).toContain('Claude Code, Codex, Cursor: ' + reason)
+})
+
+test('a source with no account named is not called by the server\'s placeholder', async () => {
+  stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/sources/adapters')) return adapters(false)
+    if (url.pathname.endsWith('/sources'))
+      return { sources: [source({ accountRef: 'default:chatgpt-export' })] }
+    return undefined
+  })
+  const { container } = await mount()
+  await waitFor(() => container.querySelector('table'))
+  expect(container.textContent).toContain('Not named')
+  expect(container.innerHTML).not.toContain('default:chatgpt-export')
+})
+
 test('a file dropped on the drop area is the one previewed', async () => {
   const seen = stubTheorem(({ url }) => {
     if (url.pathname === '/api/chat/v1/projects') return PROJECTS
