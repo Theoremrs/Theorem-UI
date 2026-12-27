@@ -97,6 +97,8 @@ import { useNarrateReplies } from '@/lib/speech/narrate'
 import { clientSurfaceTurnOptions } from './client-surface'
 import {
   isIncognitoTurn,
+  bindIncognitoExit,
+  shouldSuppressLocalPersistence,
   memoryTurnOptions,
   noteIncognitoConflict,
   useActiveMemoryFork,
@@ -125,16 +127,20 @@ function toMetadata(
   }
 }
 
-/** Title writes belong before the SDK reads the revision for its send. */
+/**
+ * Names an untitled thread after a normal turn the server has accepted, and
+ * only from that turn's own words: an earlier message may have been private.
+ * A title is not worth failing a send over, so a failure is left for the next.
+ */
 async function titleUntitledThread(
   threadId: string,
   messages: ChatModelRunOptions['messages'],
-  abortSignal: AbortSignal,
 ) {
   const client = theorem()
+  const abortSignal = new AbortController().signal
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const snapshot = await client.chat.threads.get({ threadId }, admissionReadOptions(abortSignal))
-    const title = threadTitle(snapshot, messages)
+    const title = threadTitle({ thread: snapshot.thread, messages: [] }, messages.slice(-1))
     if (!isUntitledTitle(snapshot.thread.title) || isUntitledTitle(title))
       return
     try {
@@ -718,7 +724,8 @@ async function durableHistory(threadId: string, signal?: AbortSignal) {
     signal ? admissionReadOptions(signal) : undefined,
   )
   takeThreadGeneration(snapshot.thread)
-  if (isUntitledTitle(snapshot.thread.title) && !recoveredTitle(snapshot.thread)) {
+  if (isUntitledTitle(snapshot.thread.title) && !recoveredTitle(snapshot.thread) &&
+    !shouldSuppressLocalPersistence(threadId)) {
     // Restore legacy titles from history already loaded for this conversation.
     const title = threadTitle(snapshot)
     if (!isUntitledTitle(title)) rememberTitle(snapshot.thread, title)
@@ -1002,11 +1009,12 @@ export async function* runTurn(
   const custom = options.runConfig.custom ?? {}
   const configured = custom.theoremTurnOptions
   // Incognito sessions must never write user prompt text as durable thread titles (SPEC §9.2, M09).
-  if (!isIncognitoTurn(threadId, turnOptions, configured)) {
-    await recoverAdmission(
-      () => titleUntitledThread(threadId, options.messages, signal),
-      signal,
-    )
+  const isPrivate = isIncognitoTurn(threadId, turnOptions, configured)
+  let titled: Promise<void> | undefined
+  const admitted = () => {
+    accepted?.()
+    if (!isPrivate)
+      titled = titleUntitledThread(threadId, options.messages).catch(() => undefined)
   }
   const { messages, uploadIds } = await recoverAdmission(
     () => alignWithDurableBranch(threadId, options.messages, signal),
@@ -1031,8 +1039,9 @@ export async function* runTurn(
   })
   if (!(Symbol.asyncIterator in result)) {
     const step = await result
-    accepted?.()
+    admitted()
     yield step
+    await titled
     return
   }
   let runId: string | undefined
@@ -1044,7 +1053,7 @@ export async function* runTurn(
       runId = custom?.theoremRunId ?? runId
       if (!didAccept && runId) {
         noteLiveRun(threadId, runId)
-        accepted?.()
+        admitted()
         didAccept = true
       }
       if (step.status?.type === 'incomplete' && step.status.reason === 'error') {
@@ -1072,6 +1081,7 @@ export async function* runTurn(
     reportSavedSend(threadId, history, recorded)
     if (signal.aborted) return
     if (history?.snapshot.liveRun) {
+      admitted()
       yield* resumeLiveRun(history.snapshot.liveRun.runId, signal, threadId, true)
       return
     }
@@ -1088,6 +1098,7 @@ export async function* runTurn(
   } finally {
     // A stop ends the stream without a terminal event.
     noteLiveRun(threadId, undefined)
+    await titled
   }
 }
 /**
@@ -1209,6 +1220,17 @@ function useTheoremThreadRuntime() {
     liveRuns: useLiveRuns,
     subscribe: (listener) => aui.subscribe(listener),
   }), [aui, runtime])
+  // Ending Incognito takes its turns and its unsent draft out of the chat.
+  useEffect(() => bindIncognitoExit(
+    runtime,
+    () => aui.threadListItem.getState().remoteId ?? aui.threadListItem.getState().id,
+    () => {
+      const { id, remoteId } = aui.threadListItem.getState()
+      const draft = recipientDraftKey(id, agentTurnOptions(remoteId ?? id, id).agent ?? null)
+      const references = useComposerReferences.getState()
+      references.consumeForDraft(draft, references.forDraft(draft))
+    },
+  ), [aui, runtime])
   // A new chat can get its durable id before any send (an attachment upload creates the thread); Plan and Code mode move with it then, so the chip shows what the next send asks for.
   useEffect(() => {
     const follow = () => {
@@ -1387,7 +1409,10 @@ export function createThreadListAdapter(
     // This callback runs concurrently with sends; only runTurn writes titles.
     async generateTitle(remoteId, messages) {
       const snapshot = await client.chat.threads.get({ threadId: remoteId })
-      const title = threadTitle(snapshot, messages)
+      // Private words name nothing, here or in the sidebar.
+      const title = shouldSuppressLocalPersistence(remoteId)
+        ? isUntitledTitle(snapshot.thread.title) ? 'New chat' : snapshot.thread.title
+        : threadTitle(snapshot, messages)
       return createAssistantStream((controller) => {
         controller.appendText(title)
       })

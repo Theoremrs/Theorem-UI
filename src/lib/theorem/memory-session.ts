@@ -1,9 +1,11 @@
 // SOURCING: zustand per-thread state (same pattern as composer-tools.tsx) for Incognito mode, active MemoryFork, and generativeModelsDisabled deterministic mode
+import type { AssistantRuntime } from '@assistant-ui/react'
 import { TheoremError } from '@theoremharness/sdk'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { cachedCsrfToken, subscribeSessionOwner } from './client'
 import { closeIncognitoSession } from './memory'
+import { dismissRunInput, useRunInputs } from './run-input-store'
 import type { ForkIsolationMode } from './memory'
 
 export interface ActiveMemoryFork {
@@ -21,6 +23,8 @@ interface IncognitoState {
   live: Readonly<Record<string, true>>
   /** Threads the server refused a normal turn on because their Incognito session is still there. */
   conflicts: Readonly<Record<string, true>>
+  /** Which durable id each new chat's Incognito moved to. */
+  movedTo: Readonly<Record<string, string>>
   set: (threadKey: string, on: boolean) => void
   adopt: (from: string, to: string) => void
   clearAll: () => void
@@ -64,6 +68,7 @@ export const useIncognitoMode = create<IncognitoState>()((set) => ({
   byThread: {},
   live: {},
   conflicts: {},
+  movedTo: {},
   set: (threadKey, on) =>
     set(({ byThread }) => ({
       byThread: on
@@ -71,12 +76,15 @@ export const useIncognitoMode = create<IncognitoState>()((set) => ({
         : omitKey(byThread, threadKey),
     })),
   adopt: (from, to) =>
-    set(({ byThread }) =>
+    set(({ byThread, movedTo }) =>
       byThread[from]
-        ? { byThread: { ...omitKey(byThread, from), [to]: true } }
+        ? {
+            byThread: { ...omitKey(byThread, from), [to]: true },
+            movedTo: { ...movedTo, [from]: to },
+          }
         : {},
     ),
-  clearAll: () => set({ byThread: {}, live: {}, conflicts: {} }),
+  clearAll: () => set({ byThread: {}, live: {}, conflicts: {}, movedTo: {} }),
 }))
 
 /** Per-thread active MemoryFork for "Try without" isolated conversations. */
@@ -237,6 +245,44 @@ export async function endIncognito(threadKey: string): Promise<void> {
   }
   useIncognitoMode.setState(withoutKey(threadKey))
   clearIncognitoSession(threadKey)
+}
+
+/**
+ * Holds the chat as it was when Incognito began, and puts it back when it ends:
+ * the private turns, the unsent draft and any message still waiting for a run
+ * all go, however it ended.
+ */
+export function bindIncognitoExit(
+  runtime: Pick<AssistantRuntime, 'thread'>,
+  threadKey: () => string,
+  dropDraft: () => void,
+): () => void {
+  const inputs = () => useRunInputs.getState()[threadKey()] ?? []
+  // The turn can move a new chat's Incognito to its durable id before the chat's state has it.
+  const isPrivate = () => {
+    const key = threadKey()
+    const { byThread, movedTo } = useIncognitoMode.getState()
+    return byThread[key] === true || byThread[movedTo[key] ?? ''] === true
+  }
+  let before: { messages: ReturnType<AssistantRuntime['thread']['export']>; inputs: Set<string> } | undefined
+  const follow = () => {
+    if (isPrivate()) {
+      before ??= { messages: runtime.thread.export(), inputs: new Set(inputs().map((item) => item.id)) }
+      return
+    }
+    if (!before) return
+    const kept = before
+    before = undefined
+    for (const item of inputs()) {
+      if (!kept.inputs.has(item.id)) dismissRunInput(threadKey(), item.id)
+    }
+    if (runtime.thread.getState().isRunning) runtime.thread.cancelRun()
+    runtime.thread.import(kept.messages)
+    void runtime.thread.composer.reset()
+    dropDraft()
+  }
+  follow()
+  return useIncognitoMode.subscribe(follow)
 }
 
 let heldCsrfToken: string | undefined

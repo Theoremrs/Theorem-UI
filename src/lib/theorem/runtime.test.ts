@@ -15,6 +15,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ConversationRecipientProvider, useConversationRecipient } from './conversation-recipient'
 import { organizationAgentsKey, reconcileChosenAgent, useChosenAgent } from './organization-agents'
 import { toastManager } from '@/components/coss/toast'
+import { useIncognitoMode } from './memory-session'
 import { TheoremError } from '@theoremharness/sdk'
 import type { ChatModelRunOptions, ChatModelRunResult } from '@assistant-ui/react'
 import { act, createElement, useEffect, useState } from 'react'
@@ -1063,12 +1064,59 @@ test.each(['New Chat', ''])(
   },
 )
 
-test('durable automatic title is written before the revision-checked SDK send', async () => {
+test('the automatic title is written only after the server accepted the send', async () => {
   const threadId = `title-run-${crypto.randomUUID()}`
   titleThreads.set(threadId, { title: 'New Chat', revision: 1, text: '' })
   await drain(runTurn(threadId, options('Plan a small notes app')))
   expect(titleThreads.get(threadId)?.title).toBe('Plan a small notes app')
-  expect(titleEvents).toEqual(['title:1', 'send:2'])
+  expect(titleEvents).toEqual(['send:1', 'title:1'])
+})
+
+/** A send on a chat that already holds a turn, so it is a new message and not an edit. */
+const followUp = (text: string) => {
+  const turn = options(text)
+  const [mine] = turn.messages
+  return {
+    ...turn,
+    messages: [
+      { ...mine!, id: 'earlier' },
+      { ...mine!, id: 'reply', role: 'assistant' },
+      mine!,
+    ] as typeof turn.messages,
+  }
+}
+
+test('a refused send writes no title', async () => {
+  const threadId = `title-refused-${crypto.randomUUID()}`
+  titleThreads.set(threadId, { title: 'New Chat', revision: 1, text: 'Words typed in private' })
+  answers = [Response.json({ code: 'incognito_session_active', title: 'Still in Incognito' }, { status: 409 })]
+  await drain(runTurn(threadId, followUp('A normal question'))).catch(() => undefined)
+  expect(titleEvents).toEqual(['send:1'])
+  expect(titleThreads.get(threadId)?.title).toBe('New Chat')
+})
+
+test('a title comes from the normal turn just accepted, not from an earlier private one', async () => {
+  const threadId = `title-private-${crypto.randomUUID()}`
+  titleThreads.set(threadId, { title: 'New Chat', revision: 1, text: 'Words typed in private' })
+  await drain(runTurn(threadId, followUp('A normal question')))
+  expect(titleThreads.get(threadId)?.title).toBe('A normal question')
+})
+
+test('an Incognito turn writes no title and recovers none from its text', async () => {
+  const threadId = `title-incognito-${crypto.randomUUID()}`
+  titleThreads.set(threadId, { title: 'New Chat', revision: 1, text: '' })
+  useIncognitoMode.getState().set(threadId, true)
+  await drain(runTurn(threadId, options('Words typed in private')))
+  const stream = await createThreadListAdapter(() => 'project').generateTitle(
+    threadId,
+    options('Words typed in private').messages,
+  )
+  let text = ''
+  for await (const value of stream as unknown as AsyncIterable<{ type: string; textDelta?: string }>)
+    text += value.textDelta ?? ''
+  useIncognitoMode.getState().set(threadId, false)
+  expect(text).toBe('New chat')
+  expect(titleEvents.filter((event) => event.startsWith('title'))).toEqual([])
 })
 
 test('a concurrent custom rename wins over automatic naming', async () => {
@@ -1077,7 +1125,7 @@ test('a concurrent custom rename wins over automatic naming', async () => {
   concurrentTitle = 'My chosen title'
   await drain(runTurn(threadId, options('Plan a small notes app')))
   expect(titleThreads.get(threadId)?.title).toBe('My chosen title')
-  expect(titleEvents).toEqual(['title:1', 'send:2'])
+  expect(titleEvents).toEqual(['send:1', 'title:1'])
 })
 
 test('sidebar listing leaves unopened thread histories unread', async () => {
