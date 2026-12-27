@@ -27,6 +27,7 @@ import {
   bootstrap,
   mutateThread,
   pendingSendKey,
+  sweepRefusedOrigins,
   takeRefusedText,
   theorem,
 } from './client'
@@ -67,9 +68,11 @@ type Send = {
 
 let sends: Send[] = []
 let bootstrapFailures = 0
+let bootstrapStatus: number | undefined
 let bootstrapRequests = 0
 let bootstrapTokens: string[] = []
 let bootstrapPrincipal = 'person'
+let deleteShouldFail = false
 let threadRefusals: Response[] = []
 let storedPendingText: string | undefined
 let pendingTextOnSend: string | undefined
@@ -221,6 +224,11 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
   const path = url.pathname
   if (path.endsWith('/bootstrap')) {
     bootstrapRequests++
+    if (bootstrapStatus !== undefined) {
+      const status = bootstrapStatus
+      bootstrapStatus = undefined
+      return Response.json({ code: 'unauthorized' }, { status })
+    }
     if (bootstrapFailures > 0) {
       bootstrapFailures--
       return Response.json({ code: 'store_not_ready' }, { status: 503 })
@@ -311,6 +319,12 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
     threadOperations.push('read')
     const failure = threadRefusals.shift()
     if (failure) return failure
+  }
+  if (request.method === 'DELETE' && /\/api\/chat\/v1\/threads\/[^/]+$/.test(path)) {
+    if (deleteShouldFail) {
+      return Response.json({ code: 'store_not_ready' }, { status: 503 })
+    }
+    return Response.json({ deleted: true })
   }
   if (inaccessibleTitles.has(threadId)) return Response.json({ code: 'forbidden' }, { status: 403 })
   if (titleThreads.has(threadId)) {
@@ -2025,16 +2039,7 @@ test('a refused send with an origin survives reload for its account and thread, 
   window.dispatchEvent(new Event('pagehide'))
   clearRefusedOriginSends()
 
-  // Different account does NOT see the refused send.
-  bootstrapPrincipal = 'other-person'
-  await bootstrap(true)
-  await openChat(threadId)
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  expect(document.body.querySelector('[data-slot="refused-origin-send"]')).toBeNull()
-  await cleanup()
-
   // Same account in a different conversation does NOT see the refused send.
-  bootstrapPrincipal = 'person'
   await bootstrap(true)
   await openChat(otherThreadId)
   await new Promise((resolve) => setTimeout(resolve, 20))
@@ -2085,5 +2090,157 @@ test('a refused send with an origin survives reload for its account and thread, 
 
   useComposerReferences.getState().consumeForDraft(draftKey, [draftRef])
   dismissRefusedOriginSend(threadId)
+  clearRefusedOriginSends()
+})
+
+test('refused origin send survives throwing storage in memory, drops on conversation delete, sweeps on account switch/sign-out, and restores on BFCache pageshow', async () => {
+  clearRefusedOriginSends()
+  sweepRefusedOrigins(null)
+  bootstrapPrincipal = 'person'
+  await bootstrap(true)
+
+  const stageRefused = async (threadId: string, text: string) => {
+    const origin = { kind: 'app', name: 'Budget App' }
+    const baseOptions = options(text)
+    const appOptions: ChatModelRunOptions = {
+      ...baseOptions,
+      runConfig: { custom: { theoremTurnOptions: { origin } } },
+    }
+    ;(appOptions.messages[0] as unknown as { metadata: { custom: Record<string, unknown> } }).metadata = {
+      custom: { [ORIGIN_METADATA]: origin },
+    }
+    lostReplies = 1
+    await expect(drain(runTurn(threadId, appOptions))).rejects.toThrow()
+    answers = [revisionConflict()]
+    await expect(retrySavedSend(threadId)).rejects.toThrow()
+  }
+
+  // 1. Throwing sessionStorage still records in memory first and Dismiss still clears memory.
+  const brokenThread = `thread-broken-storage-${crypto.randomUUID()}`
+  const origin = { kind: 'app', name: 'Budget App' }
+  const brokenOpts: ChatModelRunOptions = {
+    ...options('Keep in memory despite quota'),
+    runConfig: { custom: { theoremTurnOptions: { origin } } },
+  }
+  ;(brokenOpts.messages[0] as unknown as { metadata: { custom: Record<string, unknown> } }).metadata = {
+    custom: { [ORIGIN_METADATA]: origin },
+  }
+  lostReplies = 1
+  await expect(drain(runTurn(brokenThread, brokenOpts))).rejects.toThrow()
+  answers = [revisionConflict()]
+  const realSet = window.sessionStorage.setItem.bind(window.sessionStorage)
+  const setSpy = spyOn(window.sessionStorage, 'setItem').mockImplementation(
+    (key: string, value: string) => {
+      if (key.startsWith('theorem.refused-origin:')) {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError')
+      }
+      return realSet(key, value)
+    },
+  )
+  const realRemove = window.sessionStorage.removeItem.bind(window.sessionStorage)
+  const removeSpy = spyOn(window.sessionStorage, 'removeItem').mockImplementation(
+    (key: string) => {
+      if (key.startsWith('theorem.refused-origin:')) {
+        throw new DOMException('Blocked', 'SecurityError')
+      }
+      return realRemove(key)
+    },
+  )
+  try {
+    await expect(retrySavedSend(brokenThread)).rejects.toThrow()
+    await openChat(brokenThread)
+    const card = await waitFor(() =>
+      document.body.querySelector<HTMLElement>('[data-slot="refused-origin-send"]'),
+    )
+    expect(card.textContent).toContain('Keep in memory despite quota')
+    const dismissBtn = [...card.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Dismiss',
+    )!
+    await act(async () => dismissBtn.click())
+    await waitFor(
+      () => document.body.querySelector('[data-slot="refused-origin-send"]') === null,
+    )
+    await cleanup()
+  } finally {
+    setSpy.mockRestore()
+    removeSpy.mockRestore()
+  }
+
+  // 2. Deleting a conversation drops its refused message ONLY after delete succeeds.
+  const delThread = `thread-delete-refused-${crypto.randomUUID()}`
+  await stageRefused(delThread, 'Delete me with thread')
+  const storageKey = `theorem.refused-origin:${delThread}`
+  expect(window.sessionStorage.getItem(storageKey)).not.toBeNull()
+  const listAdapter = createThreadListAdapter(() => 'project')
+  deleteShouldFail = true
+  try {
+    await expect(listAdapter.delete(delThread)).rejects.toThrow()
+    expect(window.sessionStorage.getItem(storageKey)).not.toBeNull()
+  } finally {
+    deleteShouldFail = false
+  }
+  await listAdapter.delete(delThread)
+  expect(window.sessionStorage.getItem(storageKey)).toBeNull()
+
+  // 3. Failed session check (503) and pagehide only clear memory; BFCache pageshow restores for same account.
+  const bfThread = `thread-bfcache-${crypto.randomUUID()}`
+  await stageRefused(bfThread, 'Return after BFCache')
+  const bfKey = `theorem.refused-origin:${bfThread}`
+  await openChat(bfThread)
+  await waitFor(() =>
+    document.body.querySelector('[data-slot="refused-origin-send"]'),
+  )
+
+  bootstrapFailures = 1
+  await expect(bootstrap(true)).rejects.toThrow()
+  await waitFor(
+    () => document.body.querySelector('[data-slot="refused-origin-send"]') === null,
+  )
+  // Transient failure did NOT wipe sessionStorage.
+  expect(window.sessionStorage.getItem(bfKey)).not.toBeNull()
+
+  // Leave page (pagehide) clears memory only, keeping sessionStorage for BFCache return.
+  await act(async () => {
+    window.dispatchEvent(new Event('pagehide'))
+  })
+  expect(window.sessionStorage.getItem(bfKey)).not.toBeNull()
+
+  // BFCache restore (pageshow with persisted: true) re-bootstraps and restores for the same account.
+  const persistedShow = new Event('pageshow')
+  Object.defineProperty(persistedShow, 'persisted', { value: true })
+  await act(async () => {
+    window.dispatchEvent(persistedShow)
+  })
+  await waitFor(() =>
+    document.body.querySelector('[data-slot="refused-origin-send"]'),
+  )
+
+  // BFCache restore under a DIFFERENT account sweeps storage and does NOT restore the card.
+  await act(async () => {
+    window.dispatchEvent(new Event('pagehide'))
+  })
+  await waitFor(
+    () => document.body.querySelector('[data-slot="refused-origin-send"]') === null,
+  )
+  bootstrapPrincipal = 'other-person'
+  const persistedShowOther = new Event('pageshow')
+  Object.defineProperty(persistedShowOther, 'persisted', { value: true })
+  await act(async () => {
+    window.dispatchEvent(persistedShowOther)
+  })
+  await waitFor(() => window.sessionStorage.getItem(bfKey) === null)
+  expect(document.body.querySelector('[data-slot="refused-origin-send"]')).toBeNull()
+  await cleanup()
+
+  // 4. Real sign-out (401 from bootstrap) sweeps all stored refused-origin records.
+  bootstrapPrincipal = 'person'
+  await bootstrap(true)
+  const signOutThread = `thread-signout-${crypto.randomUUID()}`
+  await stageRefused(signOutThread, 'Wipe on sign-out')
+  const signOutKey = `theorem.refused-origin:${signOutThread}`
+  expect(window.sessionStorage.getItem(signOutKey)).not.toBeNull()
+  bootstrapStatus = 401
+  await expect(bootstrap(true)).rejects.toThrow()
+  expect(window.sessionStorage.getItem(signOutKey)).toBeNull()
   clearRefusedOriginSends()
 })

@@ -8,6 +8,7 @@ import type { AppendMessage, ThreadMessageLike } from '@assistant-ui/react'
 import { defaultGenerativeUILibrary } from '@assistant-ui/generative-ui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ORIGIN_METADATA } from '@/lib/theorem/message-origin'
+import { createPressGate } from '@/lib/theorem/person-press'
 import { Thread } from '../assistant-ui/elements/thread.aui'
 import { TheoremPartRenderers } from './theorem-parts'
 import {
@@ -498,6 +499,8 @@ test('card press gate covers every interactive control exported by the generativ
       el.dispatchEvent(event)
     })
 
+  const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
   // 1. Button (after Tab navigation key, which must neither arm nor block an AT click).
   const btn = await waitFor(() => buttonNamed(container, 'Run now'))
   await dispatchTrusted(
@@ -506,6 +509,7 @@ test('card press gate covers every interactive control exported by the generativ
   )
   await press(btn, true, 0)
   expect(sent).toHaveLength(1)
+  await nextTask()
 
   const setNativeValue = (input: HTMLInputElement, value: string) => {
     Object.getOwnPropertyDescriptor(
@@ -525,6 +529,7 @@ test('card press gate covers every interactive control exported by the generativ
     select.dispatchEvent(change)
   })
   expect(sent).toHaveLength(2)
+  await nextTask()
 
   // 3. DatePicker (native input/change).
   const dateInput = container.querySelector<HTMLInputElement>(
@@ -537,6 +542,7 @@ test('card press gate covers every interactive control exported by the generativ
     dateInput.dispatchEvent(inputEv)
   })
   expect(sent).toHaveLength(3)
+  await nextTask()
 
   // 4. Checkbox (trusted click).
   const checkbox = container.querySelector<HTMLInputElement>(
@@ -544,6 +550,7 @@ test('card press gate covers every interactive control exported by the generativ
   )!
   await press(checkbox, true)
   expect(sent).toHaveLength(4)
+  await nextTask()
 
   // 5. Switch (Checkbox variant="switch").
   const switchInput = container.querySelector<HTMLInputElement>(
@@ -551,6 +558,7 @@ test('card press gate covers every interactive control exported by the generativ
   )!
   await press(switchInput, true)
   expect(sent).toHaveLength(5)
+  await nextTask()
 
   // 6. RadioGroup.
   const radio = container.querySelector<HTMLInputElement>(
@@ -558,6 +566,7 @@ test('card press gate covers every interactive control exported by the generativ
   )!
   await press(radio, true)
   expect(sent).toHaveLength(6)
+  await nextTask()
 
   // 7. CheckboxGroup.
   const groupBox = container.querySelector<HTMLInputElement>(
@@ -565,6 +574,7 @@ test('card press gate covers every interactive control exported by the generativ
   )!
   await press(groupBox, true)
   expect(sent).toHaveLength(7)
+  await nextTask()
 
   // 8. Slider.
   const slider = container.querySelector<HTMLInputElement>(
@@ -580,6 +590,7 @@ test('card press gate covers every interactive control exported by the generativ
     slider.dispatchEvent(change)
   })
   expect(sent).toHaveLength(8)
+  await nextTask()
 
   // 9. Input with Enter.
   const textInput = container.querySelector<HTMLInputElement>(
@@ -590,6 +601,7 @@ test('card press gate covers every interactive control exported by the generativ
     new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
   )
   expect(sent).toHaveLength(9)
+  await nextTask()
 
   // 10. Form submit.
   const form = container.querySelector<HTMLFormElement>(
@@ -600,11 +612,13 @@ test('card press gate covers every interactive control exported by the generativ
     new Event('submit', { bubbles: true, cancelable: true }),
   )
   expect(sent).toHaveLength(10)
+  await nextTask()
 
   // 11. Card confirm button.
   const approve = buttonNamed(container, 'Approve')!
   await press(approve, true)
   expect(sent).toHaveLength(11)
+  await nextTask()
 
   // 12. ListViewItem (clicking content text inside the item).
   const itemContent = container.querySelector<HTMLElement>(
@@ -612,6 +626,7 @@ test('card press gate covers every interactive control exported by the generativ
   )!
   await press(itemContent, true)
   expect(sent).toHaveLength(12)
+  await nextTask()
 
   // Untrusted events on any control are refused.
   await act(async () => {
@@ -627,5 +642,242 @@ test('card press gate covers every interactive control exported by the generativ
       name: 'controls',
     })
     expect(message.runConfig?.custom?.theoremContextReferences).toEqual([])
+  }
+})
+
+test('createPressGate scopes actions to active event delivery, enforces one action per task, refuses repeated Enter/Space, allows arrow keyup and edited input blur', async () => {
+  const gate = createPressGate()
+  const card = document.createElement('div')
+  const staticText = document.createElement('p')
+  const input = document.createElement('input')
+  const btn = document.createElement('button')
+  card.append(staticText, input, btn)
+  document.body.append(card)
+  const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+  const dispatch = (
+    target: Element,
+    event: Event,
+    trusted = true,
+    onBubble?: () => void,
+  ) => {
+    Object.defineProperty(event, 'isTrusted', { value: trusted })
+    const onCap = (ev: Event) => {
+      gate.note({ nativeEvent: ev, currentTarget: card })
+    }
+    card.addEventListener(event.type, onCap, true)
+    if (onBubble) target.addEventListener(event.type, onBubble)
+    try {
+      target.dispatchEvent(event)
+    } finally {
+      card.removeEventListener(event.type, onCap, true)
+      if (onBubble) target.removeEventListener(event.type, onBubble)
+    }
+  }
+
+  try {
+    // 1. Clicking static text leaves no permit after dispatch finishes (eventPhase === 0).
+    dispatch(staticText, new MouseEvent('click', { bubbles: true }))
+    expect(gate.consume()).toBe(false)
+
+    // 2. Active delivery succeeds once; second consume in the same task (e.g. input + change) is refused.
+    let first = false
+    let second = false
+    dispatch(input, new Event('input', { bubbles: true }), true, () => {
+      first = gate.consume()
+    })
+    dispatch(input, new Event('change', { bubbles: true }), true, () => {
+      second = gate.consume()
+    })
+    expect(first).toBe(true)
+    expect(second).toBe(false)
+    await nextTask()
+
+    // 3. Repeated Enter or Space blocks both the keydown and the click caused in the same task.
+    for (const key of ['Enter', ' ']) {
+      let keyAllowed = false
+      let clickAllowed = false
+      dispatch(
+        btn,
+        new KeyboardEvent('keydown', { key, repeat: true, bubbles: true }),
+        true,
+        () => {
+          keyAllowed = gate.consume()
+        },
+      )
+      dispatch(btn, new MouseEvent('click', { bubbles: true }), true, () => {
+        clickAllowed = gate.consume()
+      })
+      expect(keyAllowed).toBe(false)
+      expect(clickAllowed).toBe(false)
+      await nextTask()
+    }
+
+    // 4. Arrow key commits on keyup regardless of hold duration (not on keydown).
+    let downAllowed = false
+    let upAllowed = false
+    dispatch(
+      input,
+      new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }),
+      true,
+      () => {
+        downAllowed = gate.consume()
+      },
+    )
+    dispatch(
+      input,
+      new KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }),
+      true,
+      () => {
+        upAllowed = gate.consume()
+      },
+    )
+    expect(downAllowed).toBe(false)
+    expect(upAllowed).toBe(true)
+    await nextTask()
+
+    // 5. Blur counts ONLY for an input edited with a trusted key/input/paste/cut since its last commit.
+    let uneditedBlur = false
+    dispatch(input, new FocusEvent('focusout', { bubbles: true }), true, () => {
+      uneditedBlur = gate.consume()
+    })
+    expect(uneditedBlur).toBe(false)
+
+    // Typing a digit into an input (no immediate commit) allows blur later with no time limit.
+    dispatch(
+      input,
+      new KeyboardEvent('keydown', { key: '2', bubbles: true }),
+      true,
+    )
+    let editedBlur = false
+    dispatch(input, new FocusEvent('focusout', { bubbles: true }), true, () => {
+      editedBlur = gate.consume()
+    })
+    expect(editedBlur).toBe(true)
+    await nextTask()
+
+    // Second blur without another edit is refused.
+    let secondBlur = false
+    dispatch(input, new FocusEvent('focusout', { bubbles: true }), true, () => {
+      secondBlur = gate.consume()
+    })
+    expect(secondBlur).toBe(false)
+
+    // Paste marks the input as edited so its blur commits.
+    dispatch(input, new Event('paste', { bubbles: true }), true)
+    let pasteBlur = false
+    dispatch(input, new FocusEvent('focusout', { bubbles: true }), true, () => {
+      pasteBlur = gate.consume()
+    })
+    expect(pasteBlur).toBe(true)
+    await nextTask()
+  } finally {
+    card.remove()
+  }
+})
+
+test('card undoable buttons isolate trust per mounted button without adding layout wrappers', async () => {
+  const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+  const action = (name: string) => ({
+    type: 'a2ui:action',
+    name,
+    surfaceId: 'undo-card',
+  })
+  const sent: AppendMessage[] = []
+  const countdowns: Array<() => void> = []
+  const realSetTimeout = globalThis.setTimeout
+  const timerSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((
+    fn: (...args: unknown[]) => void,
+    ms?: number,
+    ...args: unknown[]
+  ) => {
+    if (ms === 1000) {
+      countdowns.push(() => fn(...args))
+      return countdowns.length as unknown as ReturnType<typeof setTimeout>
+    }
+    return realSetTimeout(fn, ms, ...args)
+  }) as typeof setTimeout)
+
+  const flushCountdowns = async () => {
+    for (let step = 0; step < 6; step += 1) {
+      const pending = countdowns.splice(0, countdowns.length)
+      if (!pending.length) break
+      await act(async () => {
+        for (const fn of pending) fn()
+      })
+    }
+  }
+
+  try {
+    const { container } = await render(
+      <Harness
+        messages={[
+          presentTreeMessage({
+            $type: 'Col',
+            children: [
+              { $type: 'Button', label: 'Harmless' },
+              {
+                $type: 'Button',
+                label: 'Delete A',
+                undoable: true,
+                $action: action('delete-a'),
+              },
+              {
+                $type: 'Button',
+                label: 'Delete B',
+                undoable: true,
+                $action: action('delete-b'),
+              },
+            ],
+          }),
+        ]}
+        onNew={async (message) => {
+          sent.push(message)
+        }}
+      />,
+    )
+    const harmless = await waitFor(() => buttonNamed(container, 'Harmless'))
+    const btnA = buttonNamed(container, 'Delete A')!
+    const btnB = buttonNamed(container, 'Delete B')!
+
+    // No extra wrapper element around the button: its parent is directly the Col container.
+    expect(btnA.parentElement?.getAttribute('data-aui')).toBe('col')
+
+    // 1. Two undo buttons counting down together, plus clicking a harmless button in between:
+    //    each undo button fires ONCE.
+    await press(btnA, true)
+    await nextTask()
+    await press(harmless, true)
+    await nextTask()
+    await press(btnB, true)
+    await nextTask()
+    await flushCountdowns()
+    expect(sent).toHaveLength(2)
+
+    // 2. Cancel via click, then an untrusted start: refused when countdown ends.
+    await press(btnA, true)
+    await nextTask()
+    await press(btnA, true) // cancels countdown
+    await nextTask()
+    await press(btnA, false) // untrusted restart
+    await nextTask()
+    await flushCountdowns()
+    expect(sent).toHaveLength(2)
+
+    // 3. Cancel via Escape, then an untrusted start: refused when countdown ends.
+    await press(btnB, true)
+    await nextTask()
+    await act(async () => {
+      const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+      Object.defineProperty(esc, 'isTrusted', { value: true })
+      btnB.dispatchEvent(esc)
+    })
+    await nextTask()
+    await press(btnB, false)
+    await nextTask()
+    await flushCountdowns()
+    expect(sent).toHaveLength(2)
+  } finally {
+    timerSpy.mockRestore()
   }
 })

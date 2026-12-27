@@ -1,13 +1,18 @@
 // SOURCING: the app's Button and theme tokens. Host-side confirmation shown
 // outside a running App's frame when the App asks to send a message to the
 // conversation: displays the App's snapshotted name and full plain text and
-// posts only on a trusted person press of Send after the visible cooldown.
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+// posts only on a trusted person press of Send after unbroken readable time.
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import type { MessageOrigin } from '@/lib/theorem/message-origin'
 
-/** Ignore Send presses during this window after the message appears, becomes visible, changes, or moves. */
+/** Ignore Send presses during this window after the message appears, becomes readable, changes, or moves. */
 export const APP_ASK_COOLDOWN_MS = 500
+
+const CHECK_INTERVAL_MS = 100
+const MAX_CHECK_GAP_MS = 300
+const MIN_OPACITY = 0.5
+const MIN_VISIBLE_PX = 8
 
 /** A snapshotted message request from a running App waiting for the person. */
 export interface PendingAppAsk {
@@ -16,111 +21,167 @@ export interface PendingAppAsk {
   readonly text: string
 }
 
-interface RectSnapshot {
-  readonly left: number
-  readonly top: number
-  readonly width: number
-  readonly height: number
+type CheckVisibilityEl = HTMLElement & {
+  checkVisibility?: (opts?: Record<string, boolean>) => boolean
 }
 
 const defaultNow = () => performance.now()
 
-function readRect(element: HTMLElement | null): RectSnapshot | null {
-  if (!element) return null
-  const rect = element.getBoundingClientRect()
-  return {
-    left: rect.left,
-    top: rect.top,
-    width: rect.width,
-    height: rect.height,
-  }
-}
+const freshInput = () => ({
+  keyDown: false,
+  armedKey: null as 'Enter' | ' ' | null,
+  blockedKey: false,
+  blurredKey: false,
+  pointerDown: false,
+  pointerArmed: false,
+})
 
-function rectMoved(
-  previous: RectSnapshot | null,
-  next: RectSnapshot | null,
-): boolean {
-  if (!previous || !next) return false
+const freshWait = () => ({
+  since: Number.POSITIVE_INFINITY,
+  checkedAt: Number.NEGATIVE_INFINITY,
+  rect: null as DOMRect | null,
+})
+
+function rectMoved(a: DOMRect | null, b: DOMRect | null): boolean {
+  if (!a || !b) return false
   return (
-    Math.abs(previous.left - next.left) > 1 ||
-    Math.abs(previous.top - next.top) > 1 ||
-    Math.abs(previous.width - next.width) > 1 ||
-    Math.abs(previous.height - next.height) > 1
+    Math.abs(a.left - b.left) > 1 ||
+    Math.abs(a.top - b.top) > 1 ||
+    Math.abs(a.width - b.width) > 1 ||
+    Math.abs(a.height - b.height) > 1
   )
 }
 
-function overflowsBelow(element: HTMLElement | null): boolean {
-  if (!element) return false
-  return element.scrollHeight - element.scrollTop - element.clientHeight > 1
+function overflowsBelow(el: HTMLElement | null): boolean {
+  return Boolean(el && el.scrollHeight - el.scrollTop - el.clientHeight > 1)
 }
 
-function isElementReallyVisible(element: HTMLElement | null): boolean {
-  if (!element || !element.isConnected) return false
-  if (
-    typeof document !== 'undefined' &&
-    document.visibilityState === 'hidden'
-  ) {
-    return false
-  }
-  if (
-    element.closest(
-      '[inert], [hidden], [aria-hidden="true"], [data-visible="false"]',
-    )
-  ) {
-    return false
-  }
-  const withCheck = element as HTMLElement & {
-    checkVisibility?: (options?: {
-      checkOpacity?: boolean
-      checkVisibilityCSS?: boolean
-    }) => boolean
-  }
-  if (typeof withCheck.checkVisibility === 'function') {
-    if (
-      !withCheck.checkVisibility({
-        checkOpacity: true,
-        checkVisibilityCSS: true,
-      })
-    ) {
-      return false
+function visibleViewport() {
+  if (typeof window === 'undefined') return { left: 0, top: 0, right: 0, bottom: 0 }
+  const vv = window.visualViewport
+  if (vv && vv.width > 0 && vv.height > 0) {
+    return {
+      left: vv.offsetLeft,
+      top: vv.offsetTop,
+      right: vv.offsetLeft + vv.width,
+      bottom: vv.offsetTop + vv.height,
     }
-  } else if (typeof getComputedStyle === 'function') {
-    for (
-      let node: HTMLElement | null = element;
-      node;
-      node = node.parentElement
-    ) {
+  }
+  return { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
+}
+
+function lineHeightOf(el: HTMLElement | null): number {
+  if (!el || typeof getComputedStyle !== 'function') return 16
+  const style = getComputedStyle(el)
+  const lh = Number.parseFloat(style.lineHeight)
+  if (Number.isFinite(lh) && lh > 0) return lh
+  const fs = Number.parseFloat(style.fontSize)
+  return Number.isFinite(fs) && fs > 0 ? fs * 1.2 : 16
+}
+
+function elementReadable(
+  el: HTMLElement | null,
+  minHeight: number,
+  skipHitTest: boolean,
+  contentBox: boolean,
+): boolean {
+  if (!el || !el.isConnected) return false
+  if (el.closest('[inert], [hidden], [aria-hidden="true"], [data-visible="false"]')) {
+    return false
+  }
+  const rect = el.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) return false
+
+  const checkVis = (el as CheckVisibilityEl).checkVisibility
+  if (
+    typeof checkVis === 'function' &&
+    !checkVis.call(el, {
+      opacityProperty: true,
+      visibilityProperty: true,
+      contentVisibilityAuto: true,
+      checkOpacity: true,
+      checkVisibilityCSS: true,
+    })
+  ) {
+    return false
+  }
+
+  let opacity = 1
+  let padTop = 0
+  let padBottom = 0
+  if (typeof getComputedStyle === 'function') {
+    for (let node: HTMLElement | null = el; node; node = node.parentElement) {
       const style = getComputedStyle(node)
       if (
         style.display === 'none' ||
         style.visibility === 'hidden' ||
         style.visibility === 'collapse' ||
-        style.opacity === '0'
+        style.contentVisibility === 'hidden'
       ) {
         return false
       }
+      if (node === el && contentBox) {
+        padTop = Number.parseFloat(style.paddingTop) || 0
+        padBottom = Number.parseFloat(style.paddingBottom) || 0
+      }
+      const value = Number.parseFloat(style.opacity)
+      if (Number.isFinite(value)) opacity *= value
+      if (opacity < MIN_OPACITY) return false
     }
   }
-  if (typeof document.elementFromPoint === 'function') {
-    const rect = element.getBoundingClientRect()
-    if (rect.width > 0 && rect.height > 0) {
-      const cx = rect.left + rect.width / 2
-      const cy = rect.top + rect.height / 2
-      if (
-        cx < 0 ||
-        cy < 0 ||
-        (typeof window !== 'undefined' &&
-          (cx > window.innerWidth || cy > window.innerHeight))
-      ) {
-        return false
-      }
-      const hit = document.elementFromPoint(cx, cy)
-      if (hit && hit !== element && !element.contains(hit)) {
-        return false
-      }
+
+  const vp = visibleViewport()
+  const useInner = contentBox && rect.bottom - padBottom > rect.top + padTop
+  const boxTop = useInner ? rect.top + padTop : rect.top
+  const boxBottom = useInner ? rect.bottom - padBottom : rect.bottom
+  const left = Math.max(rect.left, vp.left)
+  const right = Math.min(rect.right, vp.right)
+  const top = Math.max(boxTop, vp.top)
+  const bottom = Math.min(boxBottom, vp.bottom)
+  const visW = right - left
+  const visH = bottom - top
+  if (
+    visW < Math.min(rect.width, MIN_VISIBLE_PX) ||
+    visH < Math.min(boxBottom - boxTop, minHeight)
+  ) {
+    return false
+  }
+
+  if (!skipHitTest && typeof document.elementFromPoint === 'function') {
+    const ix = Math.min(0.5, visW / 4)
+    const iy = Math.min(0.5, visH / 4)
+    const cx = (f: number) => Math.min(right - ix, Math.max(left + ix, left + visW * f))
+    const cy = (f: number) => Math.min(bottom - iy, Math.max(top + iy, top + visH * f))
+    const points: ReadonlyArray<readonly [number, number]> = [
+      [cx(0.5), cy(0.5)],
+      [cx(0.2), cy(0.25)],
+      [cx(0.8), cy(0.25)],
+      [cx(0.2), cy(0.75)],
+      [cx(0.8), cy(0.75)],
+    ]
+    let blocked = 0
+    for (const [x, y] of points) {
+      const hit = document.elementFromPoint(x, y)
+      if (hit && hit !== el && !el.contains(hit) && ++blocked > 2) return false
     }
   }
   return true
+}
+
+function readable(
+  heading: HTMLElement | null,
+  textBox: HTMLElement | null,
+  send: HTMLElement | null,
+  skipSendHitTest: boolean,
+): boolean {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    return false
+  }
+  return (
+    elementReadable(heading, MIN_VISIBLE_PX, false, false) &&
+    elementReadable(textBox, lineHeightOf(textBox), false, true) &&
+    elementReadable(send, MIN_VISIBLE_PX, skipSendHitTest, false)
+  )
 }
 
 /**
@@ -129,7 +190,7 @@ function isElementReallyVisible(element: HTMLElement | null): boolean {
  * announces once to screen readers when a request arrives, puts Send before
  * Cancel so Shift+Tab out of the App lands on Cancel, keeps a fixed-height
  * overflow hint slot so scrolling does not shift Send, and accepts only a
- * trusted press of Send after `APP_ASK_COOLDOWN_MS` of visible time.
+ * trusted press of Send after `APP_ASK_COOLDOWN_MS` of unbroken readable time.
  */
 export function AppAskConfirm({
   pending,
@@ -144,21 +205,11 @@ export function AppAskConfirm({
 }) {
   const headingId = useId()
   const nowRef = useRef(now)
-  useLayoutEffect(() => {
-    nowRef.current = now
-  })
-  const sendButtonRef = useRef<HTMLButtonElement | null>(null)
+  const headingRef = useRef<HTMLParagraphElement | null>(null)
   const textBoxRef = useRef<HTMLDivElement | null>(null)
-  const shownAtRef = useRef<number>(Number.POSITIVE_INFINITY)
-  const visibleRef = useRef(false)
-  const intersectingRef = useRef(true)
-  const lastRectRef = useRef<RectSnapshot | null>(null)
-  const keyDownSeenRef = useRef(false)
-  const armedKeyRef = useRef<'Enter' | ' ' | null>(null)
-  const blockedKeyRef = useRef(false)
-  const blurredDuringKeyRef = useRef(false)
-  const pointerDownSeenRef = useRef(false)
-  const pointerArmedRef = useRef(false)
+  const sendButtonRef = useRef<HTMLButtonElement | null>(null)
+  const waitRef = useRef(freshWait())
+  const inputRef = useRef(freshInput())
   const [overflow, setOverflow] = useState<{ id: string; more: boolean }>({
     id: '',
     more: false,
@@ -168,251 +219,84 @@ export function AppAskConfirm({
   const pendingName = pending?.origin.name
   const pendingText = pending?.text
   const active =
-    pendingId !== undefined &&
-    pendingName !== undefined &&
-    pendingText !== undefined
+    pendingId !== undefined && pendingName !== undefined && pendingText !== undefined
   const hasMoreBelow = active && overflow.id === pendingId && overflow.more
 
-  const clearInputState = () => {
-    keyDownSeenRef.current = false
-    armedKeyRef.current = null
-    blockedKeyRef.current = false
-    blurredDuringKeyRef.current = false
-    pointerDownSeenRef.current = false
-    pointerArmedRef.current = false
-  }
+  const syncOverflow = useCallback((id: string) => {
+    const more = overflowsBelow(textBoxRef.current)
+    setOverflow((prev) => (prev.id === id && prev.more === more ? prev : { id, more }))
+  }, [])
 
-  const markHidden = () => {
-    visibleRef.current = false
-    shownAtRef.current = Number.POSITIVE_INFINITY
-    clearInputState()
-  }
-
-  const restartCooldown = () => {
-    if (
-      !isElementReallyVisible(sendButtonRef.current) ||
-      !intersectingRef.current
-    ) {
-      markHidden()
-      return
-    }
-    visibleRef.current = true
-    shownAtRef.current = nowRef.current()
-    clearInputState()
-    lastRectRef.current = readRect(sendButtonRef.current)
-  }
-
-  const syncVisibility = (): boolean => {
-    const currentlyVisible =
-      isElementReallyVisible(sendButtonRef.current) && intersectingRef.current
-    if (!currentlyVisible) {
-      markHidden()
+  const sample = (skipSendHitTest = false): boolean => {
+    const current = nowRef.current()
+    if (!readable(headingRef.current, textBoxRef.current, sendButtonRef.current, skipSendHitTest)) {
+      waitRef.current = freshWait()
+      inputRef.current = freshInput()
       return false
     }
-    if (!visibleRef.current) {
-      visibleRef.current = true
-      shownAtRef.current = nowRef.current()
-      clearInputState()
-      lastRectRef.current = readRect(sendButtonRef.current)
+    const sendRect = sendButtonRef.current?.getBoundingClientRect() ?? null
+    const prev = waitRef.current
+    const gap =
+      prev.checkedAt !== Number.NEGATIVE_INFINITY &&
+      current - prev.checkedAt > MAX_CHECK_GAP_MS
+    if (prev.since === Number.POSITIVE_INFINITY || rectMoved(prev.rect, sendRect) || gap) {
+      prev.since = current
+      inputRef.current = freshInput()
     }
+    prev.checkedAt = current
+    prev.rect = sendRect
     return true
   }
 
-  const checkSendMoved = (): boolean => {
-    const next = readRect(sendButtonRef.current)
-    if (rectMoved(lastRectRef.current, next)) {
-      lastRectRef.current = next
-      restartCooldown()
-      return true
-    }
-    if (next && !lastRectRef.current) lastRectRef.current = next
-    return false
-  }
-
-  // Start or restart the cooldown once this exact request (id, name, text) is
-  // committed to the DOM and really visible, and check whether the text scrolls.
+  const sampleRef = useRef(sample)
   useLayoutEffect(() => {
-    if (
-      pendingId === undefined ||
-      pendingName === undefined ||
-      pendingText === undefined
-    ) {
-      shownAtRef.current = Number.POSITIVE_INFINITY
-      visibleRef.current = false
-      intersectingRef.current = true
-      lastRectRef.current = null
-      keyDownSeenRef.current = false
-      armedKeyRef.current = null
-      blockedKeyRef.current = false
-      blurredDuringKeyRef.current = false
-      pointerDownSeenRef.current = false
-      pointerArmedRef.current = false
+    nowRef.current = now
+    sampleRef.current = sample
+  })
+
+  // Reset the wait and scroll position whenever this exact request changes.
+  useLayoutEffect(() => {
+    waitRef.current = freshWait()
+    inputRef.current = freshInput()
+    if (pendingId === undefined || pendingName === undefined || pendingText === undefined) {
       return
     }
-    intersectingRef.current = true
-    keyDownSeenRef.current = false
-    armedKeyRef.current = null
-    blockedKeyRef.current = false
-    blurredDuringKeyRef.current = false
-    pointerDownSeenRef.current = false
-    pointerArmedRef.current = false
-    if (isElementReallyVisible(sendButtonRef.current)) {
-      visibleRef.current = true
-      shownAtRef.current = nowRef.current()
-      lastRectRef.current = readRect(sendButtonRef.current)
-    } else {
-      visibleRef.current = false
-      shownAtRef.current = Number.POSITIVE_INFINITY
-      lastRectRef.current = null
-    }
     if (textBoxRef.current) textBoxRef.current.scrollTop = 0
+    sampleRef.current()
     let cancelled = false
     queueMicrotask(() => {
-      if (cancelled) return
-      setOverflow({ id: pendingId, more: overflowsBelow(textBoxRef.current) })
+      if (!cancelled) syncOverflow(pendingId)
     })
     return () => {
       cancelled = true
     }
-  }, [pendingId, pendingName, pendingText])
+  }, [pendingId, pendingName, pendingText, syncOverflow])
 
-  // Restart the cooldown when the window regains focus, the card transitions
-  // from hidden/inert/covered to visible, or the Send button moves on screen.
+  // Poll readability every 100 ms only while a request is shown.
   useEffect(() => {
-    if (
-      pendingId === undefined ||
-      pendingName === undefined ||
-      pendingText === undefined
-    )
+    if (pendingId === undefined || pendingName === undefined || pendingText === undefined) {
       return
-
-    const clearInputs = () => {
-      keyDownSeenRef.current = false
-      armedKeyRef.current = null
-      blockedKeyRef.current = false
-      blurredDuringKeyRef.current = false
-      pointerDownSeenRef.current = false
-      pointerArmedRef.current = false
     }
-    const hide = () => {
-      visibleRef.current = false
-      shownAtRef.current = Number.POSITIVE_INFINITY
-      clearInputs()
+    const onFocus = () => {
+      waitRef.current = freshWait()
+      inputRef.current = freshInput()
+      sampleRef.current()
     }
-    const restart = () => {
-      if (
-        !isElementReallyVisible(sendButtonRef.current) ||
-        !intersectingRef.current
-      ) {
-        hide()
-        return
-      }
-      visibleRef.current = true
-      shownAtRef.current = nowRef.current()
-      clearInputs()
-      lastRectRef.current = readRect(sendButtonRef.current)
+    const onBlur = () => {
+      inputRef.current = freshInput()
     }
-    const checkVisibilityMutation = () => {
-      const currentlyVisible =
-        isElementReallyVisible(sendButtonRef.current) && intersectingRef.current
-      if (!currentlyVisible) {
-        hide()
-        return
-      }
-      if (!visibleRef.current) {
-        restart()
-        return
-      }
-      const next = readRect(sendButtonRef.current)
-      if (rectMoved(lastRectRef.current, next)) {
-        lastRectRef.current = next
-        restart()
-      }
-    }
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') restart()
-      else hide()
-    }
-    const onWindowBlur = () => {
-      clearInputs()
-    }
-    const onLayoutChange = () => {
-      checkVisibilityMutation()
-      if (!visibleRef.current) return
-      const next = readRect(sendButtonRef.current)
-      if (rectMoved(lastRectRef.current, next)) {
-        lastRectRef.current = next
-        restart()
-      }
-      setOverflow({ id: pendingId, more: overflowsBelow(textBoxRef.current) })
-    }
-
-    window.addEventListener('focus', restart)
-    window.addEventListener('blur', onWindowBlur)
-    window.addEventListener('resize', onLayoutChange)
-    window.addEventListener('scroll', onLayoutChange, true)
-    document.addEventListener('visibilitychange', onVisibilityChange)
-
-    let resizeObserver: ResizeObserver | undefined
-    if (typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver(onLayoutChange)
-      if (sendButtonRef.current) resizeObserver.observe(sendButtonRef.current)
-      if (textBoxRef.current) resizeObserver.observe(textBoxRef.current)
-    }
-
-    let intersectionObserver: IntersectionObserver | undefined
-    if (typeof IntersectionObserver !== 'undefined' && sendButtonRef.current) {
-      intersectionObserver = new IntersectionObserver((entries) => {
-        const entry = entries.at(-1)
-        if (!entry) return
-        const wasIntersecting = intersectingRef.current
-        intersectingRef.current = entry.isIntersecting
-        if (entry.isIntersecting) {
-          if (!wasIntersecting || !visibleRef.current) restart()
-        } else {
-          hide()
-        }
-      })
-      intersectionObserver.observe(sendButtonRef.current)
-    }
-
-    // Observe ancestor visibility/inert changes (e.g. ArtifactRuntimeHost
-    // toggling visibility:hidden, inert, or data-visible) so time spent hidden
-    // or inert never counts toward the wait.
-    let mutationObserver: MutationObserver | undefined
-    if (typeof MutationObserver !== 'undefined' && sendButtonRef.current) {
-      mutationObserver = new MutationObserver(checkVisibilityMutation)
-      for (
-        let node: HTMLElement | null = sendButtonRef.current;
-        node;
-        node = node.parentElement
-      ) {
-        mutationObserver.observe(node, {
-          attributes: true,
-          attributeFilter: [
-            'class',
-            'style',
-            'inert',
-            'hidden',
-            'aria-hidden',
-            'data-visible',
-          ],
-        })
-      }
-      mutationObserver.observe(document.body, { childList: true })
-    }
-
+    window.addEventListener('focus', onFocus)
+    window.addEventListener('blur', onBlur)
+    const timer = setInterval(() => {
+      sampleRef.current()
+      syncOverflow(pendingId)
+    }, CHECK_INTERVAL_MS)
     return () => {
-      window.removeEventListener('focus', restart)
-      window.removeEventListener('blur', onWindowBlur)
-      window.removeEventListener('resize', onLayoutChange)
-      window.removeEventListener('scroll', onLayoutChange, true)
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-      resizeObserver?.disconnect()
-      intersectionObserver?.disconnect()
-      mutationObserver?.disconnect()
+      clearInterval(timer)
+      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('blur', onBlur)
     }
-  }, [pendingId, pendingName, pendingText])
+  }, [pendingId, pendingName, pendingText, syncOverflow])
 
   const unnamedApp = pending?.origin.name === 'App'
   const announcement = pending
@@ -437,13 +321,11 @@ export function AppAskConfirm({
           data-slot="app-ask-confirm"
           className="flex min-w-0 flex-col gap-2 rounded-lg border border-separator bg-raised px-3 py-2.5 text-xs text-ink shadow-sm"
         >
-          <p id={headingId} className="min-w-0 break-words text-ink-muted">
+          <p ref={headingRef} id={headingId} className="min-w-0 break-words text-ink-muted">
             {unnamedApp ? (
               <span className="font-medium text-ink">This App</span>
             ) : (
-              <bdi className="font-medium break-words text-ink">
-                {pending.origin.name}
-              </bdi>
+              <bdi className="font-medium break-words text-ink">{pending.origin.name}</bdi>
             )}{' '}
             wants to send this message to the chat:
           </p>
@@ -453,12 +335,7 @@ export function AppAskConfirm({
             role="region"
             aria-label="Message text"
             data-slot="app-ask-text"
-            onScroll={() =>
-              setOverflow({
-                id: pending.id,
-                more: overflowsBelow(textBoxRef.current),
-              })
-            }
+            onScroll={() => syncOverflow(pending.id)}
             className="max-h-48 overflow-y-auto rounded-md border border-separator bg-background px-2.5 py-2 text-xs leading-relaxed whitespace-pre-wrap break-words text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
             {pending.text}
@@ -466,13 +343,9 @@ export function AppAskConfirm({
           {/* Fixed-height hint slot so scrolling to the bottom never shifts Send. */}
           <div className="h-4 min-h-4 text-[11px] leading-4 text-ink-muted">
             {hasMoreBelow ? (
-              <span data-slot="app-ask-more">
-                More below — scroll to read all
-              </span>
+              <span data-slot="app-ask-more">More below — scroll to read all</span>
             ) : (
-              <span aria-hidden="true" className="invisible">
-                &nbsp;
-              </span>
+              <span aria-hidden="true" className="invisible">&nbsp;</span>
             )}
           </div>
           {/* Send precedes Cancel in DOM order so Shift+Tab out of the App
@@ -485,68 +358,48 @@ export function AppAskConfirm({
               size="xs"
               variant="default"
               onPointerDown={(event) => {
-                pointerDownSeenRef.current = true
-                if (!event.nativeEvent.isTrusted || !syncVisibility()) {
-                  pointerArmedRef.current = false
-                  return
-                }
-                if (checkSendMoved()) {
-                  pointerArmedRef.current = false
-                  return
-                }
-                pointerArmedRef.current =
-                  nowRef.current() - shownAtRef.current >= APP_ASK_COOLDOWN_MS
+                inputRef.current.pointerDown = true
+                inputRef.current.pointerArmed =
+                  event.nativeEvent.isTrusted &&
+                  sample(true) &&
+                  nowRef.current() - waitRef.current.since >= APP_ASK_COOLDOWN_MS
               }}
               onKeyDown={(event) => {
                 if (event.key !== 'Enter' && event.key !== ' ') return
-                keyDownSeenRef.current = true
-                blurredDuringKeyRef.current = false
+                inputRef.current.keyDown = true
+                inputRef.current.blurredKey = false
                 if (
                   !event.nativeEvent.isTrusted ||
                   event.repeat ||
-                  !syncVisibility()
+                  !sample() ||
+                  nowRef.current() - waitRef.current.since < APP_ASK_COOLDOWN_MS
                 ) {
                   event.preventDefault()
-                  armedKeyRef.current = null
-                  blockedKeyRef.current = true
+                  inputRef.current.armedKey = null
+                  inputRef.current.blockedKey = true
                   return
                 }
-                if (
-                  checkSendMoved() ||
-                  nowRef.current() - shownAtRef.current < APP_ASK_COOLDOWN_MS
-                ) {
-                  event.preventDefault()
-                  armedKeyRef.current = null
-                  blockedKeyRef.current = true
-                  return
-                }
-                armedKeyRef.current = event.key
-                blockedKeyRef.current = false
+                inputRef.current.armedKey = event.key
+                inputRef.current.blockedKey = false
               }}
               onBlur={() => {
-                if (keyDownSeenRef.current) blurredDuringKeyRef.current = true
-                armedKeyRef.current = null
-                pointerDownSeenRef.current = false
-                pointerArmedRef.current = false
+                if (inputRef.current.keyDown) inputRef.current.blurredKey = true
+                inputRef.current.armedKey = null
+                inputRef.current.pointerDown = false
+                inputRef.current.pointerArmed = false
               }}
               onClick={(event) => {
-                const keyDownSeen = keyDownSeenRef.current
-                const armedKey = armedKeyRef.current
-                const blockedKey = blockedKeyRef.current
-                const blurredDuringKey = blurredDuringKeyRef.current
-                const pointerDownSeen = pointerDownSeenRef.current
-                const pointerArmed = pointerArmedRef.current
-                clearInputState()
+                const input = inputRef.current
+                inputRef.current = freshInput()
                 if (!event.nativeEvent.isTrusted) return
-                if (!syncVisibility()) return
-                if (checkSendMoved()) return
-                if (nowRef.current() - shownAtRef.current < APP_ASK_COOLDOWN_MS)
-                  return
+                const isPointer = event.nativeEvent.detail > 0 || input.pointerDown
+                if (!sample(isPointer)) return
+                if (nowRef.current() - waitRef.current.since < APP_ASK_COOLDOWN_MS) return
                 if (event.nativeEvent.detail === 0) {
-                  if (pointerDownSeen && !pointerArmed) return
-                  if (blurredDuringKey) return
-                  if (keyDownSeen && (!armedKey || blockedKey)) return
-                } else if (pointerDownSeen && !pointerArmed) {
+                  if (input.pointerDown && !input.pointerArmed) return
+                  if (input.blurredKey) return
+                  if (input.keyDown && (!input.armedKey || input.blockedKey)) return
+                } else if (input.pointerDown && !input.pointerArmed) {
                   return
                 }
                 onSend()

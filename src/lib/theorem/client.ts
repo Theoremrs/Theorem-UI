@@ -5,7 +5,7 @@ import {
   createSendRecovery,
   modelCannotStart,
 } from './send-recovery'
-import type { StoredRefusedOriginSend } from './send-recovery'
+import type { SendOwner, StoredRefusedOriginSend } from './send-recovery'
 import { readDisplayOrigin } from './message-origin'
 
 let client: TheoremClient | undefined
@@ -92,30 +92,39 @@ export function takeRefusedText(threadId: string, agent?: string) {
   return sendRecovery?.takeRefused(threadId, agent)
 }
 
+const refusedOriginClearListeners = new Set<(threadId: string) => void>()
+
+export function subscribeRefusedOriginCleared(
+  listener: (threadId: string) => void,
+): () => void {
+  refusedOriginClearListeners.add(listener)
+  return () => {
+    refusedOriginClearListeners.delete(listener)
+  }
+}
+
 /** Keeps a refused App or card send in session storage for its thread and account. */
 export function holdRefusedOriginSend(
   threadId: string,
   record: StoredRefusedOriginSend,
 ) {
+  if (typeof window === 'undefined') return
   theorem()
   const owner =
     record.owner ??
     (authoritativeBootstrap
       ? (sessionOwner(authoritativeBootstrap) ?? undefined)
       : undefined)
-  sendRecovery?.holdRefusedOrigin(
-    threadId,
-    owner
-      ? {
-          ...record,
-          owner: { tenantId: owner.tenantId, principalId: owner.principalId },
-        }
-      : record,
-  )
+  if (!owner?.tenantId || !owner.principalId) return
+  sendRecovery?.holdRefusedOrigin(threadId, {
+    ...record,
+    owner: { tenantId: owner.tenantId, principalId: owner.principalId },
+  })
 }
 
 /** Reads a refused App or card send only for the signed-in account that sent it. */
 export function readRefusedOriginSend(threadId: string) {
+  if (typeof window === 'undefined') return undefined
   theorem()
   const owner = authoritativeBootstrap
     ? sessionOwner(authoritativeBootstrap)
@@ -124,8 +133,17 @@ export function readRefusedOriginSend(threadId: string) {
 }
 
 export function clearRefusedOriginSend(threadId: string) {
+  for (const listener of refusedOriginClearListeners) listener(threadId)
+  if (typeof window === 'undefined') return
   theorem()
   sendRecovery?.clearRefusedOrigin(threadId)
+}
+
+/** Removes stored refused App/card sends that do not belong to `owner`, or all when `null`. */
+export function sweepRefusedOrigins(owner: SendOwner | null) {
+  if (typeof window === 'undefined') return
+  theorem()
+  sendRecovery?.sweepRefusedOrigins(owner)
 }
 
 /** Only public event descriptions reach the UI; raw diagnostics stay server-side. */
@@ -205,6 +223,9 @@ function forgetSessionOnLeave() {
     latestCsrfToken = undefined
     publishSessionOwner(null)
   })
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) void bootstrap().catch(() => undefined)
+  })
 }
 
 /** Session bootstrap carries the CSRF token. It lives in server memory, so refresh on 403. */
@@ -219,7 +240,9 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
         if (generation === bootstrapGeneration) {
           authoritativeBootstrap = session
           latestCsrfToken = session.csrfToken
-          publishSessionOwner(sessionOwner(session))
+          const owner = sessionOwner(session)
+          if (owner) sendRecovery?.sweepRefusedOrigins(owner)
+          publishSessionOwner(owner)
         }
         return session
       })
@@ -227,6 +250,7 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
         if (generation === bootstrapGeneration) {
           bootstrapPromise = undefined
           latestCsrfToken = undefined
+          if (hasStatus(error, 401)) sendRecovery?.sweepRefusedOrigins(null)
           publishSessionOwner(null)
         }
         throw error

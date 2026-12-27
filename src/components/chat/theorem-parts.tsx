@@ -23,7 +23,11 @@ import {
   ORIGIN_METADATA,
   validateOriginMessageText,
 } from '@/lib/theorem/message-origin'
-import { createPressGate } from '@/lib/theorem/person-press'
+import {
+  CardPressContext,
+  createCardPress,
+  withCardButtonGate,
+} from './card-press'
 import { CatchBoundary } from '@tanstack/react-router'
 import type {
   AssistantState,
@@ -555,6 +559,8 @@ export function appCheckProblems(data: unknown): string | undefined {
  * properties. A View the reply presents again under the same `id` is drawn
  * once, where it first appeared, as its latest definition (reviseViews).
  */
+const cardGenerativeUILibrary = withCardButtonGate(styledGenerativeUILibrary)
+
 const ClientOperationPart: DataMessagePartComponent = ({ data }) => {
   const call = object(data)
   const aui = useAui()
@@ -575,15 +581,15 @@ const ClientOperationPart: DataMessagePartComponent = ({ data }) => {
       : (reviseViews(presented.map((other) => object(other.args)))[index] ?? {})
   }, [parts, call])
   const trees = useMemo(() => presentation(args, inVocabulary).trees, [args])
-  const [press] = useState(createPressGate)
+  const [cardPress] = useState(createCardPress)
   const [actionError, setActionError] = useState<string>()
   if (str(call.operation) !== PRESENT || !trees.length) return null
   // An A2UI surface's actions go to the agent that wrote it; `openUrl` opens
-  // a web address. Both require a recent trusted press on the control itself.
+  // a web address. Both require a trusted press on the control itself.
   const dispatch = (action: GenerativeUIAction) => {
     const url = openUrlOf(action)
     if (url) {
-      if (!press.consume()) return
+      if (!cardPress.consumeAction()) return
       setActionError(undefined)
       return void window.open(url, '_blank', 'noopener,noreferrer')
     }
@@ -591,7 +597,7 @@ const ClientOperationPart: DataMessagePartComponent = ({ data }) => {
     if (!message || aui.thread.getState().isRunning) return
     // The agent wrote these words: they go only when the person used the card,
     // and they go as the card's, not as the person's.
-    if (!press.consume()) return
+    if (!cardPress.consumeAction()) return
     const problem = validateOriginMessageText(message)
     if (problem) {
       setActionError(problem)
@@ -616,32 +622,34 @@ const ClientOperationPart: DataMessagePartComponent = ({ data }) => {
     })
   }
   return (
-    <div
-      data-slot="theorem-present"
-      className="aui-p-present my-2 flex flex-col gap-3"
-      {...press.handlers}
-    >
-      {actionError && (
-        <div
-          role="alert"
-          data-slot="theorem-present-error"
-          className="rounded-md bg-error-container px-3 py-2 text-xs text-error-ink"
-        >
-          {actionError}
-        </div>
-      )}
-      {trees.map(({ key, tree }) => (
-        <Fragment key={key}>
-          {/* The part arrives once Theorem has admitted the call, so its tree is
-              whole while the call waits on its receipt, and a View must mount
-              to answer it. */}
-          {renderGenerativeUI(tree, styledGenerativeUILibrary, {
-            status: 'done',
-            dispatch,
-          })}
-        </Fragment>
-      ))}
-    </div>
+    <CardPressContext.Provider value={cardPress}>
+      <div
+        data-slot="theorem-present"
+        className="aui-p-present my-2 flex flex-col gap-3"
+        {...cardPress.press.handlers}
+      >
+        {actionError && (
+          <div
+            role="alert"
+            data-slot="theorem-present-error"
+            className="rounded-md bg-error-container px-3 py-2 text-xs text-error-ink"
+          >
+            {actionError}
+          </div>
+        )}
+        {trees.map(({ key, tree }) => (
+          <Fragment key={key}>
+            {/* The part arrives once Theorem has admitted the call, so its tree is
+                whole while the call waits on its receipt, and a View must mount
+                to answer it. */}
+            {renderGenerativeUI(tree, cardGenerativeUILibrary, {
+              status: 'done',
+              dispatch,
+            })}
+          </Fragment>
+        ))}
+      </div>
+    </CardPressContext.Provider>
   )
 }
 

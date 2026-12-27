@@ -7,6 +7,10 @@ import { RefusedSend, createSendRecovery } from './send-recovery'
 function storageFixture() {
   const values = new Map<string, string>()
   return {
+    get length() {
+      return values.size
+    },
+    key: (index: number) => [...values.keys()][index] ?? null,
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => {
       values.set(key, value)
@@ -954,4 +958,94 @@ test('non-string JSON error fields do not throw or wedge session storage', async
   const nullBody = await sendHello(recovery)
   expect(nullBody.status).toBe(422)
   expect(recovery.has('thread-1')).toBe(false)
+})
+
+test('refused origin storage never throws, skips ownerless writes, removes unreadable records, and sweeps by owner', () => {
+  const storage = storageFixture()
+  const noopTransport = Object.assign(
+    async () => Response.json({}),
+    { preconnect: fetch.preconnect },
+  )
+  const recovery = createSendRecovery(storage, noopTransport)
+  const ownerA = { tenantId: 't1', principalId: 'alice' }
+  const ownerB = { tenantId: 't1', principalId: 'bob' }
+
+  // Nothing is written without an owner.
+  recovery.holdRefusedOrigin('thread-ownerless', {
+    text: 'Do not store',
+    reason: 'Refused',
+    origin: { kind: 'app', name: 'App' },
+  })
+  expect(storage.values.size).toBe(0)
+
+  // Valid records for two owners plus an unreadable record and an unrelated key.
+  recovery.holdRefusedOrigin('t-a', {
+    text: 'Alice ask',
+    reason: 'Conflict',
+    origin: { kind: 'app', name: 'Budget' },
+    owner: ownerA,
+  })
+  recovery.holdRefusedOrigin('t-b', {
+    text: 'Bob ask',
+    reason: 'Conflict',
+    origin: { kind: 'card', name: 'Ops' },
+    owner: ownerB,
+  })
+  storage.setItem('theorem.refused-origin:t-corrupt', '{not-json')
+  storage.setItem('theorem.refused-origin:t-no-owner', JSON.stringify({
+    text: 'No owner',
+    reason: 'Conflict',
+    origin: { kind: 'app', name: 'X' },
+  }))
+  storage.setItem('unrelated.key', 'keep-me')
+
+  // Reading an unreadable record removes it.
+  expect(recovery.readRefusedOrigin('t-corrupt', ownerA)).toBeUndefined()
+  expect(storage.getItem('theorem.refused-origin:t-corrupt')).toBeNull()
+
+  // Sweeping for ownerA removes ownerB and ownerless/unreadable records, keeping ownerA and unrelated keys.
+  storage.setItem('theorem.refused-origin:t-corrupt-2', 'bad')
+  recovery.sweepRefusedOrigins(ownerA)
+  expect(recovery.readRefusedOrigin('t-a', ownerA)?.text).toBe('Alice ask')
+  expect(storage.getItem('theorem.refused-origin:t-b')).toBeNull()
+  expect(storage.getItem('theorem.refused-origin:t-no-owner')).toBeNull()
+  expect(storage.getItem('theorem.refused-origin:t-corrupt-2')).toBeNull()
+  expect(storage.getItem('unrelated.key')).toBe('keep-me')
+
+  // Sweeping with null removes all refused-origin records but leaves unrelated keys.
+  recovery.sweepRefusedOrigins(null)
+  expect(storage.getItem('theorem.refused-origin:t-a')).toBeNull()
+  expect(storage.getItem('unrelated.key')).toBe('keep-me')
+
+  // A throwing storage (QuotaExceededError / SecurityError) never throws.
+  const broken = {
+    get length(): number {
+      throw new DOMException('Blocked', 'SecurityError')
+    },
+    key(): string | null {
+      throw new DOMException('Blocked', 'SecurityError')
+    },
+    getItem(): string | null {
+      throw new DOMException('Blocked', 'SecurityError')
+    },
+    setItem(): void {
+      throw new DOMException('Quota exceeded', 'QuotaExceededError')
+    },
+    removeItem(): void {
+      throw new DOMException('Blocked', 'SecurityError')
+    },
+  }
+  const safe = createSendRecovery(broken, noopTransport)
+  expect(() =>
+    safe.holdRefusedOrigin('t-a', {
+      text: 'Hello',
+      reason: 'Refused',
+      origin: { kind: 'app', name: 'App' },
+      owner: ownerA,
+    }),
+  ).not.toThrow()
+  expect(safe.readRefusedOrigin('t-a', ownerA)).toBeUndefined()
+  expect(() => safe.clearRefusedOrigin('t-a')).not.toThrow()
+  expect(() => safe.sweepRefusedOrigins(ownerA)).not.toThrow()
+  expect(() => safe.sweepRefusedOrigins(null)).not.toThrow()
 })

@@ -154,210 +154,157 @@ test('origin message validation refuses disallowed characters or invisible-only 
   ).toBeDefined()
 })
 
-test('card press gate allows one action per trusted card interaction without enumerating control types', () => {
-  let now = 10_000
-  const gate = createPressGate(() => now)
+test('card press gate allows one action per active trusted card event with no time window', async () => {
+  const gate = createPressGate()
   const card = document.createElement('div')
   const button = document.createElement('button')
-  button.setAttribute('data-aui', 'button')
   const select = document.createElement('select')
+  const input = document.createElement('input')
   const listContent = document.createElement('div')
   const outside = document.createElement('button')
-  card.append(button, select, listContent)
+  card.append(button, select, input, listContent)
   document.body.append(card, outside)
+  const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+  const runEvent = (
+    target: Element,
+    event: Event,
+    trusted: boolean,
+    during?: () => void,
+  ) => {
+    Object.defineProperty(event, 'isTrusted', { value: trusted })
+    const onCap = (ev: Event) => {
+      gate.note({ nativeEvent: ev, currentTarget: card })
+    }
+    card.addEventListener(event.type, onCap, true)
+    if (during) target.addEventListener(event.type, during)
+    try {
+      target.dispatchEvent(event)
+    } finally {
+      card.removeEventListener(event.type, onCap, true)
+      if (during) target.removeEventListener(event.type, during)
+    }
+  }
   try {
     expect(gate.consume()).toBe(false)
 
     // Untrusted event, outer card container itself, or element outside card does not arm.
-    gate.note({
-      type: 'click',
-      isTrusted: false,
-      detail: 1,
-      target: button,
-      currentTarget: card,
+    let allowed = false
+    runEvent(button, new MouseEvent('click', { bubbles: true }), false, () => {
+      allowed = gate.consume()
     })
-    expect(gate.consume()).toBe(false)
-    gate.note({
-      type: 'click',
-      isTrusted: true,
-      detail: 1,
-      target: card,
-      currentTarget: card,
+    expect(allowed).toBe(false)
+    runEvent(card, new MouseEvent('click', { bubbles: true }), true, () => {
+      allowed = gate.consume()
     })
-    expect(gate.consume()).toBe(false)
-    gate.note({
-      type: 'click',
-      isTrusted: true,
-      detail: 1,
-      target: outside,
-      currentTarget: card,
+    expect(allowed).toBe(false)
+    runEvent(outside, new MouseEvent('click', { bubbles: true }), true, () => {
+      allowed = gate.consume()
     })
+    expect(allowed).toBe(false)
+
+    // After a trusted event finishes dispatching (eventPhase === 0), no timer/effect can consume it.
+    runEvent(listContent, new MouseEvent('click', { bubbles: true }), true)
     expect(gate.consume()).toBe(false)
 
-    // Multi-event pointer interaction (pointerdown -> pointerup -> click -> change)
-    // yields one action, and a second action in the same interaction is refused.
-    gate.note({
-      type: 'pointerdown',
-      isTrusted: true,
-      target: button,
-      currentTarget: card,
+    // Active trusted delivery consumes once; a second event in the same task is refused until setTimeout(0).
+    let first = false
+    let second = false
+    runEvent(button, new MouseEvent('click', { bubbles: true }), true, () => {
+      first = gate.consume()
     })
-    gate.note({
-      type: 'pointerup',
-      isTrusted: true,
-      target: button,
-      currentTarget: card,
+    runEvent(button, new Event('change', { bubbles: true }), true, () => {
+      second = gate.consume()
     })
-    gate.note({
-      type: 'click',
-      isTrusted: true,
-      detail: 1,
-      target: button,
-      currentTarget: card,
-    })
-    expect(gate.consume()).toBe(true)
-    gate.note({
-      type: 'change',
-      isTrusted: true,
-      target: button,
-      currentTarget: card,
-    })
-    expect(gate.consume()).toBe(false)
+    expect(first).toBe(true)
+    expect(second).toBe(false)
+    await nextTask()
 
-    // Clicking a non-button item inside the card (e.g. ListViewItem content) works once.
-    gate.note({
-      type: 'pointerdown',
-      isTrusted: true,
-      target: listContent,
-      currentTarget: card,
+    // Clicking non-button content inside the card (e.g. ListViewItem) works once.
+    let itemAllowed = false
+    runEvent(listContent, new MouseEvent('click', { bubbles: true }), true, () => {
+      itemAllowed = gate.consume()
     })
-    gate.note({
-      type: 'click',
-      isTrusted: true,
-      detail: 1,
-      target: listContent,
-      currentTarget: card,
-    })
-    expect(gate.consume()).toBe(true)
-    expect(gate.consume()).toBe(false)
+    expect(itemAllowed).toBe(true)
+    await nextTask()
 
-    // Movement-only keys (Tab, arrows, Escape) allow nothing and block nothing (including AT click).
+    // Movement-only keys on keydown allow nothing and do not block a following AT click.
     for (const key of ['Tab', 'ArrowDown', 'Escape']) {
-      gate.note({
-        type: 'keydown',
-        key,
-        repeat: false,
-        isTrusted: true,
-        target: button,
-        currentTarget: card,
-      })
-      expect(gate.consume()).toBe(false)
+      let keyAllowed = false
+      runEvent(
+        button,
+        new KeyboardEvent('keydown', { key, repeat: false, bubbles: true }),
+        true,
+        () => {
+          keyAllowed = gate.consume()
+        },
+      )
+      expect(keyAllowed).toBe(false)
     }
-    gate.note({
-      type: 'click',
-      isTrusted: true,
-      detail: 0,
-      target: button,
-      currentTarget: card,
-    })
-    expect(gate.consume()).toBe(true)
-    expect(gate.consume()).toBe(false)
+    let atClickAllowed = false
+    runEvent(
+      button,
+      new MouseEvent('click', { detail: 0, bubbles: true }),
+      true,
+      () => {
+        atClickAllowed = gate.consume()
+      },
+    )
+    expect(atClickAllowed).toBe(true)
+    await nextTask()
 
-    // Repeated Enter / Space is refused, even if followed by click(detail: 0).
-    gate.note({
-      type: 'keydown',
-      key: 'Enter',
-      repeat: true,
-      isTrusted: true,
-      target: button,
-      currentTarget: card,
-    })
-    gate.note({
-      type: 'click',
-      isTrusted: true,
-      detail: 0,
-      target: button,
-      currentTarget: card,
-    })
-    expect(gate.consume()).toBe(false)
+    // Repeated Enter / Space is refused, including the click it causes in the same task.
+    let repeatClickAllowed = false
+    runEvent(
+      button,
+      new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true }),
+      true,
+    )
+    runEvent(
+      button,
+      new MouseEvent('click', { detail: 0, bubbles: true }),
+      true,
+      () => {
+        repeatClickAllowed = gate.consume()
+      },
+    )
+    expect(repeatClickAllowed).toBe(false)
+    await nextTask()
 
-    // Native select/date change works even after a menu stayed open for a long time.
-    now += 60_000
-    gate.note({
-      type: 'change',
-      isTrusted: true,
-      target: select,
-      currentTarget: card,
+    // Native select change works during active delivery.
+    let selectAllowed = false
+    runEvent(select, new Event('change', { bubbles: true }), true, () => {
+      selectAllowed = gate.consume()
     })
-    expect(gate.consume()).toBe(true)
-    expect(gate.consume()).toBe(false)
+    expect(selectAllowed).toBe(true)
+    await nextTask()
 
-    // Undoable button acts once when its 5s countdown finishes if started by the person.
-    gate.note({
-      type: 'pointerdown',
-      isTrusted: true,
-      target: button,
-      currentTarget: card,
-    })
-    gate.note({
-      type: 'click',
-      isTrusted: true,
-      detail: 1,
-      target: button,
-      currentTarget: card,
-    })
-    button.setAttribute('data-aui-state', 'pending')
-    now += 5_000
-    expect(gate.consume()).toBe(true)
-    expect(gate.consume()).toBe(false)
-    button.removeAttribute('data-aui-state')
+    // Arrow keyup commits (slider keyboard adjustment), however long held.
+    let arrowUpAllowed = false
+    runEvent(
+      input,
+      new KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }),
+      true,
+      () => {
+        arrowUpAllowed = gate.consume()
+      },
+    )
+    expect(arrowUpAllowed).toBe(true)
+    await nextTask()
 
-    // Clicking again (or pressing Escape) while pending cancels the undo countdown.
-    gate.note({
-      type: 'click',
-      isTrusted: true,
-      detail: 1,
-      target: button,
-      currentTarget: card,
+    // Blur/focusout commits only for an input edited with a trusted input/paste/cut/key since last commit.
+    let uneditedBlur = false
+    runEvent(input, new FocusEvent('focusout', { bubbles: true }), true, () => {
+      uneditedBlur = gate.consume()
     })
-    button.setAttribute('data-aui-state', 'pending')
-    gate.note({
-      type: 'click',
-      isTrusted: true,
-      detail: 1,
-      target: button,
-      currentTarget: card,
-    })
-    now += 5_000
-    expect(gate.consume()).toBe(false)
-    button.removeAttribute('data-aui-state')
+    expect(uneditedBlur).toBe(false)
 
-    // Untrusted event clears any stale arming and never allows an action.
-    gate.note({
-      type: 'pointerdown',
-      isTrusted: true,
-      target: button,
-      currentTarget: card,
+    runEvent(input, new Event('input', { bubbles: true }), true)
+    let editedBlur = false
+    runEvent(input, new FocusEvent('focusout', { bubbles: true }), true, () => {
+      editedBlur = gate.consume()
     })
-    gate.note({
-      type: 'click',
-      isTrusted: false,
-      detail: 1,
-      target: button,
-      currentTarget: card,
-    })
-    expect(gate.consume()).toBe(false)
-
-    // Expires after 1000 ms without an undo countdown.
-    gate.note({
-      type: 'click',
-      isTrusted: true,
-      detail: 1,
-      target: button,
-      currentTarget: card,
-    })
-    now += 1_000
-    expect(gate.consume()).toBe(false)
+    expect(editedBlur).toBe(true)
+    await nextTask()
   } finally {
     card.remove()
     outside.remove()

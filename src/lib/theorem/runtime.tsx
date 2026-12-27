@@ -71,6 +71,7 @@ import {
   pendingSendResponseStyle,
   readRefusedOriginSend,
   recoverPendingSend,
+  subscribeRefusedOriginCleared,
   subscribeSessionOwner,
   takeRefusedText,
   TERMINAL_RUN_EVENTS,
@@ -811,13 +812,19 @@ export function useRefusedOriginSend(): RefusedOriginSend | undefined {
 }
 
 export function dismissRefusedOriginSend(threadId: string) {
-  clearRefusedOriginSend(threadId)
   useRefusedOriginSends.setState({ [threadId]: undefined })
+  clearRefusedOriginSend(threadId)
 }
 
 export function clearRefusedOriginSends() {
   useRefusedOriginSends.setState({}, true)
 }
+
+subscribeRefusedOriginCleared((threadId) => {
+  if (useRefusedOriginSends.getState()[threadId] !== undefined) {
+    useRefusedOriginSends.setState({ [threadId]: undefined })
+  }
+})
 
 let lastOriginSendOwnerKey: string | undefined
 subscribeSessionOwner((owner) => {
@@ -897,14 +904,6 @@ export async function retrySavedSend(threadId: string, signal = new AbortControl
         const contextReferences = Array.isArray(error.contextReferences)
           ? (error.contextReferences as ReadonlyArray<TheoremContextReference>)
           : undefined
-        holdRefusedOriginSend(threadId, {
-          text: error.text,
-          reason,
-          origin: outgoing ?? error.origin,
-          ...(error.agent ? { agent: error.agent } : {}),
-          ...(contextReferences ? { contextReferences } : {}),
-          ...(error.owner ? { owner: error.owner } : {}),
-        })
         useRefusedOriginSends.setState({
           [threadId]: {
             text: error.text,
@@ -914,6 +913,14 @@ export async function retrySavedSend(threadId: string, signal = new AbortControl
             ...(error.agent ? { agent: error.agent } : {}),
             ...(contextReferences ? { contextReferences } : {}),
           },
+        })
+        holdRefusedOriginSend(threadId, {
+          text: error.text,
+          reason,
+          origin: outgoing ?? error.origin,
+          ...(error.agent ? { agent: error.agent } : {}),
+          ...(contextReferences ? { contextReferences } : {}),
+          ...(error.owner ? { owner: error.owner } : {}),
         })
       } else {
         holdRefusedText(threadId, error.text, error.agent)
@@ -1541,6 +1548,7 @@ export function createThreadListAdapter(
       await mutateThread(remoteId, (headers) =>
         client.chat.threads.delete({ threadId: remoteId, ...headers }),
       )
+      dismissRefusedOriginSend(remoteId)
     },
     async fetch(remoteId) {
       const snapshot = await client.chat.threads.get({ threadId: remoteId })

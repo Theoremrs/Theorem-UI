@@ -10,7 +10,13 @@ import {
 import { useMemo } from 'react'
 import { useShell } from '@/components/shell/shell-state'
 import { documentThreadIds } from '@/lib/documents/ask-store'
-import { mutate, mutateProject, mutateThread, theorem } from './client'
+import {
+  clearRefusedOriginSend,
+  mutate,
+  mutateProject,
+  mutateThread,
+  theorem,
+} from './client'
 import type { Theorem } from './client'
 import { isNotServed } from './passthrough'
 import type { ThreadAgent } from './thread-agent'
@@ -1061,10 +1067,13 @@ export function useThreadEdits() {
       onSettled: settled,
     }),
     remove: useMutation({
-      mutationFn: (threadId: string) =>
-        mutateThread(threadId, (headers) =>
+      mutationFn: async (threadId: string) => {
+        const result = await mutateThread(threadId, (headers) =>
           theorem().chat.threads.delete({ threadId, ...headers }),
-        ),
+        )
+        clearRefusedOriginSend(threadId)
+        return result
+      },
       onSettled: settled,
     }),
   }

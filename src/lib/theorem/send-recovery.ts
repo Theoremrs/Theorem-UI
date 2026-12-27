@@ -276,7 +276,8 @@ function settles(
  * Session storage survives reloads without persisting credentials or CSRF.
  */
 export function createSendRecovery(
-  storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
+  storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> &
+    Partial<Pick<Storage, 'length' | 'key'>>,
   transport: typeof fetch,
 ) {
   const slot = (threadId: string) => `${PREFIX}${threadId}`
@@ -285,6 +286,40 @@ export function createSendRecovery(
     : `${REFUSED_PREFIX}${threadId}`
   const refusedOriginSlot = (threadId: string) =>
     `${REFUSED_ORIGIN_PREFIX}${threadId}`
+  const parseRefusedOrigin = (
+    raw: string,
+  ): (StoredRefusedOriginSend & { owner: SendOwner }) | undefined => {
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      if (!isRecord(parsed)) return undefined
+      if (typeof parsed.text !== 'string' || typeof parsed.reason !== 'string')
+        return undefined
+      const storedOwner =
+        isRecord(parsed.owner) &&
+        typeof parsed.owner.tenantId === 'string' &&
+        parsed.owner.tenantId.length > 0 &&
+        typeof parsed.owner.principalId === 'string' &&
+        parsed.owner.principalId.length > 0
+          ? {
+              tenantId: parsed.owner.tenantId,
+              principalId: parsed.owner.principalId,
+            }
+          : undefined
+      if (!storedOwner) return undefined
+      return {
+        text: parsed.text,
+        reason: parsed.reason,
+        origin: parsed.origin,
+        ...(typeof parsed.agent === 'string' ? { agent: parsed.agent } : {}),
+        ...(Array.isArray(parsed.contextReferences)
+          ? { contextReferences: parsed.contextReferences }
+          : {}),
+        owner: storedOwner,
+      }
+    } catch {
+      return undefined
+    }
+  }
   const read = (threadId: string): PendingSend | undefined => {
     const value = storage.getItem(slot(threadId))
     return value ? (JSON.parse(value) as PendingSend) : undefined
@@ -491,52 +526,83 @@ export function createSendRecovery(
     },
     /** Keeps a refused originated send in session storage for its thread and account. */
     holdRefusedOrigin(threadId: string, record: StoredRefusedOriginSend) {
-      storage.setItem(refusedOriginSlot(threadId), JSON.stringify(record))
+      if (!record.owner?.tenantId || !record.owner.principalId) return
+      try {
+        storage.setItem(refusedOriginSlot(threadId), JSON.stringify(record))
+      } catch {
+        // Storage quota or restriction never blocks in-memory recovery.
+      }
     },
     /** Reads a refused originated send only when the signed-in account matches its owner. */
     readRefusedOrigin(
       threadId: string,
       owner?: SendOwner | null,
     ): StoredRefusedOriginSend | undefined {
-      const raw = storage.getItem(refusedOriginSlot(threadId))
-      if (raw === null) return undefined
+      const slotKey = refusedOriginSlot(threadId)
+      let raw: string | null
       try {
-        const parsed = JSON.parse(raw) as unknown
-        if (!isRecord(parsed)) return undefined
-        if (typeof parsed.text !== 'string' || typeof parsed.reason !== 'string')
-          return undefined
-        const storedOwner = isRecord(parsed.owner) &&
-          typeof parsed.owner.tenantId === 'string' &&
-          typeof parsed.owner.principalId === 'string'
-          ? {
-              tenantId: parsed.owner.tenantId,
-              principalId: parsed.owner.principalId,
-            }
-          : undefined
-        if (
-          !storedOwner ||
-          !owner ||
-          owner.tenantId !== storedOwner.tenantId ||
-          owner.principalId !== storedOwner.principalId
-        ) {
-          return undefined
-        }
-        return {
-          text: parsed.text,
-          reason: parsed.reason,
-          origin: parsed.origin,
-          ...(typeof parsed.agent === 'string' ? { agent: parsed.agent } : {}),
-          ...(Array.isArray(parsed.contextReferences)
-            ? { contextReferences: parsed.contextReferences }
-            : {}),
-          owner: storedOwner,
-        }
+        raw = storage.getItem(slotKey)
       } catch {
         return undefined
       }
+      if (raw === null) return undefined
+      const parsed = parseRefusedOrigin(raw)
+      if (!parsed) {
+        try {
+          storage.removeItem(slotKey)
+        } catch {
+          // Ignore restricted storage failures.
+        }
+        return undefined
+      }
+      if (
+        !owner ||
+        owner.tenantId !== parsed.owner.tenantId ||
+        owner.principalId !== parsed.owner.principalId
+      ) {
+        return undefined
+      }
+      return parsed
     },
     clearRefusedOrigin(threadId: string) {
-      storage.removeItem(refusedOriginSlot(threadId))
+      try {
+        storage.removeItem(refusedOriginSlot(threadId))
+      } catch {
+        // Ignore restricted storage failures.
+      }
+    },
+    /** Removes stored refused originated sends that do not belong to `owner`, or all when `null`. */
+    sweepRefusedOrigins(owner: SendOwner | null) {
+      try {
+        if (
+          typeof storage.length !== 'number' ||
+          typeof storage.key !== 'function'
+        ) {
+          return
+        }
+        const keys: string[] = []
+        for (let i = 0; i < storage.length; i += 1) {
+          const key = storage.key(i)
+          if (key?.startsWith(REFUSED_ORIGIN_PREFIX)) keys.push(key)
+        }
+        for (const key of keys) {
+          if (!owner) {
+            storage.removeItem(key)
+            continue
+          }
+          const raw = storage.getItem(key)
+          const parsed = raw !== null ? parseRefusedOrigin(raw) : undefined
+          if (
+            !parsed ||
+            parsed.owner.tenantId !== owner.tenantId ||
+            parsed.owner.principalId !== owner.principalId
+          ) {
+            storage.removeItem(key)
+          }
+        }
+      } catch {
+        // Storage access errors must never break session lifecycle.
+      }
     },
   }
 }

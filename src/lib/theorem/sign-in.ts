@@ -8,6 +8,7 @@ import {
   startCodeSignIn as startCodeSignInOnServer,
 } from '@/server/theorem-auth'
 import { safeReturnTo } from './auth-navigation'
+import { sweepRefusedOrigins } from './client'
 
 const signInConfigured = createServerFn({ method: 'GET' }).handler(() =>
   oauthConfigured(),
@@ -72,6 +73,7 @@ export const endNeonSession = () =>
   )
 
 export async function signOut() {
+  sweepRefusedOrigins(null)
   await Promise.all([
     fetch('/auth/sign-out', { method: 'POST' }),
     endNeonSession(),
