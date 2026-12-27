@@ -476,3 +476,73 @@ test('a person button press replays unsaved state synchronously before click, wh
     .dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true }))
   expect(replayed).toEqual(['b'])
 })
+
+test('dirty-checked input handlers (Collection.get guard and local lastSaved cache) save unsaved text after hold', async () => {
+  document.body.innerHTML = '<input id="q">'
+  const old = keepPlace(document, () => true)
+  const oldQ = document.querySelector<HTMLInputElement>('#q')!
+  oldQ.value = 'invoice 7'
+  oldQ.dispatchEvent(new Event('input', { bubbles: true }))
+  const place = old.read()
+
+  // Case 1: if (col.get('last') !== val) col.set('last', val) with < 1500 ms debounce.
+  document.body.innerHTML = '<input id="q">'
+  const next1 = keepPlace(document, () => true)
+  const fr1 = frame(next1.restoring)
+  const col1 = new Collection('recent', fr1.rpc, { last: '' })
+  let timer1: ReturnType<typeof setTimeout> | undefined
+  document.querySelector('#q')!.addEventListener('input', (e) => {
+    const val = (e.target as HTMLInputElement).value
+    clearTimeout(timer1)
+    timer1 = setTimeout(() => {
+      if (col1.get('last') !== val) void col1.set('last', val)
+    }, 20)
+  })
+  await next1.restore(place, undefined, undefined, true)
+  next1.focus(true)
+  await tick(40)
+  expect(col1.get('last')).toBe('')
+  expect(fr1.sent).toEqual([])
+  next1.release()
+  await tick(40)
+  expect(col1.get('last')).toBe('invoice 7')
+  expect(fr1.sent).toEqual([
+    {
+      method: 'state.set',
+      params: { name: 'recent', key: 'last', value: 'invoice 7' },
+    },
+  ])
+
+  // Case 2: local `lastSaved` cache around `await col.set('last', val)`.
+  document.body.innerHTML = '<input id="q">'
+  const next2 = keepPlace(document, () => true)
+  const fr2 = frame(next2.restoring)
+  const col2 = new Collection('recent', fr2.rpc, { last: '' })
+  let lastSaved = ''
+  let timer2: ReturnType<typeof setTimeout> | undefined
+  document.querySelector('#q')!.addEventListener('input', (e) => {
+    const val = (e.target as HTMLInputElement).value
+    clearTimeout(timer2)
+    timer2 = setTimeout(() => {
+      void (async () => {
+        if (val === lastSaved) return
+        await col2.set('last', val)
+        lastSaved = val
+      })()
+    }, 20)
+  })
+  await next2.restore(place, undefined, undefined, true)
+  next2.focus(true)
+  await tick(40)
+  expect(lastSaved).toBe('')
+  expect(fr2.sent).toEqual([])
+  next2.release()
+  await tick(40)
+  expect(lastSaved).toBe('invoice 7')
+  expect(fr2.sent).toEqual([
+    {
+      method: 'state.set',
+      params: { name: 'recent', key: 'last', value: 'invoice 7' },
+    },
+  ])
+})

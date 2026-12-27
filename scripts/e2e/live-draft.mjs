@@ -1277,8 +1277,7 @@ document.getElementById('root')!.innerHTML =
 const input = document.getElementById('query') as HTMLInputElement
 const status = document.getElementById('status')!
 void host.state('recent').then((c: any) => {
-  let prev = c.get('last') ?? ''
-  input.value = prev
+  let prev = ''
   input.addEventListener('input', async () => {
     const val = input.value
     try {
@@ -1327,7 +1326,7 @@ void host.state('recent').then((c: any) => {
   check(
     `${tcThread}: try/catch App keeps already-saved text with no save error`,
     tcState.value === 'invoice 7' &&
-      tcState.status !== 'Could not save' &&
+      tcState.status === 'Saved invoice 7' &&
       tcState.errors.length === 0 &&
       tcState.saved.last === 'invoice 7',
     JSON.stringify(tcState),

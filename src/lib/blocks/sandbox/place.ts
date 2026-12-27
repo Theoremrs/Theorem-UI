@@ -90,7 +90,7 @@ const OTHER_EMPTY: Record<string, string> = {
   'datetime-local': '2000-01-01T00:00',
 }
 
-/** A valid value different from `value`, so React's value tracker sees a replay. */
+/** A valid value different from `value`, used only when `value === first`. */
 function otherValue(element: ValueField, value: string): string {
   const type =
     tag(element) === 'input' ? (element as HTMLInputElement).type : ''
@@ -102,26 +102,22 @@ function otherValue(element: ValueField, value: string): string {
   return value === '' ? (OTHER_EMPTY[type] ?? '0') : ''
 }
 
-/**
- * Replays one `input` event after the hold ends, nudging React's value tracker
- * via the element's setter then restoring the real value via the prototype
- * setter while preserving selection, scroll and focus.
- */
-function replayInput(element: ValueField): void {
-  const view = element.ownerDocument.defaultView
-  if (!view) return
-  const value = element.value
+/** Writes `value` via the prototype setter while preserving focus, selection and scroll. */
+function paintValue(element: ValueField, value: string, nudge = false): void {
   const focused = element.ownerDocument.activeElement === element
   const { scrollTop, scrollLeft } = element
   const selection = focused ? selectionOf(element) : undefined
-  element.value = otherValue(element, value)
-  setNativeValue(element, value)
+  if (nudge) {
+    element.value = otherValue(element, value)
+    setNativeValue(element, value)
+  } else if (element.value !== value) {
+    setNativeValue(element, value)
+  }
   if (focused && element.ownerDocument.activeElement !== element)
     element.focus({ preventScroll: true })
   select(element, selection)
   element.scrollTop = scrollTop
   element.scrollLeft = scrollLeft
-  element.dispatchEvent(new view.Event('input', { bubbles: true }))
 }
 
 function kindOf(element: Field): string | null {
@@ -396,7 +392,7 @@ export function keepPlace(
   const uncommitted = new WeakSet<Element>()
   const lastInput = new WeakMap<Element, number>()
   const pendingCommit = new Map<ValueField, string>()
-  const toReplay = new Set<ValueField>()
+  const toReplay = new Map<ValueField, { value: string; first: string }>()
   // Once a password, a field stays unread: a "show password" switch makes it text.
   const secret = new WeakSet<Element>()
   const initial = new WeakMap<Element, string>()
@@ -413,6 +409,7 @@ export function keepPlace(
   let composing = false
   let answering = false
   let quietTimer: ReturnType<typeof setTimeout> | undefined
+  let rafId: number | undefined
 
   const own = () => writing || replaying
   const asElement = (target: EventTarget | null): Element | null => {
@@ -420,26 +417,72 @@ export function keepPlace(
     return view && target instanceof view.Element ? target : null
   }
 
-  // Limits of the 5 s recent-input replay rule: an App whose own debounce is
-  // longer than 5 s is not marked `unsaved` if the swap lands later, and an App
-  // that shows "Saved" on an `input` write held during restore may show "Saved"
-  // for up to ~1.5 s before the replay actually persists it.
+  const stopPaint = () => {
+    if (rafId !== undefined) {
+      document.defaultView?.cancelAnimationFrame(rafId)
+      rafId = undefined
+    }
+  }
+
+  const dropMarks = (element: ValueField) => {
+    toReplay.delete(element)
+    pendingCommit.delete(element)
+    uncommitted.delete(element)
+    changed.delete(element)
+  }
+
+  /** Keeps carried `unsaved` text visible across controlled re-renders during hold. */
+  const keepPainted = () => {
+    for (const [element, entry] of [...toReplay]) {
+      if (!element.isConnected || secret.has(element) || typed.has(element)) {
+        toReplay.delete(element)
+      } else if (element.value === entry.first && entry.value !== entry.first) {
+        paintValue(element, entry.value)
+      } else if (element.value !== entry.value) {
+        dropMarks(element)
+      }
+    }
+  }
+
+  const schedulePaint = () => {
+    const view = document.defaultView
+    if (inStandby || !answering || toReplay.size === 0 || rafId !== undefined)
+      return
+    if (!view || typeof view.requestAnimationFrame !== 'function') return
+    rafId = view.requestAnimationFrame(() => {
+      rafId = undefined
+      if (inStandby || !answering || toReplay.size === 0) return
+      keepPainted()
+      schedulePaint()
+    })
+  }
+
+  // Limits: for up to ~1.5 s after an update, UI the App computes from an
+  // `unsaved` field (a counter, a disabled button) can lag until the hold ends;
+  // an App that debounces longer than 5 s is not marked `unsaved`.
   const replayUnsaved = (skip: Element | null = null) => {
     if (inStandby || toReplay.size === 0) return
+    const view = document.defaultView
     const fields = [...toReplay]
     toReplay.clear()
-    for (const element of fields) {
-      if (
-        element === skip ||
-        !element.isConnected ||
-        secret.has(element) ||
-        typed.has(element)
-      )
+    for (const [element, entry] of fields) {
+      if (!element.isConnected || secret.has(element) || typed.has(element))
         continue
+      const now = element.value
+      if (now !== entry.value && now !== entry.first) {
+        dropMarks(element)
+        continue
+      }
+      if (element === skip) {
+        if (now === entry.first) paintValue(element, entry.value)
+        continue
+      }
       lastInput.set(element, Date.now())
       replaying = true
       try {
-        replayInput(element)
+        paintValue(element, entry.value, entry.value === entry.first)
+        if (view)
+          element.dispatchEvent(new view.Event('input', { bubbles: true }))
       } finally {
         replaying = false
       }
@@ -448,6 +491,7 @@ export function keepPlace(
 
   const endHold = (skip: Element | null = null) => {
     if (inStandby) return
+    stopPaint()
     answering = false
     if (quietTimer !== undefined) {
       clearTimeout(quietTimer)
@@ -642,6 +686,7 @@ export function keepPlace(
     remember: () => remember(fieldsOf(document)),
 
     read(): PlaceView {
+      keepPainted()
       const now = Date.now()
       const all = fieldsOf(document)
       const times = new Map<string, number>()
@@ -782,7 +827,7 @@ export function keepPlace(
           const valueField = isValueField(element)
           const wantUncommitted = valueField && entry.uncommitted === true
           const wantUnsaved = valueField && entry.unsaved === true
-          const syncMarks = (heldValue: string) => {
+          const syncMarks = (heldValue: string, first: string) => {
             if (!valueField) return
             if (wantUncommitted) {
               uncommitted.add(element)
@@ -792,16 +837,27 @@ export function keepPlace(
               pendingCommit.delete(element)
             }
             if (wantUnsaved) {
-              toReplay.add(element)
+              toReplay.set(element, { value: heldValue, first })
               if (!answering) armQuiet()
+              schedulePaint()
             } else {
               toReplay.delete(element)
             }
           }
           if (value !== null && !(element as HTMLInputElement).readOnly) {
+            const first = initial.get(element) ?? current
             if (untouched) {
               about.set(element, contextOf(one))
-              if (current !== value) {
+              if (wantUnsaved) {
+                if (current !== value) {
+                  writing = true
+                  try {
+                    setNativeValue(element, value)
+                  } finally {
+                    writing = false
+                  }
+                }
+              } else if (current !== value) {
                 writing = true
                 try {
                   write(one, value, wantUncommitted)
@@ -814,11 +870,11 @@ export function keepPlace(
               const now = holds(one)
               for (const member of group) written.set(member, now)
               changed.add(element)
-              syncMarks(now)
+              syncMarks(now, first)
             } else if (valueField && current === value) {
               // Sync marks even when the App's handoff placed the value.
               changed.add(element)
-              syncMarks(current)
+              syncMarks(current, first)
             }
           }
           select(element, entry.selection)
@@ -899,8 +955,13 @@ export function keepPlace(
     focus(give = true): void {
       if (inStandby) {
         inStandby = false
-        if (answering) armQuiet()
-        else if (toReplay.size > 0) replayUnsaved()
+        keepPainted()
+        if (answering) {
+          armQuiet()
+          schedulePaint()
+        } else if (toReplay.size > 0) {
+          replayUnsaved()
+        }
       }
       if (give) giveFocus()
       else focusing = undefined

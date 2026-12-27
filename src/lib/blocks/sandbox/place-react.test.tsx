@@ -121,7 +121,7 @@ test('an uncommitted controlled input updates React on restore and fires native 
   expect(reactChanges).toBe(1)
 })
 
-test('replaying an unsaved controlled input triggers React onChange without firing change and preserves selection, scroll and focus', async () => {
+test('an unsaved controlled input is silent during hold, fires React onChange once after hold, and preserves selection, scroll and focus', async () => {
   const seen: Array<{ value: string; restoring: boolean }> = []
   const tracker = keepPlace(document, () => true)
   function Controlled() {
@@ -169,16 +169,15 @@ test('replaying an unsaved controlled input triggers React onChange without firi
     ),
   )
   tracker.focus(true)
-  expect(seen).toEqual([{ value: 'invoice 7', restoring: true }])
+  // Person sees carried text at once; React has not heard about it yet during the hold.
+  expect(input.value).toBe('invoice 7')
+  expect(seen).toEqual([])
 
   await act(async () => {
     tracker.release()
   })
 
-  expect(seen).toEqual([
-    { value: 'invoice 7', restoring: true },
-    { value: 'invoice 7', restoring: false },
-  ])
+  expect(seen).toEqual([{ value: 'invoice 7', restoring: false }])
   expect(nativeChanges).toEqual([])
   expect(input.value).toBe('invoice 7')
   expect(document.activeElement).toBe(input)
@@ -187,55 +186,140 @@ test('replaying an unsaved controlled input triggers React onChange without firi
   expect(input.scrollLeft).toBe(12)
 })
 
-test('replaying an unsaved controlled input cleared to empty still notifies React', async () => {
-  const seen: Array<{ value: string; restoring: boolean }> = []
-  const tracker = keepPlace(document, () => true)
-  function Controlled() {
-    const [value, setValue] = useState('initial')
-    return (
-      <input
-        id="controlled"
-        value={value}
-        onChange={(event) => {
-          seen.push({
-            value: event.target.value,
-            restoring: tracker.restoring(),
-          })
-          setValue(event.target.value)
-        }}
-      />
+test('an unsaved controlled input cleared to empty or matching its first value notifies React once after hold', async () => {
+  for (const [first, carried] of [
+    ['initial', ''],
+    ['', ''],
+    ['invoice 7', 'invoice 7'],
+  ] as const) {
+    await cleanup()
+    const seen: Array<{ value: string; restoring: boolean }> = []
+    const tracker = keepPlace(document, () => true)
+    function Controlled() {
+      const [value, setValue] = useState<string>(first)
+      return (
+        <input
+          id="controlled"
+          value={value}
+          onChange={(event) => {
+            seen.push({
+              value: event.target.value,
+              restoring: tracker.restoring(),
+            })
+            setValue(event.target.value)
+          }}
+        />
+      )
+    }
+
+    const view = await render(<Controlled />)
+    const input = view.container.querySelector<HTMLInputElement>('#controlled')!
+    await act(async () =>
+      tracker.restore(
+        {
+          fields: [
+            {
+              keys: ['id:controlled'],
+              kind: 'input:text',
+              changed: true,
+              value: carried,
+              uncommitted: true,
+              unsaved: true,
+            },
+          ],
+        },
+        undefined,
+        undefined,
+        true,
+      ),
     )
+    tracker.focus(true)
+    expect(seen).toEqual([])
+
+    await act(async () => {
+      tracker.release()
+    })
+
+    expect(input.value).toBe(carried)
+    expect(seen).toEqual([{ value: carried, restoring: false }])
   }
+})
 
-  const view = await render(<Controlled />)
-  const input = view.container.querySelector<HTMLInputElement>('#controlled')!
-  await act(async () =>
-    tracker.restore(
-      {
-        fields: [
-          {
-            keys: ['id:controlled'],
-            kind: 'input:text',
-            changed: true,
-            value: '',
-            uncommitted: true,
-            unsaved: true,
-          },
-        ],
-      },
-      undefined,
-      undefined,
-      true,
-    ),
-  )
-  tracker.focus(true)
-  await act(async () => {
-    tracker.release()
-  })
+test('a controlled input re-rendered during the hold stays painted across frames and saves once after hold', async () => {
+  const rafQueue: Array<FrameRequestCallback> = []
+  const origRaf = window.requestAnimationFrame
+  const origCancel = window.cancelAnimationFrame
+  window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+    rafQueue.push(cb)
+    return rafQueue.length
+  }) as typeof window.requestAnimationFrame
+  window.cancelAnimationFrame = (() => {}) as typeof window.cancelAnimationFrame
 
-  expect(input.value).toBe('')
-  expect(seen).toEqual([
-    { value: '', restoring: true },
-    { value: '', restoring: false },
-  ])
+  try {
+    const seen: Array<string> = []
+    const tracker = keepPlace(document, () => true)
+    function Controlled({ tick }: { tick: number }) {
+      const [value, setValue] = useState('')
+      return (
+        <div>
+          <span>{tick}</span>
+          <input
+            id="controlled"
+            value={value}
+            onChange={(event) => {
+              seen.push(event.target.value)
+              setValue(event.target.value)
+            }}
+          />
+        </div>
+      )
+    }
+
+    const view = await render(<Controlled tick={0} />)
+    const input = view.container.querySelector<HTMLInputElement>('#controlled')!
+    await act(async () =>
+      tracker.restore(
+        {
+          fields: [
+            {
+              keys: ['id:controlled'],
+              kind: 'input:text',
+              changed: true,
+              value: 'invoice 7',
+              uncommitted: true,
+              unsaved: true,
+            },
+          ],
+        },
+        undefined,
+        undefined,
+        true,
+      ),
+    )
+    tracker.focus(true)
+
+    const sampled: Array<string> = []
+    for (let frame = 1; frame <= 3; frame++) {
+      // Simulate controlled React re-render resetting DOM value to '' during hold.
+      await view.rerender(<Controlled tick={frame} />)
+      input.value = ''
+      // Run scheduled rAF before paint; value must be back before paint sees it.
+      const pending = rafQueue.splice(0)
+      for (const cb of pending) cb(frame * 16)
+      sampled.push(input.value)
+    }
+
+    expect(sampled).toEqual(['invoice 7', 'invoice 7', 'invoice 7'])
+    expect(seen).toEqual([])
+
+    await act(async () => {
+      tracker.release()
+    })
+
+    expect(seen).toEqual(['invoice 7'])
+    expect(input.value).toBe('invoice 7')
+  } finally {
+    window.requestAnimationFrame = origRaf
+    window.cancelAnimationFrame = origCancel
+  }
 })

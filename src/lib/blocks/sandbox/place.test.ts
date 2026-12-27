@@ -445,22 +445,31 @@ test('restoring a tick does not set off the row around it', () => {
 })
 
 test('the App is answering a restore from its first field until a moment after', async () => {
-  const old = revision('<input id="q">')
-  type('#q', 'typed')
-  field('#q').dispatchEvent(new Event('change', { bubbles: true }))
-  const place = old.read()
-  document.body.innerHTML = '<input id="q">'
-  const next = keepPlace(document, () => false)
-  let during = false
-  field('#q').addEventListener('change', () => (during = next.restoring()))
-  expect(next.restoring()).toBe(false)
+  const realNow = Date.now
+  let clock = 10_000
+  Date.now = () => clock
+  try {
+    const old = revision('<input id="q">')
+    type('#q', 'typed')
+    field('#q').dispatchEvent(new Event('change', { bubbles: true }))
+    // Past the 5 s recent-input window so the field is settled.
+    clock += 6000
+    const place = old.read()
+    document.body.innerHTML = '<input id="q">'
+    const next = keepPlace(document, () => false)
+    let during = false
+    field('#q').addEventListener('change', () => (during = next.restoring()))
+    expect(next.restoring()).toBe(false)
 
-  await next.restore(place)
+    await next.restore(place)
 
-  expect(during).toBe(true)
-  expect(next.restoring()).toBe(true)
-  next.release()
-  expect(next.restoring()).toBe(false)
+    expect(during).toBe(true)
+    expect(next.restoring()).toBe(true)
+    next.release()
+    expect(next.restoring()).toBe(false)
+  } finally {
+    Date.now = realNow
+  }
 })
 
 test('a restore that sets nothing holds nothing back', async () => {
@@ -489,7 +498,8 @@ const leave = (selector: string) => {
   field(selector).blur()
 }
 
-test('uncommitted text fires input only on restore and commits once on blur', async () => {
+test('uncommitted text stays silent while unsaved during hold (or fires input only when settled) and commits once on blur', async () => {
+  // Unsaved (< 5 s): native value only during hold, then one input after hold, one change on blur.
   const old = revision('<input id="q">')
   type('#q', 'invoice 7')
   field('#q').focus()
@@ -512,17 +522,48 @@ test('uncommitted text fires input only on restore and commits once on blur', as
   next.focus()
 
   expect(field('#q').value).toBe('invoice 7')
-  expect(events).toEqual(['input:invoice 7:true'])
+  expect(events).toEqual([])
 
   leave('#q')
   field('#q').blur()
 
-  expect(events).toEqual([
-    'input:invoice 7:true',
-    'input:invoice 7:false',
-    'change:invoice 7',
-  ])
+  expect(events).toEqual(['input:invoice 7:false', 'change:invoice 7'])
   expect(restoringAtCommit).toBe(false)
+
+  // Settled uncommitted (> 5 s, no change yet): fires input only on restore, then change once on blur.
+  const realNow = Date.now
+  let clock = 20_000
+  Date.now = () => clock
+  try {
+    const oldSettled = revision('<input id="q">')
+    type('#q', 'older draft')
+    field('#q').focus()
+    clock += 6000
+    const settledPlace = oldSettled.read()
+    expect(settledPlace.fields[0]?.uncommitted).toBe(true)
+    expect(settledPlace.fields[0]?.unsaved).toBeUndefined()
+
+    const settledEvents: Array<string> = []
+    const nextSettled = revision('<input id="q">')
+    field('#q').addEventListener('input', () =>
+      settledEvents.push(
+        `input:${field('#q').value}:${nextSettled.restoring()}`,
+      ),
+    )
+    field('#q').addEventListener('change', () =>
+      settledEvents.push(`change:${field('#q').value}`),
+    )
+    await nextSettled.restore(settledPlace)
+    nextSettled.focus()
+    expect(settledEvents).toEqual(['input:older draft:true'])
+    leave('#q')
+    expect(settledEvents).toEqual([
+      'input:older draft:true',
+      'change:older draft',
+    ])
+  } finally {
+    Date.now = realNow
+  }
 })
 
 test('pressing Enter in a single-line input commits uncommitted text once, never in textarea, range, color, modified or IME', async () => {
@@ -693,23 +734,32 @@ test('typing more then submitting a form fires change ahead of the submit handle
   expect(order).toEqual(['change:invoice 78', 'submit:invoice 78'])
 })
 
-test('an already-committed field restores with change and does not commit again on blur', async () => {
-  const old = revision('<input id="q">')
-  type('#q', 'done')
-  field('#q').dispatchEvent(new Event('change', { bubbles: true }))
-  const place = old.read()
-  expect(place.fields[0]?.uncommitted).toBeUndefined()
+test('an already-committed settled field restores with change and does not commit again on blur', async () => {
+  const realNow = Date.now
+  let clock = 30_000
+  Date.now = () => clock
+  try {
+    const old = revision('<input id="q">')
+    type('#q', 'done')
+    field('#q').dispatchEvent(new Event('change', { bubbles: true }))
+    clock += 6000
+    const place = old.read()
+    expect(place.fields[0]?.uncommitted).toBeUndefined()
+    expect(place.fields[0]?.unsaved).toBeUndefined()
 
-  const events: Array<string> = []
-  const next = revision('<input id="q">')
-  field('#q').addEventListener('change', () =>
-    events.push(`change:${field('#q').value}`),
-  )
-  await next.restore(place)
-  field('#q').focus()
-  leave('#q')
+    const events: Array<string> = []
+    const next = revision('<input id="q">')
+    field('#q').addEventListener('change', () =>
+      events.push(`change:${field('#q').value}`),
+    )
+    await next.restore(place)
+    field('#q').focus()
+    leave('#q')
 
-  expect(events).toEqual(['change:done'])
+    expect(events).toEqual(['change:done'])
+  } finally {
+    Date.now = realNow
+  }
 })
 
 test('unfocused uncommitted text stays pending on window blur and navigation keys, and commits when acting elsewhere', async () => {
@@ -983,4 +1033,65 @@ test('contenteditable input does not throw or register as an uncommitted form fi
   ed.dispatchEvent(new Event('input', { bubbles: true }))
   const place = old.read()
   expect(place.fields).toEqual([])
+})
+
+test('during the hold, deliberate App changes drop the mark, replaced elements are never touched, and typing or reading recovers a cleared value', async () => {
+  const old = revision('<input id="q">')
+  type('#q', 'invoice 7')
+  field('#q').focus()
+  const place = old.read()
+
+  // 1. Deliberate App value (neither first '' nor carried 'invoice 7') is kept and drops the mark.
+  const next1 = revision('<input id="q">')
+  const events1: Array<string> = []
+  field('#q').addEventListener('input', () => events1.push(field('#q').value))
+  await next1.restore(place, undefined, undefined, true)
+  next1.focus(true)
+  field('#q').value = 'server-override'
+  next1.release()
+  expect(field('#q').value).toBe('server-override')
+  expect(events1).toEqual([])
+  expect(
+    next1.read().fields.find((f) => f.keys.includes('id:q'))?.unsaved,
+  ).toBeUndefined()
+
+  // 2. Replaced DOM element (different element identity, same id) is never overwritten or replayed.
+  const next2 = revision('<input id="q">')
+  await next2.restore(place, undefined, undefined, true)
+  next2.focus(true)
+  const replacement = document.createElement('input')
+  replacement.id = 'q'
+  replacement.value = 'fresh-node'
+  const events2: Array<string> = []
+  replacement.addEventListener('input', () => events2.push(replacement.value))
+  field('#q').replaceWith(replacement)
+  next2.release()
+  expect(replacement.value).toBe('fresh-node')
+  expect(events2).toEqual([])
+
+  // 3. Swap during the hold still carries the text and marks even if a re-render just cleared the DOM.
+  const next3 = revision('<input id="q">')
+  await next3.restore(place, undefined, undefined, true)
+  next3.focus(true)
+  field('#q').value = ''
+  const midHoldPlace = next3.read()
+  expect(midHoldPlace.fields[0]?.value).toBe('invoice 7')
+  expect(midHoldPlace.fields[0]?.unsaved).toBe(true)
+  expect(midHoldPlace.fields[0]?.uncommitted).toBe(true)
+  next3.release()
+
+  // 4. Typing during the hold after a re-render cleared DOM puts carried text back without a duplicate input.
+  const next4 = revision('<input id="q">')
+  const events4: Array<string> = []
+  field('#q').addEventListener('input', () => events4.push(field('#q').value))
+  await next4.restore(place, undefined, undefined, true)
+  next4.focus(true)
+  field('#q').value = ''
+  field('#q').dispatchEvent(
+    new KeyboardEvent('keydown', { key: '8', bubbles: true }),
+  )
+  expect(field('#q').value).toBe('invoice 7')
+  expect(events4).toEqual([])
+  type('#q', 'invoice 78')
+  expect(events4).toEqual(['invoice 78'])
 })
