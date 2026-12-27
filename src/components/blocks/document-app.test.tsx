@@ -1268,7 +1268,7 @@ test('AppAskConfirm renders one question at a time in one visible fixed place, h
       for (const cb of cbs) cb([entry], {} as ResizeObserver)
     }
   }
-  globalThis.ResizeObserver = LayoutResizeObserver as unknown as typeof ResizeObserver
+  globalThis.ResizeObserver = LayoutResizeObserver
   HTMLElement.prototype.getBoundingClientRect = function () {
     const width = this.isConnected && !isBoxHidden(this) ? 600 : 0
     return new DOMRect(0, 0, width, 0)

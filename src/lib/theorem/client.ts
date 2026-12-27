@@ -55,7 +55,7 @@ export async function recoverPendingSend(
     authoritativeBootstrap = session
     latestCsrfToken = session.csrfToken
     const live = sessionOwner(session)
-    if (live) sendRecovery?.sweepRefusedOrigins(live)
+    if (live) sendRecovery.sweepRefusedOrigins(live)
     publishSessionOwner(live)
   }
   return sendRecovery.resume(
