@@ -10,6 +10,7 @@ import {
   visibleText,
   visibleTextBlocks,
   visibleTextSegments,
+  withoutWrapPoints,
 } from './visible-text'
 
 test.each([
@@ -253,4 +254,29 @@ test('visibleTextBlocks cuts a > 64 KB single line on grapheme boundaries, never
   expect(
     altBlocks.map((b) => b.parts.map((p) => p.text).join('')).join(''),
   ).toBe(visibleText(alt))
+})
+
+test("only the server's own wrap points leave a summary", () => {
+  const zwsp = '\u200B'
+  const word = 'x'.repeat(40)
+  // As the server writes them: after every 40 characters with no space.
+  expect(withoutWrapPoints(`Run ${word}${zwsp}${word}${zwsp}x end`)).toBe(
+    `Run ${word}${word}x end`,
+  )
+  // A line break starts a new word, and a pair of code units is one character.
+  expect(withoutWrapPoints(`ab\n${word}${zwsp}x`)).toBe(`ab\n${word}x`)
+  expect(withoutWrapPoints(`${'😀'.repeat(40)}${zwsp}x`)).toBe(
+    `${'😀'.repeat(40)}x`,
+  )
+  // Anywhere else it is a character someone hid, and stays to be spelled out.
+  for (const hidden of [
+    `r${zwsp}m`,
+    `${word}`.slice(1) + `${zwsp}x`,
+    `${word}x${zwsp}x`,
+    `${word}${zwsp} x`,
+    `${word}${zwsp}\nnext`,
+    `${word}${zwsp}`,
+  ])
+    expect(withoutWrapPoints(hidden)).toBe(hidden)
+  expect(withoutWrapPoints(`${word}${zwsp}${zwsp}x`)).toBe(`${word}${zwsp}x`)
 })

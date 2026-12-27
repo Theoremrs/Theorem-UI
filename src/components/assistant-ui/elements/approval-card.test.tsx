@@ -1050,3 +1050,390 @@ test('a styled mark before a > 64 KB piece stays inline in the first block witho
     blocks[0]!.querySelector('[data-slot="line-continues"]')?.textContent,
   ).toBe('⟨line continues⟩')
 })
+
+test('a very long request is announced briefly, a shorter one in full', async () => {
+  const alerts = (container: HTMLElement) =>
+    [...container.querySelectorAll('[role="alert"]')].map(
+      (el) => el.textContent,
+    )
+  const short = await card('Delete one file', 'x'.repeat(100))
+  expect(
+    short.container
+      .querySelector('[data-slot="approval-card"]')!
+      .getAttribute('role'),
+  ).toBe('alert')
+  expect(alerts(short.container)).toHaveLength(1)
+
+  const long = await card('Run this program', 'x'.repeat(5_000))
+  const box = long.container.querySelector('[data-slot="approval-card"]')!
+  expect(box.getAttribute('role')).toBe('group')
+  expect(alerts(long.container)).toEqual([
+    'A long request is waiting for your approval. Run code',
+  ])
+  // Nothing is left out of what the person can read.
+  expect(long.command!.textContent).toBe('x'.repeat(5_000))
+})
+
+test('a long or multi-line question gives the card a short name, a settled record a neutral name, and the scroll region its own name', async () => {
+  const nameOf = (container: HTMLElement) => {
+    const box = container.querySelector('[data-slot="approval-card"]')!
+    const by = box.getAttribute('aria-labelledby')
+    return by
+      ? container.querySelector(`[id="${by}"]`)!.textContent
+      : box.getAttribute('aria-label')
+  }
+  expect(nameOf((await card('Delete one file')).container)).toBe(
+    'Delete one file',
+  )
+  for (const title of ['x'.repeat(121), 'Run\nthis']) {
+    const { container, question } = await card(title)
+    expect(nameOf(container)).toBe('Review this request')
+    expect(question.textContent).toBe(title)
+  }
+  const drawnLong = await card('\u200B\u200C'.repeat(60))
+  expect(nameOf(drawnLong.container)).toBe('Review this request')
+  expect(drawnLong.question.textContent).toBe('⟨U+200B⟩⟨U+200C⟩'.repeat(60))
+  expect(nameOf((await card('\u200B'.repeat(200))).container)).toBe(
+    '⟨U+200B ×200⟩',
+  )
+  // Past 4,096 characters a title is long however little it draws.
+  const drawsLittle = await card('\u200B'.repeat(4097))
+  expect(nameOf(drawsLittle.container)).toBe('Review this request')
+  expect(drawsLittle.question.textContent).toBe('⟨U+200B ×4097⟩')
+
+  // An answered/settled long card is named as a record, not "Review this request".
+  for (const state of ['running', 'done', 'denied'] as const) {
+    for (const title of ['x'.repeat(121), '\u200B\u200C'.repeat(60)]) {
+      const { container } = await render(
+        <ApprovalCard state={state} title={title} subtitle="Run code" />,
+      )
+      expect(nameOf(container)).toBe('Approval record')
+    }
+  }
+
+  // When the body scrolls, its region has its own name distinct from the card's name.
+  Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+    configurable: true,
+    get: () => 600,
+  })
+  try {
+    const { container } = await render(
+      <ApprovalCard
+        state="request"
+        title={'x'.repeat(121)}
+        subtitle="Run code"
+        onAllowOnce={() => {}}
+        onDeny={() => {}}
+      />,
+    )
+    const body = container.querySelector('[data-slot="approval-card-body"]')!
+    expect(nameOf(container)).toBe('Review this request')
+    expect(body.getAttribute('role')).toBe('region')
+    expect(body.getAttribute('aria-label')).toBe('Request text')
+    expect(body.getAttribute('aria-label')).not.toBe(nameOf(container))
+  } finally {
+    delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight
+  }
+})
+
+test('the 600-character limit counts subtitle and only drawn answers, cuts a long subtitle in the brief alert, re-speaks on long change, and keeps content across the boundary', async () => {
+  // Unrendered default labels (e.g. alwaysAllowLabel when onAlwaysAllow is absent) do not push a card over 600.
+  const { container: nearLimit, rerender: rerenderNear } = await render(
+    <ApprovalCard
+      state="request"
+      title={'x'.repeat(575)}
+      subtitle="Run code"
+      alwaysAllowLabel="A very long unrendered always-allow label that is never drawn"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  // 575 + 8 ("Run code") + 10 ("Allow once") + 4 ("Deny") = 597 <= 600.
+  expect(
+    nearLimit
+      .querySelector('[data-slot="approval-card"]')!
+      .getAttribute('role'),
+  ).toBe('alert')
+
+  // A drawn differing option label DOES count and pushes the card over 600.
+  await rerenderNear(
+    <ApprovalCard
+      state="request"
+      title={'x'.repeat(575)}
+      subtitle="Run code"
+      allowOnceLabel="Allow this command right now"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  expect(
+    nearLimit
+      .querySelector('[data-slot="approval-card"]')!
+      .getAttribute('role'),
+  ).toBe('group')
+
+  // A long subtitle counts toward 600 and is cut in the brief alert while staying full in the card.
+  const longSub = 's'.repeat(650)
+  const { container: subCard } = await render(
+    <ApprovalCard
+      state="request"
+      title="Run script"
+      subtitle={longSub}
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  expect(
+    subCard.querySelector('[data-slot="approval-card"]')!.getAttribute('role'),
+  ).toBe('group')
+  const briefAlert = subCard.querySelector('p[role="alert"]')!
+  expect(briefAlert.textContent).toBe(
+    `A long request is waiting for your approval. ${'s'.repeat(120)}… The full text is in the card.`,
+  )
+  expect(
+    subCard.querySelector('[data-slot="approval-card-subtitle"]')!.textContent,
+  ).toBe(longSub)
+
+  // A multi-line subtitle is cut at its first line with the full-text note, keeping both lines in the card.
+  const { container: multiSub } = await render(
+    <ApprovalCard
+      state="request"
+      title="Run script"
+      subtitle={'Run code\nextra line'}
+      command={'m'.repeat(700)}
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  expect(multiSub.querySelector('p[role="alert"]')!.textContent).toBe(
+    'A long request is waiting for your approval. Run code… The full text is in the card.',
+  )
+  expect(
+    multiSub.querySelector('[data-slot="approval-card-subtitle"]')!.textContent,
+  ).toBe('Run code\nextra line')
+
+  // A single giant grapheme cluster in the subtitle is still bounded in the brief alert.
+  const giantClusterSub = `a${'\uFE0F\uFE0E'.repeat(1_000)}`
+  const { container: giantSubCard } = await render(
+    <ApprovalCard
+      state="request"
+      title="Run script"
+      subtitle={giantClusterSub}
+      command={'g'.repeat(700)}
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  const giantAlertText =
+    giantSubCard.querySelector('p[role="alert"]')!.textContent
+  expect(giantAlertText.length).toBeLessThan(300)
+  expect(giantAlertText).toEndWith('… The full text is in the card.')
+
+  // The 600-character threshold counts drawn text: expanding hidden characters cross 600,
+  // while coalescing hidden-character runs stay under 600.
+  const { container: expandedCard } = await render(
+    <ApprovalCard
+      state="request"
+      title={'\u200B\u200C'.repeat(200)}
+      subtitle="Run code"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  expect(
+    expandedCard
+      .querySelector('[data-slot="approval-card"]')!
+      .getAttribute('role'),
+  ).toBe('group')
+  expect(expandedCard.querySelector('p[role="alert"]')).not.toBeNull()
+
+  const { container: coalescedCard } = await render(
+    <ApprovalCard
+      state="request"
+      title={'\u200B'.repeat(700)}
+      subtitle="Run code"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  expect(
+    coalescedCard
+      .querySelector('[data-slot="approval-card"]')!
+      .getAttribute('role'),
+  ).toBe('alert')
+  expect(coalescedCard.querySelector('p[role="alert"]')).toBeNull()
+
+  // Streaming chunks of one long request keep the same alert element (no repeated announcements),
+  // while a replacement after settling remounts the alert so it is spoken again.
+  const { container: live, rerender } = await render(
+    <ApprovalCard
+      state="request"
+      title="First long request"
+      subtitle="Run code"
+      command={'a'.repeat(700)}
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  const firstAlert = live.querySelector('p[role="alert"]')!
+  expect(firstAlert).not.toBeNull()
+
+  for (const extra of ['1', '12', '123']) {
+    await rerender(
+      <ApprovalCard
+        state="request"
+        title="First long request"
+        subtitle="Run code"
+        command={'a'.repeat(700) + extra}
+        onAllowOnce={() => {}}
+        onDeny={() => {}}
+      />,
+    )
+    expect(live.querySelector('p[role="alert"]') === firstAlert).toBe(true)
+  }
+
+  await wait(550)
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Second long request"
+      subtitle="Run code"
+      command={'b'.repeat(700)}
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  const secondAlert = live.querySelector('p[role="alert"]')!
+  expect(secondAlert).not.toBeNull()
+  expect(secondAlert !== firstAlert).toBe(true)
+
+  // Crossing the 600-character limit while open (long -> short -> long) keeps every part of the card on screen.
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Short request now"
+      subtitle="Run code"
+      command="echo hi"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  expect(
+    live.querySelector('[data-slot="approval-card"]')!.getAttribute('role'),
+  ).toBe('alert')
+  expect(live.querySelector('p[role="alert"]')).toBeNull()
+  expect(live.querySelector('h5')!.textContent).toBe('Short request now')
+  expect(
+    live.querySelector('[data-slot="approval-card-command"]')!.textContent,
+  ).toBe('echo hi')
+  expect(
+    live.querySelector('[data-slot="approval-card-allow-once"]'),
+  ).not.toBeNull()
+  expect(live.querySelector('[data-slot="approval-card-deny"]')).not.toBeNull()
+
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Long request again"
+      subtitle="Run code"
+      command={'c'.repeat(700)}
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  expect(
+    live.querySelector('[data-slot="approval-card"]')!.getAttribute('role'),
+  ).toBe('group')
+  expect(live.querySelector('p[role="alert"]')).not.toBeNull()
+  expect(live.querySelector('h5')!.textContent).toBe('Long request again')
+  expect(
+    live.querySelector('[data-slot="approval-card-command"]')!.textContent,
+  ).toBe('c'.repeat(700))
+  expect(
+    live.querySelector('[data-slot="approval-card-allow-once"]'),
+  ).not.toBeNull()
+  expect(live.querySelector('[data-slot="approval-card-deny"]')).not.toBeNull()
+
+  // Brief subtitle cutting stops segmenting once it has the clusters it needs.
+  const origSegment = Intl.Segmenter.prototype.segment
+  let steps = 0
+  Intl.Segmenter.prototype.segment = function (input: string) {
+    const segments = origSegment.call(this, input)
+    return {
+      containing: (index?: number) => segments.containing(index),
+      [Symbol.iterator]() {
+        const inner = segments[Symbol.iterator]()
+        const stop = inner.return?.bind(inner)
+        return {
+          [Symbol.iterator]() {
+            return this
+          },
+          next() {
+            steps += 1
+            return inner.next()
+          },
+          return: stop && (() => stop()),
+        }
+      },
+    }
+  }
+  let lazySubtitleCard: HTMLElement
+  try {
+    const rendered = await render(
+      <ApprovalCard
+        state="request"
+        title="Run script"
+        subtitle={'s'.repeat(50_000)}
+        onAllowOnce={() => {}}
+        onDeny={() => {}}
+      />,
+    )
+    lazySubtitleCard = rendered.container
+  } finally {
+    Intl.Segmenter.prototype.segment = origSegment
+  }
+  expect(steps).toBeGreaterThan(0)
+  expect(steps).toBeLessThanOrEqual(125)
+  expect(lazySubtitleCard.querySelector('p[role="alert"]')!.textContent).toBe(
+    `A long request is waiting for your approval. ${'s'.repeat(120)}… The full text is in the card.`,
+  )
+})
+
+test('a card drawn again with the same very long texts does not read them again', async () => {
+  const texts = {
+    title: 't'.repeat(5_000),
+    subtitle: 's'.repeat(5_000),
+    description: 'd'.repeat(5_000),
+    command: 'c'.repeat(5_000),
+    details: [{ label: 'File', value: 'v'.repeat(5_000) }],
+  }
+  const drawn = (state: 'request' | 'done', className: string) => (
+    <ApprovalCard
+      state={state}
+      {...texts}
+      className={className}
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />
+  )
+  const exec = RegExp.prototype.exec
+  let longReads = 0
+  RegExp.prototype.exec = function (text: string) {
+    if (text.length >= 5_000) longReads += 1
+    return exec.call(this, text)
+  }
+  try {
+    for (const state of ['request', 'done'] as const) {
+      const { container, rerender } = await render(drawn(state, 'first'))
+      expect(longReads).toBeGreaterThan(0)
+      longReads = 0
+      await rerender(drawn(state, 'second'))
+      expect(
+        container.querySelector('[data-slot="approval-card"].second'),
+      ).not.toBeNull()
+      expect(longReads).toBe(0)
+    }
+  } finally {
+    RegExp.prototype.exec = exec
+  }
+})
