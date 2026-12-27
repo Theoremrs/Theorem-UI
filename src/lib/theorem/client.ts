@@ -45,7 +45,11 @@ export async function recoverPendingSend(
     {},
     { abortSignal, timeoutInSeconds: 30, maxRetries: 0 },
   )
-  if (owner && (session.tenantId !== owner.tenantId || session.principalId !== owner.principalId)) {
+  if (
+    owner &&
+    (session.tenantId !== owner.tenantId ||
+      session.principalId !== owner.principalId)
+  ) {
     throw new Error('The signed-in account for this saved send has changed.')
   }
   return sendRecovery.resume(
@@ -80,7 +84,11 @@ export function pendingSendResponseStyle(threadId: string) {
 }
 
 /** Keeps a refused send's text under its thread until that chat can take it. */
-export function holdRefusedText(threadId: string, text: string, agent?: string) {
+export function holdRefusedText(
+  threadId: string,
+  text: string,
+  agent?: string,
+) {
   theorem()
   sendRecovery?.holdRefused(threadId, text, agent)
 }
@@ -114,6 +122,44 @@ let latestCsrfToken: string | undefined
 let forgetsOnLeave = false
 let bootstrapGeneration = 0
 let authoritativeBootstrap: Theorem.Bootstrap | undefined
+let activeSessionOwner: string | null = null
+
+/** A `personKey` as the engine writes one: `sha256:` and 64 lowercase hex. */
+const PERSON_KEY = /^sha256:[0-9a-f]{64}$/
+
+export type OwnerIdentity = Partial<
+  Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>
+> & {
+  personKey?: unknown
+}
+
+/**
+ * Who a session belongs to, as one comparable string. `principalId` names the
+ * credential, so a token refresh changes it; `personKey` names the person and is
+ * used when the engine sends it. A `personKey` of any other shape counts as not
+ * sent: a constant or an empty value could be the same for two people. The two
+ * kinds are tagged, so one can never equal the other.
+ */
+export function ownerOf({
+  tenantId = '',
+  principalId = '',
+  personKey,
+}: OwnerIdentity) {
+  return JSON.stringify(
+    typeof personKey === 'string' && PERSON_KEY.test(personKey)
+      ? [tenantId, 'person', personKey]
+      : [tenantId, 'principal', principalId],
+  )
+}
+
+export function sameSessionOwner(a: OwnerIdentity, b: OwnerIdentity): boolean {
+  return ownerOf(a) === ownerOf(b)
+}
+
+/** Comparable owner key for the active session, or null when unknown/signed out. */
+export function currentSessionOwner(): string | null {
+  return activeSessionOwner
+}
 
 type SessionOwner = Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'> & {
   /**
@@ -124,17 +170,21 @@ type SessionOwner = Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'> & {
 }
 
 function sessionOwner(session: Theorem.Bootstrap): SessionOwner | null {
-  const { tenantId, principalId, personKey } =
-    session as Theorem.Bootstrap & SessionOwner
+  const { tenantId, principalId, personKey } = session as Theorem.Bootstrap &
+    SessionOwner
   return tenantId && principalId ? { tenantId, principalId, personKey } : null
 }
 
 const sessionOwnerListeners = new Set<(owner: SessionOwner | null) => void>()
 
-export function subscribeSessionOwner(listener: (owner: SessionOwner | null) => void): () => void {
+export function subscribeSessionOwner(
+  listener: (owner: SessionOwner | null) => void,
+): () => void {
   sessionOwnerListeners.add(listener)
   if (authoritativeBootstrap) listener(sessionOwner(authoritativeBootstrap))
-  return () => { sessionOwnerListeners.delete(listener) }
+  return () => {
+    sessionOwnerListeners.delete(listener)
+  }
 }
 
 export function isCurrentBootstrap(session: Theorem.Bootstrap): boolean {
@@ -174,12 +224,19 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
     const generation = ++bootstrapGeneration
     authoritativeBootstrap = undefined
     bootstrapPromise = Promise.resolve()
-      .then(() => theorem().session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 }))
+      .then(() =>
+        theorem().session.bootstrap(
+          {},
+          { timeoutInSeconds: 30, maxRetries: 0 },
+        ),
+      )
       .then((session) => {
         if (generation === bootstrapGeneration) {
           authoritativeBootstrap = session
           latestCsrfToken = session.csrfToken
-          publishSessionOwner(sessionOwner(session))
+          const owner = sessionOwner(session)
+          activeSessionOwner = owner ? ownerOf(owner) : null
+          publishSessionOwner(owner)
         }
         return session
       })
@@ -187,6 +244,7 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
         if (generation === bootstrapGeneration) {
           bootstrapPromise = undefined
           latestCsrfToken = undefined
+          if (isSignedOut(error)) activeSessionOwner = null
           publishSessionOwner(null)
         }
         throw error
@@ -200,9 +258,31 @@ export type MutationHeaders = {
   'Idempotency-Key': string
 }
 
+export class SessionOwnerChangedError extends Error {
+  constructor(
+    message = 'The canvas account changed before the request could finish.',
+  ) {
+    super(message)
+    this.name = 'SessionOwnerChangedError'
+  }
+}
+
+export class StaleRequestError extends Error {
+  constructor(message = 'The canvas request is no longer current.') {
+    super(message)
+    this.name = 'StaleRequestError'
+  }
+}
+
 export type MutationGuard = {
-  owner: Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>
+  owner: Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'> & {
+    personKey?: string
+  }
   isCurrent: () => boolean
+  /** Overrides the default account-changed wording for non-canvas surfaces. */
+  accountChangedMessage?: string
+  /** Overrides the default stale-request wording for non-canvas surfaces. */
+  staleMessage?: string
 }
 
 /** Runs one mutation with fresh CSRF and a stable idempotency key, re-bootstrapping once on 403. */
@@ -214,24 +294,27 @@ export async function mutate<T>(
   const key = crypto.randomUUID()
   const checkCurrent = () => {
     if (guard && !guard.isCurrent())
-      throw new Error('The canvas request is no longer current.')
+      throw new StaleRequestError(guard.staleMessage)
   }
   const checkSession = (session: Theorem.Bootstrap) => {
     checkCurrent()
     if ((guard || verifiedSession) && !isCurrentBootstrap(session))
-      throw new Error('The canvas request is no longer current.')
+      throw new StaleRequestError(guard?.staleMessage)
   }
   const dispatch = async (session: Theorem.Bootstrap) => {
     checkSession(session)
-    if (guard && (
-      !guard.owner.tenantId || !guard.owner.principalId ||
-      session.tenantId !== guard.owner.tenantId ||
-      session.principalId !== guard.owner.principalId
-    )) throw new Error('The canvas account changed before the request could finish.')
+    if (
+      guard &&
+      (!guard.owner.tenantId ||
+        !guard.owner.principalId ||
+        !sameSessionOwner(session, guard.owner))
+    ) {
+      throw new SessionOwnerChangedError(guard.accountChangedMessage)
+    }
     return run({ 'X-CSRF-Token': session.csrfToken, 'Idempotency-Key': key })
   }
   checkCurrent()
-  const session = verifiedSession ?? await bootstrap()
+  const session = verifiedSession ?? (await bootstrap())
   const result = await dispatch(session).catch((error: unknown) => {
     // Only a refusal from the dispatch itself can trigger a retry.
     if (!hasStatus(error, 403)) throw error
@@ -245,9 +328,8 @@ export async function mutate<T>(
     // make the acknowledgment applicable to this view.
     const latest = await bootstrap()
     checkSession(latest)
-    if (!guard || latest.tenantId !== guard.owner.tenantId ||
-        latest.principalId !== guard.owner.principalId) {
-      throw new Error('The canvas request is no longer current.')
+    if (!guard || !sameSessionOwner(latest, guard.owner)) {
+      throw new StaleRequestError(guard?.staleMessage)
     }
   }
   return result

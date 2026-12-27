@@ -9,7 +9,14 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { useEffect, useId, useRef, useState } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react'
 import { Alert, AlertDescription } from '@/components/coss/alert'
 import { Badge } from '@/components/coss/badge'
 import { Checkbox } from '@/components/coss/checkbox'
@@ -18,16 +25,62 @@ import { Input } from '@/components/coss/input'
 import { Textarea } from '@/components/coss/textarea'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { bootstrap, describeError, mutate } from '@/lib/theorem/client'
-import type { MutationGuard } from '@/lib/theorem/client'
+import {
+  bootstrap,
+  currentSessionOwner,
+  describeError,
+  mutate,
+  ownerOf,
+  SessionOwnerChangedError,
+  StaleRequestError,
+} from '@/lib/theorem/client'
+import type { MutationGuard, OwnerIdentity } from '@/lib/theorem/client'
 import { callTool, isMissingTool, NativeToolError } from '@/lib/theorem/native'
 import { theoremJson } from '@/lib/theorem/passthrough'
+import { useSessionOwner } from '@/lib/theorem/session-owner'
+import type { CurrentSessionOwner } from '@/lib/theorem/session-owner'
 import { Choice, Section, ToolError } from './section'
 
-const lifeKey = (...parts: Array<string>) => ['life', ...parts]
-/** A missing tool stays missing, so it is said at once. Other failures retry. */
+const LIFE_CACHE_ROOTS = ['life', 'life-unsaved', 'life-mail-sync'] as const
+const LIFE_ACCOUNT_CHANGED = 'The signed-in account changed.'
+
+const isAccountChangedError = (error: unknown) =>
+  error instanceof SessionOwnerChangedError ||
+  error instanceof StaleRequestError
+
+const LifeOwnerContext = createContext<CurrentSessionOwner | null>(null)
+
+function useLifeOwner(): CurrentSessionOwner {
+  const session = useContext(LifeOwnerContext)
+  if (!session) throw new Error('LifePanel requires an active session owner.')
+  return session
+}
+
+function useLifeGuard(): MutationGuard {
+  const session = useLifeOwner()
+  return {
+    owner: {
+      tenantId: session.tenantId,
+      principalId: session.principalId,
+      personKey: session.personKey,
+    },
+    isCurrent: () => currentSessionOwner() === session.owner,
+    accountChangedMessage: LIFE_ACCOUNT_CHANGED,
+    staleMessage: LIFE_ACCOUNT_CHANGED,
+  }
+}
+
+const lifeKey = (owner: string, ...parts: Array<string>) => [
+  'life',
+  owner,
+  ...parts,
+]
+/** Missing tools and account changes do not recover on retry. */
 const retry = (failures: number, error: Error) =>
-  !isMissingTool(error) && failures < 3
+  !isMissingTool(error) &&
+  !(error instanceof SessionOwnerChangedError) &&
+  !(error instanceof StaleRequestError) &&
+  failures < 3
 
 /** One connection per host: the server replaces one saved under the same name. */
 const connectionName = (hostBase: string) => {
@@ -157,6 +210,7 @@ function useLifeMutation<TArgs, TData = unknown>(
   mutationKey?: Array<string>,
 ) {
   const client = useQueryClient()
+  const { owner } = useLifeOwner()
   const doneRef = useRef(done)
   useEffect(() => {
     doneRef.current = done
@@ -165,6 +219,7 @@ function useLifeMutation<TArgs, TData = unknown>(
     mutationKey,
     mutationFn: run,
     onSuccess: (_data, args) => {
+      if (currentSessionOwner() !== owner) return
       for (const queryKey of keys) void client.invalidateQueries({ queryKey })
       doneRef.current?.(args)
     },
@@ -172,24 +227,32 @@ function useLifeMutation<TArgs, TData = unknown>(
 }
 
 function Aliases({ userSlug }: { userSlug: string }) {
+  const { owner } = useLifeOwner()
+  const guard = useLifeGuard()
   const aliases = useQuery({
-    queryKey: lifeKey('aliases'),
+    queryKey: lifeKey(owner, 'aliases'),
     retry,
     queryFn: () =>
-      callTool<{ domain: string; aliases: Array<Alias> }>('life_aliases', {
-        user_slug: userSlug,
-      }),
+      callTool<{ domain: string; aliases: Array<Alias> }>(
+        'life_aliases',
+        { user_slug: userSlug },
+        guard,
+      ),
   })
   const [counterparty, setCounterparty] = useState('')
   const mint = useLifeMutation(
     (name: string) =>
-      callTool('life_mint_alias', {
-        alias: `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${crypto.randomUUID().slice(0, 6)}`,
-        user_slug: userSlug,
-        counterparty: name,
-        created_at: new Date().toISOString(),
-      }),
-    [lifeKey('aliases')],
+      callTool(
+        'life_mint_alias',
+        {
+          alias: `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${crypto.randomUUID().slice(0, 6)}`,
+          user_slug: userSlug,
+          counterparty: name,
+          created_at: new Date().toISOString(),
+        },
+        guard,
+      ),
+    [lifeKey(owner, 'aliases')],
   )
   return (
     <Section title="Addresses">
@@ -243,10 +306,12 @@ function AddressRow({
   domain: string
   onRevoke: () => void
 }) {
-  const revokeKey = lifeKey('revoke-alias')
+  const { owner } = useLifeOwner()
+  const guard = useLifeGuard()
+  const revokeKey = lifeKey(owner, 'revoke-alias')
   const revoke = useLifeMutation(
-    (name: string) => callTool('life_revoke_alias', { alias: name }),
-    [lifeKey('aliases')],
+    (name: string) => callTool('life_revoke_alias', { alias: name }, guard),
+    [lifeKey(owner, 'aliases')],
     undefined,
     revokeKey,
   )
@@ -280,14 +345,16 @@ function AddressRow({
 }
 
 function Arrivals() {
+  const { owner } = useLifeOwner()
+  const guard = useLifeGuard()
   const log = useQuery({
-    queryKey: lifeKey('gate'),
+    queryKey: lifeKey(owner, 'gate'),
     retry,
     queryFn: () =>
       callTool<{
         entries: Array<GateEntry>
         titles_unavailable_reason?: string
-      }>('life_gate_log', { limit: 50 }),
+      }>('life_gate_log', { limit: 50 }, guard),
   })
   return (
     <Section title="Arrivals">
@@ -322,11 +389,17 @@ function Arrivals() {
 
 /** Who the agent says it is and who it speaks for, in everything it sends. */
 function Identity() {
+  const { owner } = useLifeOwner()
+  const guard = useLifeGuard()
   const identity = useQuery({
-    queryKey: lifeKey('identity'),
+    queryKey: lifeKey(owner, 'identity'),
     retry,
     queryFn: () =>
-      callTool<{ identity: AgentIdentity | null }>('life_agent_identity', {}),
+      callTool<{ identity: AgentIdentity | null }>(
+        'life_agent_identity',
+        {},
+        guard,
+      ),
   })
   const [draft, setDraft] = useState<Partial<AgentIdentity>>({})
   const current = identity.data?.identity
@@ -335,11 +408,15 @@ function Identity() {
     draft.user_display_name ?? current?.user_display_name ?? ''
   const save = useLifeMutation(
     () =>
-      callTool('life_set_agent_identity', {
-        agent_name: agentName.trim(),
-        user_display_name: displayName.trim(),
-      }),
-    [lifeKey('identity')],
+      callTool(
+        'life_set_agent_identity',
+        {
+          agent_name: agentName.trim(),
+          user_display_name: displayName.trim(),
+        },
+        guard,
+      ),
+    [lifeKey(owner, 'identity')],
   )
   const changed =
     agentName !== (current?.agent_name ?? '') ||
@@ -396,19 +473,27 @@ function Identity() {
 }
 
 function Outbound() {
+  const { owner } = useLifeOwner()
+  const guard = useLifeGuard()
   const log = useQuery({
-    queryKey: lifeKey('outbound'),
+    queryKey: lifeKey(owner, 'outbound'),
     retry,
     queryFn: () =>
-      callTool<{ entries: Array<SendEntry> }>('life_outbound_log', {
-        limit: 50,
-      }),
+      callTool<{ entries: Array<SendEntry> }>(
+        'life_outbound_log',
+        { limit: 50 },
+        guard,
+      ),
   })
   const templates = useQuery({
-    queryKey: lifeKey('templates'),
+    queryKey: lifeKey(owner, 'templates'),
     retry,
     queryFn: () =>
-      callTool<{ templates: Array<string> }>('life_outbound_templates', {}),
+      callTool<{ templates: Array<string> }>(
+        'life_outbound_templates',
+        {},
+        guard,
+      ),
   })
   const [draft, setDraft] = useState({
     template: '',
@@ -425,8 +510,9 @@ function Outbound() {
           ...draft,
           template,
         },
+        guard,
       ),
-    [lifeKey('outbound')],
+    [lifeKey(owner, 'outbound')],
   )
   // What the last send answered is about the draft as it was then.
   const edit = (change: Partial<typeof draft>) => {
@@ -592,12 +678,12 @@ type MailSyncState = {
   stopping: boolean
   stopRequested: boolean
   aborted: boolean
-  openCount: number
   saved: number
   hasSavedCount: boolean
   stoppedByUser: boolean
   note: string | null
   answer: SyncAnswer | null | undefined
+  error: unknown
 }
 
 const IDLE_MAIL_SYNC: MailSyncState = {
@@ -606,19 +692,67 @@ const IDLE_MAIL_SYNC: MailSyncState = {
   stopping: false,
   stopRequested: false,
   aborted: false,
-  openCount: 0,
   saved: 0,
   hasSavedCount: false,
   stoppedByUser: false,
   note: null,
   answer: undefined,
+  error: null,
 }
 
-const mailSyncKey = (connectionId: string) => ['life-mail-sync', connectionId]
+const mailSyncKey = (owner: string, connectionId: string) => [
+  'life-mail-sync',
+  owner,
+  connectionId,
+]
 
-function useMailSync(id: string) {
+// Kept outside QueryClient so cache removal never resets an open row's count.
+const openMailRows = new WeakMap<
+  ReturnType<typeof useQueryClient>,
+  Map<string, number>
+>()
+
+function adjustOpenMailRows(
+  client: ReturnType<typeof useQueryClient>,
+  rowKey: string,
+  delta: 1 | -1,
+) {
+  let counts = openMailRows.get(client)
+  if (!counts) {
+    counts = new Map()
+    openMailRows.set(client, counts)
+  }
+  const next = (counts.get(rowKey) ?? 0) + delta
+  if (next > 0) counts.set(rowKey, next)
+  else counts.delete(rowKey)
+}
+
+const hasOpenMailRow = (
+  client: ReturnType<typeof useQueryClient>,
+  rowKey: string,
+) => (openMailRows.get(client)?.get(rowKey) ?? 0) > 0
+
+/** Ends any active or finished mail sync state for a connection. */
+function endMailSync(
+  client: ReturnType<typeof useQueryClient>,
+  owner: string,
+  connectionId: string,
+) {
+  if (currentSessionOwner() !== owner) return
+  client.setQueryData<MailSyncState>(
+    mailSyncKey(owner, connectionId),
+    (current = IDLE_MAIL_SYNC) => ({
+      ...IDLE_MAIL_SYNC,
+      runId: current.runId + 1,
+      aborted: true,
+    }),
+  )
+}
+
+function useMailSync(owner: string, id: string) {
   const client = useQueryClient()
-  const key = mailSyncKey(id)
+  const key = mailSyncKey(owner, id)
+  const rowKey = `${owner}\0${id}`
   const state =
     useQuery<MailSyncState>({
       queryKey: key,
@@ -626,30 +760,18 @@ function useMailSync(id: string) {
       gcTime: Infinity,
     }).data ?? IDLE_MAIL_SYNC
   const read = () => client.getQueryData<MailSyncState>(key) ?? IDLE_MAIL_SYNC
-  const update = (next: (current: MailSyncState) => MailSyncState) =>
+  const update = (next: (current: MailSyncState) => MailSyncState) => {
+    if (currentSessionOwner() !== owner) return
     client.setQueryData<MailSyncState>(key, (current = IDLE_MAIL_SYNC) =>
       next(current),
     )
+  }
+  const isOpen = () => hasOpenMailRow(client, rowKey)
   useEffect(() => {
-    const syncStateKey = mailSyncKey(id)
-    client.setQueryData<MailSyncState>(
-      syncStateKey,
-      (current = IDLE_MAIL_SYNC) => ({
-        ...current,
-        openCount: current.openCount + 1,
-      }),
-    )
-    return () => {
-      client.setQueryData<MailSyncState>(
-        syncStateKey,
-        (current = IDLE_MAIL_SYNC) => ({
-          ...current,
-          openCount: Math.max(0, current.openCount - 1),
-        }),
-      )
-    }
-  }, [client, id])
-  return { state, read, update }
+    adjustOpenMailRows(client, rowKey, 1)
+    return () => adjustOpenMailRows(client, rowKey, -1)
+  }, [client, rowKey])
+  return { state, read, update, isOpen }
 }
 
 const connectionFingerprint = (account: JmapConnection) =>
@@ -662,12 +784,13 @@ const connectionFingerprint = (account: JmapConnection) =>
 const canKeepSyncingConnection = (
   current: JmapConnection | undefined,
   startFingerprint: string,
+  allowAuthRefused: boolean,
 ) =>
   !!current &&
   connectionFingerprint(current) === startFingerprint &&
   current.last_status !== 'disconnected' &&
   current.last_status !== 'reconnect_required' &&
-  current.last_status !== 'auth_refused'
+  (allowAuthRefused || current.last_status !== 'auth_refused')
 
 function isSyncAlreadyRunningError(error: unknown): boolean {
   if (error instanceof NativeToolError && error.code === 'sync_in_progress') {
@@ -676,32 +799,35 @@ function isSyncAlreadyRunningError(error: unknown): boolean {
   return /\bsync_in_progress\b/i.test(describeError(error))
 }
 
-type ContinueCheck = { ok: true } | { ok: false; note: string | null }
+type ContinueCheck =
+  { ok: true } | { ok: false; note: string | null; accountChanged?: boolean }
 
-/** Fresh session + connection check before each follow-up mail sync batch. */
+/** Fresh session + connection check before every mail sync batch. */
 async function checkBeforeNextBatch(
   client: ReturnType<typeof useQueryClient>,
+  owner: string,
   id: string,
-  startedOwner: { tenantId: string; principalId: string },
   startFingerprint: string,
   guard: MutationGuard,
+  step: number,
 ): Promise<ContinueCheck> {
-  let freshSession: { tenantId: string; principalId: string }
+  let freshSession: OwnerIdentity
   try {
     freshSession = await bootstrap(true)
   } catch {
     return { ok: false, note: 'Stopped: could not verify your sign-in.' }
   }
-  if (
-    freshSession.tenantId !== startedOwner.tenantId ||
-    freshSession.principalId !== startedOwner.principalId
-  ) {
-    return { ok: false, note: 'Stopped: signed-in account changed.' }
+  if (ownerOf(freshSession) !== owner) {
+    return {
+      ok: false,
+      note: LIFE_ACCOUNT_CHANGED,
+      accountChanged: true,
+    }
   }
   let connections: Array<JmapConnection>
   try {
     const fresh = await client.fetchQuery({
-      queryKey: lifeKey('jmap'),
+      queryKey: lifeKey(owner, 'jmap'),
       queryFn: () =>
         callTool<{ connections: Array<JmapConnection> }>(
           'jmap_connections',
@@ -711,11 +837,20 @@ async function checkBeforeNextBatch(
       staleTime: 0,
     })
     connections = fresh.connections
-  } catch {
+  } catch (error) {
+    if (isAccountChangedError(error)) {
+      return {
+        ok: false,
+        note: LIFE_ACCOUNT_CHANGED,
+        accountChanged: true,
+      }
+    }
     return { ok: false, note: 'Stopped: could not check this mail account.' }
   }
   const currentConnection = connections.find((row) => row.connection_id === id)
-  if (!canKeepSyncingConnection(currentConnection, startFingerprint)) {
+  if (
+    !canKeepSyncingConnection(currentConnection, startFingerprint, step === 0)
+  ) {
     return { ok: false, note: null }
   }
   return { ok: true }
@@ -772,11 +907,15 @@ function withSkips(
   }
 }
 
-const unsavedKey = (...account: Array<string>) => ['life-unsaved', ...account]
+const unsavedKey = (owner: string, ...account: Array<string>) => [
+  'life-unsaved',
+  owner,
+  ...account,
+]
 
 // Kept in the client cache and not in a component: the notice has to outlast
 // the panel, which unmounts when another tab is opened.
-function useUnsaved(key: Array<string>) {
+function useUnsaved(owner: string, key: Array<string>) {
   const client = useQueryClient()
   const held =
     useQuery<Unsaved>({
@@ -784,10 +923,12 @@ function useUnsaved(key: Array<string>) {
       queryFn: skipToken,
       gcTime: Infinity,
     }).data ?? NOTHING_UNSAVED
-  const change = (next: (current: Unsaved) => Unsaved) =>
+  const change = (next: (current: Unsaved) => Unsaved) => {
+    if (currentSessionOwner() !== owner) return
     client.setQueryData<Unsaved>(key, (current = NOTHING_UNSAVED) =>
       next(current),
     )
+  }
   const generation = () => client.getQueryData<Unsaved>(key)?.generation ?? 0
   return {
     held,
@@ -905,10 +1046,12 @@ function SyncNotes({
   answer,
   canSync,
   progress,
+  finishingEarlier,
 }: {
   answer: SyncAnswer | null | undefined
   canSync: boolean
   progress?: MailSyncState
+  finishingEarlier?: boolean
 }) {
   const cancelled = nonNegInt(answer?.cancelled)
   const hasAuthError = nonEmptyText(answer?.auth_error) !== null
@@ -921,13 +1064,15 @@ function SyncNotes({
       : progress.hasSavedCount && progress.saved > 0
         ? `Syncing… ${savedMessagesText(progress.saved)} saved so far.`
         : 'Syncing…'
-    : progress?.stoppedByUser
-      ? progress.hasSavedCount && progress.saved > 0
-        ? `Sync stopped. ${savedMessagesText(progress.saved)} saved.`
-        : 'Sync stopped.'
-      : progress?.hasSavedCount && progress.saved > 0
-        ? `${savedMessagesText(progress.saved)} saved.`
-        : null
+    : finishingEarlier
+      ? 'Finishing an earlier sync…'
+      : progress?.stoppedByUser
+        ? progress.hasSavedCount && progress.saved > 0
+          ? `Sync stopped. ${savedMessagesText(progress.saved)} saved.`
+          : 'Sync stopped.'
+        : progress?.hasSavedCount && progress.saved > 0
+          ? `${savedMessagesText(progress.saved)} saved.`
+          : null
   return (
     <div
       role="status"
@@ -951,13 +1096,15 @@ function SyncNotes({
 }
 
 function Inboxes() {
+  const { owner } = useLifeOwner()
+  const guard = useLifeGuard()
   const grants = useQuery({
-    queryKey: lifeKey('grants'),
+    queryKey: lifeKey(owner, 'grants'),
     retry,
-    queryFn: () => callTool<{ grants: Array<Grant> }>('life_grants', {}),
+    queryFn: () => callTool<{ grants: Array<Grant> }>('life_grants', {}, guard),
   })
   const connectors = useQuery({
-    queryKey: lifeKey('connectors'),
+    queryKey: lifeKey(owner, 'connectors'),
     queryFn: () =>
       theoremJson<{ providers: Array<Connector> }>('/api/chat/v1/connectors'),
   })
@@ -998,51 +1145,64 @@ function InboxRow({
   granted: boolean
   account: Connector | undefined
 }) {
-  const connectKey = lifeKey('inbox-connect')
-  const permissionKey = lifeKey('permission')
-  const syncKey = lifeKey('inbox-sync')
+  const { owner } = useLifeOwner()
+  const guard = useLifeGuard()
+  const connectKey = lifeKey(owner, 'inbox-connect')
+  const permissionKey = lifeKey(owner, 'permission')
+  const syncKey = lifeKey(owner, 'inbox-sync')
   // The account is granted at the provider, which sends the person back here.
   const connect = useMutation({
     mutationKey: connectKey,
     mutationFn: () =>
-      mutate((headers) =>
-        theoremJson<{ authorizationUrl: string }>(
-          `/api/chat/v1/connectors/${provider}/connect`,
-          {
-            method: 'POST',
-            headers: { ...headers },
-            body: { returnTo: location.pathname + location.search },
-          },
-        ),
+      mutate(
+        (headers) =>
+          theoremJson<{ authorizationUrl: string }>(
+            `/api/chat/v1/connectors/${provider}/connect`,
+            {
+              method: 'POST',
+              headers: { ...headers },
+              body: { returnTo: location.pathname + location.search },
+            },
+          ),
+        guard,
       ),
-    onSuccess: ({ authorizationUrl }) => location.assign(authorizationUrl),
+    onSuccess: ({ authorizationUrl }) => {
+      if (currentSessionOwner() === owner) location.assign(authorizationUrl)
+    },
   })
   const [shared, setShared] = useState(false)
   const allow = useLifeMutation(
     () =>
-      callTool('life_store_grant', { source, share_with_workspace: shared }),
-    [lifeKey('grants')],
+      callTool(
+        'life_store_grant',
+        { source, share_with_workspace: shared },
+        guard,
+      ),
+    [lifeKey(owner, 'grants')],
     undefined,
     permissionKey,
   )
   // Another account connected for the same inbox has its own list.
   const unsaved = useUnsaved(
-    unsavedKey('inbox', source, account?.account?.label ?? ''),
+    owner,
+    unsavedKey(owner, 'inbox', source, account?.account?.label ?? ''),
   )
   const revoke = useLifeMutation(
     async () => {
-      const answer = await callTool('life_revoke_grant', { source })
+      const answer = await callTool('life_revoke_grant', { source }, guard)
       unsaved.forget()
       return answer
     },
-    [lifeKey('grants')],
+    [lifeKey(owner, 'grants')],
     undefined,
     permissionKey,
   )
   const sync = useLifeMutation(
     () =>
-      unsaved.during(() => callTool<SyncAnswer>('life_sync_inbox', { source })),
-    [lifeKey('gate'), lifeKey('grants')],
+      unsaved.during(() =>
+        callTool<SyncAnswer>('life_sync_inbox', { source }, guard),
+      ),
+    [lifeKey(owner, 'gate'), lifeKey(owner, 'grants')],
     undefined,
     syncKey,
   )
@@ -1135,7 +1295,7 @@ function InboxRow({
       {syncs && connected && authError && (
         <Alert variant="warning" className="w-full px-2.5 py-2">
           <AlertDescription className="min-w-0 text-xs break-words whitespace-pre-line">
-            Not synced: {authError}.
+            Not synced: <bdi>{authError}</bdi>.
           </AlertDescription>
         </Alert>
       )}
@@ -1173,16 +1333,42 @@ type JmapMailbox = { id: string; name: string; role?: string | null }
 
 function JmapAccounts() {
   const client = useQueryClient()
+  const { owner } = useLifeOwner()
+  const guard = useLifeGuard()
   const accounts = useQuery({
-    queryKey: lifeKey('jmap'),
+    queryKey: lifeKey(owner, 'jmap'),
     retry,
     queryFn: () =>
-      callTool<{ connections: Array<JmapConnection> }>('jmap_connections', {}),
+      callTool<{ connections: Array<JmapConnection> }>(
+        'jmap_connections',
+        {},
+        guard,
+      ),
   })
   const [draft, setDraft] = useState({ host_base: '', bearer_token: '' })
   const [chosen, setChosen] = useState<Array<string>>([])
   const [agreed, setAgreed] = useState(false)
   const [replacing, setReplacing] = useState(false)
+  // Bumped on every edit so Connect can check whether the draft stayed unchanged
+  // without storing bearer_token inside TanStack MutationCache variables.
+  const draftVersionRef = useRef(0)
+  const pendingFindRef = useRef<{
+    host_base: string
+    bearer_token: string
+  } | null>(null)
+  const pendingConnectRef = useRef<{
+    connection_id: string
+    host_base: string
+    bearer_token: string
+    mailbox_ids: Array<string>
+    share_with_workspace: boolean
+  } | null>(null)
+  useEffect(() => {
+    return () => {
+      pendingFindRef.current = null
+      pendingConnectRef.current = null
+    }
+  }, [])
   const name = connectionName(draft.host_base)
   // A disconnected one holds no token, so nothing is lost by saving over it.
   const replaced = accounts.data?.connections.find(
@@ -1190,18 +1376,26 @@ function JmapAccounts() {
   )
   // Asking the host for its mailboxes is also what proves the host and token work.
   const find = useLifeMutation(
-    () =>
-      callTool<{ mailboxes: Array<JmapMailbox> }>(
+    () => {
+      const payload = pendingFindRef.current
+      pendingFindRef.current = null
+      if (!payload) {
+        return Promise.reject(new Error('No mail account draft to check.'))
+      }
+      return callTool<{ mailboxes: Array<JmapMailbox> }>(
         'jmap_mailboxes_discover',
-        draft,
-      ),
+        payload,
+        guard,
+      )
+    },
     // Another window may have saved this host since the list was read.
-    [lifeKey('jmap')],
+    [lifeKey(owner, 'jmap')],
   )
   // How often each account was saved here. A new token is a new row, so what
   // the old one was answering is not said of it.
   const [saved, setSaved] = useState<Record<string, number>>({})
   const resetDraft = (change: Partial<typeof draft>) => {
+    draftVersionRef.current += 1
     setDraft((current) => ({ ...current, ...change }))
     setChosen([])
     setAgreed(false)
@@ -1209,48 +1403,32 @@ function JmapAccounts() {
     find.reset()
   }
   const connect = useLifeMutation(
-    (submitted: {
-      connectionId: string
-      host_base: string
-      bearer_token: string
-      mailbox_ids: Array<string>
-      share_with_workspace: boolean
-    }) =>
-      callTool('jmap_connect', {
-        connection_id: submitted.connectionId,
-        host_base: submitted.host_base,
-        bearer_token: submitted.bearer_token,
-        mailbox_ids: submitted.mailbox_ids,
-        share_with_workspace: submitted.share_with_workspace,
-      }),
-    [lifeKey('jmap')],
+    (_submitted: { connectionId: string; draftVersion: number }) => {
+      const payload = pendingConnectRef.current
+      pendingConnectRef.current = null
+      if (!payload) {
+        return Promise.reject(new Error('No mail account draft to connect.'))
+      }
+      return callTool('jmap_connect', payload, guard)
+    },
+    [lifeKey(owner, 'jmap')],
     (submitted) => {
+      if (currentSessionOwner() !== owner) return
       setSaved((current) => ({
         ...current,
         [submitted.connectionId]: (current[submitted.connectionId] ?? 0) + 1,
       }))
       // A sync that began on the old token must not write onto the new row.
       client.setQueryData<Unsaved>(
-        unsavedKey('mail', submitted.connectionId),
+        unsavedKey(owner, 'mail', submitted.connectionId),
         (current = NOTHING_UNSAVED) => ({
           ...NOTHING_UNSAVED,
           generation: current.generation + 1,
         }),
       )
-      client.setQueryData<MailSyncState>(
-        mailSyncKey(submitted.connectionId),
-        (current = IDLE_MAIL_SYNC) => ({
-          ...IDLE_MAIL_SYNC,
-          runId: current.runId + 1,
-          aborted: true,
-          openCount: current.openCount,
-        }),
-      )
+      endMailSync(client, owner, submitted.connectionId)
       // Clear the draft only if it is still the one submitted.
-      if (
-        draft.host_base === submitted.host_base &&
-        draft.bearer_token === submitted.bearer_token
-      ) {
+      if (draftVersionRef.current === submitted.draftVersion) {
         resetDraft({ host_base: '', bearer_token: '' })
       }
     },
@@ -1296,6 +1474,10 @@ function JmapAccounts() {
           onSubmit={(event) => {
             event.preventDefault()
             if (!find.data) {
+              pendingFindRef.current = {
+                host_base: draft.host_base,
+                bearer_token: draft.bearer_token,
+              }
               find.mutate(undefined, {
                 onSuccess: ({ mailboxes }) =>
                   setChosen(
@@ -1306,12 +1488,16 @@ function JmapAccounts() {
               })
               return
             }
-            connect.mutate({
-              connectionId: name,
+            pendingConnectRef.current = {
+              connection_id: name,
               host_base: draft.host_base,
               bearer_token: draft.bearer_token,
               mailbox_ids: chosen,
               share_with_workspace: agreed,
+            }
+            connect.mutate({
+              connectionId: name,
+              draftVersion: draftVersionRef.current,
             })
           }}
         >
@@ -1406,122 +1592,117 @@ function MailRow({
   account: JmapConnection
   onAct: () => void
 }) {
+  const { owner } = useLifeOwner()
+  const guard = useLifeGuard()
   const id = account.connection_id
   const client = useQueryClient()
-  const syncKey = lifeKey('mail-sync')
-  const disconnectKey = lifeKey('mail-disconnect')
-  const unsaved = useUnsaved(unsavedKey('mail', id))
-  const mailSync = useMailSync(id)
+  const mailSyncKeyPrefix = lifeKey(owner, 'mail-sync')
+  const syncKey = lifeKey(owner, 'mail-sync', id)
+  const disconnectKey = lifeKey(owner, 'mail-disconnect')
+  const unsaved = useUnsaved(owner, unsavedKey(owner, 'mail', id))
+  const mailSync = useMailSync(owner, id)
   const progress = mailSync.state
 
   const sync = useLifeMutation(
-    async (): Promise<SyncAnswer | null | undefined> => {
+    async () => {
       const startFingerprint = connectionFingerprint(account)
       const startedGen = unsaved.generation()
       const runId = mailSync.read().runId + 1
+      const runGuard: MutationGuard = {
+        ...guard,
+        isCurrent: () =>
+          currentSessionOwner() === owner && mailSync.read().runId === runId,
+      }
       let totalSaved = 0
       let hasSavedCount = false
       let previousToken: string | null = null
       let lastAnswer: SyncAnswer | undefined
       let stopNote: string | null = null
-      let failed = false
+      let runError: unknown = null
+      let accountChanged = false
       const shouldStopLocally = () => {
         const current = mailSync.read()
         return (
+          currentSessionOwner() !== owner ||
           current.runId !== runId ||
           current.stopRequested ||
           current.aborted ||
-          current.openCount === 0 ||
+          !mailSync.isOpen() ||
           unsaved.generation() !== startedGen
         )
       }
-      mailSync.update((current) => ({
-        ...IDLE_MAIL_SYNC,
-        runId,
-        running: true,
-        openCount: current.openCount,
-      }))
+      mailSync.update(() => ({ ...IDLE_MAIL_SYNC, runId, running: true }))
       try {
-        const startedSession = await bootstrap()
-        const startedOwner = {
-          tenantId: startedSession.tenantId,
-          principalId: startedSession.principalId,
-        }
-        const guard: MutationGuard = {
-          owner: startedOwner,
-          isCurrent: () => mailSync.read().runId === runId,
-        }
         for (let step = 0; step < MAX_MAIL_SYNC_CALLS; step++) {
+          const check = await checkBeforeNextBatch(
+            client,
+            owner,
+            id,
+            startFingerprint,
+            runGuard,
+            step,
+          )
+          if (!check.ok && check.accountChanged) accountChanged = true
+          if (shouldStopLocally()) break
+          if (!check.ok) {
+            stopNote = check.note
+            break
+          }
           let answer: SyncAnswer | null | undefined
           try {
             answer = await unsaved.during(() =>
               callTool<SyncAnswer | null | undefined>(
                 'jmap_sync',
                 { connection_id: id },
-                guard,
+                runGuard,
               ),
             )
           } catch (error) {
             if (isSyncAlreadyRunningError(error)) {
               stopNote =
                 'A sync is already running for this account. Try again in a moment.'
-              break
+            } else if (
+              error instanceof SessionOwnerChangedError ||
+              (error instanceof StaleRequestError &&
+                currentSessionOwner() !== owner)
+            ) {
+              accountChanged = true
+              stopNote = LIFE_ACCOUNT_CHANGED
+            } else if (!(error instanceof StaleRequestError)) {
+              runError = error
             }
-            failed = true
-            throw error
+            break
           }
           lastAnswer = retainedSyncAnswer(answer)
-          const callHasCount = answerHasSavedCount(answer)
           const callSaved = savedInAnswer(answer)
-          if (callHasCount) {
+          if (answerHasSavedCount(answer)) {
             hasSavedCount = true
             totalSaved += callSaved
           }
+          mailSync.update((current) =>
+            current.runId === runId
+              ? { ...current, saved: totalSaved, hasSavedCount }
+              : current,
+          )
           const nextToken = cursorToken(answer)
           const tokenAdvanced =
             nextToken !== null && nextToken !== previousToken
           if (nextToken !== null) previousToken = nextToken
-          const hasAuthError = nonEmptyText(answer?.auth_error) !== null
-          const wantsMore = answer?.more === true && !hasAuthError
-          const stoppedByServer =
-            answer?.cursor_persisted === false ||
-            answer?.connection_changed_during_sync === true
+          const canContinue =
+            answer?.more === true &&
+            nonEmptyText(answer.auth_error) === null &&
+            answer.cursor_persisted !== false &&
+            answer.connection_changed_during_sync !== true &&
+            (callSaved > 0 || tokenAdvanced)
           if (
-            !wantsMore ||
-            stoppedByServer ||
-            (callSaved === 0 && !tokenAdvanced) ||
+            !canContinue ||
             step + 1 >= MAX_MAIL_SYNC_CALLS ||
             shouldStopLocally()
           ) {
             break
           }
-          const check = await checkBeforeNextBatch(
-            client,
-            id,
-            startedOwner,
-            startFingerprint,
-            guard,
-          )
-          if (!check.ok) {
-            stopNote = check.note
-            break
-          }
-          if (shouldStopLocally()) break
-          mailSync.update((current) =>
-            current.runId === runId
-              ? {
-                  ...current,
-                  running: true,
-                  stopping: false,
-                  saved: totalSaved,
-                  hasSavedCount,
-                  stoppedByUser: false,
-                }
-              : current,
-          )
-          void client.invalidateQueries({ queryKey: lifeKey('gate') })
+          void client.invalidateQueries({ queryKey: lifeKey(owner, 'gate') })
         }
-        return stopNote ? undefined : lastAnswer
       } finally {
         mailSync.update((current) =>
           current.runId === runId
@@ -1533,12 +1714,15 @@ function MailRow({
                 hasSavedCount,
                 stoppedByUser: current.stopRequested,
                 note: stopNote,
-                answer: failed || stopNote ? undefined : lastAnswer,
+                answer: runError || stopNote ? undefined : lastAnswer,
+                error: runError,
               }
             : current,
         )
-        void client.invalidateQueries({ queryKey: lifeKey('jmap') })
-        void client.invalidateQueries({ queryKey: lifeKey('gate') })
+        if (!accountChanged && currentSessionOwner() === owner) {
+          void client.invalidateQueries({ queryKey: lifeKey(owner, 'jmap') })
+          void client.invalidateQueries({ queryKey: lifeKey(owner, 'gate') })
+        }
       }
     },
     [],
@@ -1547,16 +1731,22 @@ function MailRow({
   )
   const disconnect = useLifeMutation(
     async () => {
-      const answer = await callTool('jmap_disconnect', { connection_id: id })
+      const answer = await callTool(
+        'jmap_disconnect',
+        { connection_id: id },
+        guard,
+      )
       unsaved.forget()
+      endMailSync(client, owner, id)
       return answer
     },
-    [lifeKey('jmap')],
+    [lifeKey(owner, 'jmap')],
     undefined,
     disconnectKey,
   )
-  const syncing =
-    useIsMutating({ mutationKey: syncKey }) > 0 || progress.running
+  const anySyncing = useIsMutating({ mutationKey: mailSyncKeyPrefix }) > 0
+  const rowSyncing = useIsMutating({ mutationKey: syncKey }) > 0
+  const syncing = anySyncing || progress.running
   const disconnecting = useIsMutating({ mutationKey: disconnectKey }) > 0
   const off = account.last_status === 'disconnected'
   const why = off
@@ -1566,8 +1756,9 @@ function MailRow({
       : account.last_status === 'reconnect_required'
         ? 'The saved token can no longer be opened. Connect it again below to sync.'
         : null
-  const answer = sync.data ?? progress.answer
-  const authError = nonEmptyText(answer?.auth_error)
+  const activeProgress = off ? undefined : progress
+  const finishingEarlier = !why && !progress.running && rowSyncing
+  const authError = nonEmptyText(activeProgress?.answer?.auth_error)
   return (
     <li
       tabIndex={-1}
@@ -1597,17 +1788,17 @@ function MailRow({
           Sync
         </Button>
       )}
-      {progress.running && (
+      {!why && progress.running && (
         <Button
           size="xs"
           variant="outline"
           disabled={progress.stopping}
           onClick={() => {
-            mailSync.update((current) => ({
-              ...current,
-              stopRequested: true,
-              stopping: true,
-            }))
+            mailSync.update((current) =>
+              current.running
+                ? { ...current, stopRequested: true, stopping: true }
+                : current,
+            )
           }}
         >
           {progress.stopping ? 'Stopping…' : 'Stop'}
@@ -1623,13 +1814,8 @@ function MailRow({
             mailSync.update((current) =>
               current.running
                 ? { ...current, aborted: true }
-                : {
-                    ...IDLE_MAIL_SYNC,
-                    runId: current.runId,
-                    openCount: current.openCount,
-                  },
+                : { ...IDLE_MAIL_SYNC, runId: current.runId },
             )
-            clear(sync)
             disconnect.mutate(undefined)
           }}
         >
@@ -1644,14 +1830,19 @@ function MailRow({
         </p>
       )}
       {/* Each apart: one that answers late must not cover the other. */}
-      <ToolError error={sync.error} />
+      <ToolError error={activeProgress?.error ?? null} />
       <ToolError error={disconnect.error} />
-      <SyncNotes answer={answer} canSync={!why} progress={progress} />
+      <SyncNotes
+        answer={activeProgress?.answer}
+        canSync={!why}
+        progress={activeProgress}
+        finishingEarlier={finishingEarlier}
+      />
       <UnsavedNote unsaved={unsaved} noun="message" app="your mail app" />
       {!why && authError && (
         <Alert variant="warning" className="w-full px-2.5 py-2">
           <AlertDescription className="min-w-0 text-xs break-words whitespace-pre-line">
-            Not synced: {authError}.
+            Not synced: <bdi>{authError}</bdi>.
           </AlertDescription>
         </Alert>
       )}
@@ -1660,20 +1851,43 @@ function MailRow({
 }
 
 export function LifePanel() {
-  const session = useQuery({
-    queryKey: ['session', 'bootstrap'],
-    queryFn: () => bootstrap(),
-    staleTime: Infinity,
-  })
+  const session = useSessionOwner(LIFE_CACHE_ROOTS)
   return (
     <>
-      <ToolError error={session.error} />
-      {session.data && <Aliases userSlug={session.data.tenantId} />}
-      <Arrivals />
-      <Identity />
-      <Outbound />
-      <Inboxes />
-      <JmapAccounts />
+      {session.switched && (
+        <p role="status" className="px-2 pt-2 text-xs text-ink-muted">
+          {LIFE_ACCOUNT_CHANGED}
+        </p>
+      )}
+      {session.session ? (
+        <LifeOwnerContext.Provider
+          key={session.session.owner}
+          value={session.session}
+        >
+          <Aliases userSlug={session.session.tenantId} />
+          <Arrivals />
+          <Identity />
+          <Outbound />
+          <Inboxes />
+          <JmapAccounts />
+        </LifeOwnerContext.Provider>
+      ) : session.error ? (
+        <div className="flex flex-col gap-2 px-2 py-2">
+          <ToolError error={session.error} />
+          <Button
+            size="xs"
+            variant="outline"
+            className="self-start"
+            onClick={() => void session.retry()}
+          >
+            Try again
+          </Button>
+        </div>
+      ) : (
+        <p role="status" className="px-2 py-2 text-xs text-ink-muted">
+          Checking your sign-in…
+        </p>
+      )}
     </>
   )
 }

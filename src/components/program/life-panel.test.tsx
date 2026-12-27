@@ -19,6 +19,7 @@ import {
 } from '../../../test/blocks/render'
 import type { FakeRoutes } from '@/stories/fake-theorem'
 import { SidebarProvider } from '@/components/coss/sidebar'
+import { bootstrap } from '@/lib/theorem/client'
 import { LifePanel } from './life-panel'
 
 const page = (
@@ -859,13 +860,23 @@ test('a Sync answering more after Disconnect does not ask to Sync again', async 
     row(container, 'a')!.textContent.includes('Connect it again'),
   )
   await act(async () =>
-    sync.answers[0]!({ more: true, cancelled: 1, auth_error: 'stale refusal' }),
+    sync.answers[0]!({
+      ingested: 10,
+      more: true,
+      cancelled: 1,
+      auth_error: 'stale refusal',
+    }),
   )
-  await says(container, '1 event was cancelled.')
-  expect(row(container, 'a')!.textContent).not.toContain(
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  const disconnectedRow = row(container, 'a')!
+  expect(buttonNamed(disconnectedRow, 'Stop')).toBeUndefined()
+  expect(disconnectedRow.textContent).not.toContain('Syncing…')
+  expect(disconnectedRow.textContent).not.toContain('10 messages saved')
+  expect(disconnectedRow.textContent).not.toContain('1 event was cancelled.')
+  expect(disconnectedRow.textContent).not.toContain(
     'There is more to fetch. Sync again.',
   )
-  expect(row(container, 'a')!.textContent).not.toContain('Not synced:')
+  expect(disconnectedRow.textContent).not.toContain('Not synced:')
 })
 
 test('a Sync answering more after Revoke does not ask to Sync again', async () => {
@@ -1320,6 +1331,7 @@ test.each([
     await says(container, 'Before')
     await click(await waitFor(() => buttonNamed(container, 'Sync')))
     await waitFor(() => sync.answers.length === 2)
+    await waitFor(() => buttonNamed(container, 'Sync')!.disabled)
     await click(buttonNamed(container, 'Revoke')!)
     await waitFor(() => !buttonNamed(container, 'Revoke')!.disabled)
     await answerLast(sync, {
@@ -1687,7 +1699,7 @@ test('switching inbox accounts while mounted clears the previous account status,
         <button
           type="button"
           onClick={() => {
-            void client.invalidateQueries({ queryKey: ['life', 'connectors'] })
+            void client.invalidateQueries({ queryKey: ['life'] })
           }}
         >
           Refresh connectors
@@ -1907,6 +1919,9 @@ test('untrusted sender, subject, and account names are isolated in bdi while joi
   ].find((desc) => desc.textContent.includes('Not synced: bad token'))
   expect(mailAuthAlert?.className).toContain('whitespace-pre-line')
   expect(mailAuthAlert?.className).toContain('break-words')
+  expect(mailAuthAlert?.querySelector('bdi')?.textContent).toBe(
+    'bad token\nsecond line',
+  )
 
   await click(buttonNamed(container, 'Disconnect')!)
   await says(container, 'Could not save.\nCheck permissions.')
@@ -1922,6 +1937,7 @@ test('untrusted sender, subject, and account names are isolated in bdi while joi
   expect(bdiTexts).toContain('Big 🏳️‍🌈 subject')
   expect(bdiTexts).toContain('a@example.com')
   expect(bdiTexts).toContain('mail-acct')
+  expect(bdiTexts).toContain('inbox line 1\ninbox line 2')
 
   const descriptions = [
     ...container.querySelectorAll('[data-slot="alert-description"]'),
@@ -2205,7 +2221,7 @@ test('MailRow hides a late auth_error once the account requires reconnect', asyn
         <button
           type="button"
           onClick={() => {
-            void client.invalidateQueries({ queryKey: ['life', 'jmap'] })
+            void client.invalidateQueries({ queryKey: ['life'] })
           }}
         >
           Refresh accounts
@@ -2228,6 +2244,246 @@ test('MailRow hides a late auth_error once the account requires reconnect', asyn
   await answerLast(sync, { auth_error: 'late auth error' })
   await act(() => new Promise((done) => setTimeout(done, 20)))
   expect(container.textContent).not.toContain('Not synced: late auth error.')
+})
+
+test('JMAP bearer_token never enters MutationCache or QueryCache for Find mailboxes or Connect', async () => {
+  const secret = 'jmap-top-secret-token-999'
+  const discover = held()
+  const connect = held()
+  const captured: { client?: QueryClient } = {}
+  function CaptureClient({ children }: { children: ReactNode }) {
+    const client = useQueryClient()
+    useEffect(() => {
+      captured.client = client
+    }, [client])
+    return <>{children}</>
+  }
+  const assertNoSecret = () => {
+    const queryDump = JSON.stringify(
+      captured
+        .client!.getQueryCache()
+        .getAll()
+        .map((q) => ({ key: q.queryKey, data: q.state.data })),
+    )
+    const mutationDump = JSON.stringify(
+      captured
+        .client!.getMutationCache()
+        .getAll()
+        .map((m) => ({
+          key: m.options.mutationKey,
+          vars: m.state.variables,
+          data: m.state.data,
+        })),
+    )
+    expect(queryDump).not.toContain(secret)
+    expect(mutationDump).not.toContain(secret)
+  }
+
+  const container = await open(
+    {
+      jmap_mailboxes_discover: discover.tool,
+      jmap_connect: connect.tool,
+    },
+    { Frame: CaptureClient },
+  )
+  const form = await mailForm(container)
+  await type(container, 'JMAP host', 'https://mail.example')
+  await type(container, 'API token', secret)
+
+  // Find mailboxes: while running, on failure, and on success.
+  await click(buttonNamed(form, 'Find mailboxes')!)
+  await waitFor(() => discover.answers.length === 1)
+  assertNoSecret()
+  await act(async () => discover.answers[0]!(refused(401, 'bad token')()))
+  await says(container, 'bad token')
+  assertNoSecret()
+
+  await click(buttonNamed(form, 'Find mailboxes')!)
+  await waitFor(() => discover.answers.length === 2)
+  assertNoSecret()
+  await act(async () => discover.answers[1]!(inbox()))
+  await says(container, 'Inbox')
+  assertNoSecret()
+
+  // Connect: while running, on failure (keeping error visible), and on success.
+  await tick(shareChoice(form)!)
+  await click(buttonNamed(form, 'Connect')!)
+  await waitFor(() => connect.answers.length === 1)
+  assertNoSecret()
+  await act(async () => connect.answers[0]!(refused(422, 'connect failed')()))
+  await says(container, 'connect failed')
+  assertNoSecret()
+
+  await click(buttonNamed(form, 'Connect')!)
+  await waitFor(() => connect.answers.length === 2)
+  assertNoSecret()
+  await act(async () => connect.answers[1]!({ connection: {} }))
+  await waitFor(
+    () =>
+      container.querySelector<HTMLInputElement>('[aria-label="API token"]')!
+        .value === '',
+  )
+  assertNoSecret()
+  // Also remains absent after unmounting the panel (D1b).
+  await cleanup()
+  assertNoSecret()
+})
+
+test('account switch clears Life caches and blocks late writes, while same-person re-login keeps unsaved notices', async () => {
+  const ALICE_KEY = `sha256:${'a'.repeat(64)}`
+  const BOB_KEY = `sha256:${'b'.repeat(64)}`
+  let session = {
+    schema: 'theorem.chat.bootstrap.v1',
+    tenantId: 't-shared',
+    csrfToken: 'csrf-alice-1',
+    principalId: 'alice-cred-1',
+    personKey: ALICE_KEY,
+    projects: { items: [] },
+  }
+  const lateSync = held()
+  let syncCount = 0
+  const captured: { client?: QueryClient } = {}
+  function CaptureClient({ children }: { children: ReactNode }) {
+    const client = useQueryClient()
+    useEffect(() => {
+      captured.client = client
+    }, [client])
+    return <>{children}</>
+  }
+  const container = await open(
+    {
+      jmap_connections: () => ({
+        connections: [mailAccount('api-fastmail-com', 'healthy')],
+      }),
+      jmap_sync: () => {
+        syncCount += 1
+        if (syncCount === 1) {
+          return {
+            skipped: 1,
+            item_errors: [tooLarge('Alice private subject', 'a-1')],
+          }
+        }
+        return lateSync.tool()
+      },
+    },
+    {
+      Frame: CaptureClient,
+      routes: {
+        'GET /api/chat/v1/bootstrap': () => session,
+      },
+    },
+  )
+
+  await click(
+    buttonNamed(
+      await waitFor(() => row(container, 'api-fastmail-com')),
+      'Sync',
+    )!,
+  )
+  await says(container, 'Alice private subject')
+
+  // Same person signs in again with a rotated principalId and the same personKey:
+  // unsaved list must stay intact.
+  session = {
+    ...session,
+    csrfToken: 'csrf-alice-2',
+    principalId: 'alice-cred-2',
+  }
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'))
+  })
+  await act(() => new Promise((done) => setTimeout(done, 30)))
+  expect(row(container, 'api-fastmail-com')!.textContent).toContain(
+    'Alice private subject',
+  )
+
+  // Start a second sync for Alice that will answer late after Bob signs in.
+  await click(buttonNamed(row(container, 'api-fastmail-com')!, 'Sync')!)
+  await waitFor(() => lateSync.answers.length === 1)
+
+  // Switch to Bob in another tab and return focus here.
+  session = {
+    schema: 'theorem.chat.bootstrap.v1',
+    tenantId: 't-shared',
+    csrfToken: 'csrf-bob-1',
+    principalId: 'bob-cred-1',
+    personKey: BOB_KEY,
+    projects: { items: [] },
+  }
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'))
+  })
+  await says(container, 'The signed-in account changed.')
+  await waitFor(() => row(container, 'api-fastmail-com'))
+  expect(container.textContent).not.toContain('Alice private subject')
+
+  // Alice's cache entries must have been removed.
+  const aliceKeysBeforeLate = captured
+    .client!.getQueryCache()
+    .getAll()
+    .filter((q) => JSON.stringify(q.queryKey).includes(ALICE_KEY))
+  expect(aliceKeysBeforeLate.length).toBe(0)
+
+  // Resolve Alice's late sync: must NOT leak to Bob or recreate Alice's cache.
+  await answerLast(lateSync, {
+    skipped: 1,
+    item_errors: [tooLarge('Alice late secret', 'a-2')],
+  })
+  await act(() => new Promise((done) => setTimeout(done, 30)))
+  expect(container.textContent).not.toContain('Alice late secret')
+  const aliceKeysAfterLate = captured
+    .client!.getQueryCache()
+    .getAll()
+    .filter((q) => JSON.stringify(q.queryKey).includes(ALICE_KEY))
+  expect(aliceKeysAfterLate.length).toBe(0)
+})
+
+test('Life panel mutations guard against an account switch and never show canvas wording', async () => {
+  let principal = 'alice'
+  let disconnectAttempts = 0
+  const captured: { client?: QueryClient } = {}
+  function CaptureClient({ children }: { children: ReactNode }) {
+    const client = useQueryClient()
+    useEffect(() => {
+      captured.client = client
+    }, [client])
+    return <>{children}</>
+  }
+  const container = await open(
+    {
+      jmap_connections: oneAccount,
+      jmap_disconnect: () => {
+        disconnectAttempts += 1
+        principal = 'bob'
+        return problem(403, 'csrf_invalid', 'stale csrf')
+      },
+    },
+    {
+      Frame: CaptureClient,
+      routes: {
+        'GET /api/chat/v1/bootstrap': () => ({
+          schema: 'theorem.chat.bootstrap.v1',
+          tenantId: 't-1',
+          csrfToken: `csrf-${principal}`,
+          principalId: principal,
+          projects: { items: [] },
+        }),
+      },
+    },
+  )
+  await click(
+    buttonNamed(await waitFor(() => row(container, 'a')), 'Disconnect')!,
+  )
+  await says(container, 'The signed-in account changed.')
+  expect(container.textContent).not.toMatch(/canvas/i)
+  expect(disconnectAttempts).toBe(1)
+  const errors = captured
+    .client!.getMutationCache()
+    .getAll()
+    .map((m) => (m.state.error instanceof Error ? m.state.error.message : ''))
+    .filter(Boolean)
+  expect(errors).toContain('The signed-in account changed.')
+  for (const msg of errors) expect(msg).not.toMatch(/canvas/i)
 })
 
 test('more_to_fetch reads as not finished, unknown status stays readable, and sync never starts on its own', async () => {
@@ -2425,7 +2681,7 @@ test('a multi-call sync stops on account switch, changed or removed connection, 
         <button
           type="button"
           onClick={() => {
-            void client.invalidateQueries({ queryKey: ['life', 'jmap'] })
+            void client.invalidateQueries({ queryKey: ['life'] })
             void client.invalidateQueries({
               queryKey: ['session', 'bootstrap'],
             })
@@ -2589,7 +2845,7 @@ test('pre-batch bootstrap check stops on principal switch, other-tab tenant swit
   await syncAccount(c1, s1)
   principal = 'bob'
   await answerLast(s1, { ingested: 10, more: true })
-  await says(c1, 'Stopped: signed-in account changed.')
+  await says(c1, 'The signed-in account changed.')
   await waitFor(() => !buttonNamed(row(c1, 'a')!, 'Sync')!.disabled)
   expect(s1.answers.length).toBe(1)
   await cleanup()
@@ -2615,22 +2871,21 @@ test('pre-batch bootstrap check stops on principal switch, other-tab tenant swit
   await syncAccount(c2, s2)
   tenant = 't-two'
   await answerLast(s2, { ingested: 10, more: true })
-  await says(c2, 'Stopped: signed-in account changed.')
+  await says(c2, 'The signed-in account changed.')
   await waitFor(() => !buttonNamed(row(c2, 'a')!, 'Sync')!.disabled)
   expect(s2.answers.length).toBe(1)
   await cleanup()
   fake?.restore()
 
   // 3. Fresh bootstrap failure before batch 2 stops with its own short message.
-  let bootCalls = 0
+  let failBootstrap = false
   const s3 = held()
   const c3 = await open(
     { jmap_connections: oneAccount, jmap_sync: s3.tool },
     {
       routes: {
         'GET /api/chat/v1/bootstrap': () => {
-          bootCalls += 1
-          if (bootCalls > 1) return problem(503, 'unavailable', 'auth down')
+          if (failBootstrap) return problem(503, 'unavailable', 'auth down')
           return {
             schema: 'theorem.chat.bootstrap.v1',
             tenantId: 't-one',
@@ -2643,6 +2898,7 @@ test('pre-batch bootstrap check stops on principal switch, other-tab tenant swit
     },
   )
   await syncAccount(c3, s3)
+  failBootstrap = true
   await answerLast(s3, { ingested: 10, more: true })
   await says(c3, 'Stopped: could not verify your sign-in.')
   await waitFor(() => !buttonNamed(row(c3, 'a')!, 'Sync')!.disabled)
@@ -2675,7 +2931,8 @@ test('pre-batch bootstrap check stops on principal switch, other-tab tenant swit
     },
   )
   await click(buttonNamed(await waitFor(() => row(c4, 'a')), 'Sync')!)
-  await says(c4, 'The canvas account changed before the request could finish.')
+  await says(c4, 'The signed-in account changed.')
+  expect(c4.textContent).not.toMatch(/canvas/i)
   expect(syncAttempts).toBe(1)
 })
 
@@ -2713,17 +2970,17 @@ test('pre-batch fresh jmap_connections read stops on remote disconnect, auth_ref
   fake?.restore()
 
   // 3. Fresh jmap_connections failure before batch 2 stops with its own short message.
-  let listCalls = 0
+  let failList = false
   const s3 = held()
   const c3 = await open({
     jmap_connections: () => {
-      listCalls += 1
-      if (listCalls === 2) return refused(500, 'connections unavailable')()
+      if (failList) return refused(500, 'connections unavailable')()
       return { connections: [mailAccount('a', 'healthy')] }
     },
     jmap_sync: s3.tool,
   })
   await syncAccount(c3, s3)
+  failList = true
   await answerLast(s3, { ingested: 10, more: true })
   await says(c3, 'Stopped: could not check this mail account.')
   await waitFor(() => !buttonNamed(row(c3, 'a')!, 'Sync')!.disabled)
@@ -2953,4 +3210,561 @@ test('a sync stops when cursor_persisted is false or connection_changed_during_s
   await act(() => new Promise((done) => setTimeout(done, 20)))
   expect(changedCalls).toBe(1)
   expect(row(c2, 'a')!.textContent).toContain('10 messages saved.')
+})
+
+test('account switch while a batch runs (more: true and more: false) clears Alice caches and leaks nothing to Bob', async () => {
+  const ALICE_KEY = `sha256:${'a'.repeat(64)}`
+  const BOB_KEY = `sha256:${'b'.repeat(64)}`
+  const makeSession = (who: 'alice' | 'bob') => ({
+    schema: 'theorem.chat.bootstrap.v1',
+    tenantId: 't-shared',
+    csrfToken: `csrf-${who}`,
+    principalId: `${who}-cred`,
+    personKey: who === 'alice' ? ALICE_KEY : BOB_KEY,
+    projects: { items: [] },
+  })
+
+  // Case 1 (D2, more: true): Bob signs in before batch 2 runs.
+  let active = makeSession('alice')
+  const s1 = held()
+  const captured1: { client?: QueryClient } = {}
+  function Capture1({ children }: { children: ReactNode }) {
+    const client = useQueryClient()
+    useEffect(() => {
+      captured1.client = client
+    }, [client])
+    return <>{children}</>
+  }
+  const c1 = await open(
+    {
+      jmap_connections: () => ({
+        connections: [mailAccount('api-fastmail-com', 'healthy')],
+      }),
+      jmap_sync: s1.tool,
+    },
+    {
+      Frame: Capture1,
+      routes: { 'GET /api/chat/v1/bootstrap': () => active },
+    },
+  )
+  await syncAccount(c1, s1, 'api-fastmail-com')
+  active = makeSession('bob')
+  await answerLast(s1, {
+    ingested: 10,
+    more: true,
+    skipped: 1,
+    item_errors: [tooLarge('Alice private title', 'a-more-true')],
+  })
+  await says(c1, 'The signed-in account changed.')
+  await waitFor(() => row(c1, 'api-fastmail-com'))
+  await act(() => new Promise((done) => setTimeout(done, 30)))
+  expect(s1.answers.length).toBe(1)
+  expect(c1.textContent).not.toContain('Alice private title')
+  expect(c1.textContent).not.toContain('10 messages saved')
+  expect(c1.textContent).not.toMatch(/canvas/i)
+  expect(
+    captured1
+      .client!.getQueryCache()
+      .getAll()
+      .filter((q) => JSON.stringify(q.queryKey).includes(ALICE_KEY)).length,
+  ).toBe(0)
+  await cleanup()
+  fake?.restore()
+
+  // Case 2 (more: false + earlier person's late answer): Bob signs in while batch 1 is in flight.
+  active = makeSession('alice')
+  const s2 = held()
+  const captured2: { client?: QueryClient } = {}
+  function Capture2({ children }: { children: ReactNode }) {
+    const client = useQueryClient()
+    useEffect(() => {
+      captured2.client = client
+    }, [client])
+    return <>{children}</>
+  }
+  const c2 = await open(
+    {
+      jmap_connections: () => ({
+        connections: [mailAccount('api-fastmail-com', 'healthy')],
+      }),
+      jmap_sync: s2.tool,
+    },
+    {
+      Frame: Capture2,
+      routes: { 'GET /api/chat/v1/bootstrap': () => active },
+    },
+  )
+  await syncAccount(c2, s2, 'api-fastmail-com')
+  active = makeSession('bob')
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'))
+  })
+  await says(c2, 'The signed-in account changed.')
+  await waitFor(() => row(c2, 'api-fastmail-com'))
+  expect(
+    captured2
+      .client!.getQueryCache()
+      .getAll()
+      .filter((q) => JSON.stringify(q.queryKey).includes(ALICE_KEY)).length,
+  ).toBe(0)
+  // Resolve Alice's late batch (more: false): must neither show on Bob nor recreate Alice's cache.
+  await answerLast(s2, {
+    ingested: 12,
+    more: false,
+    skipped: 1,
+    item_errors: [tooLarge('Alice late title', 'a-more-false')],
+  })
+  await act(() => new Promise((done) => setTimeout(done, 30)))
+  expect(c2.textContent).not.toContain('Alice late title')
+  expect(c2.textContent).not.toContain('12 messages saved')
+  expect(
+    captured2
+      .client!.getQueryCache()
+      .getAll()
+      .filter((q) => JSON.stringify(q.queryKey).includes(ALICE_KEY)).length,
+  ).toBe(0)
+})
+
+test('same person signing in again with a rotated principal keeps a running multi-batch sync and unsaved list', async () => {
+  const ALICE_KEY = `sha256:${'c'.repeat(64)}`
+  let session = {
+    schema: 'theorem.chat.bootstrap.v1',
+    tenantId: 't-same',
+    csrfToken: 'csrf-alice-1',
+    principalId: 'alice-cred-1',
+    personKey: ALICE_KEY,
+    projects: { items: [] },
+  }
+  const sync = held()
+  const container = await open(
+    { jmap_connections: oneAccount, jmap_sync: sync.tool },
+    { routes: { 'GET /api/chat/v1/bootstrap': () => session } },
+  )
+  await syncAccount(container, sync)
+  session = {
+    ...session,
+    csrfToken: 'csrf-alice-2',
+    principalId: 'alice-cred-2',
+  }
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'))
+  })
+  await answerLast(sync, {
+    ingested: 10,
+    more: true,
+    skipped: 1,
+    item_errors: [tooLarge('Keep across refresh', 'k-1')],
+  })
+  await waitFor(() => sync.answers.length === 2)
+  await answerLast(sync, { ingested: 7, more: false })
+  await waitFor(() => !buttonNamed(row(container, 'a')!, 'Sync')!.disabled)
+  expect(container.textContent).toContain('17 messages saved.')
+  expect(container.textContent).toContain('Keep across refresh')
+  expect(container.textContent).not.toContain('The signed-in account changed.')
+})
+
+test('cache removal while open does not abort multi-batch sync, and two open panels stay balanced', async () => {
+  // Part 1 (D3): removing life-mail-sync queries while mounted does not stop batch 2.
+  const s1 = held()
+  const captured: { client?: QueryClient } = {}
+  function Capture({ children }: { children: ReactNode }) {
+    const client = useQueryClient()
+    useEffect(() => {
+      captured.client = client
+    }, [client])
+    return <>{children}</>
+  }
+  const c1 = await open(
+    { jmap_connections: oneAccount, jmap_sync: s1.tool },
+    { Frame: Capture },
+  )
+  await waitFor(() => row(c1, 'a'))
+  await act(async () => {
+    captured.client!.removeQueries({ queryKey: ['life-mail-sync'] })
+  })
+  await syncAccount(c1, s1)
+  await answerLast(s1, { ingested: 10, more: true })
+  await waitFor(() => s1.answers.length === 2)
+  await answerLast(s1, { ingested: 5, more: false })
+  await waitFor(() => !buttonNamed(row(c1, 'a')!, 'Sync')!.disabled)
+  expect(s1.answers.length).toBe(2)
+  await cleanup()
+  fake?.restore()
+
+  // Part 2: two panels open simultaneously stay balanced (2 -> 1 -> 0).
+  const s2 = held()
+  fake = installMediaFake({
+    tools: { jmap_connections: oneAccount, jmap_sync: s2.tool },
+  })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  function TwoPanels() {
+    const [showFirst, setShowFirst] = useState(true)
+    const [showSecond, setShowSecond] = useState(true)
+    return (
+      <QueryClientProvider client={client}>
+        <SidebarProvider>
+          <button type="button" onClick={() => setShowFirst(false)}>
+            Close first
+          </button>
+          <button type="button" onClick={() => setShowSecond(false)}>
+            Close second
+          </button>
+          {showFirst && (
+            <div data-panel="1">
+              <LifePanel />
+            </div>
+          )}
+          {showSecond && (
+            <div data-panel="2">
+              <LifePanel />
+            </div>
+          )}
+        </SidebarProvider>
+      </QueryClientProvider>
+    )
+  }
+  const { container: c2 } = await render(<TwoPanels />)
+  const panel1 = () => c2.querySelector<HTMLElement>('[data-panel="1"]')!
+  const panel2 = () => c2.querySelector<HTMLElement>('[data-panel="2"]')!
+  await waitFor(() => row(panel1(), 'a') && row(panel2(), 'a'))
+  await click(buttonNamed(row(panel1(), 'a')!, 'Sync')!)
+  await waitFor(() => s2.answers.length === 1)
+  // Close panel 2 while panel 1 remains open: batch 2 must still run.
+  await click(buttonNamed(c2, 'Close second')!)
+  await waitFor(() => !c2.querySelector('[data-panel="2"]'))
+  await answerLast(s2, { ingested: 10, more: true })
+  await waitFor(() => s2.answers.length === 2)
+  // Close panel 1 too: now 0 panels are open, so batch 3 must NOT run.
+  await click(buttonNamed(c2, 'Close first')!)
+  await waitFor(() => !c2.querySelector('[data-panel="1"]'))
+  await answerLast(s2, { ingested: 10, more: true })
+  await act(() => new Promise((done) => setTimeout(done, 30)))
+  expect(s2.answers.length).toBe(2)
+})
+
+test('Stop during pre-batch check shows saved count so far and ignores a failed check note (D4a)', async () => {
+  const sync = held()
+  const preBatchList = held()
+  let listCalls = 0
+  const container = await open({
+    jmap_connections: () => {
+      listCalls += 1
+      // Call 1 = initial load, Call 2 = pre-batch 1 check, Call 3 = pre-batch 2 check (held).
+      if (listCalls === 3) return preBatchList.tool()
+      return { connections: [mailAccount('a', 'healthy')] }
+    },
+    jmap_sync: sync.tool,
+  })
+  await syncAccount(container, sync)
+  await answerLast(sync, { ingested: 10, more: true })
+  await waitFor(() => preBatchList.answers.length === 1)
+
+  // Press Stop while pre-batch 2 check is pending: saved count must already appear.
+  await click(buttonNamed(row(container, 'a')!, 'Stop')!)
+  await says(container, 'Stopping after this batch… 10 messages saved so far.')
+
+  // Now fail the pending pre-batch check: must show user-stop result and NOT the check failure note.
+  await act(async () =>
+    preBatchList.answers[0]!(refused(500, 'connections unavailable')()),
+  )
+  await says(container, 'Sync stopped. 10 messages saved.')
+  expect(row(container, 'a')!.textContent).toContain(
+    'There is more to fetch. Sync again.',
+  )
+  expect(row(container, 'a')!.textContent).not.toContain(
+    'Stopped: could not check this mail account.',
+  )
+  expect(sync.answers.length).toBe(1)
+})
+
+test('Disconnect during a batch clears the row on success and keeps the batch result on failure (D4b)', async () => {
+  // Case 1: Disconnect succeeds while batch 1 is pending.
+  const s1 = held()
+  const d1 = held()
+  const listAfterDisconnect = held()
+  let status = 'healthy'
+  let holdNextList = false
+  const c1 = await open({
+    jmap_connections: () => {
+      if (holdNextList) return listAfterDisconnect.tool()
+      return { connections: [mailAccount('a', status)] }
+    },
+    jmap_sync: s1.tool,
+    jmap_disconnect: () => {
+      status = 'disconnected'
+      holdNextList = true
+      return d1.tool()
+    },
+  })
+  await syncAccount(c1, s1)
+  await click(buttonNamed(row(c1, 'a')!, 'Disconnect')!)
+  await waitFor(() => d1.answers.length === 1)
+  await act(async () =>
+    d1.answers[0]!({ connection: mailAccount('a', 'disconnected') }),
+  )
+  // Even before jmap_connections refreshes, endMailSync clears Stop and Syncing….
+  await waitFor(() => !buttonNamed(row(c1, 'a')!, 'Stop'))
+  expect(row(c1, 'a')!.textContent).not.toContain('Syncing…')
+  holdNextList = false
+  await waitFor(() => listAfterDisconnect.answers.length >= 1)
+  await act(async () =>
+    listAfterDisconnect.answers[0]!({
+      connections: [mailAccount('a', 'disconnected')],
+    }),
+  )
+  await says(c1, 'Connect it again below to sync.')
+  // While batch 1 is STILL pending on a disconnected row: no Stop and no Syncing…
+  expect(buttonNamed(row(c1, 'a')!, 'Stop')).toBeUndefined()
+  expect(row(c1, 'a')!.textContent).not.toContain('Syncing…')
+  // When batch 1 resolves late: nothing is written onto the disconnected row.
+  await answerLast(s1, { ingested: 10, more: true, cancelled: 1 })
+  await act(() => new Promise((done) => setTimeout(done, 30)))
+  expect(s1.answers.length).toBe(1)
+  expect(buttonNamed(row(c1, 'a')!, 'Stop')).toBeUndefined()
+  expect(row(c1, 'a')!.textContent).not.toContain('Syncing…')
+  expect(row(c1, 'a')!.textContent).not.toContain('10 messages saved')
+  expect(row(c1, 'a')!.textContent).not.toContain('1 event was cancelled.')
+  await cleanup()
+  fake?.restore()
+
+  // Case 2: Disconnect FAILS while batch 1 is pending -> batch 1's result is still shown.
+  const s2 = held()
+  const d2 = held()
+  const c2 = await open({
+    jmap_connections: oneAccount,
+    jmap_sync: s2.tool,
+    jmap_disconnect: d2.tool,
+  })
+  await syncAccount(c2, s2)
+  await click(buttonNamed(row(c2, 'a')!, 'Disconnect')!)
+  await waitFor(() => d2.answers.length === 1)
+  await act(async () => d2.answers[0]!(refused(500, 'disconnect failed')()))
+  await says(c2, 'disconnect failed')
+  await answerLast(s2, { ingested: 10, more: true })
+  await says(c2, '10 messages saved.')
+  expect(row(c2, 'a')!.textContent).toContain('disconnect failed')
+  expect(row(c2, 'a')!.textContent).toContain(
+    'There is more to fetch. Sync again.',
+  )
+  expect(s2.answers.length).toBe(1)
+})
+
+test('reconnecting during an in-flight batch shows why Sync is disabled and blocks old writes (D4c)', async () => {
+  const sync = held()
+  const connect = held()
+  const container = await open({
+    jmap_connections: () => ({
+      connections: [mailAccount('mail-example', 'healthy')],
+    }),
+    jmap_mailboxes_discover: inbox,
+    jmap_connect: connect.tool,
+    jmap_sync: sync.tool,
+  })
+  await syncAccount(container, sync, 'mail-example')
+  await reconnect(container)
+  await waitFor(() => connect.answers.length === 1)
+  await act(async () => connect.answers[0]!({ connection: {} }))
+  await says(container, 'Finishing an earlier sync…')
+  expect(buttonNamed(row(container, 'mail-example')!, 'Sync')!.disabled).toBe(
+    true,
+  )
+  expect(buttonNamed(row(container, 'mail-example')!, 'Stop')).toBeUndefined()
+
+  await answerLast(sync, {
+    ingested: 10,
+    more: true,
+    skipped: 1,
+    item_errors: [tooLarge('Old token huge', 'old-1')],
+  })
+  await waitFor(
+    () => !buttonNamed(row(container, 'mail-example')!, 'Sync')!.disabled,
+  )
+  expect(sync.answers.length).toBe(1)
+  expect(row(container, 'mail-example')!.textContent).not.toContain(
+    'Finishing an earlier sync…',
+  )
+  expect(row(container, 'mail-example')!.textContent).not.toContain(
+    '10 messages saved',
+  )
+  expect(row(container, 'mail-example')!.textContent).not.toContain(
+    'Old token huge',
+  )
+})
+
+test('Call 1 checks the signed-in owner after pagehide or another view refresh and never runs as the next person (D6)', async () => {
+  // Case 1: pagehide (bfcache) + Bob signed in -> Call 1 never runs as Bob.
+  let principal = 'alice'
+  const ranAs: Array<string> = []
+  const c1 = await open(
+    {
+      jmap_connections: oneAccount,
+      jmap_sync: () => {
+        ranAs.push(principal)
+        return { ingested: 5, more: false }
+      },
+    },
+    {
+      routes: {
+        'GET /api/chat/v1/bootstrap': () => ({
+          schema: 'theorem.chat.bootstrap.v1',
+          tenantId: 't-1',
+          csrfToken: `csrf-${principal}`,
+          principalId: principal,
+          projects: { items: [] },
+        }),
+      },
+    },
+  )
+  await waitFor(() => row(c1, 'a'))
+  window.dispatchEvent(new Event('pagehide'))
+  principal = 'bob'
+  await click(buttonNamed(row(c1, 'a')!, 'Sync')!)
+  await says(c1, 'The signed-in account changed.')
+  expect(c1.textContent).not.toMatch(/canvas/i)
+  expect(ranAs).toEqual([])
+  await cleanup()
+  fake?.restore()
+
+  // Case 2: pagehide (bfcache) + SAME person (Alice) -> Call 1 still runs normally.
+  let sameCalls = 0
+  const c2 = await open(
+    {
+      jmap_connections: oneAccount,
+      jmap_sync: () => {
+        sameCalls += 1
+        return { ingested: 5, more: false }
+      },
+    },
+    {
+      routes: {
+        'GET /api/chat/v1/bootstrap': () => ({
+          schema: 'theorem.chat.bootstrap.v1',
+          tenantId: 't-1',
+          csrfToken: 'csrf-alice',
+          principalId: 'alice',
+          projects: { items: [] },
+        }),
+      },
+    },
+  )
+  await waitFor(() => row(c2, 'a'))
+  window.dispatchEvent(new Event('pagehide'))
+  await click(buttonNamed(row(c2, 'a')!, 'Sync')!)
+  await says(c2, '5 messages saved.')
+  expect(sameCalls).toBe(1)
+  await cleanup()
+  fake?.restore()
+
+  // Case 3: another component calls bootstrap(true) switching Alice -> Bob -> panel switches immediately.
+  let otherPrincipal = 'alice'
+  const c3 = await open(
+    { jmap_connections: oneAccount },
+    {
+      routes: {
+        'GET /api/chat/v1/bootstrap': () => ({
+          schema: 'theorem.chat.bootstrap.v1',
+          tenantId: 't-1',
+          csrfToken: `csrf-${otherPrincipal}`,
+          principalId: otherPrincipal,
+          projects: { items: [] },
+        }),
+      },
+    },
+  )
+  await waitFor(() => row(c3, 'a'))
+  otherPrincipal = 'bob'
+  await act(async () => {
+    await bootstrap(true)
+  })
+  await says(c3, 'The signed-in account changed.')
+  expect(c3.textContent).not.toMatch(/canvas/i)
+  await cleanup()
+  fake?.restore()
+
+  // Case 4: warm cached Alice session (no pagehide) + Bob signed in elsewhere ->
+  // step 0 checkBeforeNextBatch refreshes bootstrap(true) and stops before Call 1 ever posts.
+  let warmPrincipal = 'alice'
+  let warmSyncCalls = 0
+  const c4 = await open(
+    {
+      jmap_connections: oneAccount,
+      jmap_sync: () => {
+        warmSyncCalls += 1
+        return { ingested: 5, more: false }
+      },
+    },
+    {
+      routes: {
+        'GET /api/chat/v1/bootstrap': () => ({
+          schema: 'theorem.chat.bootstrap.v1',
+          tenantId: 't-1',
+          csrfToken: `csrf-${warmPrincipal}`,
+          principalId: warmPrincipal,
+          projects: { items: [] },
+        }),
+      },
+    },
+  )
+  await waitFor(() => row(c4, 'a'))
+  warmPrincipal = 'bob'
+  await click(buttonNamed(row(c4, 'a')!, 'Sync')!)
+  await says(c4, 'The signed-in account changed.')
+  expect(c4.textContent).not.toMatch(/canvas/i)
+  expect(warmSyncCalls).toBe(0)
+})
+
+test('a batch 3 failure after two good batches shows both saved count and error whether kept open or reopened (D7a and D7b)', async () => {
+  // Case 1 (D7a): kept open.
+  const s1 = held()
+  const c1 = await open({
+    jmap_connections: oneAccount,
+    jmap_sync: s1.tool,
+  })
+  await syncAccount(c1, s1)
+  await answerLast(s1, { ingested: 10, more: true })
+  await waitFor(() => s1.answers.length === 2)
+  await answerLast(s1, { ingested: 15, more: true })
+  await waitFor(() => s1.answers.length === 3)
+  await act(async () => s1.answers[2]!(refused(500, 'batch 3 failed')()))
+  await says(c1, '25 messages saved.')
+  expect(row(c1, 'a')!.querySelector('[role="alert"]')?.textContent).toContain(
+    'batch 3 failed',
+  )
+  await cleanup()
+  fake?.restore()
+
+  // Case 2 (D7b): closed and reopened while batch 3 is in flight, then batch 3 fails.
+  const s2 = held()
+  function Toggle({ children }: { children: ReactNode }) {
+    const [shown, setShown] = useState(true)
+    return (
+      <>
+        <button type="button" onClick={() => setShown((current) => !current)}>
+          {shown ? 'Hide panel' : 'Show panel'}
+        </button>
+        {shown && children}
+      </>
+    )
+  }
+  const c2 = await open(
+    { jmap_connections: oneAccount, jmap_sync: s2.tool },
+    { Frame: Toggle },
+  )
+  await syncAccount(c2, s2)
+  await answerLast(s2, { ingested: 10, more: true })
+  await waitFor(() => s2.answers.length === 2)
+  await answerLast(s2, { ingested: 15, more: true })
+  await waitFor(() => s2.answers.length === 3)
+  // Close and reopen while batch 3 is still in flight.
+  await click(buttonNamed(c2, 'Hide panel')!)
+  await waitFor(() => !row(c2, 'a'))
+  await click(buttonNamed(c2, 'Show panel')!)
+  await waitFor(() => row(c2, 'a'))
+  await act(async () => s2.answers[2]!(refused(500, 'batch 3 failed')()))
+  await says(c2, '25 messages saved.')
+  expect(row(c2, 'a')!.querySelector('[role="alert"]')?.textContent).toContain(
+    'batch 3 failed',
+  )
 })
