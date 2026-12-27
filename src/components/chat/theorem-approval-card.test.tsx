@@ -1,0 +1,133 @@
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
+import {
+  AssistantRuntimeProvider,
+  useExternalStoreRuntime,
+} from '@assistant-ui/react'
+import type { ThreadMessageLike } from '@assistant-ui/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
+import type { Theorem } from '@/lib/theorem/client'
+import { Thread } from '../assistant-ui/elements/thread.aui'
+import { TheoremPartRenderers } from './theorem-parts'
+import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
+
+const queryClient = new QueryClient()
+
+function Harness({ messages }: { messages: ThreadMessageLike[] }) {
+  const runtime = useExternalStoreRuntime({
+    messages,
+    isRunning: false,
+    onNew: async () => {},
+    convertMessage: (message: ThreadMessageLike) => message,
+  })
+  return (
+    <QueryClientProvider client={queryClient}>
+      <AssistantRuntimeProvider runtime={runtime}>
+        <TheoremPartRenderers />
+        <Thread autoFocus={false} />
+      </AssistantRuntimeProvider>
+    </QueryClientProvider>
+  )
+}
+
+let restoreFetch: (() => void) | undefined
+const originalUrl = window.location.href
+
+beforeEach(() => {
+  window.location.href = 'https://theorem.test/'
+  const spy = spyOn(window, 'fetch').mockImplementation(
+    Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = new URL(
+          input instanceof globalThis.Request ? input.url : String(input),
+        )
+        if (url.pathname.endsWith('/bootstrap')) {
+          return Response.json({
+            csrfToken: 'csrf-1',
+            tenantId: 'tenant',
+            principalId: 'user-1',
+          })
+        }
+        if (url.pathname.endsWith('/commands')) {
+          return Response.json({ accepted: true })
+        }
+        return new Response(null, { status: 404 })
+      },
+      { preconnect: window.fetch.preconnect },
+    ),
+  )
+  restoreFetch = () => spy.mockRestore()
+})
+
+afterEach(async () => {
+  await cleanup()
+  restoreFetch?.()
+  restoreFetch = undefined
+  window.location.href = originalUrl
+})
+
+function approvalMessages(approvalId: string, summary: string) {
+  const stored: Theorem.Message[] = [
+    {
+      schema: 'theorem.chat.message.v1',
+      messageId: 'm-1',
+      tenantId: 'tenant',
+      threadId: 'thread',
+      originBranchId: 'branch',
+      role: 'assistant',
+      createdAtMs: 1_000,
+      runId: 'run-1',
+      parts: [
+        {
+          partId: 'tc-part',
+          type: 'tool_call',
+          payload: {
+            toolCallId: 'tc-1',
+            toolName: 'bash',
+            safeArguments: { command: 'echo hi' },
+          },
+        },
+        {
+          partId: `ap-${approvalId}`,
+          type: 'tool_approval',
+          payload: {
+            approvalId,
+            toolCallId: 'tc-1',
+            toolName: 'bash',
+            summary,
+            risk: 'medium',
+            status: 'requires_action',
+          },
+        },
+      ],
+    },
+  ]
+  return toAssistantMessages(stored)
+}
+
+test('switching approvalId on the same tool call remounts TheoremApprovalCard instead of keeping the prior decision', async () => {
+  const { container, rerender } = await render(
+    <Harness messages={approvalMessages('ap-1', 'First approval question')} />,
+  )
+  const denyFirst = await waitFor(() =>
+    container.querySelector('[data-slot="approval-card-deny"]'),
+  )
+  await click(denyFirst)
+  await waitFor(() => container.textContent.includes('Denied'))
+  expect(container.querySelector('[data-slot="approval-card-deny"]')).toBeNull()
+
+  // Same toolCallId slot receives a brand new approvalId awaiting a decision.
+  await rerender(
+    <Harness messages={approvalMessages('ap-2', 'Second approval question')} />,
+  )
+  const denySecond = await waitFor(() =>
+    container.querySelector('[data-slot="approval-card-deny"]'),
+  )
+  expect(denySecond).not.toBeNull()
+  expect(container.textContent).toContain('Second approval question')
+  const allowSecond = container.querySelector(
+    '[data-slot="approval-card-allow-once"]',
+  ) as HTMLButtonElement
+  expect(allowSecond.disabled).toBe(false)
+  expect(allowSecond.getAttribute('aria-disabled')).toBe('true')
+})

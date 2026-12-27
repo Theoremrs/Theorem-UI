@@ -14,6 +14,7 @@ import {
 import type { CodePart, Open, Output, ProsePart, Token } from './terminal-code'
 import { approvalOutcome, readApproval } from '@/components/chat/theorem-parts'
 import { describeError } from '@/lib/theorem/client'
+import * as outsideOrigin from '@/lib/theorem/outside-origin'
 import { presentedViewSources } from '@/lib/generative/view-reference'
 
 export type Approval = {
@@ -70,6 +71,9 @@ export function readInput(data: unknown) {
         text,
         status: str(part.status) ?? 'queued',
         reason: str(part.reason),
+        ...(part.origin !== undefined && part.origin !== null
+          ? { origin: part.origin }
+          : {}),
       }
 }
 
@@ -110,7 +114,9 @@ const views = new WeakMap<object, Token[][][]>()
 function viewPrograms(part: { data: unknown }) {
   let found = views.get(part)
   if (!found) {
-    found = presentedViewSources(part.data).map((source) => highlightLines(source, 'javascript'))
+    found = presentedViewSources(part.data).map((source) =>
+      highlightLines(source, 'javascript'),
+    )
     views.set(part, found)
   }
   return found
@@ -120,6 +126,67 @@ function viewPrograms(part: { data: unknown }) {
 function toolSummary(args: Record<string, unknown>, argsText: string) {
   const first = Object.values(args).find((v) => typeof v === 'string')
   return (typeof first === 'string' ? first : argsText).replace(/\s+/g, ' ')
+}
+
+const MAX_OUTSIDE_LINES = 40
+
+type CachedOutsidePart = {
+  text: string
+  status: string
+  origin: unknown
+  built: CodePart
+}
+
+/**
+ * An outside message block, cached on `part.data` (when an object, so
+ * rewrapped parts reuse it) or on `part`, and rebuilt whenever text, status,
+ * or origin changes.
+ */
+const outsideParts = new WeakMap<object, CachedOutsidePart>()
+function outsidePart(
+  part: { data?: unknown },
+  input: { text: string; status: string; origin: unknown },
+): CodePart {
+  const key = part.data && typeof part.data === 'object' ? part.data : part
+  const cached = outsideParts.get(key)
+  if (
+    cached &&
+    cached.text === input.text &&
+    cached.status === input.status &&
+    cached.origin === input.origin
+  ) {
+    return cached.built
+  }
+  const heading = outsideOrigin.outsideHeading(input.origin)
+  const note =
+    input.status === 'delivered'
+      ? undefined
+      : input.status === 'not_delivered'
+        ? 'not delivered'
+        : 'queued'
+  const header = note ? `${heading} · ${note}` : heading
+  const bar: Token = { t: '│ ', c: 'comment' }
+  const { lines: visible, truncated } = outsideOrigin.formatOutsideBody(
+    input.text,
+    72,
+    MAX_OUTSIDE_LINES,
+  )
+  const built: CodePart = {
+    type: 'code',
+    lang: '',
+    lines: [
+      [bar, { t: header, c: 'comment' }],
+      ...visible.map((line) => [bar, { t: line, c: 'comment' }]),
+      ...(truncated ? [[bar, { t: '… more text', c: 'comment' }]] : []),
+    ],
+  }
+  outsideParts.set(key, {
+    text: input.text,
+    status: input.status,
+    origin: input.origin,
+    built,
+  })
+  return built
 }
 
 /**
@@ -162,6 +229,9 @@ export function snapshotOf(
       if (part.type === 'data' && part.name === 'theorem-user_input') {
         const input = readInput(part.data)
         if (!input) return []
+        if (input.origin !== undefined) {
+          return [outsidePart(part, { ...input, origin: input.origin })]
+        }
         if (input.inputId) shown.add(input.inputId)
         const outgoing = input.inputId ? ours.get(input.inputId) : undefined
         // This page sends what never arrived as the next turn.
