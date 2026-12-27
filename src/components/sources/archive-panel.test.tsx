@@ -440,7 +440,7 @@ test('a file that is not an archive is said plainly, with the server\'s words ke
   stubTheorem(({ url }) =>
     url.pathname.endsWith('/archive/preview')
       ? Response.json(
-          { title: 'Invalid archive', code: 'invalid_archive_preview', detail: 'invalid Zip archive: Could not find EOCD' },
+          { title: 'Invalid archive', code: 'invalid_archive', detail: 'invalid Zip archive: Could not find EOCD' },
           { status: 400 },
         )
       : undefined,

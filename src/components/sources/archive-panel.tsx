@@ -239,9 +239,15 @@ function archiveProblem(error: unknown): string {
 }
 
 /** Refused as unreadable: the file, or the passphrase it was opened with. */
+const UNREADABLE = new Set<unknown>([
+  'invalid_archive',
+  'invalid_archive_preview',
+  'invalid_archive_base64',
+])
+
 const unreadable = (error: unknown) =>
   error instanceof TheoremError &&
-  (error.body as { code?: unknown } | undefined)?.code === 'invalid_archive_preview'
+  UNREADABLE.has((error.body as { code?: unknown } | undefined)?.code)
 
 function ArchiveFailure({ error }: { error: unknown }) {
   if (!unreadable(error))
