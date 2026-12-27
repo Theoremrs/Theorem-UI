@@ -1,9 +1,11 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { buttonNamed, cleanup, click, waitFor } from '../../../test/blocks/render'
+// First: the card sits on an import cycle with the chat's parts (through
+// navigation and the shell), which only loads cleanly entered from this side.
+import { mountWithRouter, sampleAssessment, stubTheorem } from './memory-test-kit'
 import { BeliefChangeCard } from './belief-change-part'
 import { decodeBeliefChangePart } from './belief-model'
 import { releaseAll } from './held-state'
-import { mountWithRouter, sampleAssessment, stubTheorem } from './memory-test-kit'
 
 const page = (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM
 const realFetch = window.fetch
@@ -49,7 +51,12 @@ test('the server names the field, and an ordinary change offers nothing more', a
 test('a change the server assumed says so, and can be said to have always been the new value', async () => {
   const seen = stubTheorem(({ url }) =>
     url.pathname.includes('/explain/')
-      ? sampleAssessment({ issueKey: 'issue:pm', revision: 9 })
+      ? sampleAssessment({
+          issueKey: 'issue:pm',
+          revision: 9,
+          value: 'bun',
+          dates: { ...sampleAssessment().dates, lastChangedAt: change.recordedAt },
+        })
       : url.pathname.endsWith('/decide')
         ? { receipt: { receiptId: 'rcpt:2', issueKey: 'issue:pm', summary: 'Corrected.' } }
         : undefined,
@@ -64,4 +71,33 @@ test('a change the server assumed says so, and can be said to have always been t
     newValue: 'bun',
     expectedRevision: 9,
   })
+})
+
+const assumedServer = (current: object) =>
+  stubTheorem(({ url }) =>
+    url.pathname.includes('/explain/')
+      ? sampleAssessment({ issueKey: 'issue:pm', crmFieldRef: null, revision: 12, ...current })
+      : url.pathname.endsWith('/decide')
+        ? { receipt: { receiptId: 'rcpt:2', issueKey: 'issue:pm', summary: 'Corrected.' } }
+        : undefined,
+  )
+
+test('an old card never replaces a value that has moved on: both are offered', async () => {
+  const seen = assumedServer({ value: 'deno', displayValue: 'deno' })
+  const { container } = await show({ effectiveAssumed: true })
+  await click(await waitFor(() => buttonNamed(container, 'It was always bun')))
+  await waitFor(() => buttonNamed(container, '“deno” is right'))
+  expect(buttonNamed(container, '“bun” is right')).toBeDefined()
+  expect(seen.filter((r) => r.url.pathname.endsWith('/decide'))).toHaveLength(0)
+})
+
+test('nothing is offered once a later decision already holds the new value', async () => {
+  assumedServer({
+    value: 'bun',
+    displayValue: 'bun',
+    dates: { ...sampleAssessment().dates, lastChangedAt: '2026-12-22T09:00:00Z' },
+  })
+  const { container } = await show({ effectiveAssumed: true })
+  await waitFor(() => container.textContent.includes('Counted as a change'))
+  await waitFor(() => !buttonNamed(container, 'It was always bun'))
 })

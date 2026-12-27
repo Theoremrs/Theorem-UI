@@ -1,6 +1,8 @@
 // SOURCING: assistant-ui data part renderer for `theorem-belief_change` (theorem.belief_change.v1 from api-contract.md §1 and SPEC §4.2, §6.1)
 import type { DataMessagePartComponent } from '@assistant-ui/react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { ConflictQuestion } from './conflict-question'
 import { History } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -22,6 +24,7 @@ import { parseEvidence } from './proposal'
 import type {
   ActivityCategory,
   BeliefActivityEntry,
+  BeliefAssessmentView,
 } from '@/lib/theorem/memory'
 
 const CATEGORY_TONE: Record<ActivityCategory, TagTone> = {
@@ -58,37 +61,74 @@ function BeliefChangeActions({ entry }: { entry: BeliefActivityEntry }) {
   )
 }
 
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
+/** A later decision, not this change itself, last touched the belief. */
+const decidedSince = (current: BeliefAssessmentView, entry: BeliefActivityEntry) =>
+  Date.parse(current.dates.lastChangedAt ?? '') > Date.parse(entry.recordedAt) + 1000
+
 /**
  * The server read a new value as a change on a date, unasked. Saying it was
- * always so corrects the past instead, against the belief as it is now.
+ * always so corrects the past instead. The card stays in an old reply, so it
+ * acts only while the belief still holds what the card reported; once the value
+ * has moved on, both are shown and the person chooses.
  */
 function AssumedChange({ entry }: { entry: BeliefActivityEntry }) {
   const decide = useDecide()
   const online = useOnline()
+  const [moved, setMoved] = useState<BeliefAssessmentView>()
+  const seen = useQuery({
+    queryKey: ['theorem', 'memory', 'explain', entry.issueKey],
+    queryFn: () => explainTarget(entry.issueKey),
+    retry: false,
+  }).data
   const correct = useMutation({
     mutationFn: () => explainTarget(entry.issueKey),
-    onSuccess: (current) =>
+    onSuccess: (current) => {
+      if (!same(current.value, entry.nextValue)) {
+        setMoved(current)
+        return
+      }
       decide.mutate({
         item: { issueKey: entry.issueKey, currentAssessment: current },
         action: 'edit',
         newValue: entry.nextValue,
         allowPersonalization: false,
-      }),
+      })
+    },
   })
+  const answered =
+    decide.isSuccess ||
+    (seen !== undefined && same(seen.value, entry.nextValue) && decidedSince(seen, entry))
   return (
     <div className="flex flex-col items-start gap-1">
       <p className="text-ink">
         Counted as a change on {formatDay(entry.validFrom ?? entry.recordedAt)}
       </p>
-      {entry.nextValue !== undefined && !decide.isSuccess && (
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={!online || correct.isPending || decide.isPending}
-          onClick={() => correct.mutate()}
-        >
-          It was always {formatBeliefValue(entry.nextValue)}
-        </Button>
+      {moved ? (
+        <ConflictQuestion
+          about={{
+            issueKey: entry.issueKey,
+            currentAssessment: {
+              ...moved,
+              value: entry.nextValue,
+              displayValue: formatBeliefValue(entry.nextValue),
+            },
+          }}
+          onDone={() => setMoved(undefined)}
+        />
+      ) : (
+        entry.nextValue !== undefined &&
+        !answered && (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!online || correct.isPending || decide.isPending}
+            onClick={() => correct.mutate()}
+          >
+            It was always {formatBeliefValue(entry.nextValue)}
+          </Button>
+        )
       )}
       <DecisionError error={correct.error ?? decide.error} />
     </div>
