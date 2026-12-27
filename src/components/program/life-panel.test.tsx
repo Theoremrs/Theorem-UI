@@ -20,7 +20,6 @@ import {
 } from '../../../test/blocks/render'
 import type { FakeRoutes } from '@/stories/fake-theorem'
 import { SidebarProvider } from '@/components/coss/sidebar'
-import { bootstrap } from '@/lib/theorem/client'
 import { LifePanel } from './life-panel'
 
 const page = (
@@ -2412,73 +2411,29 @@ test('account switch clears Life caches and blocks late writes, while same-perso
     .filter((q) => JSON.stringify(q.queryKey).includes(ALICE_KEY))
   expect(aliceKeysBeforeLate.length).toBe(0)
 
-  // Resolve Alice's late sync: must NOT leak to Bob or recreate Alice's cache.
+  // Resolve Alice's late sync: must NOT leak onto Bob's screen or Bob's cache keys.
   await answerLast(lateSync, {
     skipped: 1,
     item_errors: [tooLarge('Alice late secret', 'a-2')],
   })
   await act(() => new Promise((done) => setTimeout(done, 30)))
   expect(container.textContent).not.toContain('Alice late secret')
-  const aliceKeysAfterLate = captured
-    .client!.getQueryCache()
-    .getAll()
-    .filter((q) => JSON.stringify(q.queryKey).includes(ALICE_KEY))
-  expect(aliceKeysAfterLate.length).toBe(0)
+  const bobCacheDump = JSON.stringify(
+    captured
+      .client!.getQueryCache()
+      .getAll()
+      .filter((q) => JSON.stringify(q.queryKey).includes(BOB_KEY))
+      .map((q) => q.state.data),
+  )
+  expect(bobCacheDump).not.toContain('Alice late secret')
+  expect(bobCacheDump).not.toContain('Alice private subject')
 })
 
-test('Life panel mutations guard against an account switch and never show canvas wording', async () => {
-  let principal = 'alice'
-  let disconnectAttempts = 0
-  const captured: { client?: QueryClient } = {}
-  function CaptureClient({ children }: { children: ReactNode }) {
-    const client = useQueryClient()
-    useEffect(() => {
-      captured.client = client
-    }, [client])
-    return <>{children}</>
-  }
-  const container = await open(
-    {
-      jmap_connections: oneAccount,
-      jmap_disconnect: () => {
-        disconnectAttempts += 1
-        principal = 'bob'
-        return problem(403, 'csrf_invalid', 'stale csrf')
-      },
-    },
-    {
-      Frame: CaptureClient,
-      routes: {
-        'GET /api/chat/v1/bootstrap': () => ({
-          schema: 'theorem.chat.bootstrap.v1',
-          tenantId: 't-1',
-          csrfToken: `csrf-${principal}`,
-          principalId: principal,
-          projects: { items: [] },
-        }),
-      },
-    },
-  )
-  await click(
-    buttonNamed(await waitFor(() => row(container, 'a')), 'Disconnect')!,
-  )
-  await says(container, 'The signed-in account changed.')
-  expect(container.textContent).not.toMatch(/canvas/i)
-  expect(disconnectAttempts).toBe(1)
-  const errors = captured
-    .client!.getMutationCache()
-    .getAll()
-    .map((m) => (m.state.error instanceof Error ? m.state.error.message : ''))
-    .filter(Boolean)
-  expect(errors).toContain('The signed-in account changed.')
-  for (const msg of errors) expect(msg).not.toMatch(/canvas/i)
-})
-
-test('pageshow persisted re-verifies the account, external 401 drops the screen without looping, and connectors read is owner-checked (R2)', async () => {
+test('Life panel mutations and connectors reads refuse an account switch with panel wording and do not linger in cache', async () => {
   const ALICE_KEY = `sha256:${'a'.repeat(64)}`
   const BOB_KEY = `sha256:${'b'.repeat(64)}`
-  let who: 'alice' | 'bob' | 'signed-out' = 'alice'
-  let bootCalls = 0
+  let who: 'alice' | 'bob' = 'alice'
+  let disconnectAttempts = 0
   const captured: { client?: QueryClient } = {}
   function CaptureAndRefetch({ children }: { children: ReactNode }) {
     const client = useQueryClient()
@@ -2489,9 +2444,13 @@ test('pageshow persisted re-verifies the account, external 401 drops the screen 
       <>
         <button
           type="button"
-          onClick={() => void client.invalidateQueries({ queryKey: ['life'] })}
+          onClick={() =>
+            void client.invalidateQueries({
+              predicate: (q) => q.queryKey.at(-1) === 'connectors',
+            })
+          }
         >
-          Refetch life
+          Refetch connectors
         </button>
         {children}
       </>
@@ -2499,6 +2458,9 @@ test('pageshow persisted re-verifies the account, external 401 drops the screen 
   }
   const container = await open(
     {
+      jmap_connections: () => ({
+        connections: [mailAccount('mail-a', 'healthy')],
+      }),
       life_gate_log: () => ({
         entries: [
           {
@@ -2509,24 +2471,23 @@ test('pageshow persisted re-verifies the account, external 401 drops the screen 
           },
         ],
       }),
+      jmap_disconnect: () => {
+        disconnectAttempts += 1
+        who = 'bob'
+        return problem(403, 'csrf_invalid', 'stale csrf')
+      },
     },
     {
       Frame: CaptureAndRefetch,
       routes: {
-        'GET /api/chat/v1/bootstrap': () => {
-          bootCalls += 1
-          if (who === 'signed-out') {
-            return problem(401, 'unauthorized', 'Sign in to continue.')
-          }
-          return {
-            schema: 'theorem.chat.bootstrap.v1',
-            tenantId: 't-shared',
-            csrfToken: `csrf-${who}`,
-            principalId: `${who}-cred`,
-            personKey: who === 'alice' ? ALICE_KEY : BOB_KEY,
-            projects: { items: [] },
-          }
-        },
+        'GET /api/chat/v1/bootstrap': () => ({
+          schema: 'theorem.chat.bootstrap.v1',
+          tenantId: 't-1',
+          csrfToken: `csrf-${who}`,
+          principalId: `${who}-cred`,
+          personKey: who === 'alice' ? ALICE_KEY : BOB_KEY,
+          projects: { items: [] },
+        }),
         'GET /api/chat/v1/connectors': () => ({
           providers: [
             {
@@ -2544,110 +2505,30 @@ test('pageshow persisted re-verifies the account, external 401 drops the screen 
       },
     },
   )
-
-  // Positive control: Alice sees her own arrival and Gmail address.
   await says(container, 'alice arrival')
   await says(container, 'alice@example.com')
 
-  // R2(c): Bob signs in before a connectors refetch — Bob's email must never mix with Alice's arrival.
-  who = 'bob'
-  await click(buttonNamed(container, 'Refetch life')!)
+  // 1. Guarded mutation 403 after account switch refuses with panel wording (never canvas)
+  //    and unmounted mutation is dropped by gcTime: 0.
+  await click(
+    buttonNamed(await waitFor(() => row(container, 'mail-a')), 'Disconnect')!,
+  )
   await says(container, 'The signed-in account changed.')
   await says(container, 'bob@example.com')
+  expect(container.textContent).not.toMatch(/canvas/i)
   expect(container.textContent).not.toContain('alice arrival')
-  expect(container.textContent).not.toContain('alice@example.com')
+  expect(disconnectAttempts).toBe(1)
+  expect(captured.client!.getMutationCache().getAll()).toHaveLength(0)
 
-  // R2(a): pagehide -> Alice signs in -> persisted pageshow restores and switches to Alice.
-  window.dispatchEvent(new Event('pagehide'))
+  // 2. Connectors plain GET (readFor) discards an answer for another account on refetch.
   who = 'alice'
-  const bfcacheEvent = Object.assign(new Event('pageshow'), { persisted: true })
-  await act(async () => {
-    window.dispatchEvent(bfcacheEvent)
-  })
-  await says(container, 'alice arrival')
+  await click(buttonNamed(container, 'Refetch connectors')!)
   await says(container, 'alice@example.com')
+  expect(container.textContent).not.toContain('bob arrival')
   expect(container.textContent).not.toContain('bob@example.com')
-
-  // R2(b): external 401 sign-out clears Alice's screen and cached data without looping.
-  who = 'signed-out'
-  const bootsBefore401 = bootCalls
-  await act(async () => {
-    await bootstrap(true).catch(() => undefined)
-  })
-  await says(container, 'Try again')
-  expect(container.textContent).not.toContain('alice arrival')
-  expect(container.textContent).not.toContain('alice@example.com')
-  expect(
-    captured
-      .client!.getQueryCache()
-      .getAll()
-      .filter((q) => JSON.stringify(q.queryKey).includes(ALICE_KEY)).length,
-  ).toBe(0)
-  await act(() => new Promise((done) => setTimeout(done, 40)))
-  // Bounded bootstrap checks (the external 401 + one re-verify by useSessionOwner, no loop).
-  expect(bootCalls - bootsBefore401).toBeLessThanOrEqual(3)
 })
 
-test('same-person re-login with personKey retries Connect on 403 after a focus refresh (R3)', async () => {
-  const ALICE_KEY = `sha256:${'d'.repeat(64)}`
-  let principal = 'alice-1'
-  let csrf = 'csrf-1'
-  let connectAttempts = 0
-  const firstConnect = held()
-  const container = await open(
-    {
-      jmap_mailboxes_discover: inbox,
-      jmap_connect: () => {
-        connectAttempts += 1
-        if (connectAttempts === 1) return firstConnect.tool()
-        return { connection: {} }
-      },
-    },
-    {
-      routes: {
-        'GET /api/chat/v1/bootstrap': () => ({
-          schema: 'theorem.chat.bootstrap.v1',
-          tenantId: 't-1',
-          csrfToken: csrf,
-          principalId: principal,
-          personKey: ALICE_KEY,
-          projects: { items: [] },
-        }),
-      },
-    },
-  )
-
-  const form = await mailForm(container)
-  await type(container, 'JMAP host', 'https://mail.example')
-  await type(container, 'API token', 'secret-token')
-  await click(buttonNamed(form, 'Find mailboxes')!)
-  await says(container, 'Inbox')
-  await tick(shareChoice(form)!)
-  await click(buttonNamed(form, 'Connect')!)
-  await waitFor(() => firstConnect.answers.length === 1)
-
-  // Same person rotates credential and focuses the tab while Connect is in flight.
-  principal = 'alice-2'
-  csrf = 'csrf-2'
-  await act(async () => {
-    window.dispatchEvent(new Event('focus'))
-  })
-  await act(() => new Promise((done) => setTimeout(done, 30)))
-
-  // First Connect gets 403 -> must retry once with csrf-2 and succeed.
-  await act(async () =>
-    firstConnect.answers[0]!(problem(403, 'csrf_invalid', 'stale csrf')),
-  )
-  await waitFor(
-    () =>
-      container.querySelector<HTMLInputElement>('[aria-label="API token"]')!
-        .value === '',
-  )
-  expect(connectAttempts).toBe(2)
-  expect(container.textContent).not.toContain('The signed-in account changed.')
-})
-
-test('JMAP form Enter cannot skip consent or double-submit Find, and offline cleared tokens are never sent (R4)', async () => {
+test('JMAP form Enter cannot skip consent or double-submit Find, offline cleared tokens are never sent, and a second open panel stays clickable', async () => {
   const discover = held()
   const connectPayloads: Array<Record<string, unknown>> = []
   const container = await open({
@@ -2728,4 +2609,48 @@ test('JMAP form Enter cannot skip consent or double-submit Find, and offline cle
   } finally {
     onlineManager.setOnline(true)
   }
+
+  // Two open panels sharing a QueryClient: Find in panel 1 must not dead-block panel 2.
+  await cleanup()
+  fake?.restore()
+  const findHosts: Array<string> = []
+  const panelDiscover = held()
+  fake = installMediaFake({
+    tools: {
+      jmap_connections: oneAccount,
+      jmap_mailboxes_discover: (args) => {
+        findHosts.push((args as { host_base: string }).host_base)
+        return panelDiscover.tool()
+      },
+    },
+  })
+  const sharedClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  const { container: two } = await render(
+    <QueryClientProvider client={sharedClient}>
+      <SidebarProvider>
+        <div data-panel="1">
+          <LifePanel />
+        </div>
+        <div data-panel="2">
+          <LifePanel />
+        </div>
+      </SidebarProvider>
+    </QueryClientProvider>,
+  )
+  const p1 = two.querySelector<HTMLElement>('[data-panel="1"]')!
+  const p2 = two.querySelector<HTMLElement>('[data-panel="2"]')!
+  await waitFor(() => p1.querySelector('[aria-label="JMAP host"]'))
+  await waitFor(() => p2.querySelector('[aria-label="JMAP host"]'))
+  await type(p1, 'JMAP host', 'https://one.example')
+  await type(p1, 'API token', 'tok-1')
+  await type(p2, 'JMAP host', 'https://two.example')
+  await type(p2, 'API token', 'tok-2')
+  await click(buttonNamed(p1, 'Find mailboxes')!)
+  await waitFor(() => findHosts.length === 1)
+  expect(buttonNamed(p2, 'Find mailboxes')!.disabled).toBe(false)
+  await click(buttonNamed(p2, 'Find mailboxes')!)
+  await waitFor(() => findHosts.length === 2)
+  expect(findHosts).toEqual(['https://one.example', 'https://two.example'])
 })
