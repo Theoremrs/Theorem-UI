@@ -13,6 +13,8 @@ export interface FolderEntry {
   trust: Trust
   /** Why a folder other than the opened one is listed. An older host sends none, and a newer one may send a value not known here. */
   reason?: string
+  /** Whether this folder blocks starts in the opened folder. Absent on older hosts. */
+  blocksFolder?: boolean
 }
 
 export type FolderTrustState =
@@ -65,7 +67,8 @@ export const PROBLEMS = {
 type Source = Pick<
   Environment,
   'workspaceId' | 'settled' | 'headers' | 'subscribe' | 'request'
->
+> &
+  Partial<Pick<Environment, 'refreshCapabilities'>>
 
 const isTrust = (value: unknown): value is Trust =>
   value === 'unasked' || value === 'trusted' || value === 'restricted'
@@ -75,16 +78,19 @@ function entryOf(value: unknown): FolderEntry | undefined {
     path,
     trust,
     reason: entryReason,
+    blocks_folder: blocksFolder,
   } = (value ?? {}) as {
     path?: unknown
     trust?: unknown
     reason?: unknown
+    blocks_folder?: unknown
   }
   if (typeof path !== 'string' || !path || !isTrust(trust)) return undefined
   return {
     path,
     trust,
     ...(typeof entryReason === 'string' ? { reason: entryReason } : {}),
+    ...(typeof blocksFolder === 'boolean' ? { blocksFolder } : {}),
   }
 }
 
@@ -132,6 +138,7 @@ export function createFolderTrust(env: Source): FolderTrust {
   /** A newer read or answer makes an older one's result stale. */
   let turn = 0
   let disposed = false
+  const isDisposed = () => disposed
 
   const snapshot = () => current
 
@@ -158,6 +165,14 @@ export function createFolderTrust(env: Source): FolderTrust {
     return body
   }
 
+  async function syncCapabilities(): Promise<void> {
+    try {
+      await env.refreshCapabilities?.()
+    } catch {
+      // A failed capabilities read must not leave a saved answer looking unsaved.
+    }
+  }
+
   async function refresh(): Promise<void> {
     if (disposed) return
     const mine = ++turn
@@ -181,6 +196,7 @@ export function createFolderTrust(env: Source): FolderTrust {
     }
     // Disposal moves the turn on too, so a late answer is dropped either way.
     if (mine !== turn) return
+    const previous = state
     state = next
     if (next.status === 'ready') {
       // One the record no longer holds restricted has nothing left to save.
@@ -190,6 +206,18 @@ export function createFolderTrust(env: Source): FolderTrust {
           (entry) => entry.path === path && entry.trust === 'restricted',
         ),
       )
+      if (
+        raised &&
+        ((previous.status === 'ready' &&
+          previous.folder.path !== next.folder.path) ||
+          !held.some(
+            (entry) => entry.path === raised!.path && entry.trust !== 'trusted',
+          ))
+      ) {
+        raised = undefined
+      }
+    } else {
+      raised = undefined
     }
     publish()
   }
@@ -206,11 +234,13 @@ export function createFolderTrust(env: Source): FolderTrust {
         asked: state.asked.map(marked),
       }
     }
+    await syncCapabilities()
+    if (isDisposed()) return
     revision += 1
     const told = state
     await refresh()
     // A read that fails takes nothing back from what the host has already said.
-    if (snapshot().status === 'failed') {
+    if (!isDisposed() && snapshot().status === 'failed') {
       state = told
       publish()
     }
@@ -263,10 +293,14 @@ export function createFolderTrust(env: Source): FolderTrust {
           body: JSON.stringify({ path, trusted }),
         }),
       )
+      if (isDisposed()) return { saved: false }
       if (!next) {
         await refresh()
         return { saved: false, problem: PROBLEMS.uncertain }
       }
+      // Capabilities can change with folder trust; read them before panels refresh on `revision`.
+      await syncCapabilities()
+      if (isDisposed()) return { saved: false }
       // A read started while the answer was on its way is older than the answer.
       turn += 1
       if (raised?.path === path) raised = undefined
@@ -275,6 +309,7 @@ export function createFolderTrust(env: Source): FolderTrust {
       revision += 1
       return { saved: true }
     } catch (error) {
+      if (isDisposed()) return { saved: false }
       return { saved: false, problem: await refusal(path, error) }
     } finally {
       saving = undefined

@@ -8,11 +8,18 @@ import {
 import { createFolderTrust } from './folder-trust'
 import type { FolderEntry } from './folder-trust'
 
+export interface TrustWireEntry {
+  path: string
+  trust: FolderEntry['trust']
+  reason?: string
+  blocks_folder?: boolean
+}
+
 export interface TrustRecord {
   path: string
   trust: FolderEntry['trust']
   can_decide: boolean
-  asked: FolderEntry[]
+  asked: TrustWireEntry[]
 }
 
 export interface TrustCall {
@@ -93,6 +100,7 @@ export function trustHost(
   return {
     record,
     calls,
+    host,
     environment,
     trust,
     /** The fetch the SDK's recovering client was built over. */

@@ -232,7 +232,6 @@ function createRuntimeEntry(
 
   const refreshAccount = () => {
     void watch.refresh()
-    // Another tab or person may have answered since.
     // Another tab may have answered, or bound a folder, meanwhile.
     const { status } = folderTrust.snapshot()
     if (status === 'ready' || status === 'none' || status === 'failed')
@@ -477,7 +476,11 @@ export function useWorkspaceRuntime(
     return { runtime: provided, access: undefined, loading: false }
   }
   if (!projectId || state.projectId !== projectId) {
-    return { runtime: undefined, access: undefined, loading: Boolean(projectId) }
+    return {
+      runtime: undefined,
+      access: undefined,
+      loading: Boolean(projectId),
+    }
   }
   return {
     runtime: state.runtime,

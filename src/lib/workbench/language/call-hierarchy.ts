@@ -4,7 +4,8 @@ import { accepted, failure, refused } from '../environment/result'
 import type { Completion } from '../environment/result'
 
 export type HierarchyKind = 'call' | 'type'
-export type HierarchyDirection = 'incoming' | 'outgoing' | 'supertypes' | 'subtypes'
+export type HierarchyDirection =
+  'incoming' | 'outgoing' | 'supertypes' | 'subtypes'
 
 export interface HierarchyNode {
   name: string
@@ -29,7 +30,13 @@ export interface HierarchyDeps {
   workspaceId: string
   csrfToken: () => string | Promise<string>
   offers?: (operation: string) => Promise<boolean>
-  invoke?: <T>(path: string, body: Record<string, unknown>, requestId: string) => Promise<T>
+  invoke?: <T>(
+    path: string,
+    body: Record<string, unknown>,
+    requestId: string,
+  ) => Promise<T>
+  /** Told of a failed request, so a refusal that names a folder can raise its question. */
+  onRefusal?: (error: unknown) => void
 }
 
 export interface CallHierarchyPort {
@@ -52,7 +59,9 @@ function normalizeNode(raw: unknown): HierarchyNode | null {
   const uri = typeof rec.uri === 'string' ? rec.uri : ''
   if (!name && !uri) return null
   const children = Array.isArray(rec.children)
-    ? rec.children.map(normalizeNode).filter((n): n is HierarchyNode => n !== null)
+    ? rec.children
+        .map(normalizeNode)
+        .filter((n): n is HierarchyNode => n !== null)
     : []
   return {
     name,
@@ -70,11 +79,17 @@ function normalizeNode(raw: unknown): HierarchyNode | null {
   }
 }
 
-export function createCallHierarchyPort(deps: HierarchyDeps): CallHierarchyPort {
+export function createCallHierarchyPort(
+  deps: HierarchyDeps,
+): CallHierarchyPort {
   const offers = deps.offers ?? (async () => true)
   const invoke =
     deps.invoke ??
-    (async <T,>(path: string, body: Record<string, unknown>, requestId: string) =>
+    (async <T>(
+      path: string,
+      body: Record<string, unknown>,
+      requestId: string,
+    ) =>
       theoremJson<T>(path, {
         method: 'POST',
         body,
@@ -109,7 +124,9 @@ export function createCallHierarchyPort(deps: HierarchyDeps): CallHierarchyPort 
           requestId,
         )
         const nodes = Array.isArray(raw.nodes)
-          ? raw.nodes.map(normalizeNode).filter((n): n is HierarchyNode => n !== null)
+          ? raw.nodes
+              .map(normalizeNode)
+              .filter((n): n is HierarchyNode => n !== null)
           : []
         return accepted(answers, {
           kind,
@@ -118,6 +135,7 @@ export function createCallHierarchyPort(deps: HierarchyDeps): CallHierarchyPort 
           reason: typeof raw.reason === 'string' ? raw.reason : undefined,
         })
       } catch (error) {
+        deps.onRefusal?.(error)
         return failure(answers, error, true)
       }
     },

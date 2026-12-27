@@ -1,6 +1,6 @@
 // SOURCING: none — bun:test over ./folder-trust-notice with the real folder-trust owner and environment, over ../../lib/workbench/trust/test-trust-host.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { act } from 'react'
+import { StrictMode, act } from 'react'
 import { held, problem, trustHost } from '@/lib/workbench/trust/test-trust-host'
 import type { TrustRecord } from '@/lib/workbench/trust/test-trust-host'
 import { PROBLEMS } from '@/lib/workbench/trust/folder-trust'
@@ -186,6 +186,22 @@ describe('answering', () => {
     ])
   })
 
+  test('announces the saved state even when trusting an asked folder removes it from the record', async () => {
+    const made = host({
+      trust: 'trusted',
+      asked: [
+        { path: AROUND, trust: 'unasked', reason: 'enclosing_repository' },
+      ],
+    })
+    const { container } = await show(made)
+    const row = container.querySelector(`[data-folder-path="${AROUND}"]`)!
+    await click(buttonNamed(row, 'Trust this folder')!)
+    await waitFor(() => words(container).includes('This folder is trusted.'))
+    expect(container.querySelector('p[role="status"]')!.textContent).toBe(
+      `Saved. ${AROUND} is trusted.`,
+    )
+  })
+
   test('a folder that changed is read again and asked again', async () => {
     const made = host()
     const { container } = await show(made)
@@ -216,7 +232,7 @@ describe('answering', () => {
 })
 
 describe('other hosts and failures', () => {
-  test('an older host shows nothing', async () => {
+  test('an older host shows nothing and does not append an announcer', async () => {
     const made = trustHost()
     open.push(made)
     made.on((call) =>
@@ -227,6 +243,9 @@ describe('other hosts and failures', () => {
     )
     await waitFor(() => made.trust.snapshot().status === 'unsupported')
     expect(container.innerHTML).toBe('')
+    expect(
+      Boolean(document.querySelector('[data-folder-trust-announcer]')),
+    ).toBe(false)
   })
 
   test('a repository inside the folder does not say everything is off', async () => {
@@ -344,12 +363,14 @@ describe('other hosts and failures', () => {
       'This repository is around another folder that needs trust.',
     ],
   ] as const)(
-    'a nested %s repository says this folder still works and only what runs in or depends on it is off',
+    'a nested %s repository with blocks_folder: false says this folder still works and only what runs in or depends on it is off',
     async (reason, said) => {
       const nested = `${DEMO}/vendor/repo`
       const made = host({
         trust: 'trusted',
-        asked: [{ path: nested, trust: 'unasked', reason }],
+        asked: [
+          { path: nested, trust: 'unasked', reason, blocks_folder: false },
+        ],
       })
       const { container } = await show(made)
       expect(words(container)).toContain('Another folder needs your answer.')
@@ -381,13 +402,217 @@ describe('other hosts and failures', () => {
     },
   )
 
-  test('an unanswered folder does not treat a nested dependency as blocking the opened folder', async () => {
+  test.each([
+    'git_directory',
+    'main_repository',
+    'submodule_parent',
+    'enclosing_repository',
+  ] as const)(
+    'an inside %s repository with blocks_folder: true blocks the opened folder and keeps diagnostics warning',
+    async (reason) => {
+      const inside = `${DEMO}/.bare`
+      const made = host({
+        trust: 'trusted',
+        asked: [
+          { path: inside, trust: 'unasked', reason, blocks_folder: true },
+        ],
+      })
+      const { container } = await show(made)
+      expect(words(container)).toContain(
+        'Language help, run, tests, debug and source control are off.',
+      )
+      expect(words(container)).toContain('Nothing starts until')
+      expect(words(container)).not.toContain('still work in this folder')
+      await cleanup()
+
+      const diagnostics = await show(made, 'diagnostics')
+      expect(words(diagnostics.container)).toContain(
+        'Language help is off, so an empty list does not mean there are no problems.',
+      )
+    },
+  )
+
+  test('an unanswered folder with an inside blocks_folder: true dependency says a repository it depends on needs an answer too', async () => {
+    const made = host({
+      asked: [
+        {
+          path: `${DEMO}/.bare`,
+          trust: 'unasked',
+          reason: 'git_directory',
+          blocks_folder: true,
+        },
+      ],
+    })
+    const { container } = await show(made)
+    expect(words(container)).toContain(
+      'A repository it depends on needs an answer too.',
+    )
+    expect(words(container)).toContain('Nothing starts until')
+  })
+
+  test('blocks_folder: true blocks even when reason is starts_here, and blocks_folder: false unblocks around and elsewhere', async () => {
+    const blockingStart = host({
+      trust: 'trusted',
+      asked: [
+        {
+          path: `${DEMO}/sub`,
+          trust: 'unasked',
+          reason: 'starts_here',
+          blocks_folder: true,
+        },
+      ],
+    })
+    const v1 = await show(blockingStart)
+    expect(words(v1.container)).toContain(
+      'Language help, run, tests, debug and source control are off.',
+    )
+    expect(words(v1.container)).toContain('Nothing starts until')
+    await cleanup()
+
+    const nonBlockingElsewhere = host({
+      trust: 'trusted',
+      asked: [
+        {
+          path: OTHER,
+          trust: 'unasked',
+          reason: 'main_repository',
+          blocks_folder: false,
+        },
+      ],
+    })
+    const v2 = await show(nonBlockingElsewhere)
+    expect(words(v2.container)).toContain(
+      'Language help, run, tests, debug and source control still work in this folder.',
+    )
+    expect(words(v2.container)).toContain(
+      'What would run in or depend on that folder stays off until it is trusted.',
+    )
+    expect(words(v2.container)).not.toContain('Nothing starts until')
+    await cleanup()
+
+    const nonBlockingAround = host({
+      trust: 'trusted',
+      asked: [
+        {
+          path: AROUND,
+          trust: 'unasked',
+          reason: 'starts_here',
+          blocks_folder: false,
+        },
+      ],
+    })
+    const v3 = await show(nonBlockingAround)
+    expect(words(v3.container)).toContain(
+      'A folder around this one needs your answer.',
+    )
+    expect(words(v3.container)).toContain(
+      'Language help, run, tests, debug and source control still work in this folder.',
+    )
+    expect(words(v3.container)).toContain(
+      'What would run from there stays off until it is trusted.',
+    )
+    expect(words(v3.container)).not.toContain('The repository around')
+    expect(words(v3.container)).not.toContain('Nothing starts until')
+  })
+
+  test.each([
+    'git_directory',
+    'main_repository',
+    'submodule_parent',
+    'enclosing_repository',
+  ] as const)(
+    'on an older host without blocks_folder, an inside %s uses neutral words and keeps the diagnostics caution',
+    async (reason) => {
+      const inside = `${DEMO}/.bare`
+      const made = host({
+        trust: 'trusted',
+        asked: [{ path: inside, trust: 'unasked', reason }],
+      })
+      const { container } = await show(made)
+      expect(words(container)).toContain(
+        'Some things may stay off until it is trusted.',
+      )
+      expect(words(container)).not.toContain('still work in this folder')
+      await cleanup()
+
+      const diagnostics = await show(made, 'diagnostics')
+      expect(words(diagnostics.container)).toContain(
+        'Some things may stay off until it is trusted, so an empty list may not mean there are no problems.',
+      )
+      expect(words(diagnostics.container)).not.toContain(
+        'Language help still works',
+      )
+    },
+  )
+
+  test('a plain parent folder (starts_here, around) is called a folder around this one, not a repository', async () => {
+    const made = host({
+      trust: 'trusted',
+      asked: [{ path: AROUND, trust: 'unasked', reason: 'starts_here' }],
+    })
+    const { container } = await show(made)
+    expect(words(container)).toContain(
+      'A folder around this one needs your answer.',
+    )
+    expect(words(container)).toContain('A folder around this one: not answered')
+    expect(words(container)).not.toContain('The repository around this folder')
+    // Without blocks_folder, stays cautious for around placement.
+    expect(words(container)).toContain(
+      'Language help, run, tests, debug and source control are off.',
+    )
+  })
+
+  test('does not treat a sibling folder with a shared prefix as around or inside', async () => {
+    const sibling = `${DEMO}-other`
+    const made = host({
+      trust: 'trusted',
+      asked: [{ path: sibling, trust: 'unasked', reason: 'starts_here' }],
+    })
+    const { container } = await show(made)
+    const row = container.querySelector(`[data-folder-path="${sibling}"]`)!
+    expect(words(row)).toContain('Another folder: not answered')
+    expect(words(row)).not.toContain('A folder inside this one')
+    expect(words(row)).not.toContain('around this')
+    expect(words(container)).toContain(
+      'Language help, run, tests, debug and source control still work in this folder.',
+    )
+  })
+
+  test('uses plural wording for multiple starts_here or unknown-reason folders', async () => {
+    const starts = host({
+      trust: 'trusted',
+      asked: [
+        { path: `${DEMO}/a`, trust: 'unasked', reason: 'starts_here' },
+        { path: `${DEMO}/b`, trust: 'unasked', reason: 'starts_here' },
+      ],
+    })
+    const v1 = await show(starts)
+    expect(words(v1.container)).toContain(
+      'What would run from those folders stays off until they are trusted.',
+    )
+    await cleanup()
+
+    const unknown = host({
+      trust: 'trusted',
+      asked: [
+        { path: `${OTHER}/a`, trust: 'unasked' },
+        { path: `${OTHER}/b`, trust: 'unasked' },
+      ],
+    })
+    const v2 = await show(unknown)
+    expect(words(v2.container)).toContain(
+      'Some things may stay off until they are trusted.',
+    )
+  })
+
+  test('an unanswered folder does not treat a nested dependency with blocks_folder: false as blocking the opened folder', async () => {
     const made = host({
       asked: [
         {
           path: `${DEMO}/vendor/super`,
           trust: 'unasked',
           reason: 'submodule_parent',
+          blocks_folder: false,
         },
       ],
     })
@@ -398,7 +623,7 @@ describe('other hosts and failures', () => {
     expect(words(container)).not.toContain('Nothing starts until')
   })
 
-  test('two untrusted nested folders name them in the plural while keeping this folder on', async () => {
+  test('two untrusted nested folders with blocks_folder: false name them in the plural while keeping this folder on', async () => {
     const made = host({
       trust: 'trusted',
       asked: [
@@ -406,11 +631,13 @@ describe('other hosts and failures', () => {
           path: `${DEMO}/vendor/sub`,
           trust: 'unasked',
           reason: 'starts_here',
+          blocks_folder: false,
         },
         {
           path: `${DEMO}/vendor/super`,
           trust: 'unasked',
           reason: 'submodule_parent',
+          blocks_folder: false,
         },
       ],
     })
@@ -430,7 +657,7 @@ describe('other hosts and failures', () => {
     ['review', 'Source control still works in this folder.'],
     ['debug', 'Debugging still works in this folder.'],
   ] as const)(
-    'on %s, a restricted nested dependency says what still works and what stays off',
+    'on %s, a restricted nested dependency with blocks_folder: false says what still works and what stays off',
     async (surface, stillOn) => {
       const made = host({
         trust: 'trusted',
@@ -439,6 +666,7 @@ describe('other hosts and failures', () => {
             path: `${DEMO}/vendor/super`,
             trust: 'restricted',
             reason: 'submodule_parent',
+            blocks_folder: false,
           },
         ],
       })
@@ -558,7 +786,9 @@ describe('other hosts and failures', () => {
     watcher.disconnect()
     // The page's region goes with the last strip.
     await cleanup()
-    expect(document.querySelector('[data-folder-trust-announcer]')).toBeNull()
+    expect(
+      Boolean(document.querySelector('[data-folder-trust-announcer]')),
+    ).toBe(false)
   })
 
   test('a later refusal after answering the first is announced once, and not repeated', async () => {
@@ -729,6 +959,214 @@ describe('other hosts and failures', () => {
     expect(paths(container)).toContain(AROUND)
     expect(words(document.body)).toContain(`Not started. Answer for ${AROUND}`)
     expect(document.activeElement?.getAttribute('role')).not.toBe('group')
+  })
+
+  test('keeps the refusal announcement when mounted under React StrictMode', async () => {
+    const made = host({ trust: 'trusted' })
+    await waitFor(() => made.trust.snapshot().status === 'ready')
+    made.on((call) => {
+      if (call.url !== '/api/start') return undefined
+      made.record.asked = [{ path: AROUND, trust: 'unasked' }]
+      return problem(409, 'folder_restricted', {
+        path: AROUND,
+        trust: 'unasked',
+      })
+    })
+    await made.sdkFetch()('/api/start', { method: 'POST' })
+    await waitFor(() => made.trust.snapshot().raised?.path === AROUND)
+
+    // Single strip under StrictMode.
+    await render(
+      <StrictMode>
+        <FolderTrustNotice trust={made.trust} surface="editor" />
+      </StrictMode>,
+    )
+    await waitFor(
+      () =>
+        document.querySelector('[data-folder-trust-announcer]')?.textContent ===
+        `Not started. Answer for ${AROUND} to turn this on.`,
+    )
+    await cleanup()
+
+    // Two sibling strips under StrictMode.
+    await render(
+      <StrictMode>
+        <FolderTrustNotice trust={made.trust} surface="editor" />
+        <FolderTrustNotice trust={made.trust} surface="diagnostics" />
+      </StrictMode>,
+    )
+    await waitFor(
+      () =>
+        document.querySelector('[data-folder-trust-announcer]')?.textContent ===
+        `Not started. Answer for ${AROUND} to turn this on.`,
+    )
+  })
+
+  test('unmounting a workspace clears its refusal text while another workspace stays mounted', async () => {
+    const first = host({ trust: 'trusted' }, 'w1')
+    const second = host({ path: '/home/ada/other', trust: 'trusted' }, 'w2')
+    const pair = (showFirst: boolean) => (
+      <>
+        {showFirst && (
+          <FolderTrustNotice key="w1" trust={first.trust} surface="workspace" />
+        )}
+        <FolderTrustNotice key="w2" trust={second.trust} surface="workspace" />
+      </>
+    )
+    const { container, rerender } = await render(pair(true))
+    await waitFor(
+      () => container.querySelectorAll('[data-folder-trust]').length === 2,
+    )
+    first.on((call) => {
+      if (call.url !== '/api/start') return undefined
+      first.record.asked = [{ path: AROUND, trust: 'unasked' }]
+      return problem(409, 'folder_restricted', {
+        path: AROUND,
+        trust: 'unasked',
+      })
+    })
+    await act(async () => {
+      await first.sdkFetch()('/api/start', { method: 'POST' })
+    })
+    await waitFor(
+      () =>
+        document.querySelector('[data-folder-trust-announcer]')?.textContent ===
+        `Not started. Answer for ${AROUND} to turn this on.`,
+    )
+    await rerender(pair(false))
+    expect(
+      document.querySelector('[data-folder-trust-announcer]')!.textContent,
+    ).toBe('')
+  })
+
+  test('a second refusal for the same path clears first and re-announces on the next tick', async () => {
+    const made = host({ trust: 'trusted' })
+    const { container } = await show(made, 'terminal')
+    const region = document.querySelector('[data-folder-trust-announcer]')!
+    const transitions: string[] = []
+    const watcher = new MutationObserver(() => {
+      transitions.push(region.textContent)
+    })
+    watcher.observe(region, { childList: true })
+
+    made.on((call) => {
+      if (call.url !== '/api/start') return undefined
+      made.record.asked = [{ path: AROUND, trust: 'unasked' }]
+      return problem(409, 'folder_restricted', {
+        path: AROUND,
+        trust: 'unasked',
+      })
+    })
+
+    // First refusal.
+    await act(async () => {
+      await made.sdkFetch()('/api/start', { method: 'POST' })
+    })
+    await waitFor(() => container.querySelector('[role="group"]'))
+    // Hide without answering.
+    await click(buttonNamed(container, 'Hide')!)
+    expect(container.querySelector('[role="group"]')).toBeNull()
+
+    // Second refusal for the exact same path while first is still active.
+    await act(async () => {
+      await made.sdkFetch()('/api/start', { method: 'POST' })
+    })
+    await waitFor(() => container.querySelector('[role="group"]'))
+    // Wait a tick for the re-announcement timer.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    })
+    const expected = `Not started. Answer for ${AROUND} to turn this on.`
+    expect(transitions).toEqual([expected, '', expected])
+    watcher.disconnect()
+  })
+
+  test('cancels a pending same-path re-announcement timer when its workspace unmounts', async () => {
+    const first = host({ trust: 'trusted' }, 'w1')
+    const second = host({ path: '/home/ada/other', trust: 'trusted' }, 'w2')
+    const pair = (showFirst: boolean) => (
+      <>
+        {showFirst && (
+          <FolderTrustNotice key="w1" trust={first.trust} surface="terminal" />
+        )}
+        <FolderTrustNotice key="w2" trust={second.trust} surface="workspace" />
+      </>
+    )
+    const { container, rerender } = await render(pair(true))
+    await waitFor(
+      () => container.querySelectorAll('[data-folder-trust]').length === 2,
+    )
+    first.on((call) => {
+      if (call.url !== '/api/start') return undefined
+      first.record.asked = [{ path: AROUND, trust: 'unasked' }]
+      return problem(409, 'folder_restricted', {
+        path: AROUND,
+        trust: 'unasked',
+      })
+    })
+    await act(async () => {
+      await first.sdkFetch()('/api/start', { method: 'POST' })
+    })
+    await waitFor(
+      () =>
+        document.querySelector('[data-folder-trust-announcer]')?.textContent ===
+        `Not started. Answer for ${AROUND} to turn this on.`,
+    )
+    // Second refusal for the same path queues the next-tick timer; unmount immediately before it fires.
+    await act(async () => {
+      await first.sdkFetch()('/api/start', { method: 'POST' })
+    })
+    await rerender(pair(false))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15))
+    })
+    expect(
+      document.querySelector('[data-folder-trust-announcer]')!.textContent,
+    ).toBe('')
+  })
+
+  test('switching the workspace to a different folder resets hide, errors, saved text, and prior refusals', async () => {
+    const made = host({ path: '/work/folder-a', trust: 'unasked' })
+    const { container } = await show(made)
+    // Trigger an error and hide the strip on folder A.
+    made.on((call) =>
+      call.method === 'POST' ? problem(409, 'folder_changed') : undefined,
+    )
+    await click(buttonNamed(container, 'Trust this folder')!)
+    await waitFor(() => words(container).includes(PROBLEMS.changed))
+    await click(buttonNamed(container, 'Hide')!)
+    expect(container.querySelector('[role="group"]')).toBeNull()
+
+    // Also trigger a refusal on folder A.
+    made.on((call) => {
+      if (call.url !== '/api/start') return undefined
+      made.record.asked = [{ path: '/work/folder-a/sub', trust: 'unasked' }]
+      return problem(409, 'folder_restricted', {
+        path: '/work/folder-a/sub',
+        trust: 'unasked',
+      })
+    })
+    await act(async () => {
+      await made.sdkFetch()('/api/start', { method: 'POST' })
+    })
+    await waitFor(() => container.querySelector('[role="group"]'))
+    await click(buttonNamed(container, 'Hide')!)
+
+    // Rebind the same workspace to folder B and refresh.
+    made.on(() => undefined)
+    made.record.path = '/work/folder-b'
+    made.record.trust = 'unasked'
+    made.record.asked = []
+    await act(async () => {
+      await made.trust.refresh()
+    })
+    await waitFor(() => paths(container)[0] === '/work/folder-b')
+    expect(container.querySelector('[role="group"]')).not.toBeNull()
+    expect(words(container)).not.toContain(PROBLEMS.changed)
+    expect(container.querySelector('p[role="status"]')!.textContent).toBe('')
+    expect(
+      document.querySelector('[data-folder-trust-announcer]')!.textContent,
+    ).toBe('')
   })
 
   test('another workspace never shows what the last one was answering', async () => {

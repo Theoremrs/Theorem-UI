@@ -67,9 +67,27 @@ const PERSON =
 
 /** One page can hold several strips, so a refused start is said once, from one region of the page's own. */
 const ANNOUNCER = '[data-folder-trust-announcer]'
-const announced = new WeakMap<FolderTrust, number>()
+/** Last announced refusal count, tied to both the live region element and the workspace. */
+const announced = new WeakMap<Element, WeakMap<FolderTrust, number>>()
+/** Active strips per workspace, so unmounting a workspace's last strip clears its text. */
+const stripsByTrust = new WeakMap<FolderTrust, number>()
 let lastAnnouncedBy: FolderTrust | undefined
+let pendingAnnouncement: ReturnType<typeof setTimeout> | undefined
 let strips = 0
+
+function cancelPendingAnnouncement() {
+  if (pendingAnnouncement === undefined) return
+  clearTimeout(pendingAnnouncement)
+  pendingAnnouncement = undefined
+}
+
+function clearAnnouncer(owner?: FolderTrust) {
+  if (owner !== undefined && lastAnnouncedBy !== owner) return
+  cancelPendingAnnouncement()
+  lastAnnouncedBy = undefined
+  const region = document.querySelector(ANNOUNCER)
+  if (region) region.textContent = ''
+}
 
 function announcer(): Element {
   let region = document.querySelector(ANNOUNCER)
@@ -83,6 +101,19 @@ function announcer(): Element {
   return region
 }
 
+function announcedCount(region: Element, trust: FolderTrust): number {
+  return announced.get(region)?.get(trust) ?? 0
+}
+
+function markAnnounced(region: Element, trust: FolderTrust, count: number) {
+  let forRegion = announced.get(region)
+  if (!forRegion) {
+    forRegion = new WeakMap()
+    announced.set(region, forRegion)
+  }
+  forRegion.set(trust, count)
+}
+
 /** A path as it is, with the characters that could hide or reorder part of it written out. */
 export const visiblePath = (path: string) =>
   path.replace(
@@ -93,16 +124,19 @@ export const visiblePath = (path: string) =>
 const slashed = (value: string) =>
   value.replaceAll('\\', '/').replace(/\/+$/, '') + '/'
 
-/** Whether `path` holds the opened folder: what starts there needs it trusted too. */
+/** Whether `path` holds the opened folder. */
 const isAround = (path: string, opened: string) =>
-  path !== opened && slashed(opened).startsWith(slashed(path))
+  slashed(path) !== slashed(opened) && slashed(opened).startsWith(slashed(path))
 
 const isInside = (path: string, opened: string) => isAround(opened, path)
 
-function placeOf(path: string, opened: string): string {
-  if (path === opened) return 'This folder'
-  if (isAround(path, opened)) return 'The repository around this folder'
-  if (isInside(path, opened)) return 'A folder inside this one'
+function placeOf(entry: FolderEntry, opened: string): string {
+  if (entry.path === opened) return 'This folder'
+  if (isAround(entry.path, opened))
+    return entry.reason === 'starts_here'
+      ? 'A folder around this one'
+      : 'The repository around this folder'
+  if (isInside(entry.path, opened)) return 'A folder inside this one'
   return 'Another folder'
 }
 
@@ -128,10 +162,18 @@ function headingOf(state: Ready): string {
   if (state.folder.trust === 'unasked') return 'Do you trust this folder?'
   if (state.folder.trust === 'restricted') return 'This folder is restricted.'
   const around = aroundOf(state)
-  if (around.some((entry) => entry.trust === 'unasked'))
-    return 'The repository around this folder needs your answer.'
-  if (around.some((entry) => entry.trust === 'restricted'))
-    return 'The repository around this folder is restricted.'
+  const unaskedAround = around.filter((entry) => entry.trust === 'unasked')
+  if (unaskedAround.length > 0)
+    return unaskedAround.some((entry) => entry.reason !== 'starts_here')
+      ? 'The repository around this folder needs your answer.'
+      : 'A folder around this one needs your answer.'
+  const restrictedAround = around.filter(
+    (entry) => entry.trust === 'restricted',
+  )
+  if (restrictedAround.length > 0)
+    return restrictedAround.some((entry) => entry.reason !== 'starts_here')
+      ? 'The repository around this folder is restricted.'
+      : 'A folder around this one is restricted.'
   if (state.asked.some((entry) => entry.trust === 'unasked'))
     return 'Another folder needs your answer.'
   if (state.asked.some((entry) => entry.trust === 'restricted'))
@@ -184,6 +226,18 @@ function Notice({
   const question = useRef<HTMLDivElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
 
+  // Switching the opened folder on the same workspace resets strip-local UI state.
+  const folderPath = state.status === 'ready' ? state.folder.path : undefined
+  const [shownFolder, setShownFolder] = useState(folderPath)
+  if (folderPath !== shownFolder) {
+    setShownFolder(folderPath)
+    if (shownFolder !== undefined) {
+      setChosen(undefined)
+      setProblem(undefined)
+      setSaid('')
+    }
+  }
+
   // A refused start opens the question for the folder it named.
   const [seen, setSeen] = useState(0)
   const count = state.raised?.count ?? 0
@@ -192,33 +246,59 @@ function Notice({
     if (state.raised) setChosen(true)
   }
 
-  // The region is on the page before there is anything to put in it.
+  const announcerActive =
+    (state.status !== 'loading' && state.status !== 'unsupported') ||
+    state.raised !== undefined
+
+  // The region is on the page once folder trust is active, before there is anything to put in it.
   useEffect(() => {
+    if (!announcerActive) return
     announcer()
     strips += 1
+    stripsByTrust.set(trust, (stripsByTrust.get(trust) ?? 0) + 1)
     return () => {
       strips -= 1
+      const remaining = (stripsByTrust.get(trust) ?? 1) - 1
+      if (remaining <= 0) {
+        stripsByTrust.delete(trust)
+        const region = document.querySelector(ANNOUNCER)
+        if (region) announced.get(region)?.delete(trust)
+        clearAnnouncer(trust)
+      } else {
+        stripsByTrust.set(trust, remaining)
+      }
       if (!strips) {
+        cancelPendingAnnouncement()
         document.querySelector(ANNOUNCER)?.remove()
         lastAnnouncedBy = undefined
       }
     }
-  }, [])
+  }, [trust, announcerActive])
   const refusedPath = state.raised?.path
   useEffect(() => {
+    if (!announcerActive) return
     if (refusedPath === undefined) {
       // Clear once the refusal is resolved so a later refusal for the same path still transitions.
-      if (lastAnnouncedBy === trust) {
-        lastAnnouncedBy = undefined
-        announcer().textContent = ''
-      }
+      clearAnnouncer(trust)
       return
     }
-    if ((announced.get(trust) ?? 0) >= count) return
-    announced.set(trust, count)
+    const region = announcer()
+    if (announcedCount(region, trust) >= count) return
+    markAnnounced(region, trust, count)
     lastAnnouncedBy = trust
-    announcer().textContent = `Not started. Answer for ${visiblePath(refusedPath)} to turn this on.`
-  }, [trust, count, refusedPath])
+    cancelPendingAnnouncement()
+    const message = `Not started. Answer for ${visiblePath(refusedPath)} to turn this on.`
+    if (region.textContent === message) {
+      region.textContent = ''
+      pendingAnnouncement = setTimeout(() => {
+        pendingAnnouncement = undefined
+        if (lastAnnouncedBy === trust && region.isConnected)
+          region.textContent = message
+      }, 0)
+    } else {
+      region.textContent = message
+    }
+  }, [trust, announcerActive, count, refusedPath])
 
   useEffect(() => {
     if (focus?.on === 'question') question.current?.focus()
@@ -275,45 +355,73 @@ function Notice({
   const unanswered = entries.some((entry) => entry.trust === 'unasked')
   const open = chosen ?? (surface === 'workspace' && unanswered)
   const saving = state.saving !== undefined
-  // The folder, what is around it, and an external repository it depends on hold everything back.
-  // A repository inside the opened folder belongs to something nested, so this folder still starts.
-  const needed = state.asked.filter(
-    (entry) =>
-      entry.trust !== 'trusted' &&
-      (isAround(entry.path, state.folder.path) ||
-        (!isInside(entry.path, state.folder.path) &&
-          NEEDED.has(entry.reason ?? ''))),
-  )
-  const blocked = state.folder.trust !== 'trusted' || needed.length > 0
-  const elsewhere = needed.some(
-    (entry) => !isAround(entry.path, state.folder.path),
-  )
-  const alsoNeeded =
-    state.folder.trust !== 'trusted' && needed.length > 0
-      ? needed.length === 1
-        ? ` ${elsewhere ? 'A repository it depends on' : 'The repository around it'} needs an answer too.`
-        : ` ${elsewhere ? 'Repositories it depends on' : 'The repositories around it'} need answers too.`
-      : ''
   const untrustedAsked = state.asked.filter(
     (entry) => entry.trust !== 'trusted',
   )
-  // A folder something would run in, or a dependency repository inside this one, holds back only what runs there.
-  const onlyThere = entries.every(
-    (entry) =>
-      entry.trust === 'trusted' ||
-      entry.reason === 'starts_here' ||
-      (isInside(entry.path, state.folder.path) &&
-        (!entry.reason || NEEDED.has(entry.reason))),
+  // When the host reports `blocksFolder`, it decides whether an entry blocks starts in this folder.
+  // On older hosts without it: keep cautious wording for around and elsewhere dependencies, and stay
+  // neutral (never claiming tools still work) for an inside entry with a dependency reason.
+  const entryBlocks = (entry: FolderEntry): boolean => {
+    if (typeof entry.blocksFolder === 'boolean') return entry.blocksFolder
+    return (
+      isAround(entry.path, state.folder.path) ||
+      (!isInside(entry.path, state.folder.path) &&
+        NEEDED.has(entry.reason ?? ''))
+    )
+  }
+  const entryOnlyThere = (entry: FolderEntry): boolean => {
+    if (typeof entry.blocksFolder === 'boolean') return !entry.blocksFolder
+    if (entry.reason === 'starts_here')
+      return !isAround(entry.path, state.folder.path)
+    return isInside(entry.path, state.folder.path) && !entry.reason
+  }
+  const needed = untrustedAsked.filter(entryBlocks)
+  const blocked = state.folder.trust !== 'trusted' || needed.length > 0
+  const nonAroundNeeded = needed.some(
+    (entry) => !isAround(entry.path, state.folder.path),
   )
-  const hasNestedDependency = untrustedAsked.some(
-    (entry) =>
-      isInside(entry.path, state.folder.path) && NEEDED.has(entry.reason ?? ''),
+  const repoNeeded = needed.some((entry) => entry.reason !== 'starts_here')
+  const alsoNeeded =
+    state.folder.trust !== 'trusted' && needed.length > 0
+      ? needed.length === 1
+        ? ` ${
+            nonAroundNeeded
+              ? repoNeeded
+                ? 'A repository it depends on'
+                : 'Another folder it depends on'
+              : repoNeeded
+                ? 'The repository around it'
+                : 'A folder around it'
+          } needs an answer too.`
+        : ` ${
+            nonAroundNeeded
+              ? repoNeeded
+                ? 'Repositories it depends on'
+                : 'Other folders it depends on'
+              : repoNeeded
+                ? 'The repositories around it'
+                : 'Folders around it'
+          } need answers too.`
+      : ''
+  const onlyThere = untrustedAsked.every(entryOnlyThere)
+  const hasDependency = untrustedAsked.some((entry) =>
+    NEEDED.has(entry.reason ?? ''),
   )
-  const scopeOff = hasNestedDependency
+  const scopeOff = hasDependency
     ? untrustedAsked.length === 1
       ? 'What would run in or depend on that folder stays off until it is trusted.'
       : 'What would run in or depend on those folders stays off until they are trusted.'
-    : 'What would run from there stays off until it is trusted.'
+    : untrustedAsked.length === 1
+      ? 'What would run from there stays off until it is trusted.'
+      : 'What would run from those folders stays off until they are trusted.'
+  const neutral =
+    untrustedAsked.length === 1
+      ? surface === 'diagnostics'
+        ? 'Some things may stay off until it is trusted, so an empty list may not mean there are no problems.'
+        : 'Some things may stay off until it is trusted.'
+      : surface === 'diagnostics'
+        ? 'Some things may stay off until they are trusted, so an empty list may not mean there are no problems.'
+        : 'Some things may stay off until they are trusted.'
 
   const notSaved = (entry: FolderEntry) =>
     entry.trust === 'restricted' && Boolean(state.unsaved?.includes(entry.path))
@@ -352,11 +460,12 @@ function Notice({
       return
     }
     const entry = ready && entriesOf(ready).find((item) => item.path === path)
-    setSaid(
-      entry
-        ? `Saved. ${visiblePath(path)} is ${STATE_WORDS[entry.trust].toLowerCase()}.`
-        : 'Saved.',
-    )
+    const savedState = entry
+      ? STATE_WORDS[entry.trust].toLowerCase()
+      : trusted
+        ? 'trusted'
+        : 'restricted'
+    setSaid(`Saved. ${visiblePath(path)} is ${savedState}.`)
     const more = Boolean(
       ready?.canDecide &&
       entriesOf(ready).some((item) => item.trust === 'unasked'),
@@ -389,7 +498,7 @@ function Notice({
               ? null
               : onlyThere
                 ? `${STILL_ON[surface]} ${scopeOff}`
-                : 'Some things may stay off until it is trusted.'}
+                : neutral}
           {entries.some(notSaved) ? ` ${UNSAVED}` : null}
         </span>
         <Button
@@ -442,7 +551,7 @@ function Notice({
               return (
                 <li key={entry.path} data-folder-path={entry.path}>
                   <p>
-                    {placeOf(entry.path, state.folder.path)}:{' '}
+                    {placeOf(entry, state.folder.path)}:{' '}
                     {STATE_WORDS[entry.trust].toLowerCase()}
                   </p>
                   <code

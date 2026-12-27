@@ -155,6 +155,8 @@ export interface Environment<TClient extends HostClient = HostClient> {
   /** Try again now: the open attempt that is waiting, or a fresh open. */
   retry: () => void
   reopen: () => Promise<void>
+  /** Re-read the host's advertised capabilities now (for example, after folder trust changes). */
+  refreshCapabilities: () => Promise<void>
   seat: (resourceId: string) => Promise<unknown>
   dispose: () => void
 }
@@ -492,6 +494,7 @@ export function createEnvironment<TClient extends HostClient>(
       else opening.retryNow()
     },
     reopen,
+    refreshCapabilities: readCapabilities,
     seat,
     dispose() {
       disposed = true

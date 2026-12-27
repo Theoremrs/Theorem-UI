@@ -1,7 +1,9 @@
 // SOURCING: none — bun:test over ./folder-trust, the real environment owner and ./test-trust-host.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { createDebugController } from '../debug/debug'
+import { HttpError, op } from '../environment/test-host'
 import { reason } from '../environment/workspace-recovery'
+import { createCallHierarchyPort } from '../language/call-hierarchy'
 import { PROBLEMS } from './folder-trust'
 import type { FolderTrustSnapshot } from './folder-trust'
 import { held, problem, trustHost } from './test-trust-host'
@@ -76,6 +78,21 @@ describe('reading', () => {
     expect((await ready(made)).status).toBe('ready')
   })
 
+  test('a persistent 404 workspace_not_open fails rather than marking the host unsupported', async () => {
+    const made = host()
+    await ready(made)
+    made.host.on('open', () => {
+      throw new HttpError(404, { code: 'workspace_not_open' })
+    })
+    made.on((call) =>
+      call.url.endsWith('/checkout/trust')
+        ? problem(404, 'workspace_not_open')
+        : undefined,
+    )
+    await made.trust.refresh()
+    expect(made.trust.snapshot().status).toBe('failed')
+  })
+
   test('a workspace with no folder has nothing to decide, until one is bound', async () => {
     const made = trustHost()
     open.push(made)
@@ -92,19 +109,38 @@ describe('reading', () => {
     expect(made.trust.snapshot().status).toBe('ready')
   })
 
-  test('keeps the reason a folder is listed for, and drops one that is not words', async () => {
+  test('keeps the reason and boolean blocks_folder, and drops malformed values', async () => {
     const made = host({
       asked: [
-        { path: '/a', trust: 'unasked', reason: 'main_repository' },
-        { path: '/b', trust: 'unasked', reason: 7 as unknown as string },
-        { path: '/c', trust: 'unasked' },
+        {
+          path: '/a',
+          trust: 'unasked',
+          reason: 'main_repository',
+          blocks_folder: true,
+        },
+        {
+          path: '/b',
+          trust: 'unasked',
+          reason: 7 as unknown as string,
+          blocks_folder: false,
+        },
+        {
+          path: '/c',
+          trust: 'unasked',
+          blocks_folder: 'yes' as unknown as boolean,
+        },
       ],
     })
     await ready(made)
     const snapshot = made.trust.snapshot()
     expect(snapshot.status === 'ready' && snapshot.asked).toStrictEqual([
-      { path: '/a', trust: 'unasked', reason: 'main_repository' },
-      { path: '/b', trust: 'unasked' },
+      {
+        path: '/a',
+        trust: 'unasked',
+        reason: 'main_repository',
+        blocksFolder: true,
+      },
+      { path: '/b', trust: 'unasked', blocksFolder: false },
       { path: '/c', trust: 'unasked' },
     ])
   })
@@ -200,6 +236,40 @@ describe('reading', () => {
     const reading = made.trust.refresh()
     await made.trust.answer(DEMO, true)
     late.release(
+      Response.json({
+        path: DEMO,
+        trust: 'unasked',
+        can_decide: true,
+        asked: [],
+      }),
+    )
+    await reading
+    expect(made.trust.snapshot()).toMatchObject({
+      folder: { trust: 'trusted' },
+    })
+  })
+  test('a read started while an answer is in flight does not overwrite the saved answer', async () => {
+    const made = host()
+    await ready(made)
+    const waitPost = held()
+    const waitGet = held()
+    made.on((call) => {
+      if (call.method === 'POST') return waitPost.response
+      if (call.method === 'GET') return waitGet.response
+      return undefined
+    })
+    const answering = made.trust.answer(DEMO, true)
+    const reading = made.trust.refresh()
+    waitPost.release(
+      Response.json({
+        path: DEMO,
+        trust: 'trusted',
+        can_decide: true,
+        asked: [],
+      }),
+    )
+    expect(await answering).toEqual({ saved: true })
+    waitGet.release(
       Response.json({
         path: DEMO,
         trust: 'unasked',
@@ -327,6 +397,113 @@ describe('answering', () => {
       folder: { trust: 'unasked' },
     })
   })
+
+  test('disposing while an answer is in flight does not claim the answer saved or refresh capabilities', async () => {
+    const made = host()
+    await ready(made)
+    const beforeCaps = made.host.count('capabilities')
+    const wait = held()
+    made.on((call) => (call.method === 'POST' ? wait.response : undefined))
+    const answering = made.trust.answer(DEMO, true)
+    made.trust.dispose()
+    wait.release(
+      Response.json({
+        path: DEMO,
+        trust: 'trusted',
+        can_decide: true,
+        asked: [],
+      }),
+    )
+    expect(await answering).toEqual({ saved: false })
+    expect(made.host.count('capabilities')).toBe(beforeCaps)
+  })
+
+  test('refreshes capabilities before bumping revision so panels see updated readiness', async () => {
+    const made = host()
+    let scmReady = false
+    made.host.on('capabilities', () => ({
+      schema: 'theorem-workspace-capabilities/1',
+      workspace_id: 'w1',
+      version: '1.2.3',
+      epoch: 'e1',
+      cursor: '0',
+      granted_by: 'test-host',
+      operations: [
+        op('scm.status', {
+          ready: scmReady,
+          ...(scmReady ? {} : { reason: 'the folder is restricted' }),
+        }),
+      ],
+    }))
+    await ready(made)
+    expect(made.environment.availabilityFor('scm.status').status).toBe(
+      'unavailable',
+    )
+    let availabilityAtBump: string | undefined
+    const beforeRevision = made.trust.snapshot().revision
+    const stop = made.trust.subscribe(() => {
+      if (made.trust.snapshot().revision > beforeRevision) {
+        availabilityAtBump =
+          made.environment.availabilityFor('scm.status').status
+      }
+    })
+    scmReady = true
+    expect(await made.trust.answer(DEMO, true)).toEqual({ saved: true })
+    stop()
+    expect(availabilityAtBump).toBe('available')
+  })
+
+  test('still saves and refreshes panels when capabilities refresh fails', async () => {
+    const made = host()
+    await ready(made)
+    const before = made.trust.snapshot().revision
+    made.host.on('capabilities', () => {
+      throw new Error('capabilities unavailable')
+    })
+    expect(await made.trust.answer(DEMO, true)).toEqual({ saved: true })
+    expect(made.trust.snapshot()).toMatchObject({
+      status: 'ready',
+      folder: { trust: 'trusted' },
+    })
+    expect(made.trust.snapshot().revision).toBeGreaterThan(before)
+  })
+
+  test('refreshes capabilities before bumping revision on an unsaved restriction', async () => {
+    const made = host({ trust: 'trusted' })
+    let scmReady = true
+    made.host.on('capabilities', () => ({
+      schema: 'theorem-workspace-capabilities/1',
+      workspace_id: 'w1',
+      version: '1.2.3',
+      epoch: 'e1',
+      cursor: '0',
+      granted_by: 'test-host',
+      operations: [
+        op('scm.status', {
+          ready: scmReady,
+          ...(scmReady ? {} : { reason: 'the folder is restricted' }),
+        }),
+      ],
+    }))
+    await ready(made)
+    let availabilityAtBump: string | undefined
+    const beforeRevision = made.trust.snapshot().revision
+    const stop = made.trust.subscribe(() => {
+      if (made.trust.snapshot().revision > beforeRevision) {
+        availabilityAtBump =
+          made.environment.availabilityFor('scm.status').status
+      }
+    })
+    made.on((call) => {
+      if (!call.body) return undefined
+      made.record.trust = 'restricted'
+      scmReady = false
+      return problem(500, 'folder_restriction_unsaved')
+    })
+    await made.trust.answer(DEMO, false)
+    stop()
+    expect(availabilityAtBump).toBe('unavailable')
+  })
 })
 
 describe('a refused start', () => {
@@ -356,13 +533,79 @@ describe('a refused start', () => {
   test('the record says what can be answered once it has been read again', async () => {
     const made = host()
     await ready(made)
-    made.on((call) => (call.url === '/api/start' ? refused() : undefined))
+    const waitRefresh = held()
+    made.on((call) => {
+      if (call.url === '/api/start') return refused()
+      if (call.method === 'GET' && call.url.endsWith('/checkout/trust'))
+        return waitRefresh.response
+      return undefined
+    })
     await made.sdkFetch()('/api/start', { method: 'POST' })
-    await made.trust.refresh()
-    expect(made.trust.snapshot()).toMatchObject({
+    // Raised immediately before the record is read back.
+    expect(await until(made, (s) => s.raised !== undefined)).toMatchObject({
       raised: { path: AROUND },
+      asked: [{ path: AROUND, trust: 'unasked' }],
+    })
+    // Once the host record confirms the folder is not listed, both asked and raised clear.
+    waitRefresh.release(
+      Response.json({
+        path: DEMO,
+        trust: 'unasked',
+        can_decide: true,
+        asked: [],
+      }),
+    )
+    await until(made, (s) => s.raised === undefined)
+    expect(made.trust.snapshot()).toMatchObject({
       asked: [],
     })
+    expect(made.trust.snapshot().raised).toBeUndefined()
+  })
+
+  test('refresh clears a refusal once the folder is trusted elsewhere', async () => {
+    const made = host({ trust: 'trusted' })
+    await ready(made)
+    made.on((call) => {
+      if (call.url !== '/api/start') return undefined
+      made.record.asked = [{ path: AROUND, trust: 'unasked' }]
+      return refused()
+    })
+    await made.sdkFetch()('/api/start', { method: 'POST' })
+    await until(made, (s) => s.raised?.path === AROUND)
+    // Another tab trusts AROUND, removing it from asked.
+    made.record.asked = []
+    await made.trust.refresh()
+    expect(made.trust.snapshot().raised).toBeUndefined()
+  })
+
+  test('refresh clears a refusal when the opened folder changes or is unbound', async () => {
+    const made = host({ trust: 'trusted' })
+    await ready(made)
+    made.on((call) => {
+      if (call.url !== '/api/start') return undefined
+      made.record.asked = [{ path: AROUND, trust: 'unasked' }]
+      return refused()
+    })
+    await made.sdkFetch()('/api/start', { method: 'POST' })
+    await until(made, (s) => s.raised?.path === AROUND)
+
+    // Switch opened folder even if AROUND is still listed under the new folder.
+    made.record.path = '/home/ada/projects/other'
+    made.record.trust = 'unasked'
+    await made.trust.refresh()
+    expect(made.trust.snapshot().raised).toBeUndefined()
+
+    // Trigger again and unbind the folder (409 folder_unavailable -> status: 'none').
+    await made.sdkFetch()('/api/start', { method: 'POST' })
+    await until(made, (s) => s.raised?.path === AROUND)
+    made.on((call) =>
+      call.url.endsWith('/checkout/trust')
+        ? problem(409, 'folder_unavailable')
+        : undefined,
+    )
+    await made.trust.refresh()
+    expect(made.trust.snapshot().status).toBe('none')
+    expect(made.trust.snapshot().raised).toBeUndefined()
   })
 
   test('a later refusal after answering the refused folder moves count forward', async () => {
@@ -393,21 +636,68 @@ describe('a refused start', () => {
     })
   })
 
-  test('opening and editing raise nothing on any other answer', async () => {
+  test('opening and editing raise nothing on any other answer, even with detail.path', async () => {
     const made = host()
     await ready(made)
+    let everRaised = false
+    const stop = made.trust.subscribe(() => {
+      if (made.trust.snapshot().raised) everRaised = true
+    })
     made.on((call) =>
-      call.url === '/api/edit' ? problem(409, 'stale_revision') : undefined,
+      call.url === '/api/edit'
+        ? problem(409, 'folder_changed', { path: DEMO, trust: 'unasked' })
+        : undefined,
     )
     await made.sdkFetch()('/api/edit', { method: 'POST' })
     await made.trust.refresh()
+    stop()
+    expect(everRaised).toBe(false)
     expect(made.trust.snapshot().raised).toBeUndefined()
   })
 
-  test('from the debugger raises it too', async () => {
+  test('from the debugger raises it too (start and attachAdapter)', async () => {
     const made = host()
     await ready(made)
+    const err = Object.assign(new Error('409'), {
+      statusCode: 409,
+      body: {
+        code: 'folder_restricted',
+        detail: { path: AROUND, trust: 'restricted' },
+      },
+    })
     const controller = createDebugController({
+      workspaceId: 'w1',
+      csrfToken: async () => 'token',
+      invoke: async () => {
+        throw err
+      },
+      onRefusal: made.trust.noteRefusal,
+    })
+    made.record.asked = [{ path: AROUND, trust: 'restricted' }]
+    const attached = await controller.attachAdapter('lldb-dap')
+    expect(attached).toMatchObject({
+      outcome: 'refused',
+      code: 'folder_restricted',
+    })
+    expect(made.trust.snapshot()).toMatchObject({
+      raised: { path: AROUND, trust: 'restricted', count: 1 },
+    })
+
+    const started = await controller.start({})
+    expect(started).toMatchObject({
+      outcome: 'refused',
+      code: 'folder_restricted',
+    })
+    expect(made.trust.snapshot()).toMatchObject({
+      raised: { path: AROUND, trust: 'restricted', count: 2 },
+    })
+  })
+
+  test('from call hierarchy raises it too', async () => {
+    const made = host()
+    await ready(made)
+    made.record.asked = [{ path: AROUND, trust: 'unasked' }]
+    const port = createCallHierarchyPort({
       workspaceId: 'w1',
       csrfToken: async () => 'token',
       invoke: async () => {
@@ -415,19 +705,20 @@ describe('a refused start', () => {
           statusCode: 409,
           body: {
             code: 'folder_restricted',
-            detail: { path: AROUND, trust: 'restricted' },
+            detail: { path: AROUND, trust: 'unasked' },
           },
         })
       },
       onRefusal: made.trust.noteRefusal,
     })
-    const started = await controller.start({})
-    expect(started).toMatchObject({
-      outcome: 'refused',
-      code: 'folder_restricted',
+    const res = await port.query({
+      resource_id: 'file:///demo/main.rs',
+      line: 1,
+      character: 0,
     })
+    expect(res).toMatchObject({ outcome: 'refused', code: 'folder_restricted' })
     expect(made.trust.snapshot()).toMatchObject({
-      raised: { path: AROUND, trust: 'restricted' },
+      raised: { path: AROUND, trust: 'unasked', count: 1 },
     })
   })
 
