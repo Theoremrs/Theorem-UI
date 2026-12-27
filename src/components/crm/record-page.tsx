@@ -9,11 +9,7 @@ import { RecordAccessError, RecordMissingError } from './api'
 import type { CrmRecord } from './api'
 import { RecordChip } from './cells'
 import { useCrmScope } from './context'
-import {
-  accessFor,
-  builtInName,
-  relatedGroups,
-} from './model'
+import { accessFor, builtInName, relatedGroups } from './model'
 import { DocumentsAbout } from './documents-about'
 import { OftenOpenedWith } from './often-opened-with'
 import { useCrmNavigate, useMemoryNavigate } from './navigation'
@@ -21,6 +17,7 @@ import { useCrmRecord, useCrmWrites } from './queries'
 import { useFieldBeliefs } from './field-beliefs'
 import { RecordTimeline } from './record-timeline'
 import { RecordMenu } from './record-menu'
+import { CompactSidebarButton } from './table-frame'
 import {
   AskTheoremButton,
   PrivateToggle,
@@ -58,6 +55,7 @@ export function RecordPage({
   const state = (title: string, detail: string, retry = false) => (
     <section className="flex h-full min-w-0 flex-col bg-background">
       <header className="flex h-11 shrink-0 items-center border-b border-separator px-2">
+        <CompactSidebarButton />
         {back}
       </header>
       <div
@@ -130,6 +128,7 @@ function LoadedRecord({
         data-crm-region="page-header"
         className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 border-b border-separator py-1 ps-2 pe-3"
       >
+        <CompactSidebarButton />
         <Button size="xs" variant="ghost" onClick={() => void openType(type)}>
           <ChevronLeft aria-hidden />
           <TypeIcon type={type} className="text-ink-muted" />

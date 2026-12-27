@@ -78,7 +78,7 @@ export function ProposalNotices({
           key={proposal.proposalId}
           className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-teal/30 bg-teal-container/40 px-3 py-2 text-sm"
         >
-          <p className="min-w-0 flex-1">
+          <p className="min-w-0 flex-1 max-md:basis-full">
             <span className="font-medium">
               {proposal.status === 'applied'
                 ? `Theorem added “${proposal.candidate.title}”.`

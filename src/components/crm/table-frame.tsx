@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { ContextType, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import {
   Menu,
   MenuCheckboxItem,
@@ -46,17 +46,35 @@ export const CompactHeaderContext = createContext<{
   claim: () => () => void
 } | null>(null)
 
+/**
+ * The sidebar button for a title row that stands in for the shell's header,
+ * where there is one to stand in for; nothing anywhere else.
+ */
+export function CompactSidebarButton() {
+  const compact = use(CompactHeaderContext)
+  const claim = compact?.claim
+  useLayoutEffect(() => claim?.(), [claim])
+  if (!compact) return null
+  return (
+    <Button
+      size="icon"
+      variant="ghost"
+      className="size-8 shrink-0"
+      aria-label="Open sidebar"
+      onClick={compact.onOpenSidebar}
+    >
+      <Icon.Layout className="size-[18px]" />
+    </Button>
+  )
+}
+
 function CompactPageHeader({
-  compact,
   title,
   children,
 }: {
-  compact: NonNullable<ContextType<typeof CompactHeaderContext>>
   title: ReactNode
   children: ReactNode
 }) {
-  const { claim } = compact
-  useLayoutEffect(() => claim(), [claim])
   const actions = Children.toArray(children)
   const heading = useRef<HTMLHeadingElement>(null)
   const [name, setName] = useState('View')
@@ -69,15 +87,7 @@ function CompactPageHeader({
       data-crm-region="page-header"
       className="flex min-h-12 shrink-0 items-center gap-1 border-b border-separator px-2"
     >
-      <Button
-        size="icon"
-        variant="ghost"
-        className="size-8 shrink-0"
-        aria-label="Open sidebar"
-        onClick={compact.onOpenSidebar}
-      >
-        <Icon.Layout className="size-[18px]" />
-      </Button>
+      <CompactSidebarButton />
       <h1
         ref={heading}
         className="min-w-0 flex-1 truncate px-1 text-sm font-medium text-ink"
@@ -120,11 +130,7 @@ export function PageHeader({
 }) {
   const compact = use(CompactHeaderContext)
   if (compact && Heading === 'h1')
-    return (
-      <CompactPageHeader compact={compact} title={title}>
-        {children}
-      </CompactPageHeader>
-    )
+    return <CompactPageHeader title={title}>{children}</CompactPageHeader>
   return (
     <header
       data-crm-region="page-header"
