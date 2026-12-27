@@ -35,7 +35,7 @@ function Probe() {
         Ask
       </button>
       <output>{href}</output>
-      {item && memoryPanel(`${ASK_ITEM_PREFIX}${item}`, memory.close)}
+      {item && memoryPanel(`${ASK_ITEM_PREFIX}${item}`, memory.close, () => {})}
     </>
   )
 }

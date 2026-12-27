@@ -64,6 +64,9 @@ function StaleDraftRow({ draftId, position }: { draftId: string; position: numbe
             size="xs"
             variant="outline"
             disabled={send.isPending || !online}
+            // Each draft's button is told apart, and says why it was refused.
+            aria-label={`Mark as sent: draft ${position}`}
+            aria-describedby={send.error ? `${draftId}:refused` : undefined}
             onClick={() => send.mutate({ draftId, acknowledgeStale: false })}
           >
             Mark as sent
@@ -71,7 +74,7 @@ function StaleDraftRow({ draftId, position }: { draftId: string; position: numbe
         )}
       </span>
       {send.error && !recorded && (
-        <span role="alert" className="text-error-ink">
+        <span id={`${draftId}:refused`} role="alert" className="text-error-ink">
           {describeDispatchError(send.error)}
         </span>
       )}
@@ -85,6 +88,7 @@ function StaleDraftRow({ draftId, position }: { draftId: string; position: numbe
             size="xs"
             variant="outline"
             disabled={send.isPending || !online}
+            aria-label={`I already sent draft ${position}`}
             onClick={() => send.mutate({ draftId, acknowledgeStale: true })}
           >
             I already sent it

@@ -10,6 +10,7 @@ import { BeliefPanel, beliefHeldKey } from './belief-panel'
 import { DiscoveryPanel } from './discovery-panel'
 import { useExplorations } from './exploration-store'
 import { release } from './held-state'
+import { takePreviewBehind } from './navigation'
 
 /** Whether the id names a belief, a source or a question. */
 export const isMemoryItem = (item: string) =>
@@ -21,6 +22,7 @@ export const isMemoryItem = (item: string) =>
 export function memoryPanel(
   item: string,
   onClose: () => void,
+  onOpen: (item: string) => void,
   className?: string,
 ): ReactNode {
   const after = (prefix: string) =>
@@ -33,7 +35,9 @@ export function memoryPanel(
         issueKey={belief}
         onClose={() => {
           release(beliefHeldKey(belief))
-          onClose()
+          const behind = takePreviewBehind()
+          if (behind) onOpen(behind)
+          else onClose()
         }}
         className={className}
       />

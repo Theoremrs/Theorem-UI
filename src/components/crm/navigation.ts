@@ -2,6 +2,7 @@
 import { useSearch } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import { useExplorations } from './exploration-store'
+import { hold, peek, release } from './held-state'
 import { subjectRef } from './without'
 import type { WithoutSubject } from './without'
 import {
@@ -26,7 +27,11 @@ import {
 } from '@/components/index/programs'
 import type { Scope } from '@/components/index/contract'
 import type { ObjectType } from '@/components/records/contract'
-import { parseRecordItemId, recordItemId } from '@/components/records/model'
+import {
+  RECORD_ITEM_PREFIX,
+  parseRecordItemId,
+  recordItemId,
+} from '@/components/records/model'
 
 const HOME: Scope = { kind: 'home' }
 
@@ -106,18 +111,33 @@ export function useCrmNavigate() {
   }, [navigate, scope, viewId])
 }
 
+/** The record preview a belief panel was opened over. */
+const PREVIEW_BEHIND = 'inspector:behind'
+
+/** The preview a closing belief panel returns to, once. */
+export function takePreviewBehind() {
+  const behind = peek<string>(PREVIEW_BEHIND)
+  release(PREVIEW_BEHIND)
+  return behind
+}
+
 /**
  * The Index's memory views and panels, opened from wherever the person is: a
  * record field, a row, a card in chat.
  */
 export function useMemoryNavigate() {
+  const { item } = useSearchHere()
   const place = useMaybeIndexPlace()
   const url = useIndexNavigate()
   const navigate = place?.navigate ?? url
   return useMemo(
     () => ({
-      openBelief: (issueKey: string) =>
-        navigate.openItem(`${BELIEF_ITEM_PREFIX}${issueKey}`),
+      openBelief: (issueKey: string) => {
+        // A record previewed beside its table makes way, and comes back.
+        if (item?.startsWith(RECORD_ITEM_PREFIX)) hold(PREVIEW_BEHIND, item)
+        else release(PREVIEW_BEHIND)
+        navigate.openItem(`${BELIEF_ITEM_PREFIX}${issueKey}`)
+      },
       openSource: (connectionId: string) =>
         navigate.openItem(`${SOURCE_ITEM_PREFIX}${connectionId}`),
       ask: (question: string) =>
@@ -138,7 +158,7 @@ export function useMemoryNavigate() {
         }),
       close: () => navigate.closeItem(),
     }),
-    [navigate],
+    [navigate, item],
   )
 }
 

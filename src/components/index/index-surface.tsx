@@ -522,7 +522,7 @@ export function InspectorColumn({ className }: { className?: string }) {
         className={className}
       />
     )
-  const memory = memoryPanel(item, navigate.closeItem, className)
+  const memory = memoryPanel(item, navigate.closeItem, navigate.openItem, className)
   if (memory) return memory
   const record = parseRecordItemId(item)
   if (record)
@@ -580,7 +580,8 @@ export function PhoneIndex() {
 
   return (
     <div className="relative h-full">
-      <div inert={!!item} className="h-full">
+      {/* Its sticky headers stay under what covers it. */}
+      <div inert={!!item} className="isolate h-full">
         <ViewColumn />
       </div>
       {item && <InspectorColumn className="absolute inset-0 z-10" />}

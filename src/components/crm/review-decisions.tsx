@@ -154,12 +154,19 @@ export function useDecide() {
 }
 
 /** Why an answer did not go through, with a way to read the question again. */
-export function DecisionError({ error }: { error: unknown }) {
+export function DecisionError({
+  error,
+  id,
+}: {
+  error: unknown
+  /** So the control that was refused can point at why. */
+  id?: string
+}) {
   const queryClient = useQueryClient()
   if (!error) return null
   return (
     <span className="flex flex-wrap items-center gap-1.5 text-xs">
-      <span role="alert" className="whitespace-normal text-error-ink">
+      <span id={id} role="alert" className="whitespace-normal text-error-ink">
         {describeDecisionError(error)}
       </span>
       <Button

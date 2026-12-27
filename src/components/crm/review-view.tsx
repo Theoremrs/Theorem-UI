@@ -88,7 +88,9 @@ export function ReviewView() {
           >
             {item.prompt}
           </button>
-          {refused === item.issueKey && <DecisionError error={decide.error} />}
+          {refused === item.issueKey && (
+            <DecisionError id={`${item.issueKey}:refused`} error={decide.error} />
+          )}
         </span>
       ),
     },
@@ -152,6 +154,9 @@ export function ReviewView() {
             variant="outline"
             disabled={unable}
             aria-label={`Yes: ${item.prompt}`}
+            aria-describedby={
+              refused === item.issueKey ? `${item.issueKey}:refused` : undefined
+            }
             onClick={() => answer(item, 'confirm')}
           >
             Yes

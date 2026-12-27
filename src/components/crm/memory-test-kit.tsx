@@ -123,7 +123,7 @@ export function MemoryIndex({
             />
           ) : null}
         </main>
-        {search.item && memoryPanel(search.item, navigate.closeItem)}
+        {search.item && memoryPanel(search.item, navigate.closeItem, navigate.openItem)}
         <UndoToasts />
       </CrmScopeProvider>
     </IndexPlaceContext.Provider>

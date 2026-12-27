@@ -208,6 +208,7 @@ export function DiscoveryPanel({
             size="sm"
             placeholder="e.g. Which assumptions about me depend on one project?"
             aria-label="Discovery question"
+            data-autofocus={question ? undefined : true}
             className="min-w-56 flex-1"
             value={question}
             onChange={(e) => change({ question: e.target.value })}

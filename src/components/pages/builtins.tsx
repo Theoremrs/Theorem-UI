@@ -247,7 +247,7 @@ function InspectorModule({ inputs, emit }: ModuleViewProps) {
   }
   if (!current)
     return <Empty>Nothing to show yet. Connect its Item, or send it one.</Empty>
-  const memory = memoryPanel(current.id, close, 'h-full')
+  const memory = memoryPanel(current.id, close, open, 'h-full')
   if (memory) return <OpenDocumentProvider value={open}>{memory}</OpenDocumentProvider>
   const work = parseWorkItemId(current.id)
   if (work)

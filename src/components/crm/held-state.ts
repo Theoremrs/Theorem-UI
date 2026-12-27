@@ -31,6 +31,10 @@ export function useHeld<T>(key: string, initial: T) {
 export const hold = <T,>(key: string, value: T) =>
   useHeldStore.setState(({ held }) => ({ held: { ...held, [key]: value } }))
 
+/** What is held, for an action that is not drawing anything. */
+export const peek = <T,>(key: string) =>
+  useHeldStore.getState().held[key] as T | undefined
+
 /** What has been closed, or thrown away, is not brought back. */
 export const release = (...keys: string[]) =>
   useHeldStore.setState(({ held }) => ({
