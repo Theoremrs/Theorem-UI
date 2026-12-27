@@ -23,7 +23,7 @@ import { useMemorySettings } from '@/lib/theorem/memory-settings'
 
 /** What Incognito does and where it stops, in one line (SPEC §9.2). */
 export const INCOGNITO_BOUNDARY_DISCLOSURE =
-  'Starts empty and remembers nothing; saved files and outside services can outlive it.'
+  'Starts empty and remembers nothing. What you copy, export or attach, and what outside services receive, can outlive it.'
 
 function IncognitoDisclosure() {
   return (
