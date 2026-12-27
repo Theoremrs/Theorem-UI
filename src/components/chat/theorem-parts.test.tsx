@@ -5,19 +5,20 @@ import {
   useExternalStoreRuntime,
 } from '@assistant-ui/react'
 import type { AppendMessage, ThreadMessageLike } from '@assistant-ui/react'
+import { defaultGenerativeUILibrary } from '@assistant-ui/generative-ui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ORIGIN_METADATA } from '@/lib/theorem/message-origin'
 import { Thread } from '../assistant-ui/elements/thread.aui'
 import { TheoremPartRenderers } from './theorem-parts'
-import { buttonNamed, cleanup, render, waitFor } from '../../../test/blocks/render'
+import {
+  buttonNamed,
+  cleanup,
+  render,
+  waitFor,
+} from '../../../test/blocks/render'
 
 const queryClient = new QueryClient()
-const saved = Object.getOwnPropertyDescriptor(navigator, 'userActivation')
-afterEach(async () => {
-  await cleanup()
-  if (saved) Object.defineProperty(navigator, 'userActivation', saved)
-  else delete (navigator as { userActivation?: unknown }).userActivation
-})
+afterEach(cleanup)
 
 function cardMessage({
   surfaceId = 'ops',
@@ -101,17 +102,35 @@ function Harness({
   )
 }
 
-/** A pointer click as the browser reports it: the person's own, or a script's. */
-function press(element: Element, own: boolean) {
-  Object.defineProperty(navigator, 'userActivation', {
-    configurable: true,
-    value: { isActive: true },
-  })
+/** A pointer or assistive-technology click as the browser reports it. */
+function press(element: Element, own: boolean, detail = 1) {
   return act(async () => {
-    const event = new MouseEvent('click', { bubbles: true, detail: 1 })
+    const event = new MouseEvent('click', { bubbles: true, detail })
     Object.defineProperty(event, 'isTrusted', { value: own })
     element.dispatchEvent(event)
   })
+}
+
+function presentTreeMessage(
+  tree: Record<string, unknown>,
+  title = 'Controls',
+): ThreadMessageLike {
+  return {
+    id: 'msg_tree',
+    role: 'assistant',
+    status: { type: 'complete', reason: 'stop' },
+    content: [
+      {
+        type: 'data',
+        name: 'theorem-client_operation',
+        data: {
+          operation: 'ui.present',
+          requestRef: 'req-tree',
+          args: { title, ...tree },
+        },
+      },
+    ],
+  }
 }
 
 test('a card’s button sends nothing unless the person pressed it, and sends it as the card’s', async () => {
@@ -137,8 +156,9 @@ test('a card’s button sends nothing unless the person pressed it, and sends it
   await press(button, true)
   await waitFor(() => sent.length === 1)
   const origin = { kind: 'card', name: 'ops' }
-  expect(sent[0]?.metadata?.custom?.[ORIGIN_METADATA]).toEqual(origin)
+  expect(sent[0]?.metadata.custom[ORIGIN_METADATA]).toEqual(origin)
   expect(sent[0]?.runConfig?.custom?.theoremTurnOptions).toEqual({ origin })
+  expect(sent[0]?.runConfig?.custom?.theoremContextReferences).toEqual([])
 })
 
 test('card openUrl actions also require a trusted press on the control itself', async () => {
@@ -195,7 +215,7 @@ test('a blank or invisible card surfaceId falls back to the presented title', as
   const button = await waitFor(() => buttonNamed(container, 'Retry the job'))
   await press(button, true)
   await waitFor(() => sent.length === 1)
-  expect(sent[0]?.metadata?.custom?.[ORIGIN_METADATA]).toEqual({
+  expect(sent[0]?.metadata.custom[ORIGIN_METADATA]).toEqual({
     kind: 'card',
     name: 'Release Checklist',
   })
@@ -333,4 +353,279 @@ test('messages with any stored origin show isolated bdi labels and hide Edit, wh
         .length === 1,
   )
   expect(onlyApp.querySelectorAll('.aui-user-action-edit')).toHaveLength(0)
+})
+
+test('card press gate covers every interactive control exported by the generative UI library', async () => {
+  // Dynamically discover every interactive component in defaultGenerativeUILibrary
+  // so adding a new interactive control fails this test until covered.
+  const discovered = Object.entries(defaultGenerativeUILibrary)
+    .filter(([, def]) => {
+      const source = String(def.render)
+      return (
+        source.includes('$action') ||
+        source.includes('$dispatch') ||
+        source.includes('ListViewItemRender')
+      )
+    })
+    .map(([name]) => name)
+    .sort()
+
+  const expectedInteractive = [
+    'Button',
+    'Card',
+    'Checkbox',
+    'CheckboxGroup',
+    'DatePicker',
+    'Form',
+    'Input',
+    'ListViewItem',
+    'RadioGroup',
+    'Select',
+    'Slider',
+  ]
+  expect(discovered).toEqual(expectedInteractive)
+
+  const action = (name: string) => ({
+    type: 'a2ui:action',
+    name,
+    surfaceId: 'controls',
+  })
+  const sent: AppendMessage[] = []
+  const { container } = await render(
+    <Harness
+      messages={[
+        presentTreeMessage({
+          $type: 'Col',
+          children: [
+            { $type: 'Button', label: 'Run now', $action: action('btn') },
+            {
+              $type: 'Select',
+              label: 'Region',
+              options: [
+                { value: 'us', label: 'US' },
+                { value: 'eu', label: 'EU' },
+              ],
+              $action: action('select'),
+            },
+            {
+              $type: 'DatePicker',
+              label: 'Launch date',
+              $action: action('date'),
+            },
+            {
+              $type: 'Checkbox',
+              label: 'Enable alerts',
+              $action: action('checkbox'),
+            },
+            {
+              $type: 'Checkbox',
+              variant: 'switch',
+              label: 'Auto-scale',
+              $action: action('switch'),
+            },
+            {
+              $type: 'RadioGroup',
+              label: 'Tier',
+              options: [
+                { value: 'a', label: 'Standard' },
+                { value: 'b', label: 'Pro' },
+              ],
+              $action: action('radio'),
+            },
+            {
+              $type: 'CheckboxGroup',
+              label: 'Channels',
+              options: [
+                { value: 'email', label: 'Email' },
+                { value: 'sms', label: 'SMS' },
+              ],
+              $action: action('checkgroup'),
+            },
+            {
+              $type: 'Slider',
+              label: 'Concurrency',
+              min: 0,
+              max: 10,
+              defaultValue: 2,
+              $action: action('slider'),
+            },
+            {
+              $type: 'Input',
+              label: 'Quick note',
+              defaultValue: 'ready',
+              $action: action('input'),
+            },
+            {
+              $type: 'Form',
+              $action: action('form'),
+              children: [
+                {
+                  $type: 'Input',
+                  name: 'tag',
+                  defaultValue: 'v1',
+                  label: 'Tag',
+                },
+                { $type: 'Button', label: 'Submit form', submit: true },
+              ],
+            },
+            {
+              $type: 'Card',
+              title: 'Confirm card',
+              confirm: { label: 'Approve', $action: action('card-confirm') },
+            },
+            {
+              $type: 'ListView',
+              children: [
+                {
+                  $type: 'ListViewItem',
+                  $action: action('list-item'),
+                  children: [{ $type: 'Text', value: 'Row Alpha' }],
+                },
+              ],
+            },
+          ],
+        }),
+      ]}
+      onNew={async (message) => {
+        sent.push(message)
+      }}
+    />,
+  )
+
+  const dispatchTrusted = (el: Element, event: Event) =>
+    act(async () => {
+      Object.defineProperty(event, 'isTrusted', { value: true })
+      el.dispatchEvent(event)
+    })
+
+  // 1. Button (after Tab navigation key, which must neither arm nor block an AT click).
+  const btn = await waitFor(() => buttonNamed(container, 'Run now'))
+  await dispatchTrusted(
+    btn,
+    new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }),
+  )
+  await press(btn, true, 0)
+  expect(sent).toHaveLength(1)
+
+  const setNativeValue = (input: HTMLInputElement, value: string) => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )!.set!.call(input, value)
+  }
+
+  // 2. Select (native change fires even without a preceding click).
+  const select = container.querySelector<HTMLSelectElement>(
+    'select[aria-label="Region"]',
+  )!
+  await act(async () => {
+    select.value = 'eu'
+    const change = new Event('change', { bubbles: true })
+    Object.defineProperty(change, 'isTrusted', { value: true })
+    select.dispatchEvent(change)
+  })
+  expect(sent).toHaveLength(2)
+
+  // 3. DatePicker (native input/change).
+  const dateInput = container.querySelector<HTMLInputElement>(
+    'input[aria-label="Launch date"]',
+  )!
+  await act(async () => {
+    setNativeValue(dateInput, '2026-12-30')
+    const inputEv = new Event('input', { bubbles: true })
+    Object.defineProperty(inputEv, 'isTrusted', { value: true })
+    dateInput.dispatchEvent(inputEv)
+  })
+  expect(sent).toHaveLength(3)
+
+  // 4. Checkbox (trusted click).
+  const checkbox = container.querySelector<HTMLInputElement>(
+    '[data-aui="checkbox"]:not([data-aui-variant="switch"]) input[type="checkbox"]',
+  )!
+  await press(checkbox, true)
+  expect(sent).toHaveLength(4)
+
+  // 5. Switch (Checkbox variant="switch").
+  const switchInput = container.querySelector<HTMLInputElement>(
+    'input[role="switch"]',
+  )!
+  await press(switchInput, true)
+  expect(sent).toHaveLength(5)
+
+  // 6. RadioGroup.
+  const radio = container.querySelector<HTMLInputElement>(
+    'input[type="radio"][value="b"]',
+  )!
+  await press(radio, true)
+  expect(sent).toHaveLength(6)
+
+  // 7. CheckboxGroup.
+  const groupBox = container.querySelector<HTMLInputElement>(
+    'input[data-aui-checkbox-group][value="email"]',
+  )!
+  await press(groupBox, true)
+  expect(sent).toHaveLength(7)
+
+  // 8. Slider.
+  const slider = container.querySelector<HTMLInputElement>(
+    'input[type="range"]',
+  )!
+  await act(async () => {
+    setNativeValue(slider, '7')
+    const inputEv = new Event('input', { bubbles: true })
+    Object.defineProperty(inputEv, 'isTrusted', { value: true })
+    slider.dispatchEvent(inputEv)
+    const change = new Event('change', { bubbles: true })
+    Object.defineProperty(change, 'isTrusted', { value: true })
+    slider.dispatchEvent(change)
+  })
+  expect(sent).toHaveLength(8)
+
+  // 9. Input with Enter.
+  const textInput = container.querySelector<HTMLInputElement>(
+    'input[aria-label="Quick note"]',
+  )!
+  await dispatchTrusted(
+    textInput,
+    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+  )
+  expect(sent).toHaveLength(9)
+
+  // 10. Form submit.
+  const form = container.querySelector<HTMLFormElement>(
+    'form[data-aui="form"]',
+  )!
+  await dispatchTrusted(
+    form,
+    new Event('submit', { bubbles: true, cancelable: true }),
+  )
+  expect(sent).toHaveLength(10)
+
+  // 11. Card confirm button.
+  const approve = buttonNamed(container, 'Approve')!
+  await press(approve, true)
+  expect(sent).toHaveLength(11)
+
+  // 12. ListViewItem (clicking content text inside the item).
+  const itemContent = container.querySelector<HTMLElement>(
+    '[data-aui="listview-item-content"]',
+  )!
+  await press(itemContent, true)
+  expect(sent).toHaveLength(12)
+
+  // Untrusted events on any control are refused.
+  await act(async () => {
+    select.value = 'us'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(sent).toHaveLength(12)
+
+  // Every card send carries its card origin and empty theoremContextReferences (never draft refs).
+  for (const message of sent) {
+    expect(message.metadata.custom[ORIGIN_METADATA]).toEqual({
+      kind: 'card',
+      name: 'controls',
+    })
+    expect(message.runConfig?.custom?.theoremContextReferences).toEqual([])
+  }
 })

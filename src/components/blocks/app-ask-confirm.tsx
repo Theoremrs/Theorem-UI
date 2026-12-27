@@ -1,12 +1,12 @@
 // SOURCING: the app's Button and theme tokens. Host-side confirmation shown
 // outside a running App's frame when the App asks to send a message to the
 // conversation: displays the App's snapshotted name and full plain text and
-// posts only on a trusted person press of Send after the cooldown window.
+// posts only on a trusted person press of Send after the visible cooldown.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import type { MessageOrigin } from '@/lib/theorem/message-origin'
 
-/** Ignore Send presses during this window after the message appears, changes, or moves. */
+/** Ignore Send presses during this window after the message appears, becomes visible, changes, or moves. */
 export const APP_ASK_COOLDOWN_MS = 500
 
 /** A snapshotted message request from a running App waiting for the person. */
@@ -54,12 +54,82 @@ function overflowsBelow(element: HTMLElement | null): boolean {
   return element.scrollHeight - element.scrollTop - element.clientHeight > 1
 }
 
+function isElementReallyVisible(element: HTMLElement | null): boolean {
+  if (!element || !element.isConnected) return false
+  if (
+    typeof document !== 'undefined' &&
+    document.visibilityState === 'hidden'
+  ) {
+    return false
+  }
+  if (
+    element.closest(
+      '[inert], [hidden], [aria-hidden="true"], [data-visible="false"]',
+    )
+  ) {
+    return false
+  }
+  const withCheck = element as HTMLElement & {
+    checkVisibility?: (options?: {
+      checkOpacity?: boolean
+      checkVisibilityCSS?: boolean
+    }) => boolean
+  }
+  if (typeof withCheck.checkVisibility === 'function') {
+    if (
+      !withCheck.checkVisibility({
+        checkOpacity: true,
+        checkVisibilityCSS: true,
+      })
+    ) {
+      return false
+    }
+  } else if (typeof getComputedStyle === 'function') {
+    for (
+      let node: HTMLElement | null = element;
+      node;
+      node = node.parentElement
+    ) {
+      const style = getComputedStyle(node)
+      if (
+        style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        style.visibility === 'collapse' ||
+        style.opacity === '0'
+      ) {
+        return false
+      }
+    }
+  }
+  if (typeof document.elementFromPoint === 'function') {
+    const rect = element.getBoundingClientRect()
+    if (rect.width > 0 && rect.height > 0) {
+      const cx = rect.left + rect.width / 2
+      const cy = rect.top + rect.height / 2
+      if (
+        cx < 0 ||
+        cy < 0 ||
+        (typeof window !== 'undefined' &&
+          (cx > window.innerWidth || cy > window.innerHeight))
+      ) {
+        return false
+      }
+      const hit = document.elementFromPoint(cx, cy)
+      if (hit && hit !== element && !element.contains(hit)) {
+        return false
+      }
+    }
+  }
+  return true
+}
+
 /**
  * Host confirmation strip for a running App's request to send a chat message.
  * Keeps focus untouched, renders the full snapshotted text as plain text,
  * announces once to screen readers when a request arrives, puts Send before
- * Cancel so Shift+Tab out of the App lands on Cancel, and accepts only a
- * trusted press of Send after `APP_ASK_COOLDOWN_MS`.
+ * Cancel so Shift+Tab out of the App lands on Cancel, keeps a fixed-height
+ * overflow hint slot so scrolling does not shift Send, and accepts only a
+ * trusted press of Send after `APP_ASK_COOLDOWN_MS` of visible time.
  */
 export function AppAskConfirm({
   pending,
@@ -80,8 +150,13 @@ export function AppAskConfirm({
   const sendButtonRef = useRef<HTMLButtonElement | null>(null)
   const textBoxRef = useRef<HTMLDivElement | null>(null)
   const shownAtRef = useRef<number>(Number.POSITIVE_INFINITY)
+  const visibleRef = useRef(false)
+  const intersectingRef = useRef(true)
   const lastRectRef = useRef<RectSnapshot | null>(null)
+  const keyDownSeenRef = useRef(false)
   const armedKeyRef = useRef<'Enter' | ' ' | null>(null)
+  const blockedKeyRef = useRef(false)
+  const blurredDuringKeyRef = useRef(false)
   const pointerDownSeenRef = useRef(false)
   const pointerArmedRef = useRef(false)
   const [overflow, setOverflow] = useState<{ id: string; more: boolean }>({
@@ -98,10 +173,49 @@ export function AppAskConfirm({
     pendingText !== undefined
   const hasMoreBelow = active && overflow.id === pendingId && overflow.more
 
-  const restartCooldown = () => {
-    shownAtRef.current = nowRef.current()
+  const clearInputState = () => {
+    keyDownSeenRef.current = false
     armedKeyRef.current = null
+    blockedKeyRef.current = false
+    blurredDuringKeyRef.current = false
+    pointerDownSeenRef.current = false
     pointerArmedRef.current = false
+  }
+
+  const markHidden = () => {
+    visibleRef.current = false
+    shownAtRef.current = Number.POSITIVE_INFINITY
+    clearInputState()
+  }
+
+  const restartCooldown = () => {
+    if (
+      !isElementReallyVisible(sendButtonRef.current) ||
+      !intersectingRef.current
+    ) {
+      markHidden()
+      return
+    }
+    visibleRef.current = true
+    shownAtRef.current = nowRef.current()
+    clearInputState()
+    lastRectRef.current = readRect(sendButtonRef.current)
+  }
+
+  const syncVisibility = (): boolean => {
+    const currentlyVisible =
+      isElementReallyVisible(sendButtonRef.current) && intersectingRef.current
+    if (!currentlyVisible) {
+      markHidden()
+      return false
+    }
+    if (!visibleRef.current) {
+      visibleRef.current = true
+      shownAtRef.current = nowRef.current()
+      clearInputState()
+      lastRectRef.current = readRect(sendButtonRef.current)
+    }
+    return true
   }
 
   const checkSendMoved = (): boolean => {
@@ -116,7 +230,7 @@ export function AppAskConfirm({
   }
 
   // Start or restart the cooldown once this exact request (id, name, text) is
-  // committed to the DOM, and check whether the message overflows vertically.
+  // committed to the DOM and really visible, and check whether the text scrolls.
   useLayoutEffect(() => {
     if (
       pendingId === undefined ||
@@ -124,17 +238,34 @@ export function AppAskConfirm({
       pendingText === undefined
     ) {
       shownAtRef.current = Number.POSITIVE_INFINITY
+      visibleRef.current = false
+      intersectingRef.current = true
       lastRectRef.current = null
+      keyDownSeenRef.current = false
       armedKeyRef.current = null
+      blockedKeyRef.current = false
+      blurredDuringKeyRef.current = false
       pointerDownSeenRef.current = false
       pointerArmedRef.current = false
       return
     }
-    shownAtRef.current = nowRef.current()
+    intersectingRef.current = true
+    keyDownSeenRef.current = false
     armedKeyRef.current = null
+    blockedKeyRef.current = false
+    blurredDuringKeyRef.current = false
     pointerDownSeenRef.current = false
     pointerArmedRef.current = false
-    lastRectRef.current = readRect(sendButtonRef.current)
+    if (isElementReallyVisible(sendButtonRef.current)) {
+      visibleRef.current = true
+      shownAtRef.current = nowRef.current()
+      lastRectRef.current = readRect(sendButtonRef.current)
+    } else {
+      visibleRef.current = false
+      shownAtRef.current = Number.POSITIVE_INFINITY
+      lastRectRef.current = null
+    }
+    if (textBoxRef.current) textBoxRef.current.scrollTop = 0
     let cancelled = false
     queueMicrotask(() => {
       if (cancelled) return
@@ -145,8 +276,8 @@ export function AppAskConfirm({
     }
   }, [pendingId, pendingName, pendingText])
 
-  // Restart the cooldown when the window regains focus, the page or Send
-  // control becomes visible again, or the Send button moves on screen.
+  // Restart the cooldown when the window regains focus, the card transitions
+  // from hidden/inert/covered to visible, or the Send button moves on screen.
   useEffect(() => {
     if (
       pendingId === undefined ||
@@ -154,24 +285,60 @@ export function AppAskConfirm({
       pendingText === undefined
     )
       return
-    const restart = () => {
-      shownAtRef.current = nowRef.current()
+
+    const clearInputs = () => {
+      keyDownSeenRef.current = false
       armedKeyRef.current = null
+      blockedKeyRef.current = false
+      blurredDuringKeyRef.current = false
+      pointerDownSeenRef.current = false
       pointerArmedRef.current = false
+    }
+    const hide = () => {
+      visibleRef.current = false
+      shownAtRef.current = Number.POSITIVE_INFINITY
+      clearInputs()
+    }
+    const restart = () => {
+      if (
+        !isElementReallyVisible(sendButtonRef.current) ||
+        !intersectingRef.current
+      ) {
+        hide()
+        return
+      }
+      visibleRef.current = true
+      shownAtRef.current = nowRef.current()
+      clearInputs()
       lastRectRef.current = readRect(sendButtonRef.current)
+    }
+    const checkVisibilityMutation = () => {
+      const currentlyVisible =
+        isElementReallyVisible(sendButtonRef.current) && intersectingRef.current
+      if (!currentlyVisible) {
+        hide()
+        return
+      }
+      if (!visibleRef.current) {
+        restart()
+        return
+      }
+      const next = readRect(sendButtonRef.current)
+      if (rectMoved(lastRectRef.current, next)) {
+        lastRectRef.current = next
+        restart()
+      }
     }
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') restart()
-      else {
-        armedKeyRef.current = null
-        pointerArmedRef.current = false
-      }
+      else hide()
     }
     const onWindowBlur = () => {
-      armedKeyRef.current = null
-      pointerArmedRef.current = false
+      clearInputs()
     }
     const onLayoutChange = () => {
+      checkVisibilityMutation()
+      if (!visibleRef.current) return
       const next = readRect(sendButtonRef.current)
       if (rectMoved(lastRectRef.current, next)) {
         lastRectRef.current = next
@@ -194,21 +361,45 @@ export function AppAskConfirm({
     }
 
     let intersectionObserver: IntersectionObserver | undefined
-    let wasVisible: boolean | undefined
     if (typeof IntersectionObserver !== 'undefined' && sendButtonRef.current) {
       intersectionObserver = new IntersectionObserver((entries) => {
         const entry = entries.at(-1)
         if (!entry) return
+        const wasIntersecting = intersectingRef.current
+        intersectingRef.current = entry.isIntersecting
         if (entry.isIntersecting) {
-          if (wasVisible === false) restart()
-          wasVisible = true
+          if (!wasIntersecting || !visibleRef.current) restart()
         } else {
-          wasVisible = false
-          armedKeyRef.current = null
-          pointerArmedRef.current = false
+          hide()
         }
       })
       intersectionObserver.observe(sendButtonRef.current)
+    }
+
+    // Observe ancestor visibility/inert changes (e.g. ArtifactRuntimeHost
+    // toggling visibility:hidden, inert, or data-visible) so time spent hidden
+    // or inert never counts toward the wait.
+    let mutationObserver: MutationObserver | undefined
+    if (typeof MutationObserver !== 'undefined' && sendButtonRef.current) {
+      mutationObserver = new MutationObserver(checkVisibilityMutation)
+      for (
+        let node: HTMLElement | null = sendButtonRef.current;
+        node;
+        node = node.parentElement
+      ) {
+        mutationObserver.observe(node, {
+          attributes: true,
+          attributeFilter: [
+            'class',
+            'style',
+            'inert',
+            'hidden',
+            'aria-hidden',
+            'data-visible',
+          ],
+        })
+      }
+      mutationObserver.observe(document.body, { childList: true })
     }
 
     return () => {
@@ -219,11 +410,15 @@ export function AppAskConfirm({
       document.removeEventListener('visibilitychange', onVisibilityChange)
       resizeObserver?.disconnect()
       intersectionObserver?.disconnect()
+      mutationObserver?.disconnect()
     }
   }, [pendingId, pendingName, pendingText])
 
+  const unnamedApp = pending?.origin.name === 'App'
   const announcement = pending
-    ? `${pending.origin.name} wants to send a message to this chat.`
+    ? unnamedApp
+      ? 'This App wants to send a message to this chat.'
+      : `${pending.origin.name} wants to send a message to this chat.`
     : ''
 
   return (
@@ -243,9 +438,13 @@ export function AppAskConfirm({
           className="flex min-w-0 flex-col gap-2 rounded-lg border border-separator bg-raised px-3 py-2.5 text-xs text-ink shadow-sm"
         >
           <p id={headingId} className="min-w-0 break-words text-ink-muted">
-            <bdi className="font-medium break-words text-ink">
-              {pending.origin.name}
-            </bdi>{' '}
+            {unnamedApp ? (
+              <span className="font-medium text-ink">This App</span>
+            ) : (
+              <bdi className="font-medium break-words text-ink">
+                {pending.origin.name}
+              </bdi>
+            )}{' '}
             wants to send this message to the chat:
           </p>
           <div
@@ -264,11 +463,18 @@ export function AppAskConfirm({
           >
             {pending.text}
           </div>
-          {hasMoreBelow && (
-            <p data-slot="app-ask-more" className="text-[11px] text-ink-muted">
-              More below — scroll to read all
-            </p>
-          )}
+          {/* Fixed-height hint slot so scrolling to the bottom never shifts Send. */}
+          <div className="h-4 min-h-4 text-[11px] leading-4 text-ink-muted">
+            {hasMoreBelow ? (
+              <span data-slot="app-ask-more">
+                More below — scroll to read all
+              </span>
+            ) : (
+              <span aria-hidden="true" className="invisible">
+                &nbsp;
+              </span>
+            )}
+          </div>
           {/* Send precedes Cancel in DOM order so Shift+Tab out of the App
               frame lands on Cancel rather than Send. Focus never moves to
               Send automatically. */}
@@ -280,7 +486,7 @@ export function AppAskConfirm({
               variant="default"
               onPointerDown={(event) => {
                 pointerDownSeenRef.current = true
-                if (!event.nativeEvent.isTrusted) {
+                if (!event.nativeEvent.isTrusted || !syncVisibility()) {
                   pointerArmedRef.current = false
                   return
                 }
@@ -293,9 +499,16 @@ export function AppAskConfirm({
               }}
               onKeyDown={(event) => {
                 if (event.key !== 'Enter' && event.key !== ' ') return
-                if (!event.nativeEvent.isTrusted || event.repeat) {
+                keyDownSeenRef.current = true
+                blurredDuringKeyRef.current = false
+                if (
+                  !event.nativeEvent.isTrusted ||
+                  event.repeat ||
+                  !syncVisibility()
+                ) {
                   event.preventDefault()
                   armedKeyRef.current = null
+                  blockedKeyRef.current = true
                   return
                 }
                 if (
@@ -304,28 +517,35 @@ export function AppAskConfirm({
                 ) {
                   event.preventDefault()
                   armedKeyRef.current = null
+                  blockedKeyRef.current = true
                   return
                 }
                 armedKeyRef.current = event.key
+                blockedKeyRef.current = false
               }}
               onBlur={() => {
+                if (keyDownSeenRef.current) blurredDuringKeyRef.current = true
                 armedKeyRef.current = null
                 pointerDownSeenRef.current = false
                 pointerArmedRef.current = false
               }}
               onClick={(event) => {
+                const keyDownSeen = keyDownSeenRef.current
                 const armedKey = armedKeyRef.current
+                const blockedKey = blockedKeyRef.current
+                const blurredDuringKey = blurredDuringKeyRef.current
                 const pointerDownSeen = pointerDownSeenRef.current
                 const pointerArmed = pointerArmedRef.current
-                armedKeyRef.current = null
-                pointerDownSeenRef.current = false
-                pointerArmedRef.current = false
+                clearInputState()
                 if (!event.nativeEvent.isTrusted) return
+                if (!syncVisibility()) return
                 if (checkSendMoved()) return
                 if (nowRef.current() - shownAtRef.current < APP_ASK_COOLDOWN_MS)
                   return
                 if (event.nativeEvent.detail === 0) {
-                  if (!armedKey && !pointerArmed) return
+                  if (pointerDownSeen && !pointerArmed) return
+                  if (blurredDuringKey) return
+                  if (keyDownSeen && (!armedKey || blockedKey)) return
                 } else if (pointerDownSeen && !pointerArmed) {
                   return
                 }

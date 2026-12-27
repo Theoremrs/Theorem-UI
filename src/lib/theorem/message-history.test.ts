@@ -71,7 +71,7 @@ test('reload keeps every non-person origin shape while leaving absent or null un
           name: 'Trip planner',
           from: 'the App "Trip planner"',
           place: 'app',
-          agentCarried: true,
+          agentCarried: 'outside_text',
         },
       }),
       sent('unnamed-app', {
@@ -80,7 +80,7 @@ test('reload keeps every non-person origin shape while leaving absent or null un
       }),
       sent('workflow', {
         text: 'Automated check-in.',
-        origin: { from: 'Nightly workflow', place: 'workflow', agentCarried: true },
+        origin: { from: 'Nightly workflow', place: 'workflow', agentCarried: 'outside_text' },
       }),
       sent('place', {
         text: 'External note.',

@@ -607,16 +607,19 @@ const ClientOperationPart: DataMessagePartComponent = ({ data }) => {
       role: 'user',
       content: [{ type: 'text', text: message }],
       metadata: { custom: { [ORIGIN_METADATA]: origin } },
-      runConfig: { custom: { theoremTurnOptions: { origin } } },
+      runConfig: {
+        custom: {
+          theoremTurnOptions: { origin },
+          theoremContextReferences: [],
+        },
+      },
     })
   }
   return (
     <div
       data-slot="theorem-present"
       className="aui-p-present my-2 flex flex-col gap-3"
-      onPointerDownCapture={press.note}
-      onClickCapture={press.note}
-      onKeyDownCapture={press.note}
+      {...press.handlers}
     >
       {actionError && (
         <div

@@ -2,6 +2,7 @@ import { TheoremError } from '@theoremharness/sdk'
 
 const PREFIX = 'theorem.pending-send:'
 const REFUSED_PREFIX = 'theorem.refused-send:'
+const REFUSED_ORIGIN_PREFIX = 'theorem.refused-origin:'
 /** The model a turn names cannot run, so replaying that turn fails the same way. */
 const MODEL_SETUP_FAILURES = new Set([
   'chat_model_credential_missing',
@@ -38,7 +39,17 @@ const OUTCOME_UNRESOLVED = new Set([
  * say nothing about the send itself.
  */
 const NO_VERDICT = new Set([401, 403, 408, 425, 429])
-type SendOwner = { tenantId: string; principalId: string }
+export type SendOwner = { tenantId: string; principalId: string }
+
+/** A refused App or card send retained in session storage for its account and thread. */
+export interface StoredRefusedOriginSend {
+  readonly text: string
+  readonly reason: string
+  readonly origin: unknown
+  readonly agent?: string
+  readonly contextReferences?: ReadonlyArray<unknown>
+  readonly owner?: SendOwner
+}
 type PendingSend = {
   body: string
   key: string
@@ -194,6 +205,8 @@ export class RefusedSend extends TheoremError {
     body: unknown,
     readonly agent?: string,
     readonly origin?: unknown,
+    readonly contextReferences?: ReadonlyArray<unknown>,
+    readonly owner?: SendOwner,
   ) {
     super({ statusCode, body })
   }
@@ -270,6 +283,8 @@ export function createSendRecovery(
   const refusedSlot = (threadId: string, agent?: string) => agent
     ? `${REFUSED_PREFIX}recipient:${JSON.stringify([threadId, agent])}`
     : `${REFUSED_PREFIX}${threadId}`
+  const refusedOriginSlot = (threadId: string) =>
+    `${REFUSED_ORIGIN_PREFIX}${threadId}`
   const read = (threadId: string): PendingSend | undefined => {
     const value = storage.getItem(slot(threadId))
     return value ? (JSON.parse(value) as PendingSend) : undefined
@@ -407,15 +422,25 @@ export function createSendRecovery(
       const body = await response.json().catch(() => undefined)
       if (!response.ok) {
         if (!read(threadId) && body?.code !== 'chat_run_start_pending') {
-          const { text: refused, agent, origin: refusedOrigin } = JSON.parse(
-            pending.body,
-          )
+          const {
+            text: refused,
+            agent,
+            origin: refusedOrigin,
+            contextReferences,
+          } = JSON.parse(pending.body) as {
+            text: string
+            agent?: string
+            origin?: unknown
+            contextReferences?: ReadonlyArray<unknown>
+          }
           throw new RefusedSend(
             refused,
             response.status,
             body,
             agent,
             refusedOrigin,
+            Array.isArray(contextReferences) ? contextReferences : undefined,
+            pending.owner,
           )
         }
         throw new TheoremError({ statusCode: response.status, body })
@@ -463,6 +488,55 @@ export function createSendRecovery(
       const text = storage.getItem(refusedSlot(threadId, agent))
       if (text !== null) storage.removeItem(refusedSlot(threadId, agent))
       return text ?? undefined
+    },
+    /** Keeps a refused originated send in session storage for its thread and account. */
+    holdRefusedOrigin(threadId: string, record: StoredRefusedOriginSend) {
+      storage.setItem(refusedOriginSlot(threadId), JSON.stringify(record))
+    },
+    /** Reads a refused originated send only when the signed-in account matches its owner. */
+    readRefusedOrigin(
+      threadId: string,
+      owner?: SendOwner | null,
+    ): StoredRefusedOriginSend | undefined {
+      const raw = storage.getItem(refusedOriginSlot(threadId))
+      if (raw === null) return undefined
+      try {
+        const parsed = JSON.parse(raw) as unknown
+        if (!isRecord(parsed)) return undefined
+        if (typeof parsed.text !== 'string' || typeof parsed.reason !== 'string')
+          return undefined
+        const storedOwner = isRecord(parsed.owner) &&
+          typeof parsed.owner.tenantId === 'string' &&
+          typeof parsed.owner.principalId === 'string'
+          ? {
+              tenantId: parsed.owner.tenantId,
+              principalId: parsed.owner.principalId,
+            }
+          : undefined
+        if (
+          !storedOwner ||
+          !owner ||
+          owner.tenantId !== storedOwner.tenantId ||
+          owner.principalId !== storedOwner.principalId
+        ) {
+          return undefined
+        }
+        return {
+          text: parsed.text,
+          reason: parsed.reason,
+          origin: parsed.origin,
+          ...(typeof parsed.agent === 'string' ? { agent: parsed.agent } : {}),
+          ...(Array.isArray(parsed.contextReferences)
+            ? { contextReferences: parsed.contextReferences }
+            : {}),
+          owner: storedOwner,
+        }
+      } catch {
+        return undefined
+      }
+    },
+    clearRefusedOrigin(threadId: string) {
+      storage.removeItem(refusedOriginSlot(threadId))
     },
   }
 }

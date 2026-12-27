@@ -104,6 +104,22 @@ export const dropQueued = (
   useDossierQueue.setState({ buckets: others })
 }
 
+/** Drops every held question for one App across all conversations (e.g. when stopped). */
+export const dropQueuedForDocument = (documentId: string): void => {
+  const suffix = `\u0000${documentId}`
+  const { buckets } = useDossierQueue.getState()
+  let changed = false
+  const remaining: Record<string, ReadonlyArray<Queued>> = {}
+  for (const [key, value] of Object.entries(buckets)) {
+    if (key.endsWith(suffix)) {
+      changed = true
+    } else {
+      remaining[key] = value
+    }
+  }
+  if (changed) useDossierQueue.setState({ buckets: remaining })
+}
+
 /** Empties every held question across all conversations (e.g. account change / sign-out). */
 export const clearDossierQueue = (): void => {
   useDossierQueue.setState({ buckets: {} })
@@ -121,17 +137,21 @@ export const undelivered = (question: Queued, reason: string): void => {
   })
 }
 
-// Clear held questions on sign-out or account change so another account never
-// inherits them.
-let initializingSessionOwner = true
-let lastOwnerKey: string | null | undefined
+// Clear held questions on sign-out, page leave, or account change so another
+// account never inherits them. Learning who is signed in for the first time,
+// or refreshing as the same person, is not a change.
+let lastOwnerKey: string | undefined
 subscribeSessionOwner((owner) => {
   const next = owner
     ? `${owner.tenantId}\u0000${owner.personKey ?? owner.principalId}`
     : null
-  if (!initializingSessionOwner && (next === null || lastOwnerKey !== next)) {
+  if (next === null) {
+    lastOwnerKey = undefined
+    clearDossierQueue()
+    return
+  }
+  if (lastOwnerKey !== undefined && lastOwnerKey !== next) {
     clearDossierQueue()
   }
   lastOwnerKey = next
 })
-initializingSessionOwner = false

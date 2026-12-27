@@ -13,13 +13,14 @@ import {
 import { defaultDirectiveFormatter, useAui, useAuiState } from '@assistant-ui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ConversationRecipientProvider, useConversationRecipient } from './conversation-recipient'
-import { organizationAgentsKey, reconcileChosenAgent, useChosenAgent } from './organization-agents'
+import { organizationAgentsKey, recipientDraftKey, reconcileChosenAgent, useChosenAgent } from './organization-agents'
 import { toastManager } from '@/components/coss/toast'
 import { TheoremError } from '@theoremharness/sdk'
 import type { ChatModelRunOptions, ChatModelRunResult } from '@assistant-ui/react'
 import { act, createElement, useEffect, useState } from 'react'
 import { cleanup, render, waitFor } from '../../../test/workspace'
 import { ComposerSavedSend } from '@/components/chat/composer-saved-send'
+import { useComposerReferences } from '@/components/chat/composer-references'
 import { usePlanning, useWebSearch } from '@/components/chat/composer-tools'
 import { usePendingStyle } from './response-styles'
 import {
@@ -35,6 +36,7 @@ import {
   clearRefusedOriginSends,
   createHistoryAdapter,
   createThreadListAdapter,
+  dismissRefusedOriginSend,
   runTurn,
   retrySavedSend,
   tailRun,
@@ -46,6 +48,7 @@ type Send = {
   key: string
   text: string
   agent?: string
+  contextReferences?: Array<unknown>
   capabilityScope?: string[]
   webResearch?: boolean
   planning?: boolean
@@ -272,7 +275,7 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
       ...(model ? { model } : {}),
       ...(executionMode ? { executionMode } : {}),
       ...Object.fromEntries(
-        ['responseStyle', 'uploadIds', 'responseDetail', 'effort', 'maxOutputTokens', 'runBudget', 'origin'].flatMap((field) =>
+        ['responseStyle', 'uploadIds', 'responseDetail', 'effort', 'maxOutputTokens', 'runBudget', 'origin', 'contextReferences'].flatMap((field) =>
           field in limits ? [[field, (limits as Record<string, unknown>)[field]]] : [],
         ),
       ),
@@ -1964,12 +1967,35 @@ test('skill directives inside App or card message text are not sent as skill req
   expect(sends[0]?.skills).toBeUndefined()
 })
 
-test('a refused send with an origin never enters the person’s composer and stays visible with Retry carrying its origin', async () => {
+test('a refused send with an origin survives reload for its account and thread, never enters the composer, and retries with its own references and agent', async () => {
   clearRefusedOriginSends()
   const threadId = `thread-refused-origin-${crypto.randomUUID()}`
+  const otherThreadId = `thread-other-${crypto.randomUUID()}`
   const origin = { kind: 'app', name: 'Budget App' }
-  const appOptions = options('Recalculate totals')
-  appOptions.runConfig = { custom: { theoremTurnOptions: { origin } } }
+  const appRef = {
+    label: 'Budget App',
+    location: {
+      resource: {
+        kind: 'graph-object' as const,
+        objectId: 'app-budget',
+        objectType: 'theorem.app',
+      },
+    },
+    excerpt: '{"total":42}',
+  }
+  const baseOptions = options('Recalculate totals')
+  const appOptions: ChatModelRunOptions = {
+    ...baseOptions,
+    runConfig: {
+      custom: {
+        theoremTurnOptions: {
+          origin,
+          agent: 'agent-finance',
+          contextReferences: [appRef],
+        },
+      },
+    },
+  }
   ;(appOptions.messages[0] as unknown as { metadata: { custom: Record<string, unknown> } }).metadata = {
     custom: { [ORIGIN_METADATA]: origin },
   }
@@ -1978,14 +2004,14 @@ test('a refused send with an origin never enters the person’s composer and sta
   expect(pendingSendKey(threadId)).toBeDefined()
 
   answers = [revisionConflict()]
-  const { composer, retry } = await openChat(threadId)
-  await retry()
+  const firstOpen = await openChat(threadId)
+  await firstOpen.retry()
 
   // The refused App words never go into the person's composer.
   const refusedCard = await waitFor(() =>
     document.body.querySelector<HTMLElement>('[data-slot="refused-origin-send"]'),
   )
-  expect(composer()?.textContent).toBe('')
+  expect(firstOpen.composer()?.textContent).toBe('')
   expect(takeRefusedText(threadId)).toBeUndefined()
   expect(refusedCard.textContent).toContain('From the App Budget App')
   expect(refusedCard.querySelector('bdi')?.textContent).toBe('Budget App')
@@ -1994,8 +2020,54 @@ test('a refused send with an origin never enters the person’s composer and sta
     refusedCard.querySelector('[data-slot="refused-origin-text"]')?.textContent,
   ).toBe('Recalculate totals')
 
-  // Clicking Retry with a trusted press resends with the exact origin.
-  const retryButton = [...refusedCard.querySelectorAll('button')].find(
+  // Simulate a page reload (pagehide clears in-memory state; sessionStorage remains).
+  await cleanup()
+  window.dispatchEvent(new Event('pagehide'))
+  clearRefusedOriginSends()
+
+  // Different account does NOT see the refused send.
+  bootstrapPrincipal = 'other-person'
+  await bootstrap(true)
+  await openChat(threadId)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(document.body.querySelector('[data-slot="refused-origin-send"]')).toBeNull()
+  await cleanup()
+
+  // Same account in a different conversation does NOT see the refused send.
+  bootstrapPrincipal = 'person'
+  await bootstrap(true)
+  await openChat(otherThreadId)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(document.body.querySelector('[data-slot="refused-origin-send"]')).toBeNull()
+  await cleanup()
+
+  // Same account in the same conversation restores the refused send after reload.
+  await openChat(threadId)
+  const reloadedCard = await waitFor(() =>
+    document.body.querySelector<HTMLElement>('[data-slot="refused-origin-send"]'),
+  )
+  expect(reloadedCard.textContent).toContain('From the App Budget App')
+  expect(
+    reloadedCard.querySelector('[data-slot="refused-origin-text"]')?.textContent,
+  ).toBe('Recalculate totals')
+
+  // Stage an unrelated reference in the person's composer draft: Retry must NOT
+  // attach or consume it, and must resend the refused turn's own references + agent.
+  const draftRef = {
+    label: 'Secret draft note',
+    location: {
+      resource: {
+        kind: 'graph-object' as const,
+        objectId: 'doc-secret',
+        objectType: 'theorem.document',
+      },
+    },
+    excerpt: 'private draft',
+  }
+  const draftKey = recipientDraftKey(threadId, null)
+  useComposerReferences.getState().addForDraft(draftKey, draftRef)
+
+  const retryButton = [...reloadedCard.querySelectorAll('button')].find(
     (b) => b.textContent === 'Retry',
   )!
   await act(async () => {
@@ -2006,5 +2078,12 @@ test('a refused send with an origin never enters the person’s composer and sta
   await waitFor(() => sends.length === 3)
   expect(sends.at(-1)?.text).toBe('Recalculate totals')
   expect(sends.at(-1)?.origin).toEqual(origin)
+  expect(sends.at(-1)?.agent).toBe('agent-finance')
+  expect(sends.at(-1)?.contextReferences).toEqual([appRef])
+  // The person's draft references were left untouched.
+  expect(useComposerReferences.getState().forDraft(draftKey)).toEqual([draftRef])
+
+  useComposerReferences.getState().consumeForDraft(draftKey, [draftRef])
+  dismissRefusedOriginSend(threadId)
   clearRefusedOriginSends()
 })

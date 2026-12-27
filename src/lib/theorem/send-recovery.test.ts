@@ -458,13 +458,23 @@ test.each([
   expect(recovery.has('thread-1')).toBe(false)
 })
 
-test('a refused replay preserves the saved request’s origin', async () => {
+test('a refused replay preserves the saved request’s origin, contextReferences, and owner, and refused-origin storage is scoped to account and thread', async () => {
   let attempt = 0
   const origin = { kind: 'app', name: 'Trip planner' }
+  const contextReferences = [{ label: 'Trip App', excerpt: '{}' }]
+  const storage = storageFixture()
   const recovery = createSendRecovery(
-    storageFixture(),
+    storage,
     Object.assign(
-      async () => {
+      async (input: RequestInfo | URL) => {
+        const url = input instanceof Request ? input.url : String(input)
+        if (url.endsWith('/api/chat/v1/bootstrap')) {
+          return Response.json({
+            csrfToken: 'csrf',
+            tenantId: 't1',
+            principalId: 'alice',
+          })
+        }
         attempt += 1
         if (attempt === 1)
           return Response.json(
@@ -476,23 +486,69 @@ test('a refused replay preserves the saved request’s origin', async () => {
       { preconnect: fetch.preconnect },
     ),
   )
+  await recovery.fetch('https://example.test/api/chat/v1/bootstrap')
   await recovery.fetch(
     'https://example.test/api/chat/v1/threads/thread-1/messages',
     {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        'X-CSRF-Token': 'csrf',
         'Idempotency-Key': 'key-origin-1',
         'If-Match': '1',
       },
-      body: JSON.stringify({ text: 'App prompt', origin }),
+      body: JSON.stringify({
+        text: 'App prompt',
+        origin,
+        agent: 'agent-1',
+        contextReferences,
+      }),
     },
   )
 
   const error = await replayed(recovery)
   expect(error).toBeInstanceOf(RefusedSend)
-  expect((error as RefusedSend).text).toBe('App prompt')
-  expect((error as RefusedSend).origin).toEqual(origin)
+  const refused = error as RefusedSend
+  expect(refused.text).toBe('App prompt')
+  expect(refused.origin).toEqual(origin)
+  expect(refused.agent).toBe('agent-1')
+  expect(refused.contextReferences).toEqual(contextReferences)
+  expect(refused.owner).toEqual({ tenantId: 't1', principalId: 'alice' })
+
+  // Persisting and reading back across a reload requires matching account and thread.
+  recovery.holdRefusedOrigin('thread-1', {
+    text: refused.text,
+    reason: 'Conflict',
+    origin: refused.origin,
+    agent: refused.agent,
+    contextReferences: refused.contextReferences,
+    owner: refused.owner,
+  })
+  const reloaded = createSendRecovery(
+    storage,
+    Object.assign(async () => new Response(), { preconnect: fetch.preconnect }),
+  )
+  expect(reloaded.readRefusedOrigin('thread-1', null)).toBeUndefined()
+  expect(
+    reloaded.readRefusedOrigin('thread-1', { tenantId: 't1', principalId: 'bob' }),
+  ).toBeUndefined()
+  expect(
+    reloaded.readRefusedOrigin('thread-2', { tenantId: 't1', principalId: 'alice' }),
+  ).toBeUndefined()
+  expect(
+    reloaded.readRefusedOrigin('thread-1', { tenantId: 't1', principalId: 'alice' }),
+  ).toEqual({
+    text: 'App prompt',
+    reason: 'Conflict',
+    origin,
+    agent: 'agent-1',
+    contextReferences,
+    owner: { tenantId: 't1', principalId: 'alice' },
+  })
+  reloaded.clearRefusedOrigin('thread-1')
+  expect(
+    reloaded.readRefusedOrigin('thread-1', { tenantId: 't1', principalId: 'alice' }),
+  ).toBeUndefined()
 })
 
 test.each([

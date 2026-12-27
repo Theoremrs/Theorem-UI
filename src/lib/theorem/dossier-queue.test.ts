@@ -7,6 +7,7 @@ import { questionBinding } from './app-dossier'
 import {
   clearDossierQueue,
   dropQueued,
+  dropQueuedForDocument,
   hold,
   queued,
   sent,
@@ -66,15 +67,25 @@ test('questions are held with the conversation and the App they were asked from'
   expect(queued('thread-b', 'doc-2')).toEqual([])
 })
 
-test('dropQueued removes one App’s held questions and clearDossierQueue empties all buckets', async () => {
+test('dropQueued removes one App’s held questions, dropQueuedForDocument removes them across every conversation, and clearDossierQueue empties all buckets', async () => {
   reset()
-  const a = await askedIn('thread-a', 'doc-1', 'one')
-  const b = await askedIn('thread-a', 'doc-2', 'two')
-  hold(a)
-  hold(b)
+  const a1 = await askedIn('thread-a', 'doc-1', 'one')
+  const b1 = await askedIn('thread-b', 'doc-1', 'elsewhere')
+  const a2 = await askedIn('thread-a', 'doc-2', 'two')
+  hold(a1)
+  hold(b1)
+  hold(a2)
   dropQueued('thread-a', 'doc-1')
   expect(queued('thread-a', 'doc-1')).toEqual([])
-  expect(queued('thread-a', 'doc-2')).toEqual([b])
+  expect(queued('thread-b', 'doc-1')).toEqual([b1])
+  expect(queued('thread-a', 'doc-2')).toEqual([a2])
+
+  hold(a1)
+  dropQueuedForDocument('doc-1')
+  expect(queued('thread-a', 'doc-1')).toEqual([])
+  expect(queued('thread-b', 'doc-1')).toEqual([])
+  expect(queued('thread-a', 'doc-2')).toEqual([a2])
+
   clearDossierQueue()
   expect(useDossierQueue.getState().buckets).toEqual({})
 })

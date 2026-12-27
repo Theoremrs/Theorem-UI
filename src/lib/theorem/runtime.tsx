@@ -58,8 +58,10 @@ import {
 import { documentThreadIds } from '@/lib/documents/ask-store'
 import { settleKitExpression, useKitClock, useKitSource } from '@/lib/kit/store'
 import {
+  clearRefusedOriginSend,
   describeError,
   describeRunFailure,
+  holdRefusedOriginSend,
   holdRefusedText,
   hasStatus,
   mutate,
@@ -67,6 +69,7 @@ import {
   pendingSendKey,
   pendingSendHasOwner,
   pendingSendResponseStyle,
+  readRefusedOriginSend,
   recoverPendingSend,
   subscribeSessionOwner,
   takeRefusedText,
@@ -762,20 +765,53 @@ export interface RefusedOriginSend {
   readonly reason: string
   readonly origin: DisplayOrigin
   readonly outgoing?: MessageOrigin
+  readonly agent?: string
+  readonly contextReferences?: ReadonlyArray<TheoremContextReference>
 }
 
 const useRefusedOriginSends = create<
   Partial<Record<string, RefusedOriginSend>>
 >(() => ({}))
 
+export function hydrateRefusedOriginSend(threadId: string) {
+  if (useRefusedOriginSends.getState()[threadId]) return
+  const stored = readRefusedOriginSend(threadId)
+  if (!stored) return
+  const displayOrigin = readDisplayOrigin(stored.origin)
+  if (!displayOrigin) return
+  useRefusedOriginSends.setState({
+    [threadId]: {
+      text: stored.text,
+      reason: stored.reason,
+      origin: displayOrigin,
+      outgoing: outgoingOrigin(stored.origin),
+      ...(stored.agent ? { agent: stored.agent } : {}),
+      ...(Array.isArray(stored.contextReferences)
+        ? {
+            contextReferences:
+              stored.contextReferences as ReadonlyArray<TheoremContextReference>,
+          }
+        : {}),
+    },
+  })
+}
+
 export function useRefusedOriginSend(): RefusedOriginSend | undefined {
   const threadId = useAuiState((state) => state.threadListItem.remoteId)
+  useEffect(() => {
+    if (!threadId) return
+    hydrateRefusedOriginSend(threadId)
+    return subscribeSessionOwner((owner) => {
+      if (owner) hydrateRefusedOriginSend(threadId)
+    })
+  }, [threadId])
   return useRefusedOriginSends((state) =>
     threadId ? state[threadId] : undefined,
   )
 }
 
 export function dismissRefusedOriginSend(threadId: string) {
+  clearRefusedOriginSend(threadId)
   useRefusedOriginSends.setState({ [threadId]: undefined })
 }
 
@@ -783,21 +819,21 @@ export function clearRefusedOriginSends() {
   useRefusedOriginSends.setState({}, true)
 }
 
-let initializingOriginSendOwner = true
-let lastOriginSendOwnerKey: string | null | undefined
+let lastOriginSendOwnerKey: string | undefined
 subscribeSessionOwner((owner) => {
   const next = owner
     ? `${owner.tenantId}\u0000${owner.personKey ?? owner.principalId}`
     : null
-  if (
-    !initializingOriginSendOwner &&
-    (next === null || lastOriginSendOwnerKey !== next)
-  ) {
+  if (next === null) {
+    lastOriginSendOwnerKey = undefined
+    clearRefusedOriginSends()
+    return
+  }
+  if (lastOriginSendOwnerKey !== undefined && lastOriginSendOwnerKey !== next) {
     clearRefusedOriginSends()
   }
   lastOriginSendOwnerKey = next
 })
-initializingOriginSendOwner = false
 
 function noteSavedSend(threadId: string, state: SavedSendState | undefined) {
   useSavedSends.setState({ [threadId]: state })
@@ -856,12 +892,27 @@ export async function retrySavedSend(threadId: string, signal = new AbortControl
       if (displayOrigin) {
         // Words with an origin never go back into the person's composer: keep
         // them visible with their label, reason and Retry carrying the origin.
+        const reason = describeError(error)
+        const outgoing = outgoingOrigin(error.origin)
+        const contextReferences = Array.isArray(error.contextReferences)
+          ? (error.contextReferences as ReadonlyArray<TheoremContextReference>)
+          : undefined
+        holdRefusedOriginSend(threadId, {
+          text: error.text,
+          reason,
+          origin: outgoing ?? error.origin,
+          ...(error.agent ? { agent: error.agent } : {}),
+          ...(contextReferences ? { contextReferences } : {}),
+          ...(error.owner ? { owner: error.owner } : {}),
+        })
         useRefusedOriginSends.setState({
           [threadId]: {
             text: error.text,
-            reason: describeError(error),
+            reason,
             origin: displayOrigin,
-            outgoing: outgoingOrigin(error.origin),
+            outgoing,
+            ...(error.agent ? { agent: error.agent } : {}),
+            ...(contextReferences ? { contextReferences } : {}),
           },
         })
       } else {
@@ -893,7 +944,17 @@ export function useRetryRefusedOriginSend() {
       role: 'user',
       content: [{ type: 'text', text: refused.text }],
       metadata: { custom: { [ORIGIN_METADATA]: refused.outgoing } },
-      runConfig: { custom: { theoremTurnOptions: { origin: refused.outgoing } } },
+      runConfig: {
+        custom: {
+          theoremTurnOptions: {
+            origin: refused.outgoing,
+            ...(refused.agent ? { agent: refused.agent } : {}),
+          },
+          theoremContextReferences: refused.contextReferences
+            ? [...refused.contextReferences]
+            : [],
+        },
+      },
     })
   }
 }
@@ -1000,6 +1061,7 @@ export function createHistoryAdapter(
         throw error
       }
       reportSavedSend(remoteId, history)
+      hydrateRefusedOriginSend(remoteId)
       const { snapshot, repository, runId } = history
       settleKitExpression(snapshot.figureExpression)
       if (!runId) return repository
@@ -1135,9 +1197,9 @@ export async function* runTurn(
   let didAccept = false
   try {
     for await (const step of result) {
-      const custom = step.metadata?.custom as
+      const stepCustom = step.metadata?.custom as
         { theoremRunId?: string } | undefined
-      runId = custom?.theoremRunId ?? runId
+      runId = stepCustom?.theoremRunId ?? runId
       if (!didAccept && runId) {
         noteLiveRun(threadId, runId)
         accepted?.()
@@ -1276,7 +1338,7 @@ function useTheoremThreadRuntime() {
           // The composer's context, Web, Plan and Code mode toggles, client surface and connection choice, read at each send like the model pick.
           // The skills picked in the draft ride as structured ids, so the harness loads them.
           const draftText = options.messages.at(-1)?.content.map((part) => part.type === 'text' ? part.text : '').join('\n') ?? ''
-          const added = {...(references.length ? {contextReferences:references} : {}),...webTurnOptions(),...planningTurnOptions(localId,remoteId),...codingTurnOptions(localId,remoteId),...clientSurfaceTurnOptions(),...connectionTurnOptions(localId,remoteId),...(originated ? {} : skillTurnOptions(draftText)),...(inheritedOrigin ? {origin:inheritedOrigin} : {}),...generationTurnOptions(remoteId),...recipient,...style}
+          const added = {...(references.length ? {contextReferences:references} : {}),...webTurnOptions(),...planningTurnOptions(localId,remoteId),...codingTurnOptions(localId,remoteId),...clientSurfaceTurnOptions(),...connectionTurnOptions(localId,remoteId),...(originated ? {} : skillTurnOptions(draftText)),...(inheritedOrigin ? {origin:inheritedOrigin} : {}),...generationTurnOptions(remoteId),...(configured?.agent !== undefined ? {} : recipient),...style}
           const composed = Object.keys(added).length ? {
             ...options,
             runConfig:{...options.runConfig,custom:{...custom,theoremTurnOptions:{...configured,...added}}},

@@ -64,7 +64,7 @@ import {
 import type { ConversationMessage, Displayed } from '@/lib/theorem/app-dossier'
 import {
   clearDossierQueue,
-  dropQueued,
+  dropQueuedForDocument,
   hold,
   queued,
   sent,
@@ -1008,8 +1008,7 @@ function useAppDossier(
     cancelWaitingRef.current = cancelWaiting
   })
   const dropAppQueue = useCallback(() => {
-    const liveConversation = readRuntimeConversation(runtimeRef.current.aui)
-    if (liveConversation) dropQueued(liveConversation, app.documentId)
+    dropQueuedForDocument(app.documentId)
   }, [app.documentId])
   // What this App is holding in this conversation, from the queue's store: a
   // revision flip unmounts this view and mounts the next, and the questions
@@ -1207,23 +1206,28 @@ function useAppDossier(
       )
     }
   }, [aui, conversation, elsewhere, threadShown, cancelWaiting])
-  // Signing out or switching accounts cancels waiting requests and empties the
-  // held queue so another account never inherits them.
+  // Signing out, leaving the page, or switching accounts cancels waiting
+  // requests and empties the held queue so another account never inherits them.
+  // Learning who is signed in for the first time, or refreshing as the same
+  // person, is not a change.
   useEffect(() => {
-    let initializing = true
-    let lastOwnerKey: string | null | undefined
-    const stop = subscribeSessionOwner((owner) => {
+    let lastOwnerKey: string | undefined
+    return subscribeSessionOwner((owner) => {
       const next = owner
         ? `${owner.tenantId}\u0000${owner.personKey ?? owner.principalId}`
         : null
-      if (!initializing && (next === null || lastOwnerKey !== next)) {
+      if (next === null) {
+        lastOwnerKey = undefined
+        cancelPendingAsk('The session changed before the message was sent.')
+        clearDossierQueue()
+        return
+      }
+      if (lastOwnerKey !== undefined && lastOwnerKey !== next) {
         cancelPendingAsk('The session changed before the message was sent.')
         clearDossierQueue()
       }
       lastOwnerKey = next
     })
-    initializing = false
-    return stop
   }, [cancelPendingAsk])
   // Unmounting the App cancels any waiting request.
   useEffect(

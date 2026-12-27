@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import {
   cleanOriginName,
   messageOrigin,
@@ -10,17 +10,6 @@ import {
   validateOriginMessageText,
 } from './message-origin'
 import { createPressGate } from './person-press'
-
-const saved = Object.getOwnPropertyDescriptor(navigator, 'userActivation')
-const activation = (isActive: boolean) =>
-  Object.defineProperty(navigator, 'userActivation', {
-    configurable: true,
-    value: { isActive },
-  })
-afterEach(() => {
-  if (saved) Object.defineProperty(navigator, 'userActivation', saved)
-  else delete (navigator as { userActivation?: unknown }).userActivation
-})
 
 test('origin names strip controls, bidi marks, invisible fillers and tags, keep emoji sequences, and cap at 200 code points', () => {
   expect(messageOrigin('app', '  Trip\n planner ')).toEqual({
@@ -38,14 +27,14 @@ test('origin names strip controls, bidi marks, invisible fillers and tags, keep 
       '\u0007\u202EPlan\u200B\u200C\u200E\u200F\u2060\u2064\uFEFF\u00AD\u2800\u3164\uFFA0\u115F\u1160\u{E0001}\u{E007F}\u0085ner',
     ),
   ).toBe('Plan ner')
-  // Only invisible characters fall back to the default App/card label.
+  // Only invisible or format characters fall back to the default App/card label.
   expect(
     messageOrigin(
       'app',
-      '\u200B\u200C\u200D\u2060\uFEFF\u00AD\u2800\u3164\uFFA0\u115F\u1160\u{E0020}',
+      '\u034F\u0600\u06DD\u070F\u0890\u08E2\u17B4\u180B\u180E\u200B\u200C\u200D\u2060\u2065\u206A\uFEFF\u00AD\u2800\u3164\uFFA0\u115F\u1160\uFFF9\u{110BD}\u{110CD}\u{13430}\u{1BCA0}\u{1D173}\u{E0020}\u{E0100}',
     ),
   ).toEqual({ kind: 'app', name: 'App' })
-  expect(messageOrigin('card', '\u0085\u2800\u3164')).toEqual({
+  expect(messageOrigin('card', '\u0085\u2800\u3164\u034F\u180E')).toEqual({
     kind: 'card',
     name: 'card',
   })
@@ -54,7 +43,7 @@ test('origin names strip controls, bidi marks, invisible fillers and tags, keep 
     kind: 'app',
     name: 'Family 👨‍👩‍👧‍👦 👩‍💻 🏳️‍🌈 مرحبا',
   })
-  // 200 Unicode code points (same unit as Rust chars().count()).
+  // 200 Unicode scalar values (code points).
   expect([...messageOrigin('app', '🙂'.repeat(300)).name]).toHaveLength(200)
 })
 
@@ -69,7 +58,7 @@ test('display origins always label non-person messages while leaving absent or n
       name: 'Trip planner',
       from: 'the App "Trip planner"',
       place: 'app',
-      agentCarried: true,
+      agentCarried: 'outside_text',
     }),
   ).toEqual({ kind: 'app', name: 'Trip planner' })
   expect(
@@ -94,7 +83,7 @@ test('display origins always label non-person messages while leaving absent or n
       readDisplayOrigin({
         from: '  \u202EWorkflow bot\u200B ',
         place: 'automation',
-        agentCarried: true,
+        agentCarried: 'outside_text',
       })!,
     ),
   ).toEqual({ prefix: 'From ', name: 'Workflow bot' })
@@ -155,90 +144,222 @@ test('origin message validation refuses disallowed characters or invisible-only 
   // Tag characters U+E0000-U+E00FF.
   expect(validateOriginMessageText('hi \u{E0001} there')).toBeDefined()
   expect(validateOriginMessageText('hi \u{E007F} there')).toBeDefined()
-  // Nothing visible left (including U+0085 NEL and invisible fillers).
+  // Nothing visible left (including U+0085 NEL, format controls, variation selectors, and invisible fillers).
   expect(validateOriginMessageText('   \t\n\r\u0085  ')).toBeDefined()
   expect(validateOriginMessageText('\u200B\u2800\u3164\uFEFF')).toBeDefined()
+  expect(
+    validateOriginMessageText(
+      '\u034F\u0600\u06DD\u070F\u0890\u08E2\u17B4\u180B\u180E\u2065\u206A\uFFF9\u{110BD}\u{110CD}\u{13430}\u{1BCA0}\u{1D173}\u{E0100}',
+    ),
+  ).toBeDefined()
 })
 
-test('card press gate accepts only one trusted pointer or non-repeated Enter/Space press on an enabled action control', () => {
+test('card press gate allows one action per trusted card interaction without enumerating control types', () => {
   let now = 10_000
   const gate = createPressGate(() => now)
+  const card = document.createElement('div')
   const button = document.createElement('button')
-  const disabledButton = document.createElement('button')
-  disabledButton.disabled = true
-  const plainDiv = document.createElement('div')
-  document.body.append(button, disabledButton, plainDiv)
+  button.setAttribute('data-aui', 'button')
+  const select = document.createElement('select')
+  const listContent = document.createElement('div')
+  const outside = document.createElement('button')
+  card.append(button, select, listContent)
+  document.body.append(card, outside)
   try {
-    activation(true)
     expect(gate.consume()).toBe(false)
 
-    // Untrusted event or non-action element or disabled button does not count.
-    gate.note({ type: 'click', isTrusted: false, detail: 1, target: button })
-    expect(gate.consume()).toBe(false)
-    gate.note({ type: 'click', isTrusted: true, detail: 1, target: plainDiv })
+    // Untrusted event, outer card container itself, or element outside card does not arm.
+    gate.note({
+      type: 'click',
+      isTrusted: false,
+      detail: 1,
+      target: button,
+      currentTarget: card,
+    })
     expect(gate.consume()).toBe(false)
     gate.note({
       type: 'click',
       isTrusted: true,
       detail: 1,
-      target: disabledButton,
+      target: card,
+      currentTarget: card,
+    })
+    expect(gate.consume()).toBe(false)
+    gate.note({
+      type: 'click',
+      isTrusted: true,
+      detail: 1,
+      target: outside,
+      currentTarget: card,
     })
     expect(gate.consume()).toBe(false)
 
-    // One trusted pointer press allows exactly one action (single-use).
-    gate.note({ type: 'pointerdown', isTrusted: true, target: button })
-    gate.note({ type: 'click', isTrusted: true, detail: 1, target: button })
+    // Multi-event pointer interaction (pointerdown -> pointerup -> click -> change)
+    // yields one action, and a second action in the same interaction is refused.
+    gate.note({
+      type: 'pointerdown',
+      isTrusted: true,
+      target: button,
+      currentTarget: card,
+    })
+    gate.note({
+      type: 'pointerup',
+      isTrusted: true,
+      target: button,
+      currentTarget: card,
+    })
+    gate.note({
+      type: 'click',
+      isTrusted: true,
+      detail: 1,
+      target: button,
+      currentTarget: card,
+    })
+    expect(gate.consume()).toBe(true)
+    gate.note({
+      type: 'change',
+      isTrusted: true,
+      target: button,
+      currentTarget: card,
+    })
+    expect(gate.consume()).toBe(false)
+
+    // Clicking a non-button item inside the card (e.g. ListViewItem content) works once.
+    gate.note({
+      type: 'pointerdown',
+      isTrusted: true,
+      target: listContent,
+      currentTarget: card,
+    })
+    gate.note({
+      type: 'click',
+      isTrusted: true,
+      detail: 1,
+      target: listContent,
+      currentTarget: card,
+    })
     expect(gate.consume()).toBe(true)
     expect(gate.consume()).toBe(false)
 
-    // Non-repeated Enter / Space counts once; repeated keydown or other keys are rejected.
+    // Movement-only keys (Tab, arrows, Escape) allow nothing and block nothing (including AT click).
+    for (const key of ['Tab', 'ArrowDown', 'Escape']) {
+      gate.note({
+        type: 'keydown',
+        key,
+        repeat: false,
+        isTrusted: true,
+        target: button,
+        currentTarget: card,
+      })
+      expect(gate.consume()).toBe(false)
+    }
     gate.note({
-      type: 'keydown',
-      key: 'a',
-      repeat: false,
+      type: 'click',
       isTrusted: true,
+      detail: 0,
       target: button,
+      currentTarget: card,
     })
-    gate.note({ type: 'click', isTrusted: true, detail: 0, target: button })
+    expect(gate.consume()).toBe(true)
     expect(gate.consume()).toBe(false)
 
+    // Repeated Enter / Space is refused, even if followed by click(detail: 0).
     gate.note({
       type: 'keydown',
       key: 'Enter',
       repeat: true,
       isTrusted: true,
       target: button,
+      currentTarget: card,
     })
-    gate.note({ type: 'click', isTrusted: true, detail: 0, target: button })
+    gate.note({
+      type: 'click',
+      isTrusted: true,
+      detail: 0,
+      target: button,
+      currentTarget: card,
+    })
     expect(gate.consume()).toBe(false)
 
+    // Native select/date change works even after a menu stayed open for a long time.
+    now += 60_000
     gate.note({
-      type: 'keydown',
-      key: ' ',
-      repeat: false,
+      type: 'change',
+      isTrusted: true,
+      target: select,
+      currentTarget: card,
+    })
+    expect(gate.consume()).toBe(true)
+    expect(gate.consume()).toBe(false)
+
+    // Undoable button acts once when its 5s countdown finishes if started by the person.
+    gate.note({
+      type: 'pointerdown',
       isTrusted: true,
       target: button,
+      currentTarget: card,
     })
-    gate.note({ type: 'click', isTrusted: true, detail: 0, target: button })
+    gate.note({
+      type: 'click',
+      isTrusted: true,
+      detail: 1,
+      target: button,
+      currentTarget: card,
+    })
+    button.setAttribute('data-aui-state', 'pending')
+    now += 5_000
     expect(gate.consume()).toBe(true)
     expect(gate.consume()).toBe(false)
+    button.removeAttribute('data-aui-state')
 
-    // Expires after 1000 ms.
-    gate.note({ type: 'click', isTrusted: true, detail: 1, target: button })
+    // Clicking again (or pressing Escape) while pending cancels the undo countdown.
+    gate.note({
+      type: 'click',
+      isTrusted: true,
+      detail: 1,
+      target: button,
+      currentTarget: card,
+    })
+    button.setAttribute('data-aui-state', 'pending')
+    gate.note({
+      type: 'click',
+      isTrusted: true,
+      detail: 1,
+      target: button,
+      currentTarget: card,
+    })
+    now += 5_000
+    expect(gate.consume()).toBe(false)
+    button.removeAttribute('data-aui-state')
+
+    // Untrusted event clears any stale arming and never allows an action.
+    gate.note({
+      type: 'pointerdown',
+      isTrusted: true,
+      target: button,
+      currentTarget: card,
+    })
+    gate.note({
+      type: 'click',
+      isTrusted: false,
+      detail: 1,
+      target: button,
+      currentTarget: card,
+    })
+    expect(gate.consume()).toBe(false)
+
+    // Expires after 1000 ms without an undo countdown.
+    gate.note({
+      type: 'click',
+      isTrusted: true,
+      detail: 1,
+      target: button,
+      currentTarget: card,
+    })
     now += 1_000
     expect(gate.consume()).toBe(false)
-
-    // Inactive userActivation rejects; absent userActivation (older browser) allows.
-    gate.note({ type: 'click', isTrusted: true, detail: 1, target: button })
-    activation(false)
-    expect(gate.consume()).toBe(false)
-
-    delete (navigator as { userActivation?: unknown }).userActivation
-    gate.note({ type: 'click', isTrusted: true, detail: 1, target: button })
-    expect(gate.consume()).toBe(true)
   } finally {
-    button.remove()
-    disabledButton.remove()
-    plainDiv.remove()
+    card.remove()
+    outside.remove()
   }
 })

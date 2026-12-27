@@ -1009,18 +1009,17 @@ test('AppAskConfirm restarts its 500 ms wait on name change, focus, visibility, 
   now += 500
   let rectTop = 100
   const rectSpy = spyOn(sendBtn, 'getBoundingClientRect').mockImplementation(
-    () =>
-      ({
-        left: 20,
-        top: rectTop,
-        width: 60,
-        height: 24,
-        right: 80,
-        bottom: rectTop + 24,
-        x: 20,
-        y: rectTop,
-        toJSON: () => ({}),
-      }) as DOMRect,
+    () => ({
+      left: 20,
+      top: rectTop,
+      width: 60,
+      height: 24,
+      right: 80,
+      bottom: rectTop + 24,
+      x: 20,
+      y: rectTop,
+      toJSON: () => ({}),
+    }),
   )
   try {
     // Establish baseline rect, wait 500 ms, then shift button by 40 px.
@@ -1072,7 +1071,19 @@ test('AppAskConfirm restarts its 500 ms wait on name change, focus, visibility, 
     await press(sendBtn, true, 0)
     expect(sentCount).toBe(2)
 
-    // 6. Scroll indicator shows when message overflows and hides once scrolled to bottom.
+    // - assistive technology click (detail === 0, trusted, no preceding pointerdown or keydown)
+    //   is ignored before the wait ends and accepted once the wait has passed.
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    now += 499
+    await press(sendBtn, true, 0)
+    expect(sentCount).toBe(2)
+    now += 1
+    await press(sendBtn, true, 0)
+    expect(sentCount).toBe(3)
+
+    // 6. Scroll indicator shows when message overflows and keeps a fixed-height slot once scrolled to bottom.
     const textBox = section.querySelector<HTMLElement>(
       '[data-slot="app-ask-text"]',
     )!
@@ -1092,21 +1103,132 @@ test('AppAskConfirm restarts its 500 ms wait on name change, focus, visibility, 
     await act(async () => {
       textBox.dispatchEvent(new Event('scroll'))
     })
-    expect(
-      section.querySelector('[data-slot="app-ask-more"]')?.textContent,
-    ).toContain('More below')
+    const moreHint = section.querySelector('[data-slot="app-ask-more"]')
+    expect(moreHint?.textContent).toContain('More below')
+    const hintSlot = moreHint?.parentElement
+    expect(hintSlot?.className).toContain('min-h-4')
     scrollTop = 280
     await act(async () => {
       textBox.dispatchEvent(new Event('scroll'))
     })
     expect(section.querySelector('[data-slot="app-ask-more"]')).toBeNull()
+    expect(hintSlot?.querySelector('[aria-hidden="true"]')).not.toBeNull()
   } finally {
     rectSpy.mockRestore()
   }
   expect(cancelCount).toBe(0)
 })
 
-test('AppAskConfirm renders above AppProblems so an App cannot push Send around', async () => {
+test('AppAskConfirm does not count hidden, inert, or covered time toward the 500 ms wait and labels unnamed Apps naturally', async () => {
+  let now = 80_000
+  let sentCount = 0
+  const view = await render(
+    <div
+      data-slot="host-shell"
+      data-visible="false"
+      style={{ visibility: 'hidden' }}
+      inert
+    >
+      <AppAskConfirm
+        pending={{
+          id: 'ask-hidden',
+          origin: { kind: 'app', name: 'App' },
+          text: 'Wait until actually visible',
+        }}
+        onSend={() => {
+          sentCount += 1
+        }}
+        onCancel={() => {}}
+        now={() => now}
+      />
+    </div>,
+  )
+  const shell = view.container.querySelector<HTMLElement>(
+    '[data-slot="host-shell"]',
+  )!
+  const section = view.container.querySelector<HTMLElement>(
+    '[data-slot="app-ask-confirm"]',
+  )!
+  expect(section.textContent).toContain(
+    'This App wants to send this message to the chat:',
+  )
+  expect(view.container.querySelector('[role="status"]')?.textContent).toBe(
+    'This App wants to send a message to this chat.',
+  )
+  const sendBtn = buttonNamed(section, 'Send')!
+
+  // Two seconds pass while hidden and inert: none of that time counts.
+  now += 2_000
+  await act(async () => {
+    shell.removeAttribute('inert')
+    shell.setAttribute('data-visible', 'true')
+    shell.style.visibility = 'visible'
+  })
+  // Immediately after becoming visible and at 499 ms, Send is still ignored.
+  await press(sendBtn, true, 0)
+  expect(sentCount).toBe(0)
+  now += 499
+  await press(sendBtn, true, 0)
+  expect(sentCount).toBe(0)
+
+  // At 500 ms of real visible time, a trusted assistive-technology click sends.
+  now += 1
+  await press(sendBtn, true, 0)
+  expect(sentCount).toBe(1)
+
+  // Covering the Send button resets the wait once uncovered.
+  const cover = document.createElement('div')
+  document.body.append(cover)
+  const rectSpy = spyOn(sendBtn, 'getBoundingClientRect').mockImplementation(
+    () => ({
+      left: 20,
+      top: 100,
+      width: 60,
+      height: 24,
+      right: 80,
+      bottom: 124,
+      x: 20,
+      y: 100,
+      toJSON: () => ({}),
+    }),
+  )
+  let covered = true
+  const savedElementFromPoint = Object.getOwnPropertyDescriptor(
+    document,
+    'elementFromPoint',
+  )
+  Object.defineProperty(document, 'elementFromPoint', {
+    configurable: true,
+    value: () => (covered ? cover : sendBtn),
+  })
+  try {
+    await act(async () => {
+      window.dispatchEvent(new Event('resize'))
+    })
+    now += 2_000
+    covered = false
+    await act(async () => {
+      cover.remove()
+    })
+    await press(sendBtn, true, 0)
+    expect(sentCount).toBe(1)
+    now += 499
+    await press(sendBtn, true, 0)
+    expect(sentCount).toBe(1)
+    now += 1
+    await press(sendBtn, true, 0)
+    expect(sentCount).toBe(2)
+  } finally {
+    rectSpy.mockRestore()
+    if (savedElementFromPoint)
+      Object.defineProperty(document, 'elementFromPoint', savedElementFromPoint)
+    else
+      delete (document as { elementFromPoint?: unknown }).elementFromPoint
+    cover.remove()
+  }
+})
+
+test('AppAskConfirm renders above AppProblems so runtime notices do not shift Send', async () => {
   const store = await appDocumentFixture()
   await store.remote('<p>Shortlist</p>')
   const app = new AppDocument('app-document', store.api, store.change)
@@ -1254,12 +1376,12 @@ test('account change or sign-out cancels waiting App questions and empties the h
   )
   let currentPrincipal = 'person-a'
   const bootSpy = spyOn(theorem().session, 'bootstrap').mockImplementation(
-    async () =>
-      ({
+    (() =>
+      Promise.resolve({
         csrfToken: 'csrf',
         tenantId: 'tenant-1',
         principalId: currentPrincipal,
-      }) as never,
+      })) as never,
   )
   const frames: Array<Frame> = []
   try {
@@ -1309,6 +1431,133 @@ test('account change or sign-out cancels waiting App questions and empties the h
   } finally {
     for (const frame of frames) frame.close()
     bootSpy.mockRestore()
+    compile.mockRestore()
+    useDossierQueue.setState({ buckets: {} })
+  }
+}, 30_000)
+
+test('initial or same-person bootstrap does not cancel waiting asks or clear held queues, while pagehide clears both', async () => {
+  useDossierQueue.setState({ buckets: {} })
+  // Reset any prior session state via pagehide before mounting.
+  window.dispatchEvent(new Event('pagehide'))
+  const store = await appDocumentFixture()
+  await store.remote('<p>Shortlist</p>')
+  const app = new AppDocument('app-document', store.api, store.change)
+  const sent: Array<AppendMessage> = []
+  const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation((html) =>
+    originalHosted(html, esbuild),
+  )
+  const bootSpy = spyOn(theorem().session, 'bootstrap').mockImplementation(
+    (() =>
+      Promise.resolve({
+        csrfToken: 'csrf-fresh',
+        tenantId: 'tenant-1',
+        principalId: 'person-same',
+      })) as never,
+  )
+  const frames: Array<Frame> = []
+  try {
+    const mounted = await appInConversation(app, sent, {
+      threadId: 'thread-a',
+      running: true,
+    })
+    frames.push(mounted.frame)
+
+    // Hold one confirmed question and start a second waiting ask before bootstrap runs.
+    await askAndConfirm(
+      mounted.view.container,
+      mounted.frame,
+      'Held before first bootstrap',
+    )
+    expect(Object.keys(useDossierQueue.getState().buckets)).toHaveLength(1)
+
+    const waitingError = call<PageMethods, 'dossier.ask'>(
+      mounted.frame.rpc,
+      'dossier.ask',
+      { text: 'Waiting across same-person refresh', context: {} },
+    ).then(
+      () => '',
+      (e: Error) => e.message,
+    )
+    await waitFor(() =>
+      mounted.view.container.querySelector('[data-slot="app-ask-confirm"]'),
+    )
+
+    // 1. First-time bootstrap learning who is signed in does NOT cancel or clear.
+    await act(async () => {
+      await bootstrap(true)
+    })
+    expect(
+      mounted.view.container.querySelector('[data-slot="app-ask-confirm"]'),
+    ).not.toBeNull()
+    expect(Object.keys(useDossierQueue.getState().buckets)).toHaveLength(1)
+
+    // 2. Refreshing CSRF for the same person does NOT cancel or clear.
+    await act(async () => {
+      await bootstrap(true)
+    })
+    expect(
+      mounted.view.container.querySelector('[data-slot="app-ask-confirm"]'),
+    ).not.toBeNull()
+    expect(Object.keys(useDossierQueue.getState().buckets)).toHaveLength(1)
+
+    // 3. Leaving the page (pagehide) clears both the waiting ask and the held queue.
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'))
+    })
+    expect(await waitingError).toContain('session changed')
+    expect(
+      mounted.view.container.querySelector('[data-slot="app-ask-confirm"]'),
+    ).toBeNull()
+    expect(useDossierQueue.getState().buckets).toEqual({})
+  } finally {
+    for (const frame of frames) frame.close()
+    bootSpy.mockRestore()
+    compile.mockRestore()
+    useDossierQueue.setState({ buckets: {} })
+  }
+}, 30_000)
+
+test('stopping an App while viewing another conversation drops its held questions from the original conversation', async () => {
+  useDossierQueue.setState({ buckets: {} })
+  const store = await appDocumentFixture()
+  await store.remote('<p>Shortlist</p>')
+  const app = new AppDocument('app-document', store.api, store.change)
+  const sentA: Array<AppendMessage> = []
+  const sentB: Array<AppendMessage> = []
+  const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation((html) =>
+    originalHosted(html, esbuild),
+  )
+  const frames: Array<Frame> = []
+  try {
+    const mounted = await appInConversation(app, sentA, {
+      threadId: 'thread-a',
+      running: true,
+    })
+    frames.push(mounted.frame)
+
+    // Hold a question while thread-a is running.
+    await askAndConfirm(
+      mounted.view.container,
+      mounted.frame,
+      'Held in thread A',
+    )
+    expect(Object.keys(useDossierQueue.getState().buckets)).toHaveLength(1)
+
+    // Switch to thread-b (elsewhere = true) and stop the App there.
+    await mounted.view.rerender(
+      <Conversation threadId="thread-b" running={false} sent={sentB}>
+        <DocumentAppView app={app} initiallyRunning elsewhere />
+      </Conversation>,
+    )
+    await click(buttonNamed(mounted.view.container, 'Stop App')!)
+
+    // The held question from thread-a was dropped immediately.
+    expect(useDossierQueue.getState().buckets).toEqual({})
+    expect(sentA).toHaveLength(0)
+    expect(sentB).toHaveLength(0)
+  } finally {
+    for (const frame of frames) frame.close()
     compile.mockRestore()
     useDossierQueue.setState({ buckets: {} })
   }

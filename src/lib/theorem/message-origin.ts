@@ -56,15 +56,32 @@ function isTagCodePoint(cp: number): boolean {
 function isInvisibleFillerCodePoint(cp: number): boolean {
   return (
     cp === 0x00ad ||
+    cp === 0x034f ||
+    (cp >= 0x0600 && cp <= 0x0605) ||
     cp === 0x061c ||
+    cp === 0x06dd ||
+    cp === 0x070f ||
+    cp === 0x0890 ||
+    cp === 0x0891 ||
+    cp === 0x08e2 ||
     cp === 0x115f ||
     cp === 0x1160 ||
+    cp === 0x17b4 ||
+    cp === 0x17b5 ||
+    (cp >= 0x180b && cp <= 0x180f) ||
     (cp >= 0x200b && cp <= 0x200f) ||
-    (cp >= 0x2060 && cp <= 0x2064) ||
+    (cp >= 0x2060 && cp <= 0x2065) ||
+    (cp >= 0x206a && cp <= 0x206f) ||
     cp === 0x2800 ||
     cp === 0x3164 ||
     cp === 0xfeff ||
-    cp === 0xffa0
+    cp === 0xffa0 ||
+    (cp >= 0xfff0 && cp <= 0xfffc) ||
+    cp === 0x110bd ||
+    cp === 0x110cd ||
+    (cp >= 0x13430 && cp <= 0x1343f) ||
+    (cp >= 0x1bca0 && cp <= 0x1bca3) ||
+    (cp >= 0x1d173 && cp <= 0x1d17a)
   )
 }
 
@@ -83,6 +100,7 @@ function hasVisibleCharacter(text: string): boolean {
     if (WHITESPACE_CHAR.test(ch)) continue
     if (isInvisibleFillerCodePoint(cp)) continue
     if (cp >= 0xfe00 && cp <= 0xfe0f) continue // variation selectors
+    if (cp >= 0xe0100 && cp <= 0xe01ef) continue // variation selectors supplement
     if (isTagCodePoint(cp) || isBidiOverrideOrIsolateCodePoint(cp)) continue
     return true
   }

@@ -5,6 +5,7 @@ import {
   createSendRecovery,
   modelCannotStart,
 } from './send-recovery'
+import type { StoredRefusedOriginSend } from './send-recovery'
 import { readDisplayOrigin } from './message-origin'
 
 let client: TheoremClient | undefined
@@ -91,6 +92,42 @@ export function takeRefusedText(threadId: string, agent?: string) {
   return sendRecovery?.takeRefused(threadId, agent)
 }
 
+/** Keeps a refused App or card send in session storage for its thread and account. */
+export function holdRefusedOriginSend(
+  threadId: string,
+  record: StoredRefusedOriginSend,
+) {
+  theorem()
+  const owner =
+    record.owner ??
+    (authoritativeBootstrap
+      ? (sessionOwner(authoritativeBootstrap) ?? undefined)
+      : undefined)
+  sendRecovery?.holdRefusedOrigin(
+    threadId,
+    owner
+      ? {
+          ...record,
+          owner: { tenantId: owner.tenantId, principalId: owner.principalId },
+        }
+      : record,
+  )
+}
+
+/** Reads a refused App or card send only for the signed-in account that sent it. */
+export function readRefusedOriginSend(threadId: string) {
+  theorem()
+  const owner = authoritativeBootstrap
+    ? sessionOwner(authoritativeBootstrap)
+    : null
+  return sendRecovery?.readRefusedOrigin(threadId, owner)
+}
+
+export function clearRefusedOriginSend(threadId: string) {
+  theorem()
+  sendRecovery?.clearRefusedOrigin(threadId)
+}
+
 /** Only public event descriptions reach the UI; raw diagnostics stay server-side. */
 export function describeRunFailure(payload: Record<string, unknown>): string {
   const message =
@@ -133,6 +170,7 @@ function sessionOwner(session: Theorem.Bootstrap): SessionOwner | null {
 const sessionOwnerListeners = new Set<(owner: SessionOwner | null) => void>()
 
 export function subscribeSessionOwner(listener: (owner: SessionOwner | null) => void): () => void {
+  forgetSessionOnLeave()
   sessionOwnerListeners.add(listener)
   if (authoritativeBootstrap) listener(sessionOwner(authoritativeBootstrap))
   return () => { sessionOwnerListeners.delete(listener) }
@@ -165,6 +203,7 @@ function forgetSessionOnLeave() {
     authoritativeBootstrap = undefined
     bootstrapPromise = undefined
     latestCsrfToken = undefined
+    publishSessionOwner(null)
   })
 }
 
