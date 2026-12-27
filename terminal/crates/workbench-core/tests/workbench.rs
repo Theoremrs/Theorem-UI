@@ -5492,11 +5492,7 @@ fn a_reset_ends_with_the_conversation_focused_and_the_picker_resting() {
     );
     assert!(m.picker().is_resting() || !m.picker().is_open());
     assert_eq!(focused_kind(&m).as_deref(), Some("theo"));
-    // Non-person reset moved focus off the modal picker, pausing keys briefly;
-    // once the 500 ms hold clears, a chord in the key table runs normally.
-    assert!(m.keys_held());
-    m.set_clock(|| 1_000_000_000_000_000.0);
-    send(&mut m, Msg::Tick);
+    // Startup Arrangement(Load) / LayoutLoaded must never start a key hold.
     assert!(!m.keys_held());
     // A chord in the key table runs rather than going to the picker.
     key(&mut m, Key::Char('e'), Mods::CTRL | Mods::ALT);
