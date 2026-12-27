@@ -214,7 +214,6 @@ function forgetSessionOnLeave() {
     authoritativeBootstrap = undefined
     bootstrapPromise = undefined
     latestCsrfToken = undefined
-    activeSessionOwner = null
   })
 }
 
