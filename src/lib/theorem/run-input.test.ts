@@ -618,3 +618,18 @@ test('a detached queue cannot erase replacement recovery state after a delayed r
   expect([...h.storage.values()]).toEqual(stored)
   expect(replacement.getSnapshot()).toHaveLength(2)
 })
+
+test('after a reload a kept message still knows how it may be retried', () => {
+  const h = harness()
+  h.local.threadId = 'thread-1'
+  const kept = {
+    id: 'one', text: 'Use the smaller design', state: 'failed', runId: 'run-1',
+    retryAsTurn: true, notDelivered: true, stopped: true, handoff: true,
+  }
+  h.storage.set('theorem.run-input.thread-1', JSON.stringify([kept]))
+  const queue = createRunInputQueue(h.host)
+  queue.observe()
+  expect(queue.getSnapshot()[0]).toMatchObject({
+    text: 'Use the smaller design', retryAsTurn: true, notDelivered: true, stopped: true, handoff: true,
+  })
+})

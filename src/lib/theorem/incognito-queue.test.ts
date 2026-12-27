@@ -265,3 +265,36 @@ test('a turn still being prepared when its session ends is over', async () => {
 test('a normal turn belongs to no private session', () => {
   expect(privateSession('__LOCALID_10', 't-10')).toBeUndefined()
 })
+
+test('a normal message that failed is not retried into a private session', async () => {
+  served()
+  const c = chat('__LOCALID_retry', 't-retry')
+  let fail = true
+  c.host.send = async (_run, text, key) => {
+    if (fail) throw new Error('offline')
+    c.sent.push(text)
+    return { inputId: `input-${key}`, text, status: 'queued' }
+  }
+  c.queue.submit('public amber')
+  await settled()
+  const [item] = c.queue.getSnapshot()
+  expect(item!.state).toBe('failed')
+
+  fail = false
+  goPrivate('__LOCALID_retry', 't-retry')
+  c.queue.retry(item!.id)
+  await settled()
+  expect(c.sent).toEqual([])
+  expect(c.appended).toEqual([])
+  expect(c.texts()).toEqual(['public amber'])
+})
+
+test('private words are not dropped while their session is still on', () => {
+  served()
+  const c = chat('__LOCALID_keep', 't-keep')
+  goPrivate('__LOCALID_keep', 't-keep')
+  c.now.runId = undefined
+  c.queue.submit('private jade')
+  c.queue.dropPrivate()
+  expect(c.texts()).toEqual(['private jade'])
+})

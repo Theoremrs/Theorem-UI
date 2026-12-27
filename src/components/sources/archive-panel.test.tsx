@@ -411,3 +411,27 @@ test('an archive over the limit says what the limit is', async () => {
     'This archive is larger than the 64 MB this server takes.',
   )
 })
+
+test('a file that takes long to read does not replace the one chosen after it', async () => {
+  const seen = stubTheorem(({ url }) =>
+    url.pathname.endsWith('/archive/preview') ? staged : undefined,
+  )
+  const { container } = await mountWithRouter(() => <ArchiveSections />)
+  let finish!: () => void
+  const slow = new File([BYTES], 'old.archive')
+  slow.arrayBuffer = () =>
+    new Promise((resolve) => (finish = () => resolve(new Uint8Array([9, 9]).buffer)))
+  const input = byLabel(container, 'Archive file')!
+  await act(async () => {
+    Object.defineProperty(input, 'files', { value: [slow], configurable: true })
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await choose(container, new File([BYTES], 'new.archive'))
+  await act(async () => finish())
+  await click(buttonNamed(container, 'Preview restore')!)
+  await waitFor(() => container.textContent.includes('Integrity verified'))
+  expect(container.textContent).toContain('new.archive')
+  expect(seen.find((r) => r.url.pathname.endsWith('/archive/preview'))!.body).toEqual({
+    archiveBase64: BASE64,
+  })
+})
