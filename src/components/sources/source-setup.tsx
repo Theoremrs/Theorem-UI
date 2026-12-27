@@ -556,13 +556,17 @@ function useSetupRequests({
   })
   useEffect(() => {
     const next = followed.data
-    if (!preview || !reading || next?.previewId !== preview.previewId) return
+    // An answer already taken up is not taken up again.
+    if (!preview || !reading || next === preview) return
+    if (next?.previewId !== preview.previewId) return
     // Suggestions found later are left out as the first were; what the person
     // has already ticked or unticked stays as they left it.
     const seen = new Set(preview.mixedContentWarnings.map((w) => w.itemRef))
     const found = [...suggestedExclusions(next)].filter((ref) => !seen.has(ref))
     if (found.length) setExcluded((prev) => new Set([...prev, ...found]))
     setPreview(next)
+    // Only a new answer moves this on; the rest is read as it stands then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [followed.data])
 
   const connectMut = useConnect({
