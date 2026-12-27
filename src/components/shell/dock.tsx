@@ -4,6 +4,7 @@ import { useAuiState } from '@assistant-ui/react'
 import { useQuery } from '@tanstack/react-query'
 import { Menu } from '@base-ui/react/menu'
 import { DockviewDefaultTab, DockviewReact } from 'dockview-react'
+import { cn } from '@/lib/utils'
 import type {
   DockviewApi,
   DockviewReadyEvent,
@@ -152,13 +153,17 @@ function ThreadPanel({ api, containerApi }: IDockviewPanelProps) {
       {inSpaces && !onNetworkGround && <SpacesHeader actions={actions} />}
       <div
         className="relative min-h-0 flex-1"
-        data-floating-controls={(inIndex && actions) ? '' : undefined}
+        data-floating-controls={inIndex && actions ? '' : undefined}
       >
         <ModeView docked actions={mode === 'notes' ? actions : undefined} />
         {(onNetworkGround || inIndex) && actions && (
           <div
             data-slot="canvas-panel-controls"
-            className="absolute end-[calc(var(--canvas-inset-end,0px)+0.5rem)] top-2.5 z-30 h-9"
+            className={cn(
+              'absolute end-[calc(var(--canvas-inset-end,0px)+0.5rem)] z-30 h-9',
+              // On one line with an Index view's header, which is h-11.
+              inIndex ? 'top-1' : 'top-2.5',
+            )}
           >
             {actions}
           </div>
@@ -551,7 +556,9 @@ function openArtifact(api: DockviewApi, viewId: string, beside?: string) {
     initialWidth: Math.round(api.width * 0.35),
     position: {
       direction: 'right',
-      ...(sibling.api.location.type === 'grid' && { referencePanel: sibling.id }),
+      ...(sibling.api.location.type === 'grid' && {
+        referencePanel: sibling.id,
+      }),
     },
   })
 }
@@ -769,7 +776,10 @@ export function DockShell({
     for (const panel of dock.panels) {
       const viewId = artifactViewIdOf(panel.id)
       if (viewId)
-        restored[viewId] = panelView(panel.params as ArtifactPanelParams, viewId)
+        restored[viewId] = panelView(
+          panel.params as ArtifactPanelParams,
+          viewId,
+        )
     }
     // The layout is the record of this dock's views: views left in memory from another project or
     // an earlier mount do not shadow it.
