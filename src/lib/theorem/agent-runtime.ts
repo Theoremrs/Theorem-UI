@@ -9,6 +9,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { mutate, theorem } from './client'
 import type { Theorem } from './client'
+import { getThreadRoster } from './xanadu'
 
 export type AgentRuntimeId = 'claude' | 'codex'
 export type RuntimeChoice = 'theorem' | AgentRuntimeId
@@ -227,25 +228,22 @@ export function ensureAcpBinding(
       )
     }
     // A foreground session another tab or device started for this thread is this
-    // thread's; peer participant sessions on the thread are never adopted here.
-    const cachedRoster = client?.getQueryData<{
-      participants?: ReadonlyArray<{ runtimeBinding?: { sessionId?: string } }>
-    }>(['xanadu', 'roster', conversation])
-    const participantSessionIds = new Set(
-      cachedRoster?.participants?.flatMap((participant) =>
-        participant.runtimeBinding?.sessionId ? [participant.runtimeBinding.sessionId] : [],
-      ) ?? [],
-    )
+    // thread's; a peer's session on the thread is never adopted here.
     const { sessions } = await theorem().acp.list({})
-    const found = (sessions as ReadonlyArray<AcpSessionItem>).find(
+    const candidates = (sessions as ReadonlyArray<AcpSessionItem>).filter(
       (session) =>
         session.threadId === conversation &&
         session.agentId === runtime &&
-        (session.role ?? 'foreground') === 'foreground' &&
-        !participantSessionIds.has(session.sessionId) &&
+        session.role !== 'participant' &&
         session.available &&
         Boolean(session.workspaceId),
     )
+    // An engine older than session roles lists a peer's session without one, and
+    // only the roster names it. A roster that can't be read fails the send.
+    const peers = candidates.some((session) => !session.role)
+      ? (await getThreadRoster(conversation)).participants.map((peer) => peer.runtimeBinding?.sessionId)
+      : []
+    const found = candidates.find((session) => session.role === 'foreground' || !peers.includes(session.sessionId))
     const session = found ?? (await startSession(conversation, runtime))
     if (!session.workspaceId) throw new Error(`${runtimeLabel(runtime)} started without a workspace, so it can't run.`)
     const ref = { sessionId: session.sessionId, workspaceId: session.workspaceId }

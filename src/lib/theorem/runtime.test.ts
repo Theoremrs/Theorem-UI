@@ -73,6 +73,8 @@ let sends: Send[] = []
 /** What GET /api/chat/v1/acp/agents answers, the sessions it lists, and the starts it received. */
 let acpAgents: Array<{ agentId: string; label: string; available: boolean; unavailableReason?: string }> = []
 let acpSessions: Array<Record<string, unknown>> = []
+/** Xanadu rosters by thread; `null` answers 500. Absent is not served. */
+const threadRosters = new Map<string, Record<string, unknown> | null>()
 let acpStarts: Array<Record<string, unknown>> = []
 let acpRequests: string[] = []
 let acpStartDelay = 0
@@ -237,6 +239,12 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
     }
     return Response.json({ csrfToken: bootstrapTokens.shift() ?? 'csrf', tenantId: 't', principalId: bootstrapPrincipal })
   }
+  const rosterThread = /^\/api\/xanadu\/v1\/threads\/([^/]+)\/roster$/.exec(path)?.[1]
+  if (rosterThread) {
+    const served = threadRosters.get(rosterThread)
+    if (served) return Response.json(served)
+    return Response.json({ code: 'refused' }, { status: served === null ? 500 : 404 })
+  }
   if (path.includes('/api/chat/v1/acp/')) {
     acpRequests.push(`${request.method} ${path.split('/api/chat/v1')[1]}`)
     if (path.endsWith('/acp/agents')) return Response.json({ agents: acpAgents })
@@ -396,6 +404,7 @@ beforeEach(() => {
     { agentId: 'codex', label: 'Codex', available: true },
   ]
   acpSessions = []
+  threadRosters.clear()
   acpStarts = []
   acpRequests = []
   acpStartDelay = 0
@@ -2154,12 +2163,12 @@ test('ensureAcpBinding selects the foreground session regardless of session list
   })
   expect(acpStarts).toHaveLength(0)
 
-  // When only a participant session exists on the thread (either via role or cached roster),
-  // ensureAcpBinding starts a new foreground session rather than hijacking the peer.
+  // When only peer sessions exist on the thread, ensureAcpBinding starts a new
+  // foreground session rather than hijacking one. An engine older than session
+  // roles lists a peer without a role; only the thread's roster names it.
   const threadC = `thread-${crypto.randomUUID()}`
   titleThreads.set(threadC, { title: 'C', revision: 1, text: '' })
-  const client = new QueryClient()
-  client.setQueryData(['xanadu', 'roster', threadC], {
+  threadRosters.set(threadC, {
     threadId: threadC,
     participants: [
       {
@@ -2186,13 +2195,23 @@ test('ensureAcpBinding selects the foreground session regardless of session list
       workspaceId: 'ws-legacy-peer',
     },
   ]
-  const started = await ensureAcpBinding(threadC, 'claude', client)
+  const started = await ensureAcpBinding(threadC, 'claude', undefined)
   expect(acpStarts).toEqual([{ agentId: 'claude', projectId: 'project' }])
   expect(started).toEqual({
     acpBinding: { agentId: 'claude', sessionId: 'acp-session-1' },
     workspaceId: 'ws-1',
   })
-  client.clear()
+
+  // A roster that cannot be read is not an empty one: nothing is adopted and
+  // nothing is started.
+  const threadD = `thread-${crypto.randomUUID()}`
+  threadRosters.set(threadD, null)
+  acpSessions = [
+    { agentId: 'claude', sessionId: 'unlabelled', available: true, threadId: threadD, workspaceId: 'ws-d' },
+  ]
+  await expect(ensureAcpBinding(threadD, 'claude', undefined)).rejects.toThrow()
+  expect(acpStarts).toHaveLength(1)
+  expect(useChosenRuntime.getState().chosen[threadD]?.sessions.claude).toBeUndefined()
 })
 
 test('draft local runtime folder fallback works before adopt moves it to durable conversation id', () => {
