@@ -151,3 +151,18 @@ test('a node that answers is offered, and the setup then goes to it', async () =
   expect(preview.headers.get('Authorization')).toBe(`Bearer ${'t'.repeat(32)}`)
   expect(preview.body).toMatchObject({ processingMode: 'paired_device' })
 })
+
+test('a command that erases nothing says nothing about clearing', () => {
+  const nothingRemoved = {
+    connection: erasing,
+    erasureScheduled: false,
+    replicaStatus: { localCleared: false, derivativesCleared: false },
+  }
+  for (const command of ['pause', 'resume', 'disconnect', 'stop_using'] as const)
+    expect(describeControlOutcome(command, nothingRemoved)).not.toMatch(/clear|backup/i)
+  // A disconnect that scheduled no erasure kept what was read.
+  expect(describeControlOutcome('disconnect', nothingRemoved)).toContain('History retained.')
+  expect(
+    describeControlOutcome('disconnect', { ...nothingRemoved, erasureScheduled: true }),
+  ).toContain('Still being cleared here.')
+})

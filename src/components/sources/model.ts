@@ -330,7 +330,11 @@ export function describeControlOutcome(
         : `${surviving} records supported by another source remain.`,
     )
   }
-  if (response.replicaStatus) {
+  // Whether anything is being erased decides what is said of clearing: flags
+  // that say "not cleared" on a command that erases nothing mean nothing.
+  const erases = command === 'remove_imported_data' || response.erasureScheduled
+  if (command === 'disconnect' && !erases) parts.push('History retained.')
+  if (erases && response.replicaStatus) {
     parts.push(summarizeReplicaStatus(response.replicaStatus))
   }
   return parts.join(' ')

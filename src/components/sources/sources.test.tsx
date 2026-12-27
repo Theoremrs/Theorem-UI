@@ -246,7 +246,8 @@ test('filter parsing, stage counts, and control outcomes format truthfully', () 
     },
   })
   expect(pluralOutcome).toContain('Paused. Nothing new is read')
-  expect(pluralOutcome).toContain('2 backups expire later')
+  // Pausing erases nothing, so backups holding removed data are not its news.
+  expect(pluralOutcome).not.toContain('backups')
 })
 
 /** What a server on the person's own machine lists. */
