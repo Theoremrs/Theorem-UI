@@ -9,6 +9,7 @@ import controls from './sandbox/controls.ts?raw'
 import db from './sandbox/db.ts?raw'
 import designCollector from '../../../packages/design-feedback/collect.mjs?raw'
 import display from './sandbox/display.ts?raw'
+import interactions from './sandbox/interactions.ts?raw'
 import notebook from './sandbox/notebook.ts?raw'
 import outline from './sandbox/outline.ts?raw'
 import place from './sandbox/place.ts?raw'
@@ -30,6 +31,7 @@ export const runtimeSources: Record<string, string> = {
   db,
   'design-collector': designCollector,
   display,
+  interactions,
   notebook,
   outline,
   place,
