@@ -324,10 +324,28 @@ export interface WorkbenchPage {
   readonly open?: (placement: Placement) => void
   /** Where the person last docked it; absent, the shell's. */
   readonly last?: Companion
+  /** Whether the person is currently typing in a composer outside the workbench. */
+  readonly typing?: () => boolean
   readonly timeoutMs?: number
 }
 
 const PLACEMENTS: ReadonlyArray<Placement> = ['side', 'bottom', 'full']
+
+/**
+ * Whether the browser focus is currently in an editable field outside the
+ * workbench (for example the main chat composer), where hiding the sheet would
+ * interrupt typing and drop focus.
+ */
+export function isPersonTypingOutsideWorkbench(): boolean {
+  if (typeof document === 'undefined') return false
+  const active = document.activeElement
+  if (!(active instanceof HTMLElement)) return false
+  if (active.closest('[data-terminal-type]')) return false
+  return (
+    active.isContentEditable ||
+    ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)
+  )
+}
 
 /** The workbench once it is on screen, or undefined if it does not come up in time. */
 function shownHandle(timeoutMs: number): Promise<AgentHandle | undefined> {
@@ -353,7 +371,8 @@ async function opened(
   page: WorkbenchPage,
 ): Promise<AgentHandle | WorkbenchAnswer> {
   const open =
-    page.open ?? ((at: Placement) => useShell.getState().setWorkbench(at))
+    page.open ??
+    ((at: Placement) => useShell.getState().openWorkbenchForAgent(at))
   open(placement)
   const handle = await shownHandle(page.timeoutMs ?? OPEN_TIMEOUT_MS)
   if (handle) return handle
@@ -398,6 +417,13 @@ export async function answerWorkbenchRequest(
       const placement = request.args.placement ?? last
       if (!PLACEMENTS.includes(placement as Placement))
         return rejected('`placement` is side, bottom or full.')
+      if (
+        placement === 'full' &&
+        (page.typing?.() ?? isPersonTypingOutsideWorkbench())
+      )
+        return rejected(
+          'The person is typing in a composer; open the workbench side or bottom instead of full screen.',
+        )
       const up = await opened(placement as Placement, page)
       if (isAnswer(up)) return up
       return {

@@ -4,6 +4,7 @@ import type { Theorem } from '@theoremharness/sdk'
 import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
 import { useFaceStage } from '@/lib/face/store'
 import { useKitStage } from '@/lib/kit/stage'
+import { useShell } from '@/components/shell/shell-state'
 import { clientSurfaceTurnOptions } from '@/lib/theorem/client-surface'
 import {
   MAX_READ_BYTES,
@@ -11,6 +12,7 @@ import {
   WORKBENCH_OPERATIONS,
   WORKBENCH_READ,
   answerWorkbenchRequest,
+  isPersonTypingOutsideWorkbench,
   resetWorkbenchRequests,
   serveWorkbenchRequests,
   workbenchRequestsOf,
@@ -516,6 +518,58 @@ describe('a workbench that is not on screen', () => {
     )
     expect(answer.outcome).toBe('rejected')
     expect(opened).toEqual([])
+  })
+
+  test('workbench.open marks the shell as agent-opened so mount does not steal focus', async () => {
+    const previous = useShell.getState()
+    const { handle } = fakeHandle()
+    const stop = useShell.subscribe((state) => {
+      if (state.workbench === 'side') setWorkbenchHandle(handle)
+    })
+    try {
+      useShell.getState().setWorkbench('closed')
+      expect(useShell.getState().workbenchOpenedByAgent).toBe(false)
+      const answer = await answerWorkbenchRequest(
+        request(WORKBENCH_ACT, { action: 'workbench.open', placement: 'side' }),
+      )
+      expect(answer.outcome).toBe('applied')
+      expect(useShell.getState().workbench).toBe('side')
+      expect(useShell.getState().workbenchOpenedByAgent).toBe(true)
+      // A person opening the workbench resets the flag so normal focus applies.
+      useShell.getState().setWorkbench('bottom')
+      expect(useShell.getState().workbenchOpenedByAgent).toBe(false)
+    } finally {
+      stop()
+      useShell.setState(previous, true)
+    }
+  })
+
+  test('workbench.open refuses full screen while the person is typing in a composer', async () => {
+    const opened: string[] = []
+    const answer = await answerWorkbenchRequest(
+      request(WORKBENCH_ACT, { action: 'workbench.open', placement: 'full' }),
+      {
+        open: (placement) => opened.push(placement),
+        typing: () => true,
+      },
+    )
+    expect(answer.outcome).toBe('rejected')
+    expect(answer.reason).toContain('typing')
+    expect(opened).toEqual([])
+    // Companion placement still opens without hiding the composer.
+    const side = await answerWorkbenchRequest(
+      request(WORKBENCH_ACT, { action: 'workbench.open', placement: 'side' }),
+      {
+        open: (placement) => {
+          opened.push(placement)
+          setWorkbenchHandle(fakeHandle().handle)
+        },
+        typing: () => true,
+      },
+    )
+    expect(side.outcome).toBe('applied')
+    expect(opened).toEqual(['side'])
+    expect(isPersonTypingOutsideWorkbench()).toBe(false)
   })
 
   test('any other action opens it beside the conversation first, then runs there', async () => {

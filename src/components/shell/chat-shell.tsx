@@ -601,6 +601,7 @@ function DesktopShell(route: DockRoute) {
   } = useWorkbenchPlacement()
   useWorkbenchShortcut(toggleWorkbench)
   const full = requestedPlacement === 'full'
+  const workbenchOpenedByAgent = useShell((s) => s.workbenchOpenedByAgent)
   const activityOpen = useActivityView((s) => s.open)
   // Only the docked right placement takes space in the frame's row.
   const dockedSide = useShell(
@@ -820,7 +821,7 @@ function DesktopShell(route: DockRoute) {
                       shown={shown}
                       companion={companion}
                       immersive={immersive}
-                      focusOnMount={!activitySlot}
+                      focusOnMount={!activitySlot && !workbenchOpenedByAgent}
                     />
                   </Suspense>
                 </div>

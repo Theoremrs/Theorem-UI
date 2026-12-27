@@ -1311,4 +1311,8 @@ impl Panel for FilesPanel {
     fn takes_chord(&self, key: &KeyInput) -> bool {
         self.new_chord(key).is_some()
     }
+
+    fn awaiting_confirmation(&self) -> bool {
+        matches!(self.mode, Mode::Confirm(_))
+    }
 }

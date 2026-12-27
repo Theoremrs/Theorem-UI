@@ -332,7 +332,7 @@ fn an_agent_cannot_raise_the_stop_run_question_and_the_person_can() {
 }
 
 #[test]
-fn the_stop_confirmation_is_registered_human_only_and_a_stop_names_what_it_sends() {
+fn stop_and_its_confirmation_are_registered_human_only_and_stop_names_what_it_sends() {
     use theorem_workbench_core::effect::EffectKind;
     use theorem_workbench_core::ids::ActionId;
     let mut registry = theorem_workbench_core::builtin::registry();

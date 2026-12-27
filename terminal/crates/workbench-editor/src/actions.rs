@@ -215,14 +215,17 @@ const TABLE: [Descriptor; 36] = [
         None,
         Listed::Local,
     ),
-    sends(
-        Choice::Rename,
-        "document.rename",
-        "Rename symbol",
-        "F2",
-        Some("language"),
-        EffectKind::LanguageRename,
-    ),
+    Descriptor {
+        human_only: true,
+        ..sends(
+            Choice::Rename,
+            "document.rename",
+            "Rename symbol",
+            "F2",
+            Some("language"),
+            EffectKind::LanguageRename,
+        )
+    },
     sends(
         Choice::Format,
         "document.format",
@@ -247,14 +250,17 @@ const TABLE: [Descriptor; 36] = [
         Some("language"),
         EffectKind::LanguageHover,
     ),
-    sends(
-        Choice::Complete,
-        "document.complete",
-        "Complete",
-        "Ctrl+Space",
-        Some("language"),
-        EffectKind::LanguageComplete,
-    ),
+    Descriptor {
+        human_only: true,
+        ..sends(
+            Choice::Complete,
+            "document.complete",
+            "Complete",
+            "Ctrl+Space",
+            Some("language"),
+            EffectKind::LanguageComplete,
+        )
+    },
     sends(
         Choice::Definition,
         "document.definition",
@@ -362,6 +368,7 @@ const TABLE: [Descriptor; 36] = [
     // The registry lists `page.create` itself, for the `document` kind.
     Descriptor {
         emits: Some(EffectKind::DocumentCreate),
+        human_only: true,
         ..d(
             Choice::Create,
             "page.create",

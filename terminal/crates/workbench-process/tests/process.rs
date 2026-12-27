@@ -1584,7 +1584,7 @@ fn the_screen_text_is_bounded_by_the_core() {
 // ---- actions ---------------------------------------------------------------------
 
 #[test]
-fn the_pane_registers_its_workflows_and_only_the_confirmation_is_human_only() {
+fn the_pane_registers_its_workflows_and_marks_human_only_actions() {
     let registry = {
         let mut reg = builtin::registry();
         extend_registry(&mut reg).unwrap();
@@ -1594,6 +1594,8 @@ fn the_pane_registers_its_workflows_and_only_the_confirmation_is_human_only() {
         assert!(registry.action(&ActionId::new(id)).is_some(), "{id}");
     }
     let human = |id: &str| registry.action(&ActionId::new(id)).unwrap().1.human_only;
+    assert!(human("shell.choose"));
+    assert!(human("shell.profiles"));
     assert!(human("shell.end"));
     assert!(human("shell.end.confirm"));
     assert!(!human("shell.attach"));

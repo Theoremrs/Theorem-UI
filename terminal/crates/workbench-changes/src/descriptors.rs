@@ -178,12 +178,14 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
         start(id::FETCH, "Fetch from the remote", ScmFetch),
         start(id::PUSH, "Push to the remote", ScmPush),
         // These three ask for the branch name in a prompt, which lists the branches the
-        // owner reports (`scmBranches`) as the name is typed.
-        start(id::SWITCH_BRANCH, "Switch branch", ScmBranch),
+        // owner reports (`scmBranches`) as the name is typed. They exist to collect the
+        // person's next keystrokes, so they are human-only.
+        start(id::SWITCH_BRANCH, "Switch branch", ScmBranch).human_only(),
         ActionDescriptor::new(id::CREATE_BRANCH, "Create a branch", Create)
             .requires(CAPABILITY)
-            .emits(ScmBranch),
-        start(id::MERGE, "Merge a branch into this one", ScmMerge),
+            .emits(ScmBranch)
+            .human_only(),
+        start(id::MERGE, "Merge a branch into this one", ScmMerge).human_only(),
     ]
 }
 

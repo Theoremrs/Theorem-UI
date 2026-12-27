@@ -1171,7 +1171,8 @@ fn the_actions_are_in_the_catalog_with_a_reason_when_unavailable() {
     let with = registry.agent_catalog(&Capabilities::of(CAPS_AMEND));
     let without = registry.agent_catalog(&Capabilities::of(["files"]));
     for id in &ids {
-        // Confirmation-raising and confirming actions are human-only: an agent's catalog omits them.
+        // Confirmation-raising, confirming, and prompt-only actions are human-only:
+        // an agent's catalog omits them.
         if matches!(
             id.as_str(),
             actions::CONFIRM
@@ -1179,6 +1180,9 @@ fn the_actions_are_in_the_catalog_with_a_reason_when_unavailable() {
                 | actions::RESTORE
                 | actions::TAKE_OURS
                 | actions::TAKE_THEIRS
+                | actions::SWITCH_BRANCH
+                | actions::CREATE_BRANCH
+                | actions::MERGE
         ) {
             assert!(with.iter().all(|e| e.action.as_str() != id), "{id}");
             continue;
@@ -3563,7 +3567,7 @@ fn the_commit_subject_publishes_its_text_and_caret_in_utf16_units_of_the_escaped
 #[test]
 fn the_branch_name_prompt_publishes_the_typed_name_as_its_text_not_its_description() {
     let mut rig = loaded();
-    rig.action(actions::CREATE_BRANCH, agent());
+    rig.action(actions::CREATE_BRANCH, Actor::Human);
     rig.typed("topic\u{1F600}");
     let n = node_ending(&rig, "/branch");
     assert_eq!(n.role, theorem_workbench_core::semantics::Role::TextBox);

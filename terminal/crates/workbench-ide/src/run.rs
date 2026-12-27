@@ -14,9 +14,9 @@
 //! only where the host left escape sequences in the text, and `ansi-to-tui` turns those into
 //! styles.
 //!
-//! Stopping is two steps. `run.stop` asks, and only `run.stop-confirm` (a human-only action,
-//! as discard is in Changes) sends the stop. Closing the panel sends nothing: the run lives
-//! in the host and the panel is only a view of it.
+//! Stopping is two steps. Both `run.stop` (which asks) and `run.stop-confirm` (which sends
+//! the stop) are human-only, as discard is in Changes. Closing the panel sends nothing: the
+//! run lives in the host and the panel is only a view of it.
 
 use std::collections::BTreeMap;
 
@@ -1727,6 +1727,10 @@ impl Panel for RunPanel {
 
     fn text_entry(&self) -> bool {
         self.focus != Focus::Output && self.picker.is_none()
+    }
+
+    fn awaiting_confirmation(&self) -> bool {
+        self.asking
     }
 
     /// Closing the view sends nothing: the run belongs to the host, and a stop is its own

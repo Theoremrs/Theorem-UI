@@ -76,6 +76,19 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
                 ..
             }
     );
+    let by_agent = matches!(
+        msg,
+        Msg::Action {
+            actor: Actor::Agent { .. },
+            ..
+        } | Msg::ActionOn {
+            actor: Actor::Agent { .. },
+            ..
+        } | Msg::ActionWith {
+            actor: Actor::Agent { .. },
+            ..
+        }
+    );
     let held = by_person.then(|| (model.dock.focused(), model.focus_owner()));
     let effects = match msg {
         Msg::Key(key) => model.on_key(key),
@@ -157,7 +170,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
         model.follow.on = false;
         model.dirty = true;
     }
-    model.settle();
+    model.settle_for(!by_agent);
     if !tick {
         model.dirty = true;
     }
@@ -434,6 +447,10 @@ impl Model {
     /// Re-solve the dock and tell panels what changed around them: their body,
     /// and whether they own the keyboard. Neither can start work.
     pub(crate) fn settle(&mut self) {
+        self.settle_for(true);
+    }
+
+    fn settle_for(&mut self, wake_picker: bool) {
         if self.surface_mode == SurfaceMode::SinglePanel {
             self.announce_workspace();
             self.announce_motion();
@@ -491,7 +508,9 @@ impl Model {
         self.replay_diagnostics();
         self.replay_retained();
         self.sync_tab_titles();
-        self.follow_focus_for_picker();
+        if wake_picker {
+            self.follow_focus_for_picker();
+        }
         self.picker.set_layouts(self.arrangements());
         self.picker.clamp(&self.registry, &self.caps, &self.pinned);
         let Some(vp) = self.viewport else {
@@ -1072,11 +1091,60 @@ impl Model {
         actor: Actor,
         on: Option<PanelInstanceId>,
     ) -> Vec<Effect> {
+        let prev_focus = (!actor.is_human()).then(|| self.focus_owner()).flatten();
+        let prev_picker_held = self.picker.holds_keys();
         // Panels called while the action runs are told who it is for.
         let before = std::mem::replace(&mut self.acting, actor.clone());
-        let effects = self.run_action_for(id, actor, on);
+        let effects = self.run_action_for(id, actor.clone(), on);
+        if !actor.is_human() {
+            self.keep_agent_focus_off_confirmations(prev_focus, prev_picker_held);
+        }
         self.acting = before;
         effects
+    }
+
+    fn panel_awaits_confirmation(&self, id: &PanelInstanceId) -> bool {
+        self.panels
+            .get(id)
+            .is_some_and(|e| e.available && e.panel.awaiting_confirmation())
+    }
+
+    /// One-place focus guard for agent actions: an agent may show a pane where
+    /// a confirmation or approval is waiting (or show a resting picker), but
+    /// never moves keyboard focus onto it or makes the picker hold keys.
+    fn keep_agent_focus_off_confirmations(
+        &mut self,
+        prev_focus: Option<PanelInstanceId>,
+        prev_picker_held: bool,
+    ) {
+        if !prev_picker_held && self.picker.holds_keys() {
+            self.picker
+                .update(PickerMsg::Rest, &self.registry, &self.caps, &self.pinned);
+        }
+        if self.surface_mode == SurfaceMode::SinglePanel {
+            return;
+        }
+        let Some(now) = self.focus_owner() else {
+            return;
+        };
+        let moved_onto_confirmation =
+            Some(&now) != prev_focus.as_ref() && self.panel_awaits_confirmation(&now);
+        let moved_onto_picker =
+            Some(&now) != prev_focus.as_ref() && !prev_picker_held && self.is_picker_panel(&now);
+        if !moved_onto_confirmation && !moved_onto_picker {
+            return;
+        }
+        let safe = |me: &Self, id: &PanelInstanceId| {
+            me.panels.contains_key(id)
+                && !me.is_picker_panel(id)
+                && !me.panel_awaits_confirmation(id)
+        };
+        let fallback = prev_focus
+            .filter(|id| safe(self, id))
+            .or_else(|| self.panels.keys().find(|id| safe(self, id)).cloned());
+        if let Some(target) = fallback {
+            let _ = self.dock.focus_panel(&Self::dock_id(&target));
+        }
     }
 
     fn run_action_for(
@@ -1109,9 +1177,15 @@ impl Model {
             self.notify(Notice::Refused(Refusal::HumanOnly { action: id, actor }));
             return vec![];
         }
-        // Deleting a saved layout raises a confirmation that the person's next
-        // Enter answers; handled before the registry, so refuse agents here too.
-        if !actor.is_human() && id.as_str() == crate::picker::LAYOUT_DELETE {
+        // Renaming or deleting a saved layout opens a prompt or confirmation
+        // that the person's next keystrokes answer; handled before the
+        // registry, so refuse agents here too.
+        if !actor.is_human()
+            && matches!(
+                id.as_str(),
+                crate::picker::LAYOUT_DELETE | crate::picker::LAYOUT_RENAME
+            )
+        {
             self.notify(Notice::Refused(Refusal::HumanOnly { action: id, actor }));
             return vec![];
         }
@@ -1156,7 +1230,12 @@ impl Model {
             }
         };
         if kind.as_str() == PICKER_KIND {
-            return self.picker_msg(PickerMsg::Open);
+            let msg = match (actor.is_human(), id.as_str()) {
+                (true, _) => PickerMsg::Open,
+                (false, crate::picker::MORE_TOOLS) => PickerMsg::RestMore,
+                (false, _) => PickerMsg::Rest,
+            };
+            return self.picker_msg(msg);
         }
         if kind.as_str() == crate::panels::WORKBENCH_KIND {
             return self.workbench_action(id.as_str(), on);
@@ -1926,7 +2005,7 @@ impl Model {
         if single && !self.chooser_admits(&msg) {
             return vec![];
         }
-        let resting = msg == PickerMsg::Rest;
+        let resting = matches!(msg, PickerMsg::Rest | PickerMsg::RestMore);
         let opening = resting || msg == PickerMsg::Open;
         if opening {
             self.note_focus_before_picker();
@@ -2172,6 +2251,26 @@ impl Model {
     /// needs; `destroy` is true only while a `Destroy` action runs, and without
     /// it a destroying effect is refused (R36).
     pub(crate) fn close_panel(&mut self, id: &PanelInstanceId, destroy: bool) -> Vec<Effect> {
+        if !self.acting.is_human()
+            && !self.is_picker_panel(id)
+            && self.focus_owner().as_ref() == Some(id)
+        {
+            let has_confirming = self
+                .panels
+                .keys()
+                .any(|other| other != id && self.panel_awaits_confirmation(other));
+            let has_safe = self.panels.keys().any(|other| {
+                other != id
+                    && !self.is_picker_panel(other)
+                    && !self.panel_awaits_confirmation(other)
+            });
+            if has_confirming && !has_safe {
+                self.notify(Notice::Refused(Refusal::Unavailable {
+                    reason: "Cannot close the only pane without a pending confirmation while another pane waits for the person's answer.".into(),
+                }));
+                return vec![];
+            }
+        }
         if let Err(e) = self.dock.close_tab(&Self::dock_id(id)) {
             self.notify(Notice::Dock(e));
             return vec![];
@@ -2434,10 +2533,11 @@ impl Model {
                     );
                 }
             };
-            // The kind's own availability, as its opener would be refused.
+            // The kind's own availability (capabilities), independent of the
+            // interactive chooser itself being human-only.
             if let Err(refusal) =
                 self.registry
-                    .resolve(&ActionId::new(opener), &self.acting, &self.caps)
+                    .resolve(&ActionId::new(opener), &Actor::Human, &self.caps)
             {
                 self.notify(Notice::Refused(refusal));
                 return vec![];
@@ -2449,7 +2549,7 @@ impl Model {
             // The new panel is told the workspace, the retained session and
             // thread lists and its size now, as the end of this update would,
             // so it acts knowing what the host offers and where.
-            self.settle();
+            self.settle_for(self.acting.is_human());
             let effects = self.call(&panel, Mode::Normal, |p, cx| {
                 p.update(PanelMsg::Action(id), cx)
             });
@@ -2978,11 +3078,19 @@ impl Model {
         if self.dock.maximized().is_some() {
             self.dock.unmaximize();
         }
+        let resting = !self.acting.is_human();
+        if resting {
+            self.note_focus_before_picker();
+        }
         match self.dock.split_empty(group, side, Some(role)) {
             Ok(id) => {
                 let r = self.dock.focus_group(id);
                 self.dock_result(r);
-                self.picker_msg(PickerMsg::Open)
+                self.picker_msg(if resting {
+                    PickerMsg::Rest
+                } else {
+                    PickerMsg::Open
+                })
             }
             Err(e) => {
                 self.notify(Notice::Dock(e));

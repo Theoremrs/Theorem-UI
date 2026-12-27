@@ -5016,6 +5016,49 @@ fn an_agent_cannot_raise_the_delete_layout_question_and_the_person_can() {
 }
 
 #[test]
+fn an_agent_cannot_rename_a_saved_layout_and_the_person_can() {
+    let (mut m, _) = new_model();
+    action(&mut m, "note.open");
+    action(&mut m, "workbench.layout.save");
+    for c in "Prose".chars() {
+        key(&mut m, Key::Char(c), Mods::NONE);
+    }
+    key(&mut m, Key::Enter, Mods::NONE);
+    action(&mut m, "workbench.layouts");
+    let at = layout_rows(&m).iter().position(|t| t == "Prose").unwrap();
+    select_row(&mut m, at);
+    while m.take_notice().is_some() {}
+
+    // Pre-registry layout rename is refused human_only for an agent and opens no prompt.
+    let fx = update(
+        &mut m,
+        Msg::Action {
+            id: ActionId::new("picker.layout.rename"),
+            actor: Actor::Agent { run_id: "r".into() },
+        },
+    );
+    assert!(fx.is_empty());
+    assert!(matches!(
+        m.take_notice(),
+        Some(Notice::Refused(Refusal::HumanOnly { .. }))
+    ));
+    assert_eq!(m.picker().naming(), None);
+
+    // In the same fixture, the person can still open the rename prompt and rename it.
+    action(&mut m, "picker.layout.rename");
+    assert!(m.picker().naming().is_some());
+    for _ in 0.."Prose".len() {
+        key(&mut m, Key::Backspace, Mods::NONE);
+    }
+    for c in "Notes".chars() {
+        key(&mut m, Key::Char(c), Mods::NONE);
+    }
+    key(&mut m, Key::Enter, Mods::NONE);
+    assert!(layout_rows(&m).contains(&"Notes".to_owned()));
+    assert!(!layout_rows(&m).contains(&"Prose".to_owned()));
+}
+
+#[test]
 fn an_agent_cannot_retry_or_remove_a_queued_message() {
     let (mut m, log) = new_model_with_theo();
     action(&mut m, "theo.focus");

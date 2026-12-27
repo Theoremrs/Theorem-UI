@@ -85,6 +85,8 @@ pub enum PickerMsg {
     Open,
     /// Show the picker without taking the keyboard.
     Rest,
+    /// Show the picker's More tools page without taking the keyboard.
+    RestMore,
     /// A resting picker takes the keyboard (its chord, a click, focus moving
     /// to it). Nothing when it is not resting.
     Take,
@@ -260,6 +262,11 @@ impl Picker {
     /// Open and owning the keys: the modal state.
     pub fn holds_keys(&self) -> bool {
         self.open && !self.resting
+    }
+
+    /// Waiting for the person to confirm deleting a saved layout.
+    pub fn is_confirming(&self) -> bool {
+        self.open && self.confirm.is_some()
     }
 
     pub fn page(&self) -> Page {
@@ -563,6 +570,13 @@ impl Picker {
                 self.reset();
                 self.open = true;
                 self.resting = true;
+                PickerOutcome::Nothing
+            }
+            PickerMsg::RestMore => {
+                self.reset();
+                self.open = true;
+                self.resting = true;
+                self.page = Page::More;
                 PickerOutcome::Nothing
             }
             PickerMsg::Take => {

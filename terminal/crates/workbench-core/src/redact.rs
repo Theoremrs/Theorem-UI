@@ -223,6 +223,7 @@ impl fmt::Debug for PickerMsg {
         match self {
             Self::Open => f.write_str("Open"),
             Self::Rest => f.write_str("Rest"),
+            Self::RestMore => f.write_str("RestMore"),
             Self::Take => f.write_str("Take"),
             Self::Back => f.write_str("Back"),
             Self::Close => f.write_str("Close"),

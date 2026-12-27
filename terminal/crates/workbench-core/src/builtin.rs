@@ -137,7 +137,8 @@ pub fn registry() -> Registry {
             ActionDescriptor::new("theo.model", "Choose model", Start)
                 .emits(EffectKind::ConversationModels)
                 .emits(EffectKind::ConversationSetModel)
-                .requires("conversation.model"),
+                .requires("conversation.model")
+                .human_only(),
             ActionDescriptor::new("theo.effort", "Set effort", Start)
                 .emits(EffectKind::ConversationSetEffort)
                 .requires("conversation.model"),
@@ -179,10 +180,11 @@ pub fn registry() -> Registry {
             // page's own moves are named too, so a chord, the palette and the
             // semantic mirror reach what the keys do: rename and delete act on
             // the highlighted saved layout.
+            // Rename opens a pre-filled name prompt; delete asks first. The
+            // person's next keystrokes answer either, so both are human-only.
             ActionDescriptor::new("picker.layout.rename", "Rename layout", Open)
-                .key("Mod+Alt+R", KeyScope::Panel),
-            // Delete asks first; the person's next Enter answers it, so an agent
-            // cannot raise it either.
+                .key("Mod+Alt+R", KeyScope::Panel)
+                .human_only(),
             ActionDescriptor::new("picker.layout.delete", "Delete layout", Open)
                 .key("Mod+Alt+D", KeyScope::Panel)
                 .human_only(),
@@ -230,7 +232,8 @@ pub fn registry() -> Registry {
             // Deliberate profile/session chooser (moved behind settings / More tools).
             ActionDescriptor::new("shell.choose", "Change profile / Attach session", Open)
                 .starts("process")
-                .more(),
+                .more()
+                .human_only(),
             ActionDescriptor::new("shell.start", "Start shell", Start)
                 .emits(EffectKind::TerminalOpen),
             // Ending asks first; the person's next Enter answers it, so an agent
@@ -254,7 +257,8 @@ pub fn registry() -> Registry {
             ActionDescriptor::new("side-chat.choose", "Side chat", Open)
                 .row(5)
                 .glyph("\u{2295}")
-                .key("Mod+Alt+L", KeyScope::Global),
+                .key("Mod+Alt+L", KeyScope::Global)
+                .human_only(),
             ActionDescriptor::new("side-chat.create", "New side chat", Create)
                 .emits(EffectKind::ConversationCreate),
         ]),
@@ -271,13 +275,16 @@ pub fn registry() -> Registry {
         }
         .build(vec![
             // The row asks for a name; only confirming it creates anything,
-            // so cancelling leaves no orphan.
+            // so cancelling leaves no orphan. Both open a naming prompt for
+            // the person's next keystrokes, so both are human-only.
             ActionDescriptor::new("page.new", "New page", Open)
                 .creates("document")
                 .more()
-                .key("Mod+Alt+N", KeyScope::Global),
+                .key("Mod+Alt+N", KeyScope::Global)
+                .human_only(),
             ActionDescriptor::new("page.create", "Create page", Create)
-                .emits(EffectKind::DocumentCreate),
+                .emits(EffectKind::DocumentCreate)
+                .human_only(),
         ]),
         Spec {
             kind: "cabinet",
@@ -376,7 +383,9 @@ pub fn registry() -> Registry {
             ActionDescriptor::new("threads.admit", "Admit to this workspace", Start)
                 .emits(EffectKind::TerminalAdmit)
                 .requires("terminal.admit"),
-            ActionDescriptor::local("threads.menu", "Thread menu").requires("threads"),
+            ActionDescriptor::local("threads.menu", "Thread menu")
+                .requires("threads")
+                .human_only(),
             ActionDescriptor::local("threads.details", "View thread details").requires("threads"),
             ActionDescriptor::local("threads.archived", "Show archived threads")
                 .requires("threads"),
@@ -386,7 +395,8 @@ pub fn registry() -> Registry {
             // Rename opens the inline field; the effect leaves on Enter.
             ActionDescriptor::new("threads.rename", "Rename thread", Start)
                 .emits(EffectKind::ThreadsRename)
-                .requires("threads.rename"),
+                .requires("threads.rename")
+                .human_only(),
             ActionDescriptor::new("threads.archive", "Archive thread", Start)
                 .emits(EffectKind::ThreadsArchive)
                 .requires("threads.archive"),
@@ -418,7 +428,8 @@ pub fn registry() -> Registry {
             // Tag opens the colours; the effect leaves on the one chosen.
             ActionDescriptor::new("threads.tag", "Tag thread", Start)
                 .emits(EffectKind::ThreadsTag)
-                .requires("threads.tags"),
+                .requires("threads.tags")
+                .human_only(),
             ActionDescriptor::new("threads.untag", "Remove thread tag", Start)
                 .emits(EffectKind::ThreadsTag)
                 .requires("threads.tags"),
@@ -539,7 +550,8 @@ pub fn registry() -> Registry {
                 "Choose how this document is shown",
                 Focus,
             )
-            .key("Mod+Alt+F7", KeyScope::Global),
+            .key("Mod+Alt+F7", KeyScope::Global)
+            .human_only(),
             ActionDescriptor::new(
                 "panel.presentation.next",
                 "Show this document the next way",
@@ -548,7 +560,7 @@ pub fn registry() -> Registry {
             .key("Mod+Alt+F8", KeyScope::Global),
             // The person's own name for a tab, kept with the layout.
             // No chord: every free one is a key some terminal program wants.
-            ActionDescriptor::new("panel.rename", "Rename this tab", Focus),
+            ActionDescriptor::new("panel.rename", "Rename this tab", Focus).human_only(),
             // How a terminal looks, where it differs from the application's
             // theme: this pane's, or every pane's in the workspace (§5.4). The
             // host opens the editor; a secondary press on a tab does the same.
@@ -573,9 +585,11 @@ pub fn registry() -> Registry {
             // Under More tools too, so the picker leads to them.
             ActionDescriptor::new("workbench.layouts", "Layouts", Open)
                 .more()
-                .key("Mod+Alt+W", KeyScope::Global),
+                .key("Mod+Alt+W", KeyScope::Global)
+                .human_only(),
             ActionDescriptor::new("workbench.layout.save", "Save layout as\u{2026}", Focus)
-                .key("Mod+Alt+B", KeyScope::Global),
+                .key("Mod+Alt+B", KeyScope::Global)
+                .human_only(),
             ActionDescriptor::new("workbench.layout.default", "Layout: Default", Focus),
             ActionDescriptor::new("workbench.layout.editor", "Layout: Editor-centred", Focus),
             ActionDescriptor::new("workbench.layout.agent", "Layout: Agent-centred", Focus),

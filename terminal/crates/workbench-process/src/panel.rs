@@ -1074,8 +1074,7 @@ impl ProcessPanel {
                     && b.running()
                     && !b.attaching()
                 {
-                    // Asking is all this does; confirming is a person's own
-                    // action (`shell.end.confirm`, human only) or key.
+                    // Both `shell.end` and `shell.end.confirm` are human-only.
                     b.end = EndAsk::Asking;
                 }
             }
@@ -1547,6 +1546,10 @@ impl Panel for ProcessPanel {
             Stage::Restoring(_) | Stage::Opening(_) | Stage::Failed(_) => true,
             Stage::Bound(b) => self.text_entry() || b.end != EndAsk::No || !b.running() || b.gone,
         }
+    }
+
+    fn awaiting_confirmation(&self) -> bool {
+        self.bound().is_some_and(|b| b.end == EndAsk::Asking)
     }
 
     fn teardown(&mut self, cx: &mut Ctx, _destroy: bool) {
