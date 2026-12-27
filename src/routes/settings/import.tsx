@@ -42,7 +42,8 @@ function ImportSettings() {
   const { project, isPending, error } = useActiveProject()
   const imports = useImports(project?.projectId)
   const refusal = isImportRefusal(imports.data) ? imports.data : undefined
-  const list = refusal ? undefined : imports.data
+  const list =
+    imports.data && !isImportRefusal(imports.data) ? imports.data : undefined
   const unsearchable = imports.error ? undefined : searchNotice(list)
   const hideRecallPromise = Boolean(
     imports.error || refusal || list?.recallUnavailable,
@@ -281,7 +282,7 @@ function ImportList({
   const { data, error, isPending, isFetching, refetch } = query
   const { remove } = useImportMutations(projectId)
   const refusal = isImportRefusal(data) ? data : undefined
-  const list = refusal ? undefined : data
+  const list = data && !isImportRefusal(data) ? data : undefined
   const imports = list?.items
   const activeError = error ?? refusal?.error
   const terminal = Boolean(!error && refusal)
