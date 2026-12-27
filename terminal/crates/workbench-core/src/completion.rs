@@ -922,11 +922,15 @@ pub struct ConversationApproved {
     pub approval_id: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ConversationOpened {
     pub conversation_id: String,
+    /// True when the conversation owner reports an agent opened this side chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub coding_agent: bool,
 }
 
 /// A side chat that exists.
@@ -1430,8 +1434,16 @@ mod tests {
         shape(
             CompletionPayload::ConversationSideOpened(ConversationOpened {
                 conversation_id: "side-1".into(),
+                coding_agent: false,
             }),
             json!({"type": "conversationSideOpened", "conversationId": "side-1"}),
+        );
+        shape(
+            CompletionPayload::ConversationSideOpened(ConversationOpened {
+                conversation_id: "side-2".into(),
+                coding_agent: true,
+            }),
+            json!({"type": "conversationSideOpened", "conversationId": "side-2", "codingAgent": true}),
         );
     }
 
@@ -1465,6 +1477,7 @@ mod tests {
         shape(
             CompletionPayload::ConversationOpened(ConversationOpened {
                 conversation_id: "t9".into(),
+                coding_agent: false,
             }),
             json!({"type": "conversationOpened", "conversationId": "t9"}),
         );

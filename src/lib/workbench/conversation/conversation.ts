@@ -249,6 +249,8 @@ export interface ConversationSnapshot extends Transcript {
   context?: { usedTokens: number; windowTokens: number }
   /** The owner's clock when it made the snapshot, so a panel draws a running call's elapsed time without reading a clock. Not sent by the owner today. */
   nowMs?: number
+  /** Reported by the conversation port for side chats opened by an agent. */
+  codingAgent?: boolean
 }
 
 interface Request {

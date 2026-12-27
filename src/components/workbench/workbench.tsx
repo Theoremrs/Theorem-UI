@@ -764,6 +764,11 @@ export function Workbench({
           }
         }
         window.addEventListener('pagehide', saveTerminalViews)
+        const conversationPort = createConversationPort({
+          conversation,
+          project: projectId,
+          account,
+        })
         const adapter = createAdapter({
           environment,
           files,
@@ -774,10 +779,7 @@ export function Workbench({
           language: languagePortFor(language, documents),
           run: createRunPort(runner),
           search: createSearchPort(search),
-          conversation: createConversationPort({
-            conversation,
-            project: projectId,
-          }),
+          conversation: conversationPort,
           threads: createThreadsPort(threads),
           artifacts: createArtifactsPort(projectId),
           delegations: createDelegationsPort(delegations),
@@ -817,7 +819,14 @@ export function Workbench({
             }
           },
           account: watch,
-          retiring: [store],
+          retiring: [
+            store,
+            {
+              retire() {
+                conversationPort.clearStoredMarks()
+              },
+            },
+          ],
         })
         return {
           adapter,

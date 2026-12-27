@@ -4367,6 +4367,7 @@ mod tests {
             theorem_workbench_core::completion::CompletionPayload::ConversationSideOpened(
                 theorem_workbench_core::completion::ConversationOpened {
                     conversation_id: "side-person".into(),
+                    coding_agent: false,
                 },
             ),
         );
@@ -4380,6 +4381,13 @@ mod tests {
             );
             let said = serde_json::to_value(&outcome).unwrap();
             assert_eq!(said["outcome"], "refused", "panel={panel:?}: {said}");
+            assert_eq!(said["code"], "unavailable", "panel={panel:?}: {said}");
+            assert!(
+                said["reason"]
+                    .as_str()
+                    .is_some_and(|why| why.contains("code.start")),
+                "panel={panel:?}: {said}"
+            );
             assert!(effects.is_empty(), "panel={panel:?}: {effects:?}");
         }
     }
