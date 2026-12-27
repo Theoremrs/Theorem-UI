@@ -41,6 +41,8 @@ export type DelegationResource = Theorem.DelegationResource
 export type ReviewNotCommittedEntry = {
   delegationId: string
   reason: string
+  /** The files kept, relative to the workspace, when the server names them. */
+  paths?: string[]
 }
 
 /**
@@ -68,9 +70,11 @@ function readNotCommitted(
       isString(item.delegationId) &&
       isString(item.reason)
     ) {
+      const paths = Array.isArray(item.paths) ? item.paths.filter(isString) : []
       entries.push({
         delegationId: item.delegationId,
         reason: item.reason,
+        ...(paths.length > 0 && { paths }),
       })
     }
   }

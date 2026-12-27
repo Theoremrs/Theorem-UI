@@ -738,6 +738,63 @@ const DelegationCard: DataMessagePartComponent = ({ data }) => {
 
 /* -------------------------------------------------------- review and intent */
 
+/** Files named before the rest are asked for, and the most ever listed. */
+const FILES_SHOWN = 3
+const FILES_LISTED = 50
+/** Characters kept from each end of a path too long to draw. */
+const PATH_END = 500
+
+/** Cut in the middle, so both the folder and the file name can be read. */
+const readablePath = (path: string) =>
+  visibleText(
+    path.length > PATH_END * 2
+      ? `${path.slice(0, PATH_END)}…${path.slice(-PATH_END)}`
+      : path,
+  )
+
+const FileList: FC<{ paths: string[] }> = ({ paths }) => (
+  <ul className="flex flex-col gap-1">
+    {paths.map((path, index) => (
+      <li key={index}>
+        {/* Wrapped, not cut off: the file name is at the end. */}
+        <code className="font-mono break-all">{readablePath(path)}</code>
+      </li>
+    ))}
+  </ul>
+)
+
+/** The files kept without a commit, which tell like-named workers apart. */
+function KeptFiles({ paths }: { paths: string[] }) {
+  const [open, setOpen] = useState(false)
+  const listed = paths.slice(0, FILES_LISTED)
+  const rest = listed.slice(FILES_SHOWN)
+  const unlisted = paths.length - listed.length
+  return (
+    <div className="flex flex-col gap-1 text-xs">
+      <FileList paths={listed.slice(0, FILES_SHOWN)} />
+      {rest.length > 0 && (
+        <CollapsibleRoot
+          open={open}
+          onOpenChange={setOpen}
+          className="flex flex-col gap-1"
+        >
+          <CollapsibleContent>
+            <FileList paths={rest} />
+          </CollapsibleContent>
+          <CollapsibleTrigger className="self-start py-1 text-ink-muted underline underline-offset-2 hover:text-ink">
+            {open
+              ? 'Show fewer files'
+              : `Show ${rest.length} more ${rest.length === 1 ? 'file' : 'files'}`}
+          </CollapsibleTrigger>
+        </CollapsibleRoot>
+      )}
+      {unlisted > 0 && (
+        <p className="text-ink-faint">{unlisted} more not listed.</p>
+      )}
+    </div>
+  )
+}
+
 const OUTCOME_LABELS = {
   accepted: 'Intent accepted',
   remains_open: 'Intent remains open',
@@ -823,6 +880,7 @@ export const ReviewCard: DataMessagePartComponent = ({ data }) => {
                     <span className="text-ink-muted">
                       {visibleText(entry.reason)}
                     </span>
+                    {entry.paths && <KeptFiles paths={entry.paths} />}
                   </li>
                 )
               })}

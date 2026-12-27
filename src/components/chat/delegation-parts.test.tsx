@@ -246,3 +246,109 @@ test('ReviewCard ignores malformed notCommitted payloads at runtime', async () =
     container.querySelector('[data-slot="theorem-review-uncommitted-notice"]'),
   ).toBeNull()
 })
+
+const oneId = '11111111-2222-4333-8444-555555555555'
+const otherId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+
+/** An opened review card whose uncommitted entries carry these `paths`. */
+async function renderKept(...paths: unknown[]) {
+  const { container } = await renderReview({
+    ...reviewPart(),
+    verdicts: [oneId, otherId].map((delegationId) => ({
+      delegationId,
+      verdict: 'accept',
+      roleLabel: 'Code implementer',
+    })),
+    notCommitted: paths.map((files, index) => ({
+      delegationId: index === 0 ? oneId : otherId,
+      reason: 'Hook exited 1',
+      paths: files,
+    })),
+  })
+  await click(container.querySelector('[data-slot="collapsible-trigger"]')!)
+  return container
+}
+
+const files = (root: ParentNode) =>
+  [...root.querySelectorAll('code')].map((code) => code.textContent)
+
+const named = (count: number) =>
+  Array.from({ length: count }, (_, index) => `src/file-${index + 1}.ts`)
+
+const button = (root: ParentNode, words: RegExp) =>
+  [...root.querySelectorAll('button')].find((found) =>
+    words.test(found.textContent),
+  )
+
+test.each([
+  ['absent', undefined],
+  ['empty', []],
+  ['a string', 'src/a.ts'],
+  ['an object', { length: 3 }],
+  ['not strings', [1, null, {}, ['a'], '']],
+])('ReviewCard names no files when paths is %s', async (_, paths) => {
+  const container = await renderKept(paths)
+  expect(container.textContent).toContain('Code implementer: Hook exited 1')
+  expect(files(container)).toEqual([])
+  expect(button(container, /files?$/)).toBeUndefined()
+})
+
+test('ReviewCard names one file with nothing more to ask for', async () => {
+  const container = await renderKept(['src/app.ts'])
+  expect(files(container)).toEqual(['src/app.ts'])
+  expect(button(container, /files?$/)).toBeUndefined()
+})
+
+test('ReviewCard shows three of 50 files until asked for the rest', async () => {
+  const container = await renderKept(named(50))
+  expect(files(container)).toEqual(named(3))
+  const more = button(container, /^Show 47 more files$/)!
+  expect(more.getAttribute('aria-expanded')).toBe('false')
+  await click(more)
+  expect(files(container)).toEqual(named(50))
+  expect(container.textContent).not.toContain('not listed')
+  const fewer = button(container, /^Show fewer files$/)!
+  expect(fewer.getAttribute('aria-expanded')).toBe('true')
+  const controls = fewer.getAttribute('aria-controls')
+  expect(controls).not.toBeNull()
+  expect(
+    container.querySelector(`[id="${controls ?? ''}"]`)?.textContent,
+  ).toContain('src/file-4.ts')
+  await click(fewer)
+  expect(files(container)).toEqual(named(3))
+})
+
+test('ReviewCard says one more file, and lists no more than 50', async () => {
+  const four = await renderKept(named(4))
+  expect(button(four, /^Show 1 more file$/)).toBeDefined()
+  await cleanup()
+
+  const many = await renderKept(named(60))
+  await click(button(many, /^Show 47 more files$/)!)
+  expect(files(many)).toEqual(named(50))
+  expect(many.textContent).toContain('10 more not listed.')
+})
+
+test('ReviewCard keeps both ends of a very long path', async () => {
+  const long = `start/${'folder/'.repeat(2000)}end.ts`
+  const whole = `${'a'.repeat(995)}/b.ts`
+  const container = await renderKept([long, whole])
+  const [cut, kept] = files(container)
+  expect(cut).toHaveLength(1001)
+  expect(cut!.startsWith('start/folder/')).toBe(true)
+  expect(cut!.endsWith('/folder/end.ts')).toBe(true)
+  expect(kept).toBe(whole)
+})
+
+test('ReviewCard tells two workers with the same role apart by file', async () => {
+  const container = await renderKept(['api/routes.py'], ['web/panel.tsx', 7])
+  const entries = [...container.querySelectorAll('li')].filter((item) =>
+    item.textContent.startsWith('Code implementer: Hook'),
+  )
+  expect(entries.map(files)).toEqual([['api/routes.py'], ['web/panel.tsx']])
+})
+
+test('ReviewCard shows control and bidi characters in a path', async () => {
+  const container = await renderKept(['a\u202Egnp.exe\nb'])
+  expect(files(container)).toEqual(['a\\u202Egnp.exe\\u000Ab'])
+})

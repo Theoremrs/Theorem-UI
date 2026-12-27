@@ -261,6 +261,22 @@ test('readReview normalizes malformed notCommitted payloads without crashing', (
   ])
 })
 
+test('readReview keeps only the file names that are strings', () => {
+  const read = (paths: unknown) =>
+    readReview(
+      reviewPayload({
+        notCommitted: [{ delegationId: 'del-1', reason: 'Hook', paths }],
+      }),
+    )?.notCommitted?.[0]
+  const bare = { delegationId: 'del-1', reason: 'Hook' }
+  expect(read(['a.ts', 3, null, '', {}, 'b.ts'])).toEqual({
+    ...bare,
+    paths: ['a.ts', 'b.ts'],
+  })
+  for (const paths of [undefined, null, 'a.ts', { 0: 'a.ts' }, [], [1]])
+    expect(read(paths)).toStrictEqual(bare)
+})
+
 test('visibleText escapes control and unicode bidi/format characters', () => {
   expect(visibleText('Pre-commit hook failed (exit 1)')).toBe(
     'Pre-commit hook failed (exit 1)',
