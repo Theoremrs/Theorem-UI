@@ -1,7 +1,7 @@
 //! The pane's stages and the small types they share.
 
 use theorem_workbench_core::effect::TerminalBackend;
-use theorem_workbench_core::ids::EffectId;
+use theorem_workbench_core::ids::{EffectId, Generation};
 
 use crate::bound::Bound;
 
@@ -29,6 +29,10 @@ pub(crate) enum Intent {
 pub(crate) struct Opening {
     pub choice: Choice,
     pub effect: EffectId,
+    /// The workspace generation the open effect was emitted at, so the
+    /// completion is not judged stale if the first environment attaches
+    /// while the open is still in flight.
+    pub generation: Generation,
     pub uncertain: Option<String>,
     /// The program this one follows, named so it is never read as continuation.
     pub follows: Option<String>,
