@@ -100,5 +100,6 @@ export function startIsolatedWorker(
   window.addEventListener('message', heard)
   document.body.append(frame)
   observer.observe(document.body, { childList: true })
+  observer.observe(document.documentElement, { childList: true })
   return cleanup
 }

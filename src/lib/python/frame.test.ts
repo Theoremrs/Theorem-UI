@@ -70,11 +70,32 @@ test('only the frame can report that the worker failed', () => {
 test('ending the worker removes its frame, closes an untransferred port, and stops listening', () => {
   const { frame, says, failures, end, port } = started()
   const close = spyOn(port, 'close')
-  end()
-  expect(frame.isConnected).toBe(false)
-  expect(close).toHaveBeenCalledTimes(1)
-  says({ type: FRAME_FAILED, message: 'late' }, frame.contentWindow)
-  expect(failures).toEqual([])
+  const disconnect = spyOn(MutationObserver.prototype, 'disconnect')
+  try {
+    end()
+    expect(frame.isConnected).toBe(false)
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(disconnect).toHaveBeenCalledTimes(1)
+    says({ type: FRAME_FAILED, message: 'late' }, frame.contentWindow)
+    expect(failures).toEqual([])
+  } finally {
+    disconnect.mockRestore()
+  }
+})
+
+test('stopping a worker engine disconnects its isolated frame observer', async () => {
+  const { makeEngine } = mountedFrameEngine(async (id) => okResult(id))
+  const engine = makeEngine()
+  ends.push(() => engine.stop())
+  const result = await engine.run({ code: '1' }, () => {})
+  expect(result.value).toEqual({ json: 1 })
+  const disconnect = spyOn(MutationObserver.prototype, 'disconnect')
+  try {
+    engine.stop()
+    expect(disconnect).toHaveBeenCalledTimes(1)
+  } finally {
+    disconnect.mockRestore()
+  }
 })
 
 test('a detached frame ignores messages with a null source', () => {
@@ -209,6 +230,28 @@ test('removing the frame during an active run ends the run immediately and the n
   const first = runInBrowser({ code: 'sleep' }, 5000, makeEngine)
   await running
   frames[0]!.remove()
+  await expect(first).rejects.toThrow('the isolated frame was removed.')
+
+  const second = await runInBrowser({ code: '2' }, 1000, makeEngine)
+  expect(second.timedOut).toBeUndefined()
+  expect(second.value).toEqual({ json: 2 })
+  expect(starts()).toBe(2)
+})
+
+test('replacing document.body ends the frame immediately and the next run starts fresh', async () => {
+  let activeStarted!: () => void
+  const running = new Promise<void>((resolve) => (activeStarted = resolve))
+  const { makeEngine, starts } = mountedFrameEngine(async (id) => {
+    if (id === 1) {
+      activeStarted()
+      return new Promise(() => {})
+    }
+    return okResult(id)
+  })
+
+  const first = runInBrowser({ code: 'sleep' }, 5000, makeEngine)
+  await running
+  document.body.replaceWith(document.createElement('body'))
   await expect(first).rejects.toThrow('the isolated frame was removed.')
 
   const second = await runInBrowser({ code: '2' }, 1000, makeEngine)
