@@ -1,7 +1,15 @@
 // SOURCING: Twenty's record side panel as ./side-panel draws it for the Index: the value, its state and one sentence, label and value rows (the ported Twenty DetailsRow), then Why, History and Used in as sections that open in place (coss Collapsible); ./belief-menu; the ported InlineBanner and SkeletonLine; @tanstack/react-query over lib/theorem/memory
 import { useOnline } from './use-online'
 import { useQuery } from '@tanstack/react-query'
-import { Box, ChevronRight, CloudOff, Gauge, History, Layers, User } from 'lucide-react'
+import {
+  Box,
+  ChevronRight,
+  CloudOff,
+  Gauge,
+  History,
+  Layers,
+  User,
+} from 'lucide-react'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import {
@@ -49,13 +57,7 @@ const cutoffFor = (day: string): BeliefHistoryParams =>
     ? { validOn: day, knownAt: new Date(`${day}T23:59:59`).toISOString() }
     : {}
 
-function Section({
-  title,
-  children,
-}: {
-  title: string
-  children: ReactNode
-}) {
+function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <Collapsible className="border-t border-separator">
       <CollapsiblePrimitive.Trigger className="group flex w-full items-center gap-1.5 px-4 py-2.5 text-[13px] font-medium text-ink outline-none hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
@@ -103,7 +105,9 @@ function Value({ assessment }: { assessment: BeliefAssessmentView }) {
     )
   return (
     <div className="flex flex-col gap-2 px-4 pt-4 pb-3">
-      <h2 className="text-lg font-medium text-ink">{assessment.displayValue}</h2>
+      <h2 className="text-lg font-medium text-ink">
+        {assessment.displayValue}
+      </h2>
       <div className="flex flex-wrap items-center gap-1.5">
         <EpistemicStatusBadge badge={assessment.epistemicBadge} />
         {assessment.dates.reconstructedAt && (
@@ -158,20 +162,12 @@ function AwaitingProcessor() {
   )
 }
 
-
-/** The belief as it stands, or as it stood on the chosen day. */
-function usePanelBelief(issueKey: string, day: string) {
-  const explained = useQuery({
-    queryKey: ['theorem', 'memory', 'explain', issueKey],
-    queryFn: () => explainTarget(issueKey),
-    retry: false,
-  })
-  const reviews = useReviews()
-  const question = reviews.data?.find((item) => item.issueKey === issueKey)
-  // The question carries the belief too, for when the explanation is not here yet.
-  const now = explained.data?.issueKey
-    ? explained.data
-    : question?.currentAssessment
+/** The belief as it stood at the end of the chosen day. */
+function useAsOf(
+  issueKey: string,
+  day: string,
+  now: BeliefAssessmentView | undefined,
+) {
   const ref = now?.crmFieldRef
   const cutoff = cutoffFor(day)
   const then = useQuery({
@@ -186,15 +182,155 @@ function usePanelBelief(issueKey: string, day: string) {
     enabled: Boolean(day && now),
     retry: false,
   })
-  return {
-    now,
-    question,
-    cutoff,
-    // A day's answer is never replaced by today's.
-    shown: day ? then.data?.beliefs[0] : now,
-    error: day ? then.error : explained.error,
-    loading: day ? then.isPending : !now && explained.isPending,
-  }
+  return { then, cutoff }
+}
+
+/** The belief as it stands, or as it stood on the chosen day. */
+function usePanelBelief(issueKey: string, day: string) {
+  const explained = useQuery({
+    queryKey: ['theorem', 'memory', 'explain', issueKey],
+    queryFn: () => explainTarget(issueKey),
+    retry: false,
+  })
+  const reviews = useReviews()
+  const question = reviews.data?.find((item) => item.issueKey === issueKey)
+  // The question carries the belief too, for when the explanation is not here yet.
+  const now = explained.data?.issueKey
+    ? explained.data
+    : question?.currentAssessment
+  const { then, cutoff } = useAsOf(issueKey, day, now)
+  const read = day
+    ? // A day's answer is never replaced by today's.
+      {
+        shown: then.data?.beliefs[0],
+        error: then.error,
+        loading: then.isPending,
+      }
+    : {
+        shown: now,
+        error: explained.error,
+        loading: !now && explained.isPending,
+      }
+  return { now, question, cutoff, ...read }
+}
+
+type PanelBelief = ReturnType<typeof usePanelBelief>
+
+function PanelNotices({
+  day,
+  cutoff,
+  error,
+  onNow,
+}: {
+  day: string
+  cutoff: BeliefHistoryParams
+  error: unknown
+  onNow: () => void
+}) {
+  const online = useOnline()
+  return (
+    <div className="flex flex-col gap-2 px-4 pt-3 empty:hidden">
+      {!online && (
+        <InlineBanner icon={<CloudOff />} tone="attention">
+          You are offline. Showing what was read last.
+        </InlineBanner>
+      )}
+      {day && (
+        <InlineBanner
+          icon={<History />}
+          action={
+            <Button size="xs" variant="outline" onClick={onNow}>
+              Back to now
+            </Button>
+          }
+        >
+          {describeCutoff(cutoff.validOn!, cutoff.knownAt!)}
+        </InlineBanner>
+      )}
+      {Boolean(error) && (
+        <InlineBanner tone="error">
+          Could not load this belief: {describeError(error)}
+        </InlineBanner>
+      )}
+    </div>
+  )
+}
+
+/** The value, or why there is none to show yet. */
+function Shown({ belief, day }: { belief: PanelBelief; day: string }) {
+  const { shown, loading, error } = belief
+  if (shown) return <Value assessment={shown} />
+  if (loading)
+    return (
+      <div className="px-4 py-4">
+        <SkeletonLine label="Loading belief" />
+      </div>
+    )
+  if (!day || error) return null
+  return (
+    <div role="status" className="flex flex-col items-start gap-2 px-4 py-4">
+      <EpistemicStatusBadge badge="unknown" />
+      <p className="text-[13px] text-ink">
+        Unknown on {formatDay(day)}: no belief existed yet.
+      </p>
+    </div>
+  )
+}
+
+function OpenQuestion({ item }: { item: PanelBelief['question'] }) {
+  if (!item) return null
+  return (
+    <div className="flex flex-col gap-2 border-t border-separator px-4 py-3">
+      <p className="text-[13px] font-medium text-ink">{item.prompt}</p>
+      <p className="text-xs text-ink-muted">
+        {item.evidenceSummary} · Why now: {item.whyNow}
+      </p>
+      <ReviewAnswer key={item.currentAssessment.revision} item={item} />
+    </div>
+  )
+}
+
+function Sections({
+  issueKey,
+  belief,
+  day,
+  onDay,
+}: {
+  issueKey: string
+  belief: PanelBelief
+  day: string
+  onDay: (day: string) => void
+}) {
+  const { shown, cutoff } = belief
+  return (
+    <>
+      <Section title="Why">
+        {shown ? (
+          <WhyPanel assessment={shown} />
+        ) : (
+          <p className="text-xs text-ink-muted">Nothing to rest on then.</p>
+        )}
+      </Section>
+      <Section title="History">
+        <label className="flex items-center gap-2 text-xs text-ink-muted">
+          As of
+          <Input
+            size="sm"
+            type="date"
+            aria-label="As of"
+            className="w-40"
+            value={day}
+            onChange={(e) => onDay(e.target.value)}
+          />
+        </label>
+        {shown && <DateRows assessment={shown} />}
+        <HistoryPanel issueKey={issueKey} cutoff={cutoff} />
+      </Section>
+      <Section title="Used in">
+        <UsesPanel uses={shown?.uses ?? []} />
+      </Section>
+    </>
+  )
 }
 
 export function BeliefPanel({
@@ -207,100 +343,36 @@ export function BeliefPanel({
   className?: string
 }) {
   const [day, setDay] = useState('')
-  const online = useOnline()
-  const { now, shown, question, cutoff, error, loading } = usePanelBelief(
-    issueKey,
-    day,
-  )
+  const belief = usePanelBelief(issueKey, day)
+  const { now, question, cutoff, error } = belief
   const kind = now ? predicateWords(now.predicate) : 'Belief'
+  // A past day is read only: nothing is answered or changed from it.
+  const present = !day
   return (
     <SidePanel
       kind={kind}
       label={`Belief: ${kind}`}
       onClose={onClose}
       className={className}
-      actions={now && !day && <BeliefMenu assessment={now} />}
+      actions={now && present && <BeliefMenu assessment={now} />}
     >
-      <div className="flex flex-col gap-2 px-4 pt-3 empty:hidden">
-        {!online && (
-          <InlineBanner icon={<CloudOff />} tone="attention">
-            You are offline. Showing what was read last.
-          </InlineBanner>
-        )}
-        {day && (
-          <InlineBanner
-            icon={<History />}
-            action={
-              <Button size="xs" variant="outline" onClick={() => setDay('')}>
-                Back to now
-              </Button>
-            }
-          >
-            {describeCutoff(cutoff.validOn!, cutoff.knownAt!)}
-          </InlineBanner>
-        )}
-        {error && (
-          <InlineBanner tone="error">
-            Could not load this belief: {describeError(error)}
-          </InlineBanner>
-        )}
-      </div>
-      {shown ? (
-        <Value assessment={shown} />
-      ) : loading ? (
-        <div className="px-4 py-4">
-          <SkeletonLine label="Loading belief" />
-        </div>
-      ) : day && !error ? (
-        <div role="status" className="flex flex-col items-start gap-2 px-4 py-4">
-          <EpistemicStatusBadge badge="unknown" />
-          <p className="text-[13px] text-ink">
-            Unknown on {formatDay(day)}: no belief existed yet.
-          </p>
-        </div>
-      ) : null}
+      <PanelNotices
+        day={day}
+        cutoff={cutoff}
+        error={error}
+        onNow={() => setDay('')}
+      />
+      <Shown belief={belief} day={day} />
       <AwaitingProcessor />
-      {question && !day && (
-        <div className="flex flex-col gap-2 border-t border-separator px-4 py-3">
-          <p className="text-[13px] font-medium text-ink">{question.prompt}</p>
-          <p className="text-xs text-ink-muted">
-            {question.evidenceSummary} · Why now: {question.whyNow}
-          </p>
-          <ReviewAnswer
-            key={question.currentAssessment.revision}
-            item={question}
-          />
-        </div>
-      )}
+      <OpenQuestion item={present ? question : undefined} />
       <UndoToasts />
       {now && (
-        <>
-          <Section title="Why">
-            {shown ? (
-              <WhyPanel assessment={shown} />
-            ) : (
-              <p className="text-xs text-ink-muted">Nothing to rest on then.</p>
-            )}
-          </Section>
-          <Section title="History">
-            <label className="flex items-center gap-2 text-xs text-ink-muted">
-              As of
-              <Input
-                size="sm"
-                type="date"
-                aria-label="As of"
-                className="w-40"
-                value={day}
-                onChange={(e) => setDay(e.target.value)}
-              />
-            </label>
-            {shown && <DateRows assessment={shown} />}
-            <HistoryPanel issueKey={issueKey} cutoff={cutoff} />
-          </Section>
-          <Section title="Used in">
-            <UsesPanel uses={shown?.uses ?? []} />
-          </Section>
-        </>
+        <Sections
+          issueKey={issueKey}
+          belief={belief}
+          day={day}
+          onDay={setDay}
+        />
       )}
     </SidePanel>
   )

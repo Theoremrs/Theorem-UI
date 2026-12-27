@@ -150,21 +150,96 @@ const SCOPE: ReadonlyArray<[BeliefDecisionAction, string]> = [
   ['forget', 'Forget'],
 ]
 
+type Answer = (
+  action: BeliefDecisionAction,
+  opts?: Partial<DecideOptions>,
+) => void
+
+/** A new value in place of the one asked about. */
+function EditAnswer({
+  initial,
+  busy,
+  onSave,
+  onCancel,
+}: {
+  initial: string
+  busy: boolean
+  onSave: (value: string) => void
+  onCancel: () => void
+}) {
+  const [value, setValue] = useState(initial)
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Input
+        size="sm"
+        aria-label="Edit belief value"
+        className="min-w-44 flex-1"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+      />
+      <Button
+        size="xs"
+        disabled={busy || !value.trim()}
+        onClick={() => onSave(value.trim())}
+      >
+        Save edit
+      </Button>
+      <Button size="xs" variant="ghost" onClick={onCancel}>
+        Cancel
+      </Button>
+    </div>
+  )
+}
+
+/** Answers that say how far the correction reaches. */
+function ScopeAnswers({ busy, answer }: { busy: boolean; answer: Answer }) {
+  const [effectiveFrom, setEffectiveFrom] = useState('')
+  const [forgot, setForgot] = useState(false)
+  const give = (action: BeliefDecisionAction) => {
+    if (action === 'forget') setForgot(true)
+    answer(action, action === 'changed_on' ? { effectiveFrom } : {})
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <Input
+        size="sm"
+        type="date"
+        aria-label="Changed on date"
+        className="w-44"
+        value={effectiveFrom}
+        onChange={(e) => setEffectiveFrom(e.target.value)}
+      />
+      <div className="flex flex-wrap gap-1.5">
+        {SCOPE.map(([action, label]) => (
+          <Button
+            key={action}
+            size="xs"
+            variant="outline"
+            disabled={busy || (action === 'changed_on' && !effectiveFrom)}
+            onClick={() => give(action)}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+      {forgot && (
+        <p role="note" className="text-ink-muted">
+          {FORGET_EXPLANATION}
+        </p>
+      )}
+    </div>
+  )
+}
+
 /** Every way to answer one question. */
 export function ReviewAnswer({ item }: { item: ReviewQueueItem }) {
   const decide = useDecide()
   const [allowPersonalization, setAllowPersonalization] = useState(false)
   const [editing, setEditing] = useState(false)
-  const [value, setValue] = useState(item.currentAssessment.displayValue)
   const [showMore, setShowMore] = useState(false)
-  const [effectiveFrom, setEffectiveFrom] = useState('')
-  const [forgot, setForgot] = useState(false)
   const busy = decide.isPending
 
-  const answer = (
-    action: BeliefDecisionAction,
-    opts: Partial<DecideOptions> = {},
-  ) => {
+  const answer: Answer = (action, opts = {}) => {
     clearReceipts()
     decide.mutate({ item, action, allowPersonalization, ...opts })
   }
@@ -201,28 +276,15 @@ export function ReviewAnswer({ item }: { item: ReviewQueueItem }) {
       </div>
 
       {editing && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
-            size="sm"
-            aria-label="Edit belief value"
-            className="min-w-44 flex-1"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-          />
-          <Button
-            size="xs"
-            disabled={busy || !value.trim()}
-            onClick={() => {
-              setEditing(false)
-              answer('edit', { newValue: value.trim() })
-            }}
-          >
-            Save edit
-          </Button>
-          <Button size="xs" variant="ghost" onClick={() => setEditing(false)}>
-            Cancel
-          </Button>
-        </div>
+        <EditAnswer
+          initial={item.currentAssessment.displayValue}
+          busy={busy}
+          onSave={(newValue) => {
+            setEditing(false)
+            answer('edit', { newValue })
+          }}
+          onCancel={() => setEditing(false)}
+        />
       )}
 
       <label className="flex items-center gap-2 text-ink">
@@ -233,42 +295,7 @@ export function ReviewAnswer({ item }: { item: ReviewQueueItem }) {
         Use my answer when suggesting in future turns
       </label>
 
-      {showMore && (
-        <div className="flex flex-col gap-2">
-          <Input
-            size="sm"
-            type="date"
-            aria-label="Changed on date"
-            className="w-44"
-            value={effectiveFrom}
-            onChange={(e) => setEffectiveFrom(e.target.value)}
-          />
-          <div className="flex flex-wrap gap-1.5">
-            {SCOPE.map(([action, label]) => (
-              <Button
-                key={action}
-                size="xs"
-                variant="outline"
-                disabled={busy || (action === 'changed_on' && !effectiveFrom)}
-                onClick={() => {
-                  if (action === 'forget') setForgot(true)
-                  answer(
-                    action,
-                    action === 'changed_on' ? { effectiveFrom } : {},
-                  )
-                }}
-              >
-                {label}
-              </Button>
-            ))}
-          </div>
-          {forgot && (
-            <p role="note" className="text-ink-muted">
-              {FORGET_EXPLANATION}
-            </p>
-          )}
-        </div>
-      )}
+      {showMore && <ScopeAnswers busy={busy} answer={answer} />}
       <DecisionError error={decide.error} />
     </div>
   )

@@ -18,6 +18,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { useState } from 'react'
+import type { ReactNode } from 'react'
 import { MenuCheckboxItem, MenuItem } from '@/components/coss/menu'
 import { formatDay } from '@/components/crm/belief-model'
 import { useCrmPanelItem, useMemoryNavigate } from '@/components/crm/navigation'
@@ -77,8 +78,14 @@ export function readRequest(request: string) {
 
 const FILTERS = [
   { label: 'All sources', keeps: () => true },
-  { label: 'Active', keeps: (s: SourceConnectionView) => s.status === 'active' },
-  { label: 'Paused', keeps: (s: SourceConnectionView) => s.status === 'paused' },
+  {
+    label: 'Active',
+    keeps: (s: SourceConnectionView) => s.status === 'active',
+  },
+  {
+    label: 'Paused',
+    keeps: (s: SourceConnectionView) => s.status === 'paused',
+  },
   {
     label: 'Needs attention',
     keeps: (s: SourceConnectionView) =>
@@ -212,7 +219,9 @@ function ArchiveDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
-            {open === 'restore' ? 'Restore from an archive' : 'Export an archive'}
+            {open === 'restore'
+              ? 'Restore from an archive'
+              : 'Export an archive'}
           </DialogTitle>
         </DialogHeader>
         <div className="flex flex-col gap-3 text-xs">
@@ -347,49 +356,26 @@ function useColumns(
   return columns
 }
 
-
-export function SourcesView({ request = '' }: { request?: string }) {
-  const { preset, newerId, filter } = readRequest(request)
-  const sources = useSources(filter)
-  const adapters = useSourceAdapters()
-  const actions = useSourceActions()
-  const online = useOnline()
-  const openId = useCrmPanelItem('source:')
-  const { openSource, openSources } = useMemoryNavigate()
-  const [archive, setArchive] = useState<'export' | 'restore'>()
-  const [skipped, setSkipped] = useState(false)
-  // Held here: the first connection fills the list the cards stand in for.
-  const [arriving, setArriving] = useState<string>()
-  const [outcome, setOutcome] = useState<string>()
+function SourceOptions({
+  onArchive,
+  onRefresh,
+}: {
+  onArchive: (which: 'export' | 'restore') => void
+  onRefresh: () => void
+}) {
   const modelsOff = useGenerativeModelsMode((s) => s.disabled)
   const setModelsOff = useGenerativeModelsMode((s) => s.setDisabled)
-  const pending = useGenerativeModelsMode((s) => s.pending)
-  const columns = useColumns(
-    adapters.data?.adapters ?? [],
-    actions,
-    setOutcome,
-  )
-  const rows = sources.data ?? []
-  const newer = rows.find((s) => s.id === newerId)
-  const firstRun = sources.data?.length === 0 && !skipped && !filter.personId
-  const adding = Boolean(preset || newer || arriving) || firstRun
-  const error = actions.sync.error ?? actions.control.error
-  const done = () => {
-    setSkipped(true)
-    setArriving(undefined)
-    if (request) openSources()
-  }
-  const options = (
+  return (
     <>
-      <MenuItem onClick={() => setArchive('export')}>
+      <MenuItem onClick={() => onArchive('export')}>
         <Download aria-hidden />
         Export an archive…
       </MenuItem>
-      <MenuItem onClick={() => setArchive('restore')}>
+      <MenuItem onClick={() => onArchive('restore')}>
         <Upload aria-hidden />
         Restore from an archive…
       </MenuItem>
-      <MenuItem onClick={() => void sources.refetch()}>
+      <MenuItem onClick={onRefresh}>
         <RefreshCw aria-hidden />
         Refresh
       </MenuItem>
@@ -402,6 +388,222 @@ export function SourcesView({ request = '' }: { request?: string }) {
       </MenuCheckboxItem>
     </>
   )
+}
+
+/** What is worth knowing before reading the list. */
+function Notices({
+  narrowed,
+  outcome,
+  error,
+}: {
+  /** The list is of one person's sources. */
+  narrowed: boolean
+  outcome: string | undefined
+  error: unknown
+}) {
+  const online = useOnline()
+  const { openSources } = useMemoryNavigate()
+  const modelsOff = useGenerativeModelsMode((s) => s.disabled)
+  const pending = useGenerativeModelsMode((s) => s.pending)
+  return (
+    <div className="flex shrink-0 flex-col gap-1 px-3 py-1 empty:hidden">
+      {!online && (
+        <InlineBanner icon={<CloudOff />} tone="attention">
+          You are offline. Showing what was read last.
+        </InlineBanner>
+      )}
+      {narrowed && (
+        <InlineBanner
+          icon={<Filter />}
+          action={
+            <Button size="xs" variant="outline" onClick={() => openSources()}>
+              Show all
+            </Button>
+          }
+        >
+          Showing one person’s sources
+        </InlineBanner>
+      )}
+      {modelsOff && pending.length > 0 && (
+        <InlineBanner tone="attention">
+          Awaiting processor: {pending.join(' · ')}
+        </InlineBanner>
+      )}
+      {outcome && <InlineBanner>{outcome}</InlineBanner>}
+      {Boolean(error) && (
+        <InlineBanner tone="error">{describeError(error)}</InlineBanner>
+      )}
+    </div>
+  )
+}
+
+function ListFailure({
+  error,
+  onRetry,
+}: {
+  error: unknown
+  onRetry: () => void
+}) {
+  return (
+    <div className="px-3 py-3">
+      <InlineBanner
+        tone="error"
+        action={
+          <Button size="xs" variant="outline" onClick={onRetry}>
+            Try again
+          </Button>
+        }
+      >
+        {isNotServed(error)
+          ? 'Native memory sources are not served by this Theorem build yet.'
+          : describeError(error)}
+      </InlineBanner>
+    </div>
+  )
+}
+
+/** The first run, or one more source: the cards, or what the last one reads. */
+function Adding({
+  arriving,
+  onRestore,
+  ...cards
+}: Parameters<typeof Onboarding>[0] & {
+  arriving: string | undefined
+  /** Offered only while there is nothing here yet. */
+  onRestore: (() => void) | undefined
+}) {
+  if (arriving)
+    return (
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <Arriving sourceId={arriving} onDone={cards.onDone} />
+      </div>
+    )
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <Onboarding {...cards} />
+      {/* Restoring into an empty memory is part of starting. */}
+      {onRestore && (
+        <div className="flex justify-center pb-6">
+          <Button size="xs" variant="ghost" onClick={onRestore}>
+            Restore from an archive instead
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SourceList({
+  rows,
+  adapters,
+  actions,
+  options,
+  onOutcome,
+}: {
+  rows: readonly SourceConnectionView[]
+  adapters: readonly SourceAdapterView[]
+  actions: ReturnType<typeof useSourceActions>
+  options: ReactNode
+  onOutcome: (words: string) => void
+}) {
+  const columns = useColumns(adapters, actions, onOutcome)
+  const openId = useCrmPanelItem('source:')
+  const { openSource } = useMemoryNavigate()
+  return (
+    <ListTable
+      label="sources"
+      rows={rows}
+      rowId={(s) => s.id}
+      rowLabel={(s) => s.accountRef}
+      columns={columns}
+      filters={FILTERS}
+      openId={openId}
+      onOpen={(s) => openSource(s.id)}
+      options={options}
+      empty={
+        <p className="px-3 py-3 text-ink-muted">No sources connected yet.</p>
+      }
+    />
+  )
+}
+
+/** Where the cards are up to, and whether they stand in for the list. */
+function useAdding(request: string, sources: ReturnType<typeof useSources>) {
+  const { preset, newerId, filter } = readRequest(request)
+  const { openSources } = useMemoryNavigate()
+  const [skipped, setSkipped] = useState(false)
+  // Held here: the first connection fills the list the cards stand in for.
+  const [arriving, setArriving] = useState<string>()
+  const newer = sources.data?.find((s) => s.id === newerId)
+  const firstRun = sources.data?.length === 0 && !skipped && !filter.personId
+  const done = () => {
+    setSkipped(true)
+    setArriving(undefined)
+    if (request) openSources()
+  }
+  return {
+    preset,
+    newer,
+    firstRun,
+    arriving,
+    setArriving,
+    done,
+    adding: Boolean(preset || newer || arriving) || firstRun,
+  }
+}
+
+export function SourcesView({ request = '' }: { request?: string }) {
+  const { filter } = readRequest(request)
+  const sources = useSources(filter)
+  const adapters = useSourceAdapters()
+  const actions = useSourceActions()
+  const { openSources } = useMemoryNavigate()
+  const [archive, setArchive] = useState<'export' | 'restore'>()
+  const [outcome, setOutcome] = useState<string>()
+  const cards = useAdding(request, sources)
+  const { adding } = cards
+
+  const body = () => {
+    if (sources.isPending)
+      return (
+        <div className="px-3 py-3">
+          <SkeletonLine label="Loading sources" />
+        </div>
+      )
+    if (sources.error)
+      return (
+        <ListFailure
+          error={sources.error}
+          onRetry={() => void sources.refetch()}
+        />
+      )
+    if (adding)
+      return (
+        <Adding
+          key={request}
+          start={cards.preset}
+          newer={cards.newer}
+          arriving={cards.arriving}
+          onArriving={cards.setArriving}
+          onDone={cards.done}
+          onRestore={cards.firstRun ? () => setArchive('restore') : undefined}
+        />
+      )
+    return (
+      <SourceList
+        rows={sources.data}
+        adapters={adapters.data?.adapters ?? []}
+        actions={actions}
+        onOutcome={setOutcome}
+        options={
+          <SourceOptions
+            onArchive={setArchive}
+            onRefresh={() => void sources.refetch()}
+          />
+        }
+      />
+    )
+  }
 
   return (
     <section
@@ -416,99 +618,12 @@ export function SourcesView({ request = '' }: { request?: string }) {
           </Button>
         )}
       </PageHeader>
-      <div className="flex shrink-0 flex-col gap-1 px-3 py-1 empty:hidden">
-        {!online && (
-          <InlineBanner icon={<CloudOff />} tone="attention">
-            You are offline. Showing what was read last.
-          </InlineBanner>
-        )}
-        {filter.personId && (
-          <InlineBanner
-            icon={<Filter />}
-            action={
-              <Button size="xs" variant="outline" onClick={() => openSources()}>
-                Show all
-              </Button>
-            }
-          >
-            Showing one person’s sources
-          </InlineBanner>
-        )}
-        {modelsOff && pending.length > 0 && (
-          <InlineBanner tone="attention">
-            Awaiting processor: {pending.join(' · ')}
-          </InlineBanner>
-        )}
-        {outcome && <InlineBanner>{outcome}</InlineBanner>}
-        {error && (
-          <InlineBanner tone="error">{describeError(error)}</InlineBanner>
-        )}
-      </div>
-      {sources.isPending ? (
-        <div className="px-3 py-3">
-          <SkeletonLine label="Loading sources" />
-        </div>
-      ) : sources.error ? (
-        <div className="px-3 py-3">
-          <InlineBanner
-            tone="error"
-            action={
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => void sources.refetch()}
-              >
-                Try again
-              </Button>
-            }
-          >
-            {isNotServed(sources.error)
-              ? 'Native memory sources are not served by this Theorem build yet.'
-              : describeError(sources.error)}
-          </InlineBanner>
-        </div>
-      ) : adding ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {arriving ? (
-            <Arriving sourceId={arriving} onDone={done} />
-          ) : (
-            <Onboarding
-              key={request}
-              start={preset}
-              newer={newer}
-              onArriving={setArriving}
-              onDone={done}
-            />
-          )}
-          {/* Restoring into an empty memory is part of starting. */}
-          {firstRun && !arriving && (
-            <div className="flex justify-center pb-6">
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() => setArchive('restore')}
-              >
-                Restore from an archive instead
-              </Button>
-            </div>
-          )}
-        </div>
-      ) : (
-        <ListTable
-          label="sources"
-          rows={rows}
-          rowId={(s) => s.id}
-          rowLabel={(s) => s.accountRef}
-          columns={columns}
-          filters={FILTERS}
-          openId={openId}
-          onOpen={(s) => openSource(s.id)}
-          options={options}
-          empty={
-            <p className="px-3 py-3 text-ink-muted">No sources connected yet.</p>
-          }
-        />
-      )}
+      <Notices
+        narrowed={Boolean(filter.personId)}
+        outcome={outcome}
+        error={actions.sync.error ?? actions.control.error}
+      />
+      {body()}
       <ArchiveDialog open={archive} onClose={() => setArchive(undefined)} />
     </section>
   )

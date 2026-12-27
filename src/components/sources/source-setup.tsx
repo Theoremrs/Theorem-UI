@@ -64,7 +64,11 @@ function AdapterChoice({
     )
   }
   return (
-    <div role="group" aria-label="Source" className="flex flex-col gap-1.5 text-xs">
+    <div
+      role="group"
+      aria-label="Source"
+      className="flex flex-col gap-1.5 text-xs"
+    >
       <div className="flex flex-wrap gap-1.5">
         {adapters.map((adapter) => {
           const Mark = adapter.kind === 'coding' ? Code2 : MessagesSquare
@@ -183,10 +187,7 @@ function SelectionFields({
         onChange={(e) => onChange({ until: e.target.value })}
       />
       {showFile && (
-        <DropArea
-          file={selection.file}
-          onFile={(file) => onChange({ file })}
-        />
+        <DropArea file={selection.file} onFile={(file) => onChange({ file })} />
       )}
     </div>
   )
@@ -216,7 +217,10 @@ const adapterLabel = (adapters: readonly SourceAdapterView[], id: string) =>
   adapters.find((item) => item.id === id)?.label ?? id
 
 /** The adapter chosen if it can be used, else the first that can. */
-function usableAdapter(offered: readonly SourceAdapterView[], chosenId: string | undefined) {
+function usableAdapter(
+  offered: readonly SourceAdapterView[],
+  chosenId: string | undefined,
+) {
   return (
     offered.find((item) => item.id === chosenId && item.available) ??
     offered.find((item) => item.available)
@@ -230,7 +234,9 @@ function useUploadIds(uploadProjectId: string | undefined) {
     const held = uploads.current.get(file)
     if (held) return held
     if (!uploadProjectId) {
-      throw new Error('Create a project first; an uploaded file belongs to one.')
+      throw new Error(
+        'Create a project first; an uploaded file belongs to one.',
+      )
     }
     const { uploadId } = await uploadFile(uploadProjectId, file)
     uploads.current.set(file, uploadId)
@@ -262,7 +268,8 @@ function buildPreviewRequest(args: {
 }): SourcePreviewRequest {
   const { selection, uploadId } = args
   // A hosted server cannot read folders, so none are named to it.
-  const roots = args.mode === 'hosted_opt_in' ? [] : parseRoots(selection.folders)
+  const roots =
+    args.mode === 'hosted_opt_in' ? [] : parseRoots(selection.folders)
   return {
     adapter: args.adapter,
     preset: args.preset,
@@ -313,7 +320,10 @@ function useTransport(
 
 type Transport = ReturnType<typeof useTransport>
 
-function initialMode(newerExport: NewerExport | undefined, paired: boolean): ProcessingMode {
+function initialMode(
+  newerExport: NewerExport | undefined,
+  paired: boolean,
+): ProcessingMode {
   if (newerExport) return 'hosted_opt_in'
   return paired ? 'paired_device' : 'local_only'
 }
@@ -378,11 +388,16 @@ function useConnect({
 }
 
 /** A hosted server reads an export-only source from a file the person uploads. */
-const readsFile = (transport: Transport, adapter: SourceAdapterView | undefined) =>
-  transport.hosted && adapter?.transport === 'file_only'
+const readsFile = (
+  transport: Transport,
+  adapter: SourceAdapterView | undefined,
+) => transport.hosted && adapter?.transport === 'file_only'
 
-const isFileReady = (needsFile: boolean, selection: Selection, grants: SourceGrants) =>
-  !needsFile || (selection.file !== undefined && grants.allowServerStorage)
+const isFileReady = (
+  needsFile: boolean,
+  selection: Selection,
+  grants: SourceGrants,
+) => !needsFile || (selection.file !== undefined && grants.allowServerStorage)
 
 const connectGuardFor = (
   { mode, guard }: Transport,
@@ -463,7 +478,11 @@ function useSetupRequests({
     selection.folders,
     selection.since,
     selection.until,
-    selection.file && [selection.file.name, selection.file.size, selection.file.lastModified],
+    selection.file && [
+      selection.file.name,
+      selection.file.size,
+      selection.file.lastModified,
+    ],
     pairing?.url,
     localProcessorAvailable,
     grants.allowServerStorage,
@@ -553,6 +572,111 @@ function PreviewedSource({
 
 type Step = 'bring' | 'place' | 'read'
 
+function BringStep({
+  preset,
+  onPreset,
+  offered,
+  chosen,
+  onChoose,
+  onNext,
+  onSkip,
+}: {
+  preset: StartingPreset
+  onPreset: (preset: StartingPreset) => void
+  offered: readonly SourceAdapterView[]
+  chosen: string | undefined
+  onChoose: Parameters<typeof AdapterChoice>[0]['onChoose']
+  onNext: () => void
+  onSkip: () => void
+}) {
+  return (
+    <OnboardingCard
+      {...STEPS.bring}
+      help="Choose what Theorem may learn from."
+      later={[STEPS.place, STEPS.read]}
+      onSkip={onSkip}
+    >
+      <StartingChoices selected={preset} onSelect={onPreset} />
+      {preset === 'start_fresh' ? (
+        <p role="status" className="text-xs text-ink-muted">
+          Nothing will be imported.{' '}
+          <Link
+            to="/"
+            className="font-medium text-ink underline underline-offset-2"
+          >
+            Start a conversation
+          </Link>
+        </p>
+      ) : (
+        <>
+          <AdapterChoice
+            adapters={offered}
+            chosen={chosen}
+            onChoose={onChoose}
+          />
+          <Button size="sm" className="self-center" onClick={onNext}>
+            Next
+          </Button>
+        </>
+      )}
+    </OnboardingCard>
+  )
+}
+
+function PlaceStep({
+  transport,
+  onRecheck,
+  onBack,
+  onNext,
+  onSkip,
+}: {
+  transport: ReturnType<typeof useTransport>
+  onRecheck: () => void
+  onBack: () => void
+  onNext: () => void
+  onSkip: () => void
+}) {
+  return (
+    <OnboardingCard
+      {...STEPS.place}
+      help="Nothing has been read or sent yet."
+      later={[STEPS.read]}
+      onSkip={onSkip}
+    >
+      <TransportDisclosure
+        mode={transport.mode}
+        onModeChange={transport.changeMode}
+        pairing={transport.pairing}
+        grants={transport.grants}
+        onGrantsChange={transport.setGrants}
+        guard={transport.guard}
+        onWaitForLocal={() => {
+          transport.wait()
+          onRecheck()
+        }}
+      />
+      {transport.waiting && (
+        <p role="status" className="text-xs text-ink-muted">
+          Waiting for a local processor. No data has been sent remotely.
+        </p>
+      )}
+      {transport.guard.reason === 'server_storage_permission_required' && (
+        <p className="text-xs text-ink-muted">
+          Check “Allow server storage” above to opt into hosted ingestion.
+        </p>
+      )}
+      <div className="flex justify-center gap-2">
+        <Button size="sm" variant="ghost" onClick={onBack}>
+          Back
+        </Button>
+        <Button size="sm" disabled={transport.guard.blocked} onClick={onNext}>
+          Next
+        </Button>
+      </div>
+    </OnboardingCard>
+  )
+}
+
 export function SourceSetupFlow({
   preset,
   onPreset,
@@ -577,7 +701,10 @@ export function SourceSetupFlow({
 }) {
   const offered = adaptersForPreset(preset, adapters)
   const transport = useTransport(newerExport, localProcessorAvailable)
-  const { selection, change, adapter, choose } = useSelection(newerExport, offered)
+  const { selection, change, adapter, choose } = useSelection(
+    newerExport,
+    offered,
+  )
   const requests = useSetupRequests({
     preset,
     transport,
@@ -592,69 +719,25 @@ export function SourceSetupFlow({
 
   if (step === 'bring')
     return (
-      <OnboardingCard
-        {...STEPS.bring}
-        help="Choose what Theorem may learn from."
-        later={[STEPS.place, STEPS.read]}
+      <BringStep
+        preset={preset}
+        onPreset={onPreset}
+        offered={offered}
+        chosen={adapter?.id}
+        onChoose={choose}
+        onNext={() => setStep('place')}
         onSkip={onSkip}
-      >
-        <StartingChoices selected={preset} onSelect={onPreset} />
-        {preset === 'start_fresh' ? (
-          <p role="status" className="text-xs text-ink-muted">
-            Nothing will be imported.{' '}
-            <Link to="/" className="font-medium text-ink underline underline-offset-2">
-              Start a conversation
-            </Link>
-          </p>
-        ) : (
-          <>
-            <AdapterChoice adapters={offered} chosen={adapter?.id} onChoose={choose} />
-            <Button size="sm" className="self-center" onClick={() => setStep('place')}>
-              Next
-            </Button>
-          </>
-        )}
-      </OnboardingCard>
+      />
     )
   if (step === 'place')
     return (
-      <OnboardingCard
-        {...STEPS.place}
-        help="Nothing has been read or sent yet."
-        later={[STEPS.read]}
+      <PlaceStep
+        transport={transport}
+        onRecheck={onRecheck}
+        onBack={() => setStep('bring')}
+        onNext={() => setStep('read')}
         onSkip={onSkip}
-      >
-        <TransportDisclosure
-          mode={transport.mode}
-          onModeChange={transport.changeMode}
-          pairing={transport.pairing}
-          grants={transport.grants}
-          onGrantsChange={transport.setGrants}
-          guard={transport.guard}
-          onWaitForLocal={() => {
-            transport.wait()
-            onRecheck()
-          }}
-        />
-        {transport.waiting && (
-          <p role="status" className="text-xs text-ink-muted">
-            Waiting for a local processor. No data has been sent remotely.
-          </p>
-        )}
-        {transport.guard.reason === 'server_storage_permission_required' && (
-          <p className="text-xs text-ink-muted">
-            Check “Allow server storage” above to opt into hosted ingestion.
-          </p>
-        )}
-        <div className="flex justify-center gap-2">
-          <Button size="sm" variant="ghost" onClick={() => setStep('bring')}>
-            Back
-          </Button>
-          <Button size="sm" disabled={transport.guard.blocked} onClick={() => setStep('read')}>
-            Next
-          </Button>
-        </div>
-      </OnboardingCard>
+      />
     )
   return (
     <OnboardingCard

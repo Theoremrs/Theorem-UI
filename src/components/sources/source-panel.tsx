@@ -21,10 +21,7 @@ import type {
   SourceConnectionView,
   SourceRunEvent,
 } from '@/lib/theorem/memory'
-import {
-  describeLocation,
-  formatStageCounts,
-} from './model'
+import { describeLocation, formatStageCounts } from './model'
 import {
   useSourceActions,
   useSourceAdapters,
@@ -96,6 +93,102 @@ function RunEvents({ events }: { events: readonly SourceRunEvent[] }) {
   )
 }
 
+function SourceRows({ source }: { source: SourceConnectionView }) {
+  const offline = !useOnline()
+  const latest = source.coveredIntervals.at(-1)
+  return (
+    <dl className="flex flex-col">
+      <DetailsRow label="Account" startIcon={<AtSign />}>
+        {source.accountRef}
+      </DetailsRow>
+      <DetailsRow label="Status" startIcon={<CircleDot />}>
+        <SourceStatusTag status={source.status} />
+      </DetailsRow>
+      <DetailsRow label="Read on" startIcon={<Cpu />}>
+        {describeLocation(source.processingLocation)}
+      </DetailsRow>
+      <DetailsRow label="Last check" startIcon={<Calendar />}>
+        <span className="tabular-nums">
+          {source.lastSuccessAt
+            ? formatDay(source.lastSuccessAt)
+            : 'Not yet checked'}
+          {offline ? ' (offline — last known coverage)' : ''}
+        </span>
+      </DetailsRow>
+      {latest && (
+        <DetailsRow label="Covered" startIcon={<Calendar />}>
+          {formatDay(latest.start)} – {formatDay(latest.end)}
+        </DetailsRow>
+      )}
+      {source.nextCheckAt && (
+        <DetailsRow label="Next check" startIcon={<Calendar />}>
+          {formatDay(source.nextCheckAt)}
+        </DetailsRow>
+      )}
+      {formatStageCounts(source.counts).map((stage) => (
+        <DetailsRow
+          key={stage.key}
+          label={stage.label}
+          startIcon={<Database />}
+        >
+          <span className="tabular-nums">{stage.value}</span>
+        </DetailsRow>
+      ))}
+    </dl>
+  )
+}
+
+function CoverageGaps({ gaps }: { gaps: SourceConnectionView['gaps'] }) {
+  if (!gaps.length) return null
+  return (
+    <div>
+      <p className="font-medium text-ink">Coverage gaps</p>
+      <ul className="mt-1 flex flex-col gap-0.5 text-ink-muted">
+        {gaps.map((gap) => (
+          <li key={`${gap.start}:${gap.end}`}>
+            {formatDay(gap.start)} to {formatDay(gap.end)} · {gap.reason}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function LastRun({ sourceId }: { sourceId: string }) {
+  const run = useSourceRun(sourceId)
+  if (run.error)
+    return (
+      <p role="alert" className="text-error-ink">
+        Could not read what the last run did: {describeError(run.error)}
+      </p>
+    )
+  return run.data?.events.length ? <RunEvents events={run.data.events} /> : null
+}
+
+/** What the last change did, or why it did not happen. */
+function ChangeLines({
+  outcome,
+  error,
+}: {
+  outcome: string | null
+  error: unknown
+}) {
+  return (
+    <>
+      {outcome && (
+        <p role="status" className="text-ink">
+          {outcome}
+        </p>
+      )}
+      {Boolean(error) && (
+        <p role="alert" className="text-error-ink">
+          {describeError(error)}
+        </p>
+      )}
+    </>
+  )
+}
+
 function SourceBody({
   source,
   label,
@@ -109,98 +202,58 @@ function SourceBody({
   actions: ReturnType<typeof useSourceActions>
   outcome: string | null
 }) {
-  const offline = !useOnline()
   const { sync, control } = actions
-  const run = useSourceRun(source.id)
-  const busy = sync.isPending || control.isPending
-  const latest = source.coveredIntervals.at(-1)
-  const error = sync.error ?? control.error
-
   return (
     <div className="flex flex-col gap-3 px-4 py-4 text-[13px]">
       <h2 className="text-base font-medium text-ink">{label}</h2>
-      <dl className="flex flex-col">
-        <DetailsRow label="Account" startIcon={<AtSign />}>
-          {source.accountRef}
-        </DetailsRow>
-        <DetailsRow label="Status" startIcon={<CircleDot />}>
-          <SourceStatusTag status={source.status} />
-        </DetailsRow>
-        <DetailsRow label="Read on" startIcon={<Cpu />}>
-          {describeLocation(source.processingLocation)}
-        </DetailsRow>
-        <DetailsRow label="Last check" startIcon={<Calendar />}>
-          <span className="tabular-nums">
-            {source.lastSuccessAt
-              ? formatDay(source.lastSuccessAt)
-              : 'Not yet checked'}
-            {offline ? ' (offline — last known coverage)' : ''}
-          </span>
-        </DetailsRow>
-        {latest && (
-          <DetailsRow label="Covered" startIcon={<Calendar />}>
-            {formatDay(latest.start)} – {formatDay(latest.end)}
-          </DetailsRow>
-        )}
-        {source.nextCheckAt && (
-          <DetailsRow label="Next check" startIcon={<Calendar />}>
-            {formatDay(source.nextCheckAt)}
-          </DetailsRow>
-        )}
-        {formatStageCounts(source.counts).map((stage) => (
-          <DetailsRow key={stage.key} label={stage.label} startIcon={<Database />}>
-            <span className="tabular-nums">{stage.value}</span>
-          </DetailsRow>
-        ))}
-      </dl>
-
+      <SourceRows source={source} />
       <SourceErrorList
         errors={source.actionableErrors}
-        busy={busy}
-        onRetry={() =>
-          control.mutate({ source, command: 'retry' })
-        }
+        busy={sync.isPending || control.isPending}
+        onRetry={() => control.mutate({ source, command: 'retry' })}
       />
-
-      {source.gaps.length > 0 && (
-        <div>
-          <p className="font-medium text-ink">Coverage gaps</p>
-          <ul className="mt-1 flex flex-col gap-0.5 text-ink-muted">
-            {source.gaps.map((gap) => (
-              <li key={`${gap.start}:${gap.end}`}>
-                {formatDay(gap.start)} to {formatDay(gap.end)} · {gap.reason}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {run.error && (
-        <p role="alert" className="text-error-ink">
-          Could not read what the last run did: {describeError(run.error)}
-        </p>
-      )}
-      {run.data && run.data.events.length > 0 && (
-        <RunEvents events={run.data.events} />
-      )}
-
+      <CoverageGaps gaps={source.gaps} />
+      <LastRun sourceId={source.id} />
       {fileOnly && (
         <p className="text-ink-muted">
           New material arrives only as another export.
         </p>
       )}
-      {outcome && (
-        <p role="status" className="text-ink">
-          {outcome}
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="text-error-ink">
-          {describeError(error)}
-        </p>
-      )}
+      <ChangeLines outcome={outcome} error={sync.error ?? control.error} />
     </div>
   )
+}
+
+/** Why there is no source to show. */
+function Absent({ sources }: { sources: ReturnType<typeof useSources> }) {
+  if (sources.error)
+    return (
+      <p role="alert" className="px-4 py-4 text-[13px] text-error-ink">
+        {describeError(sources.error)}
+      </p>
+    )
+  return (
+    <p role="status" className="px-4 py-4 text-[13px] text-ink-muted">
+      {sources.isPending ? 'Loading source' : 'This source is not here.'}
+    </p>
+  )
+}
+
+/** The source a panel is of, with its adapter's name for it. */
+function useNamedSource(connectionId: string) {
+  const sources = useSources()
+  const adapters = useSourceAdapters()
+  const source = sources.data?.find((item) => item.id === connectionId)
+  if (!source) return { sources, found: undefined }
+  const adapter = adapters.data?.adapters.find((a) => a.id === source.adapter)
+  return {
+    sources,
+    found: {
+      source,
+      label: adapter?.label ?? source.adapter,
+      fileOnly: adapter?.transport === 'file_only',
+    },
+  }
 }
 
 export function SourcePanel({
@@ -212,48 +265,25 @@ export function SourcePanel({
   onClose: () => void
   className?: string
 }) {
-  const sources = useSources()
-  const adapters = useSourceAdapters()
-  const source = sources.data?.find((item) => item.id === connectionId)
-  const adapter = adapters.data?.adapters.find((a) => a.id === source?.adapter)
-  const label = adapter?.label ?? source?.adapter
+  const { sources, found } = useNamedSource(connectionId)
   const actions = useSourceActions()
   const [outcome, setOutcome] = useState<string | null>(null)
-  const fileOnly = adapter?.transport === 'file_only'
   return (
     <SidePanel
       actions={
-        source && label ? (
-          <SourceMenu
-            source={source}
-            label={label}
-            fileOnly={fileOnly}
-            actions={actions}
-            onOutcome={setOutcome}
-          />
-        ) : undefined
+        found && (
+          <SourceMenu {...found} actions={actions} onOutcome={setOutcome} />
+        )
       }
       kind="Source"
-      label={label ? `Source: ${label}` : 'Source'}
+      label={found ? `Source: ${found.label}` : 'Source'}
       onClose={onClose}
       className={className}
     >
-      {source && label ? (
-        <SourceBody
-          source={source}
-          label={label}
-          fileOnly={fileOnly}
-          actions={actions}
-          outcome={outcome}
-        />
-      ) : sources.error ? (
-        <p role="alert" className="px-4 py-4 text-[13px] text-error-ink">
-          {describeError(sources.error)}
-        </p>
+      {found ? (
+        <SourceBody {...found} actions={actions} outcome={outcome} />
       ) : (
-        <p role="status" className="px-4 py-4 text-[13px] text-ink-muted">
-          {sources.isPending ? 'Loading source' : 'This source is not here.'}
-        </p>
+        <Absent sources={sources} />
       )}
     </SidePanel>
   )

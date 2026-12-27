@@ -215,7 +215,10 @@ function ComparisonResults({
     <>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-separator px-3 py-1.5 text-xs">
         <p className="flex min-w-0 flex-1 items-center gap-1.5 text-ink-muted">
-          <AlertTriangle aria-hidden className="size-3.5 shrink-0 text-ochre-ink" />
+          <AlertTriangle
+            aria-hidden
+            className="size-3.5 shrink-0 text-ochre-ink"
+          />
           {compare.disclaimer}
         </p>
         <span className="text-ink-muted tabular-nums">
@@ -261,11 +264,12 @@ interface ForkScope {
 }
 
 /** The request a preview describes and a creation then sends, exactly. */
-function buildForkRequest(scope: ForkScope): Omit<CreateMemoryForkRequest, 'operationId'> {
+function buildForkRequest(
+  scope: ForkScope,
+): Omit<CreateMemoryForkRequest, 'operationId'> {
   const person = scope.person.trim()
   const source = scope.source.trim()
-  const excluded =
-    scope.personName || scope.sourceName || scope.issueName
+  const excluded = scope.personName || scope.sourceName || scope.issueName
   const label = excluded ? `Without ${excluded}` : 'Memory fork'
   return {
     label,
@@ -291,7 +295,10 @@ function allRows(compare: MemoryForkCompareResponse | undefined) {
 }
 
 /** The row's value a person starts from: a belief with no support left starts empty. */
-function startingValue(compare: MemoryForkCompareResponse, item: BeliefAssessmentView) {
+function startingValue(
+  compare: MemoryForkCompareResponse,
+  item: BeliefAssessmentView,
+) {
   return compare.lostAllSupport.includes(item) ? '' : item.displayValue
 }
 
@@ -305,7 +312,8 @@ function PersonPicker({
 }) {
   const model = useDataModel().data
   const types = useMemo(
-    () => model?.objectTypes.filter((type) => builtInName(type) === 'person') ?? [],
+    () =>
+      model?.objectTypes.filter((type) => builtInName(type) === 'person') ?? [],
     [model],
   )
   const typed = scope.typed.trim()
@@ -341,7 +349,11 @@ function PersonPicker({
                 size="xs"
                 variant="outline"
                 onClick={() =>
-                  onChange({ typed: '', person: match.id, personName: match.name })
+                  onChange({
+                    typed: '',
+                    person: match.id,
+                    personName: match.name,
+                  })
                 }
               >
                 {match.name}
@@ -379,8 +391,8 @@ function SourcePicker({
   const options = (sources.data ?? []).map((source) => ({
     id: source.id,
     name: `${
-      adapters.data?.adapters.find((item) => item.id === source.adapter)?.label ??
-      source.adapter
+      adapters.data?.adapters.find((item) => item.id === source.adapter)
+        ?.label ?? source.adapter
     } · ${source.accountRef}`,
   }))
   return (
@@ -393,7 +405,8 @@ function SourcePicker({
           onChange({
             source: e.target.value,
             sourceName:
-              options.find((option) => option.id === e.target.value)?.name ?? '',
+              options.find((option) => option.id === e.target.value)?.name ??
+              '',
           })
         }
       >
@@ -503,7 +516,9 @@ function describeApplied(
   const applied = `Applied ${appliedCount} reviewed ${appliedCount === 1 ? 'edit' : 'edits'}.`
   if (!conflicts.length) return applied
   const names = conflicts.map(
-    (key) => allRows(compare).find((row) => row.issueKey === key)?.predicate ?? 'another belief',
+    (key) =>
+      allRows(compare).find((row) => row.issueKey === key)?.predicate ??
+      'another belief',
   )
   return `${applied} ${conflicts.length} could not be applied because ${names.join(', ')} changed since the fork was made.`
 }
@@ -523,7 +538,10 @@ function useForkCompare(fork: MemoryForkView) {
 
 /** An expired or unknown fork is gone for good, here and in every chat. */
 function forgetIfGone(forkId: string, error: unknown) {
-  if (error instanceof TheoremError && [404, 410].includes(error.statusCode ?? 0)) {
+  if (
+    error instanceof TheoremError &&
+    [404, 410].includes(error.statusCode ?? 0)
+  ) {
     useActiveMemoryFork.getState().forget(forkId)
   }
 }
@@ -562,7 +580,8 @@ function useApplyEdits(
     onSuccess: (res) => {
       onApplied(describeApplied(res.appliedCount, res.conflicts, compare))
       void queryClient.invalidateQueries({ queryKey: ['theorem', 'memory'] })
-      for (const row of selected) refreshRecord(queryClient, row.crmFieldRef?.recordId)
+      for (const row of selected)
+        refreshRecord(queryClient, row.crmFieldRef?.recordId)
     },
   })
 }
@@ -595,10 +614,16 @@ function ForkOutcomeView({
   const compareQuery = useForkCompare(fork)
   const compare = compareQuery.data
   const rows = allRows(compare)
-  const applyMut = useApplyEdits(fork, rows, edits, (message) => {
-    setStatusMessage(message)
-    setEdits({})
-  }, compare)
+  const applyMut = useApplyEdits(
+    fork,
+    rows,
+    edits,
+    (message) => {
+      setStatusMessage(message)
+      setEdits({})
+    },
+    compare,
+  )
 
   const discardMut = useMutation({
     mutationFn: () => discardMemoryFork(fork.forkId),
@@ -617,7 +642,9 @@ function ForkOutcomeView({
       setStatusMessage(`"${label}" is now active for this conversation.`)
     } else {
       store.setNextNewThreadFork(active)
-      setStatusMessage(`"${label}" will be used for your next new conversation.`)
+      setStatusMessage(
+        `"${label}" will be used for your next new conversation.`,
+      )
       void navigate({ to: '/' })
     }
   }
@@ -638,11 +665,7 @@ function ForkOutcomeView({
   return (
     <>
       <PageHeader icon={<GitBranch aria-hidden />} title={label}>
-        <Button
-          size="sm"
-          disabled={!compare}
-          onClick={activateFork}
-        >
+        <Button size="sm" disabled={!compare} onClick={activateFork}>
           <ShieldCheck aria-hidden />
           Chat this way
         </Button>
@@ -823,7 +846,12 @@ function PreviewedScope({
         onToggleAmbiguous={onToggleAmbiguous}
       />
       {preview.isolationMode !== 'declined' && (
-        <Button size="sm" className="self-start" disabled={busy} onClick={onCreate}>
+        <Button
+          size="sm"
+          className="self-start"
+          disabled={busy}
+          onClick={onCreate}
+        >
           {creating ? 'Building clean view…' : 'Create isolated fork'}
         </Button>
       )}
@@ -843,49 +871,14 @@ function CreatedFork(outcome: Parameters<typeof ForkOutcomeView>[0]) {
   )
 }
 
-export function ForkCompare({
-  defaultExcludePersonId = '',
-  defaultExcludeSourceId = '',
-  defaultExcludeIssueKey = '',
-  subjectName = '',
-  activeThreadKey,
-}: {
-  /** What the person knows the left-out thing as. */
-  subjectName?: string
-  defaultExcludePersonId?: string
-  defaultExcludeSourceId?: string
-  defaultExcludeIssueKey?: string
-  activeThreadKey?: string
-}) {
-  const {
-    scope,
-    previewed,
-    fork,
-    request,
-    discardedNotice,
-    previewMut,
-    createMut,
-    change,
-    toggleAmbiguous,
-    discard,
-  } = useForkScope({
-    personId: defaultExcludePersonId,
-    sourceId: defaultExcludeSourceId,
-    issueKey: defaultExcludeIssueKey,
-    name: subjectName,
-  })
-  const hasSubject = Boolean(
-    defaultExcludePersonId || defaultExcludeSourceId || defaultExcludeIssueKey,
-  )
-  const [changing, setChanging] = useState(!hasSubject)
-  const router = useRouter()
-  // Leaving a comparison opened on something goes back to where that was.
-  const leave = (message: string) => {
-    discard(message)
-    if (hasSubject) router.history.back()
-  }
-  // Opened on a subject, the comparison is made at once when nothing about it
-  // needs the person's say: every match certain and isolation complete.
+/**
+ * Opened on a subject, the comparison is made at once when nothing about it
+ * needs the person's say: every match certain and isolation complete.
+ */
+function useStartOnSubject(
+  hasSubject: boolean,
+  { scope, previewMut, createMut }: ReturnType<typeof useForkScope>,
+) {
   const started = useRef(false)
   useEffect(() => {
     if (!hasSubject || started.current) return
@@ -902,6 +895,85 @@ export function ForkCompare({
     // Once, for the subject the view was opened on; the view is keyed by it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasSubject])
+}
+
+/** Choosing what to leave out, and seeing what that covers before it is made. */
+function ForkSetup({
+  setup,
+  hasSubject,
+}: {
+  setup: ReturnType<typeof useForkScope>
+  hasSubject: boolean
+}) {
+  const { scope, previewed, previewMut, createMut, change, toggleAmbiguous } =
+    setup
+  const [changing, setChanging] = useState(!hasSubject)
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto flex max-w-xl flex-col gap-3 px-4 py-6">
+        {changing ? (
+          <ForkScopeForm
+            scope={scope}
+            busy={previewMut.isPending}
+            onChange={change}
+            onPreview={() => previewMut.mutate(scope)}
+          />
+        ) : (
+          <Button
+            size="xs"
+            variant="ghost"
+            className="self-start"
+            onClick={() => setChanging(true)}
+          >
+            Change what is left out
+          </Button>
+        )}
+        {previewed && (
+          <PreviewedScope
+            preview={previewed.preview}
+            ambiguous={previewed.scope.ambiguous}
+            creating={createMut.isPending}
+            busy={createMut.isPending || previewMut.isPending}
+            onToggleAmbiguous={toggleAmbiguous}
+            onCreate={() => createMut.mutate(previewed.scope)}
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function ForkCompare({
+  defaultExcludePersonId = '',
+  defaultExcludeSourceId = '',
+  defaultExcludeIssueKey = '',
+  subjectName = '',
+  activeThreadKey,
+}: {
+  /** What the person knows the left-out thing as. */
+  subjectName?: string
+  defaultExcludePersonId?: string
+  defaultExcludeSourceId?: string
+  defaultExcludeIssueKey?: string
+  activeThreadKey?: string
+}) {
+  const setup = useForkScope({
+    personId: defaultExcludePersonId,
+    sourceId: defaultExcludeSourceId,
+    issueKey: defaultExcludeIssueKey,
+    name: subjectName,
+  })
+  const { scope, fork, request, discard, previewMut, createMut } = setup
+  const hasSubject = Boolean(
+    defaultExcludePersonId || defaultExcludeSourceId || defaultExcludeIssueKey,
+  )
+  const router = useRouter()
+  // Leaving a comparison opened on something goes back to where that was.
+  const leave = (message: string) => {
+    discard(message)
+    if (hasSubject) router.history.back()
+  }
+  useStartOnSubject(hasSubject, setup)
 
   return (
     <section
@@ -909,55 +981,24 @@ export function ForkCompare({
       className="flex h-full min-w-0 flex-col bg-background text-xs"
     >
       {!fork && (
-        <PageHeader
-          icon={<GitBranch aria-hidden />}
-          title={subjectName ? `Try without ${subjectName}` : 'Try without'}
+        <>
+          <PageHeader
+            icon={<GitBranch aria-hidden />}
+            title={subjectName ? `Try without ${subjectName}` : 'Try without'}
+          />
+          <ForkSetup setup={setup} hasSubject={hasSubject} />
+        </>
+      )}
+      {fork && request && (
+        <CreatedFork
+          fork={fork}
+          {...describeFork(request, scope)}
+          activeThreadKey={activeThreadKey}
+          onDiscarded={leave}
         />
       )}
-      {fork ? (
-        request && (
-          <CreatedFork
-            fork={fork}
-            {...describeFork(request, scope)}
-            activeThreadKey={activeThreadKey}
-            onDiscarded={leave}
-          />
-        )
-      ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex max-w-xl flex-col gap-3 px-4 py-6">
-            {changing ? (
-              <ForkScopeForm
-                scope={scope}
-                busy={previewMut.isPending}
-                onChange={change}
-                onPreview={() => previewMut.mutate(scope)}
-              />
-            ) : (
-              <Button
-                size="xs"
-                variant="ghost"
-                className="self-start"
-                onClick={() => setChanging(true)}
-              >
-                Change what is left out
-              </Button>
-            )}
-            {previewed && (
-              <PreviewedScope
-                preview={previewed.preview}
-                ambiguous={previewed.scope.ambiguous}
-                creating={createMut.isPending}
-                busy={createMut.isPending || previewMut.isPending}
-                onToggleAmbiguous={toggleAmbiguous}
-                onCreate={() => createMut.mutate(previewed.scope)}
-              />
-            )}
-          </div>
-        </div>
-      )}
       <div className="shrink-0 px-3 empty:hidden [&>*]:py-1.5">
-        <NoticeLine text={discardedNotice} />
+        <NoticeLine text={setup.discardedNotice} />
         <FailureLine error={previewMut.error ?? createMut.error} />
       </div>
     </section>

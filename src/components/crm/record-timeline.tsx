@@ -298,11 +298,10 @@ function ByBelief({
 const showsChanges = (filter: Filter) =>
   filter === 'all' || filter === 'changes'
 
-/** The two reads behind the Timeline, narrowed as its filter says. */
-function useTimeline(recordId: string, filter: Filter, byBelief: boolean) {
+/** The belief activity the filter asks for; "changes" asks for none of it. */
+function useActivity(recordId: string, filter: Filter, byBelief: boolean) {
   const category = filter === 'all' || filter === 'changes' ? 'all' : filter
   const groupBy = byBelief ? 'issue' : 'chronological'
-  const changes = useRecordChanges(recordId)
   const beliefs = useQuery({
     queryKey: ['theorem', 'memory', 'activity', recordId, category, groupBy],
     queryFn: () =>
@@ -317,17 +316,23 @@ function useTimeline(recordId: string, filter: Filter, byBelief: boolean) {
   // A server that predates the contract has no belief activity; that is not a failure.
   const served = !isNotServed(beliefs.error)
   const activity = filter === 'changes' ? [] : (beliefs.data?.activity ?? [])
-  const view = filterAndGroupActivity(activity, category, groupBy)
+  return {
+    beliefs,
+    served,
+    failed: served ? beliefs.error : null,
+    view: filterAndGroupActivity(activity, category, groupBy),
+  }
+}
+
+/** The two reads behind the Timeline, narrowed as its filter says. */
+function useTimeline(recordId: string, filter: Filter, byBelief: boolean) {
+  const changes = useRecordChanges(recordId)
+  const activity = useActivity(recordId, filter, byBelief)
   const shown = showsChanges(filter) ? (changes.data ?? []) : []
-  const failed = served && beliefs.error
   const loading = changes.isPending && !shown.length
-  const empty =
-    !loading &&
-    !changes.isError &&
-    !failed &&
-    !shown.length &&
-    !view.chronological.length
-  return { changes, beliefs, served, failed, view, shown, loading, empty }
+  const silent = !loading && !changes.isError && !activity.failed
+  const empty = silent && !shown.length && !activity.view.chronological.length
+  return { changes, ...activity, shown, loading, empty }
 }
 
 function TimelineStates({

@@ -1,7 +1,13 @@
 // SOURCING: the one menu of a source, in its row and in its side panel: coss Menu and the app's Dialog; everything that takes something away says what it will do and asks first
 import { MoreHorizontal } from 'lucide-react'
 import { useState } from 'react'
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '@/components/coss/menu'
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from '@/components/coss/menu'
 import { useMemoryNavigate } from '@/components/crm/navigation'
 import { Button } from '@/components/ui/button'
 import {
@@ -35,6 +41,55 @@ const QUESTIONS: Record<Asked, { title: string; says: string }> = {
     title: 'Remove imported data',
     says: 'The imported data is removed and scheduled for erasure.',
   },
+}
+
+function AskDialog({
+  asked,
+  label,
+  onCancel,
+  onSend,
+}: {
+  asked: Asked | undefined
+  label: string
+  onCancel: () => void
+  onSend: (command: SourceControlCommand, retain?: boolean) => void
+}) {
+  return (
+    <Dialog open={Boolean(asked)} onOpenChange={(next) => !next && onCancel()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            {asked && `${QUESTIONS[asked].title}: ${label}`}
+          </DialogTitle>
+          <DialogDescription>
+            {asked && QUESTIONS[asked].says}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+          {asked === 'disconnect' ? (
+            <>
+              <Button variant="outline" onClick={() => onSend(asked, true)}>
+                Retain allowed history
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={() => onSend(asked, false)}
+              >
+                Remove its contributions
+              </Button>
+            </>
+          ) : (
+            <Button variant="destructive" onClick={() => onSend(asked!)}>
+              {asked === 'stop_using' ? 'Yes, stop using it' : 'Yes, remove it'}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
 }
 
 export function SourceMenu({
@@ -118,40 +173,12 @@ export function SourceMenu({
           ))}
         </MenuPopup>
       </Menu>
-      <Dialog
-        open={Boolean(asked)}
-        onOpenChange={(next) => !next && setAsked(undefined)}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>
-              {asked && `${QUESTIONS[asked].title}: ${label}`}
-            </DialogTitle>
-            <DialogDescription>
-              {asked && QUESTIONS[asked].says}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setAsked(undefined)}>
-              Cancel
-            </Button>
-            {asked === 'disconnect' ? (
-              <>
-                <Button variant="outline" onClick={() => void send('disconnect', true)}>
-                  Retain allowed history
-                </Button>
-                <Button variant="destructive" onClick={() => void send('disconnect', false)}>
-                  Remove its contributions
-                </Button>
-              </>
-            ) : (
-              <Button variant="destructive" onClick={() => void send(asked!)}>
-                {asked === 'stop_using' ? 'Yes, stop using it' : 'Yes, remove it'}
-              </Button>
-            )}
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <AskDialog
+        asked={asked}
+        label={label}
+        onCancel={() => setAsked(undefined)}
+        onSend={(command, retain) => void send(command, retain)}
+      />
     </>
   )
 }

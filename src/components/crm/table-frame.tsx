@@ -377,11 +377,28 @@ interface Drawing<T> {
   marking: Marking | undefined
 }
 
+function Cell<T>({
+  column,
+  row,
+  lit,
+  className,
+}: {
+  column: ListColumn<T>
+  row: T
+  /** The row is open or marked, which a pinned cell has to paint itself. */
+  lit: boolean
+  className: string
+}) {
+  const pinned =
+    column.pinned && cn(PINNED, lit ? 'bg-selected' : 'bg-background')
+  return <td className={cn(className, pinned)}>{column.cell(row)}</td>
+}
+
 function Row<T>({ row, drawing }: { row: T; drawing: Drawing<T> }) {
   const { columns, rowId, rowLabel, openId, onOpen, marking } = drawing
   const id = rowId(row)
   const open = id === openId
-  const lit = open || Boolean(marking?.selected.has(id))
+  const lit = open || marking?.selected.has(id) === true
   return (
     <tr
       aria-current={open ? 'true' : undefined}
@@ -395,16 +412,13 @@ function Row<T>({ row, drawing }: { row: T; drawing: Drawing<T> }) {
     >
       {marking && <MarkOne id={id} label={rowLabel(row)} marking={marking} />}
       {columns.map((column, at) => (
-        <td
+        <Cell
           key={column.key}
-          className={cn(
-            CELL,
-            edge(at, marking),
-            column.pinned && cn(PINNED, lit ? 'bg-selected' : 'bg-background'),
-          )}
-        >
-          {column.cell(row)}
-        </td>
+          column={column}
+          row={row}
+          lit={lit}
+          className={cn(CELL, edge(at, marking))}
+        />
       ))}
     </tr>
   )
@@ -532,6 +546,52 @@ function useKept<T>(
   return { total: all.length, kept }
 }
 
+/** The table, or why it has no rows: none at all, or none that match. */
+function Rows<T>({
+  total,
+  empty,
+  ...grid
+}: Parameters<typeof Grid<T>>[0] & { total: number; empty: ReactNode }) {
+  if (total === 0) return empty
+  return (
+    <>
+      <Grid {...grid} />
+      {grid.rows.length === 0 && (
+        <p className="px-3 py-3 text-ink-muted">No {grid.label} match.</p>
+      )}
+    </>
+  )
+}
+
+/** The app's table over the kept rows: sorting, the search and hidden columns. */
+function useListModel<T>(
+  columns: readonly ListColumn<T>[],
+  rowId: (row: T) => string,
+  data: never[],
+  text: string,
+) {
+  return useAppTable({
+    columns: useMemo(() => accessors(columns), [columns]),
+    data,
+    getRowId: (row) => rowId(row as T),
+    globalFilterFn: (row, columnId, needle) => {
+      const read = columns.find((item) => item.key === columnId)?.text
+      const value = read ? read(row.original) : row.getValue(columnId)
+      return String(value).toLowerCase().includes(String(needle))
+    },
+    initialState: {
+      pagination: { pageIndex: 0, pageSize: Number.MAX_SAFE_INTEGER },
+    },
+    state: { globalFilter: text.trim().toLowerCase() },
+  })
+}
+
+const markingOf = (
+  selected: ReadonlySet<string> | undefined,
+  onChange: ((next: Set<string>) => void) | undefined,
+): Marking | undefined =>
+  selected && onChange ? { selected, onChange } : undefined
+
 /**
  * A view bar and a record table. With `groups`, each group is drawn under its
  * own heading row, sorted and searched within itself.
@@ -574,36 +634,19 @@ export function ListTable<T>({
 }) {
   const [filter, setFilter] = useState(0)
   const [text, setText] = useState('')
-  const chosen = filters ? filters[filter] : undefined
+  const chosen = filters?.[filter]
   const { total, kept } = useKept(rows, groups, chosen?.keeps)
-  const table = useAppTable({
-    columns: useMemo(() => accessors(columns), [columns]),
-    data: kept,
-    getRowId: (row) => rowId(row as T),
-    globalFilterFn: (row, columnId, needle) => {
-      const read = columns.find((item) => item.key === columnId)?.text
-      const value = read ? read(row.original) : row.getValue(columnId)
-      return String(value).toLowerCase().includes(String(needle))
-    },
-    initialState: {
-      pagination: { pageIndex: 0, pageSize: Number.MAX_SAFE_INTEGER },
-    },
-    state: { globalFilter: text.trim().toLowerCase() },
-  })
+  const table = useListModel(columns, rowId, kept, text)
   const hidden = table.state.columnVisibility
   const sort: Sorting = table.state.sorting[0]
   const drawn = table.getRowModel().rows.map((row) => row.original as T)
-  const marking =
-    selected && onSelectedChange
-      ? { selected, onChange: onSelectedChange }
-      : undefined
   const drawing: Drawing<T> = {
     columns: columns.filter((column) => hidden[column.key] !== false),
     rowId,
     rowLabel,
     openId,
     onOpen,
-    marking,
+    marking: markingOf(selected, onSelectedChange),
   }
 
   return (
@@ -637,20 +680,15 @@ export function ListTable<T>({
       </ViewBar>
 
       <div className="min-h-0 flex-1 overflow-auto text-[13px]">
-        {total === 0 ? (
-          empty
-        ) : (
-          <Grid
-            label={label}
-            rows={drawn}
-            groups={groups}
-            sort={sort}
-            drawing={drawing}
-          />
-        )}
-        {total > 0 && drawn.length === 0 && (
-          <p className="px-3 py-3 text-ink-muted">No {label} match.</p>
-        )}
+        <Rows
+          label={label}
+          total={total}
+          empty={empty}
+          rows={drawn}
+          groups={groups}
+          sort={sort}
+          drawing={drawing}
+        />
       </div>
     </>
   )
