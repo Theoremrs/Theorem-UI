@@ -54,7 +54,11 @@ import { editorRead, useFieldEdit, useUnsavedEdits } from './queries'
 import type { CrmWrites, EditorRead, FieldEdit } from './queries'
 import { recordReference } from './reference'
 import { madeKind } from './made-links'
-import { RefusedDecisionLine } from './suggested-link'
+import {
+  RefusedDecisionLine,
+  areaAround,
+  focusableArea,
+} from './suggested-link'
 import { useFieldSuggestions, useRefusedDecisions } from './suggestions'
 
 /** A refusal or failure in words the person can act on. */
@@ -65,6 +69,19 @@ const quiet =
   'rounded-md px-1.5 py-0.5 text-xs font-medium text-ink underline-offset-2 hover:bg-hover hover:underline focus-visible:outline-2 focus-visible:outline-focus'
 
 // Edits that are not saved
+
+/**
+ * Where focus goes when an edit is discarded, chosen while its line is still on
+ * screen: the control that edits the field, else the next line's, else the area.
+ */
+function afterDiscarding(line: Element, fieldKey: string | undefined) {
+  const area = areaAround(line)
+  const control = [
+    ...(area?.querySelectorAll<HTMLElement>('[data-edits]') ?? []),
+  ].find((one) => one.getAttribute('data-edits') === fieldKey)
+  const neighbour = line.nextElementSibling ?? line.previousElementSibling
+  return control ?? neighbour?.querySelector('button') ?? focusableArea(area)
+}
 
 function UnsavedEdit({
   type,
@@ -99,59 +116,71 @@ function UnsavedEdit({
       : undefined
   const refused = edit.error instanceof RecordAccessError
   return (
-    <li className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1">
-      <p className="min-w-0 flex-1 basis-56 text-xs leading-5 text-ink">
-        {named && record && (
-          <span className="font-medium">{recordTitle(type, record)}: </span>
-        )}
-        Your change to {label} (“{entered}”) is not saved.{' '}
-        {edit.status === 'conflict'
-          ? `${crmErrorText(edit.error, type)} Reload it to see what changed; your change is kept here.`
-          : edit.status === 'held'
-            ? `It was reloaded at revision ${record?.version ?? edit.readRevision}${saved !== undefined ? `, where ${label} is “${saved}”` : ''}.`
-            : crmErrorText(edit.error, type)}
-        {reloadError !== null &&
-          ` Reloading failed: ${crmErrorText(reloadError, type)}`}
-      </p>
-      <span className="flex shrink-0 items-center gap-1">
-        {edit.status === 'conflict' && (
+    <li>
+      <div
+        role="alert"
+        className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1"
+      >
+        <p className="min-w-0 flex-1 basis-56 text-xs leading-5 text-ink">
+          {named && record && (
+            <span className="font-medium">{recordTitle(type, record)}: </span>
+          )}
+          Your change to {label} (“{entered}”) is not saved.{' '}
+          {edit.status === 'conflict'
+            ? `${crmErrorText(edit.error, type)} Reload it to see what changed; your change is kept here.`
+            : edit.status === 'held'
+              ? `It was reloaded at revision ${record?.version ?? edit.readRevision}${saved !== undefined ? `, where ${label} is “${saved}”` : ''}.`
+              : crmErrorText(edit.error, type)}
+          {reloadError !== null &&
+            ` Reloading failed: ${crmErrorText(reloadError, type)}`}
+        </p>
+        <span className="flex shrink-0 items-center gap-1">
+          {edit.status === 'conflict' && (
+            <button
+              type="button"
+              className={quiet}
+              onClick={() => {
+                setReloadError(null)
+                writes.reload(edit.recordId).catch(setReloadError)
+              }}
+            >
+              Reload
+            </button>
+          )}
+          {edit.status === 'held' && (
+            <button
+              type="button"
+              className={quiet}
+              onClick={() => void writes.apply(edit)}
+            >
+              Save my change
+            </button>
+          )}
+          {edit.status === 'failed' && !refused && (
+            <button
+              type="button"
+              className={quiet}
+              onClick={() => void writes.apply(edit)}
+            >
+              Try again
+            </button>
+          )}
           <button
             type="button"
-            className={quiet}
-            onClick={() => {
-              setReloadError(null)
-              writes.reload(edit.recordId).catch(setReloadError)
+            className={cn(quiet, 'text-ink-muted')}
+            onClick={(event) => {
+              const line = event.currentTarget.closest('li')
+              // A list of several records has no one control for this edit.
+              const next =
+                line && afterDiscarding(line, named ? undefined : edit.fieldKey)
+              writes.discard(edit)
+              next?.focus()
             }}
           >
-            Reload
+            Discard
           </button>
-        )}
-        {edit.status === 'held' && (
-          <button
-            type="button"
-            className={quiet}
-            onClick={() => void writes.apply(edit)}
-          >
-            Save my change
-          </button>
-        )}
-        {edit.status === 'failed' && !refused && (
-          <button
-            type="button"
-            className={quiet}
-            onClick={() => void writes.apply(edit)}
-          >
-            Try again
-          </button>
-        )}
-        <button
-          type="button"
-          className={cn(quiet, 'text-ink-muted')}
-          onClick={() => writes.discard(edit)}
-        >
-          Discard
-        </button>
-      </span>
+        </span>
+      </div>
     </li>
   )
 }
@@ -187,7 +216,6 @@ export function UnsavedEdits({
   if (!edits.length && !decisions.length) return null
   return (
     <section
-      role="alert"
       aria-label="Changes that are not saved"
       className={cn(
         'border-y border-separator bg-error-container/40 px-3 py-1',
@@ -291,6 +319,7 @@ export function TitleField({
         <button
           type="button"
           title={`Rename ${title}`}
+          data-edits={identifier.key}
           onClick={() => {
             read.current = editorRead(record, identifier, edit)
             setDraft(title === 'Untitled' ? '' : title)
@@ -427,6 +456,7 @@ function PropertyRow({
               <button
                 type="button"
                 aria-label={`Edit ${field.label}`}
+                data-edits={field.key}
                 onClick={(event) => {
                   event.stopPropagation()
                   setEditing(true)
@@ -530,6 +560,7 @@ export function PrivateToggle({
       <EditMark edit={edit} />
       <Switch
         id={id}
+        data-edits={CONTEXT_USE_FIELD}
         aria-describedby={`${id}-about`}
         checked={on}
         disabled={!writable || edit?.status === 'saving'}

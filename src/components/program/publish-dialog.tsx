@@ -13,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { VisibleText } from '@/components/ui/visible-text'
 import {
   programKeys,
   publishedVersions,
@@ -69,7 +70,9 @@ function Steps({ steps }: { steps: Array<HostStep> }) {
       <ul className="mt-1 flex flex-col gap-1">
         {steps.map((step) => (
           <li key={`${step.kind}:${step.nodeId}`} className="break-words">
-            <span className="font-medium">{step.nodeId}</span>{' '}
+            <span className="font-medium">
+              <VisibleText text={step.nodeId} />
+            </span>{' '}
             {STEP_WORDS[step.kind]}
             {step.address ? `: ${step.address}` : ''}
             {step.source && (
@@ -81,9 +84,12 @@ function Steps({ steps }: { steps: Array<HostStep> }) {
                   tabIndex={0}
                   className="max-h-40 overflow-auto rounded-md border border-separator p-2 text-xs whitespace-pre-wrap"
                 >
-                  {step.source}
+                  <VisibleText text={step.source} />
                 </pre>
               </details>
+            )}
+            {step.kind === 'code' && !step.source && (
+              <p className="text-ink-muted">Its code can’t be shown here.</p>
             )}
           </li>
         ))}
@@ -135,17 +141,19 @@ function PublishBody({ program }: { program: ProgramDefinition }) {
       <DialogHeader>
         <DialogTitle>Publish this version</DialogTitle>
         <DialogDescription>
-          Publishing records “{program.name}” exactly as it is on screen and
-          adds it to this workspace’s tools, so people and agents here can call
-          it. After any edit, publish again. Versions published earlier stay.
+          Publishing records “<VisibleText text={program.name} />” exactly as it
+          is on screen and adds it to this workspace’s tools, so people and
+          agents here can call it. After any edit, publish again. Versions
+          published earlier stay.
         </DialogDescription>
       </DialogHeader>
       {steps.length > 0 && <Steps steps={steps} />}
       {program.parent_program_id && <p>This graph was forked from another.</p>}
       {trigger && (
         <p className="break-words">
-          It is set to start on its own, {trigger}. Publishing also puts it in
-          place as a standing program, so treat it as able to start without you.
+          It is set to start on its own, <VisibleText text={trigger} />.
+          Publishing also puts it in place as a standing program, so treat it as
+          able to start without you.
         </p>
       )}
       <ToolError error={publish.error} />

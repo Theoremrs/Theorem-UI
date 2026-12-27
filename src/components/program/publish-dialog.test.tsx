@@ -145,7 +145,7 @@ test('the host steps of a graph are named, and plain ones are not', () => {
   expect(startsOnItsOwn(graph())).toBeUndefined()
 })
 
-// Theorem's own sentences: theorem-exec-sandbox `require` and api `withheld_reason`.
+// Theorem's own sentences.
 const UNPUBLISHED =
   'sum: host_access_refused: running a code cell was refused. This program (program:shown) has no publication by anyone holding host access, so it runs without yours. Review it, have someone whose sign-in holds `execute` publish this revision with `programmable_graph_apply` (`action: publish`), then run it again. That also fixes a revision they published before.'
 const NO_ACCESS =
@@ -344,4 +344,32 @@ test('a run refused to someone without host access offers no publish', async () 
   await dialog({ failure: NO_ACCESS })
   expect(shown()).toContain('The owner of this server has to publish')
   expect(buttonNamed(document.body, 'Publish this version')).toBeUndefined()
+})
+
+test('what a person vouches for is shown as it is, or said to be out of sight', async () => {
+  fake = installMediaFake({ tools: { catalog: catalog([]) } })
+  open(
+    graph({
+      name: 'Di\u200Bgest',
+      metadata: {
+        code_nodes: {
+          sum: { runtime: 'quick_js', source: 'if (a\u202E) {\n  go()\n}' },
+          blob: { runtime: 'wasm' },
+        },
+      },
+      nodes: [
+        node('sum', 'theorem.code.quickjs'),
+        node('blob', 'theorem.code.wasm'),
+      ],
+    }),
+  )
+  await dialog()
+  await show()
+  expect(inDialog().querySelector('pre')!.textContent).toBe(
+    'if (a⟨U+202E⟩) {\n  go()\n}',
+  )
+  expect(shown()).toContain('“Di⟨U+200B⟩gest”')
+  const [sum, blob] = [...inDialog().querySelectorAll('li')]
+  expect(sum!.textContent).not.toContain('can’t be shown')
+  expect(blob!.textContent).toContain('Its code can’t be shown here.')
 })

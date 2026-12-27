@@ -36,11 +36,20 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Monitor,
   Pin as PinIcon,
+  Server,
   SquarePen,
 } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import type { KeyboardEvent } from 'react'
 import { ThreadFromFailure } from '@/components/assistant-ui/elements/thread-list.aui'
 import {
@@ -73,6 +82,8 @@ import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
 } from '@/components/coss/sidebar'
+import { PROJECT_INK } from '@/components/agent-sidebar/agent-sidebar'
+import { ModelMark } from '@/components/chat/model-mark'
 import { Icon } from '@/components/icons'
 import { useGlideHighlight } from '@/components/motion'
 import { SidebarRowLayoutDialog } from '@/components/settings/sidebar-row-layout-dialog'
@@ -83,6 +94,11 @@ import {
   ProjectStatusDot,
   resolveProjectAggregateTone,
 } from './project-monogram'
+import {
+  CustomizeSidebar,
+  SIDEBAR,
+  useSidebarSections,
+} from './customize-sidebar'
 import { ProjectStateDialog } from './project-state-dialog'
 import { SessionTypeDialog } from './session-type-dialog'
 import { SharedThreadHoverProvider } from './thread-hover-card'
@@ -103,7 +119,15 @@ import type {
   ContextModel,
   ContextState,
 } from '@/components/shell/context-header'
+import {
+  registerComposition,
+  registerNavModule,
+  registerNavProvider,
+} from '@/lib/navigation/registry'
+import type { NavModule, NavModuleProps } from '@/lib/navigation/registry'
+import { configOf } from '@/lib/navigation/resolve'
 import { describeError } from '@/lib/theorem/client'
+import { useModelCatalog } from '@/lib/theorem/models'
 import {
   lastMoved,
   nestByOrigin,
@@ -111,6 +135,7 @@ import {
   rootOf,
   organizationKey,
   organizationQuery,
+  organizedViews,
   useLibrarianControl,
   useMoveThread,
   useOrganization,
@@ -120,6 +145,7 @@ import {
 import { projectHasSessionGraph, scopeParam } from '@/lib/theorem/sessions'
 import type {
   OrganizationRead,
+  OrganizedViews,
   ProjectEntry,
   ThreadEntry,
 } from '@/lib/theorem/organization'
@@ -129,7 +155,47 @@ import {
   useSidebarPrefs,
 } from '@/lib/theorem/sidebar-prefs'
 import type { Pin } from '@/lib/theorem/sidebar-prefs'
+import {
+  groupThreads,
+  sortProjectGroups,
+  sortThreads,
+} from '@/lib/theorem/sidebar-groups'
+import type {
+  SidebarGroupSort,
+  SidebarGrouping,
+  SidebarThreadSort,
+  ThreadGroup,
+} from '@/lib/theorem/sidebar-groups'
+import {
+  deriveProjectIdentity,
+  projectIconColorClassName,
+} from '@/lib/theorem/thread-row-layout'
 import { cn } from '@/lib/utils'
+
+/** What the panel's sections share, so each can stand anywhere in it. */
+type PanelData = {
+  views: OrganizedViews
+  organization: OrganizationRead | undefined
+  pending: boolean
+  readAtMs: number
+  /** The project a new thread would start in; null is none, undefined is not starting one. */
+  startingIn: string | null | undefined
+  onNewThread: (projectId?: string) => void
+  placeProject: (from: number, to: number) => void
+  /** Whether project headings carry their icon. */
+  icons: boolean
+}
+
+const PanelContext = createContext<PanelData>({
+  views: organizedViews({ projects: [], threads: [] }),
+  organization: undefined,
+  pending: false,
+  readAtMs: 0,
+  startingIn: undefined,
+  onNewThread: () => {},
+  placeProject: () => {},
+  icons: false,
+})
 
 const HIGHLIGHTED = '[data-organize-row="primary"]'
 const panelMotion =
@@ -142,11 +208,25 @@ function useSectionOpen(key: string, fallback: boolean) {
   return [open, (next: boolean) => set(key, next)] as const
 }
 
-/** Threads a project lists before "Show more", so one busy project does not push the others away. */
+/** Default threads a project lists before "Show more". */
 const THREADS_SHOWN = 4
-/** Chats outside every project list more: that is where a chat goes until it is filed. */
+/** Chats outside every project list more by default: that is where a chat goes until it is filed. */
 const CHATS_SHOWN = 6
-const SETTLED_AGE_MS = 24 * 60 * 60 * 1000
+/** One list of every thread shows the most of all by default. */
+const UNGROUPED_SHOWN = 30
+const HOUR_MS = 60 * 60 * 1000
+
+function parseLimitOption(
+  value: unknown,
+  fallback: number,
+): number {
+  if (value === 'all') return Infinity
+  if (typeof value === 'string') {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed) && parsed > 0) return parsed
+  }
+  return fallback
+}
 
 /** Where a dragged thread can land: a project, or out of every project (null). */
 type DropTarget = { projectId: string | null }
@@ -170,6 +250,8 @@ const dropRing =
   'rounded-lg bg-selected/45 outline-1 outline-dashed outline-focus'
 
 const GROUP = 'p-0'
+const ROW_LIST =
+  'mx-0 translate-x-0 gap-0.5 border-0 px-0 py-0.5 *:before:hidden'
 
 /** A thread lands on what the pointer is over; a project takes the place of the nearest project. */
 const collide: CollisionDetection = (args) =>
@@ -217,7 +299,7 @@ function StartingRow() {
         data-organize-row="primary"
         data-appearance-recipe="ui.label"
         aria-current
-        className="bg-selected/80 ring-separator/60 relative z-[1] w-full translate-x-0 gap-2 ps-8 pe-2.5 py-1.5 font-normal ring-1 ring-inset"
+        className="bg-selected/80 ring-separator/60 relative z-[1] w-full translate-x-0 gap-2 ps-2 pe-2.5 py-1.5 font-normal ring-1 ring-inset"
         render={<button type="button" onClick={() => void focusComposer()} />}
       >
         <SquarePen aria-hidden="true" className="text-ochre-ink size-3.5 shrink-0" />
@@ -233,24 +315,30 @@ function StartingRow() {
 function ThreadRows({
   threads,
   place,
+  listKey,
   variant = 'folder',
   first = THREADS_SHOWN,
 }: {
   threads: readonly ThreadEntry[]
   place: string
+  /** Stable key for persisting "Show more" expansion; defaults to `place`. */
+  listKey?: string
   variant?: 'card' | 'folder'
   /** How many show before "Show more". */
   first?: number
 }) {
   const { roots, children } = useMemo(() => nestByOrigin(threads), [threads])
   const { threadId: openThreadId } = useParams({ strict: false })
-  const [showAll, setShowAll] = useState(false)
+  const expandKey = `rows:${listKey ?? place}`
+  const showAll = useSidebarPrefs((s) => s.expandedLists[expandKey] ?? false)
+  const setExpandedList = useSidebarPrefs((s) => s.setExpandedList)
   const openRoot = openThreadId && rootOf(threads, openThreadId)
-  const shown = showAll
-    ? roots
-    : roots.filter(
-        (thread, index) => index < first || thread.threadId === openRoot,
-      )
+  const shown =
+    showAll || !Number.isFinite(first)
+      ? roots
+      : roots.filter(
+          (thread, index) => index < first || thread.threadId === openRoot,
+        )
   const hidden = roots.length - shown.length
   return (
     <>
@@ -268,13 +356,38 @@ function ThreadRows({
         <SidebarMenuSubItem className={TREE_TICK}>
           <SidebarMenuSubButton
             data-appearance-recipe="ui.label"
-            className="text-ink-muted hover:text-ink w-full translate-x-0 ps-8 pe-2.5"
-            render={<button type="button" onClick={() => setShowAll(true)} />}
+            className="text-ink-muted hover:text-ink w-full translate-x-0 ps-2 pe-2.5"
+            render={
+              <button
+                type="button"
+                onClick={() => setExpandedList(expandKey, true)}
+              />
+            }
           >
             Show {hidden} more
           </SidebarMenuSubButton>
         </SidebarMenuSubItem>
       )}
+    </>
+  )
+}
+
+/** A project's name in its own hue, with its icon where the person shows them. */
+function ProjectName({ name }: { name: string }) {
+  const { icons } = useContext(PanelContext)
+  return (
+    <>
+      {icons && <ProjectMonogram name={name} />}
+      <span
+        className={cn(
+          'flex min-w-0 flex-1',
+          projectIconColorClassName(deriveProjectIdentity(name).color),
+        )}
+      >
+        <span className={cn('truncate font-semibold', PROJECT_INK)}>
+          {name}
+        </span>
+      </span>
     </>
   )
 }
@@ -286,6 +399,7 @@ function ProjectNode({
   onNewThread,
   onMove,
   served,
+  first = THREADS_SHOWN,
 }: {
   project: ProjectEntry
   threads: readonly ThreadEntry[]
@@ -293,6 +407,7 @@ function ProjectNode({
   onNewThread: (projectId: string) => void
   onMove: { up?: () => void; down?: () => void }
   served: boolean
+  first?: number
 }) {
   const [stored, setOpen] = useSectionOpen(
     `project:${project.projectId}`,
@@ -434,8 +549,7 @@ function ProjectNode({
                   />
                 }
               >
-                <ProjectMonogram name={project.title} />
-                <span className="min-w-0 flex-1 truncate">{project.title}</span>
+                <ProjectName name={project.title} />
               </ContextMenu.Trigger>
               <MenuPopup anchor={undefined} className="min-w-48">
                 {projectMenuItems}
@@ -513,10 +627,11 @@ function ProjectNode({
             threads={threads}
             place={project.projectId}
             variant="folder"
+            first={first}
           />
           {project.outputCount > 0 && <ProjectOutputs project={project} />}
           {threads.length === 0 && project.outputCount === 0 && (
-            <li className="ps-8 pe-2.5 py-1 text-xs text-ink-muted">
+            <li className="ps-2 pe-2.5 py-1 text-xs text-ink-muted">
               No sessions yet. Drag one here, or start a new thread.
             </li>
           )}
@@ -546,7 +661,7 @@ function ProjectOutputs({ project }: { project: ProjectEntry }) {
             data-appearance-recipe="ui.label"
             aria-expanded={open}
             aria-controls={list}
-            className="w-full translate-x-0 gap-1.5 ps-8 pe-2.5 hover:bg-hover"
+            className="w-full translate-x-0 gap-1.5 ps-2 pe-2.5 hover:bg-hover"
             render={<button type="button" onClick={() => setOpen(!open)} />}
           >
             <FilesystemMarks
@@ -582,12 +697,12 @@ function ProjectOutputs({ project }: { project: ProjectEntry }) {
           className="mx-0 translate-x-0 gap-px border-0 px-0 *:before:hidden"
         >
           {outputs.isPending && (
-            <li className="ps-11 pe-2.5 py-1 text-xs text-ink-muted">
+            <li className="ps-6 pe-2.5 py-1 text-xs text-ink-muted">
               Reading…
             </li>
           )}
           {outputs.error && (
-            <li role="alert" className="ps-11 pe-2.5 py-1 text-xs text-error-ink">
+            <li role="alert" className="ps-6 pe-2.5 py-1 text-xs text-error-ink">
               {describeError(outputs.error)}
             </li>
           )}
@@ -598,7 +713,7 @@ function ProjectOutputs({ project }: { project: ProjectEntry }) {
                 <SidebarMenuSubButton
                   data-appearance-recipe="ui.label"
                   title={`${output.title}, from its session`}
-                  className="w-full translate-x-0 ps-11 pe-2.5 hover:bg-hover"
+                  className="w-full translate-x-0 ps-6 pe-2.5 hover:bg-hover"
                   render={
                     <Link
                       to="/c/$threadId"
@@ -715,10 +830,7 @@ function PinnedGroup({
                     />
                   }
                 >
-                  <ProjectMonogram name={entry.project.title} />
-                  <span className="min-w-0 flex-1 truncate">
-                    {entry.project.title}
-                  </span>
+                  <ProjectName name={entry.project.title} />
                   <PinIcon
                     aria-hidden="true"
                     className="text-ink-faint size-3 shrink-0 rotate-12"
@@ -748,11 +860,14 @@ function ChatsGroup({
   threads,
   starting,
   onNewChat,
+  first = CHATS_SHOWN,
 }: {
   threads: readonly ThreadEntry[]
   starting: boolean
   onNewChat: () => void
+  first?: number
 }) {
+  const { icons } = useContext(PanelContext)
   const [open, setOpen] = useSectionOpen('unsorted-group', true)
   const { setNodeRef, isOver, active } = useDroppable({
     id: 'unsorted',
@@ -772,10 +887,10 @@ function ChatsGroup({
             aria-label={expanded ? 'Hide unfiled sessions' : 'Show unfiled sessions'}
             className="focus-visible:outline-focus flex min-h-(--appearance-navigation-min,2.25rem) min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-start outline-none focus-visible:outline-2"
           >
-            <NoProjectMonogram />
+            {icons && <NoProjectMonogram />}
             <span
               data-appearance-recipe="ui.section"
-              className="text-ink min-w-0 flex-1 truncate"
+              className="text-ink-muted min-w-0 flex-1 truncate"
             >
               No project
             </span>
@@ -818,8 +933,8 @@ function ChatsGroup({
             <ThreadRows
               threads={threads}
               place="unsorted"
-              variant="folder"
-              first={CHATS_SHOWN}
+              variant="card"
+              first={first}
             />
           </SidebarMenuSub>
         </CollapsiblePanel>
@@ -830,16 +945,21 @@ function ChatsGroup({
 
 /**
  * Quiet T3-style bottom Settled shelf (`Settled   N >`) collecting older idle
- * sessions (>= 24h without active runs or pending attention) for quick recall.
+ * sessions without active runs or pending attention for quick recall.
  */
 function SettledGroup({
   threads,
   readAtMs,
+  afterHours = 24,
+  limit = 10,
 }: {
   readonly threads: readonly ThreadEntry[]
   readonly readAtMs: number
+  readonly afterHours?: number
+  readonly limit?: number
 }) {
   const [open, setOpen] = useSectionOpen('settled-shelf', false)
+  const settledAgeMs = afterHours * HOUR_MS
   const settledThreads = useMemo(
     () =>
       readAtMs <= 0
@@ -849,13 +969,17 @@ function SettledGroup({
               (thread) =>
                 !thread.attention.running &&
                 thread.attention.reasons.length === 0 &&
-                readAtMs - lastMoved(thread) >= SETTLED_AGE_MS,
+                readAtMs - lastMoved(thread) >= settledAgeMs,
             )
             .sort((a, b) => lastMoved(b) - lastMoved(a)),
-    [threads, readAtMs],
+    [threads, readAtMs, settledAgeMs],
   )
 
   if (settledThreads.length === 0) return null
+
+  const visible = Number.isFinite(limit)
+    ? settledThreads.slice(0, limit)
+    : settledThreads
 
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
@@ -886,12 +1010,12 @@ function SettledGroup({
         </CollapsibleTrigger>
         <CollapsiblePanel className={panelMotion}>
           <SidebarMenuSub className="mx-0 mt-1 translate-x-0 gap-0.5 border-l-0 px-0 *:before:hidden">
-            {settledThreads.slice(0, 10).map((thread) => (
+            {visible.map((thread) => (
               <ThreadRow
                 key={`settled:${thread.threadId}`}
                 thread={thread}
                 place="settled"
-                variant="folder"
+                variant="card"
                 settled
               />
             ))}
@@ -991,10 +1115,6 @@ function SidebarSearch({
                 <Icon.Folder className="size-4" />
                 New project
               </MenuItem>
-              <MenuItem onClick={onCustomizeRows}>
-                <Icon.Settings className="size-4" />
-                Sidebar thread rows…
-              </MenuItem>
               {librarian && (
                 <MenuItem
                   onClick={() => control.mutate({ paused: !librarian.paused })}
@@ -1012,6 +1132,7 @@ function SidebarSearch({
               </MenuLinkItem>
             </MenuPopup>
           </Menu>
+          <CustomizeSidebar onArrangeRows={onCustomizeRows} />
           <button
             type="button"
             data-slot="sidebar-new-thread"
@@ -1042,11 +1163,9 @@ function SidebarSearch({
 function ChatContextHeader({
   views,
   projects,
-  onNewThread,
 }: {
   views: ReturnType<typeof useOrganizedViews>
   projects: readonly ProjectEntry[]
-  onNewThread: (projectId?: string) => void
 }) {
   const { threadId } = useParams({ strict: false })
   const activeProjectId = useShell((s) => s.projectId)
@@ -1108,23 +1227,14 @@ function ChatContextHeader({
             : 'Keep this thread at the top of the sidebar',
           onAct: () => togglePin(pin),
         },
-        {
-          label: 'New thread',
-          primary: true,
-          title: project
-            ? `Start a thread in ${project.title}`
-            : 'Start a thread',
-          onAct: () => onNewThread(project?.projectId),
-        },
       ],
     }
-    return <ContextHeader model={model} />
+    return <ContextHeader model={model} className="px-3.5" />
   }
 
   const project =
     projectOf(activeProjectId) ?? projects.find((entry) => entry.isInbox)
   if (!project) return null
-  // Counted from the threads the list below shows, so the two never disagree.
   const filed = views.projects.find(
     (entry) => entry.project.projectId === project.projectId,
   )
@@ -1133,26 +1243,8 @@ function ChatContextHeader({
     title: filed ? project.title : 'All threads',
     mark: <Icon.Folder className="size-[18px]" />,
     note: filed ? project.state?.text : undefined,
-    facts: filed
-      ? [
-          { label: 'Threads', value: filed.threads.length },
-          { label: 'Outputs', value: project.outputCount },
-        ]
-      : [
-          { label: 'Threads', value: views.byId.size },
-          { label: 'Projects', value: views.projects.length },
-          { label: 'Need you', value: views.attention.length },
-        ],
-    actions: [
-      {
-        label: 'New thread',
-        primary: true,
-        title: filed ? `Start a thread in ${project.title}` : 'Start a thread',
-        onAct: () => onNewThread(project.projectId),
-      },
-    ],
   }
-  return <ContextHeader model={model} />
+  return <ContextHeader model={model} className="px-3.5" />
 }
 
 function useFreshAfterRuns(known: (threadId: string) => boolean) {
@@ -1164,6 +1256,655 @@ function useFreshAfterRuns(known: (threadId: string) => boolean) {
     void client.invalidateQueries({ queryKey: organizationKey })
   }, [client, running, missing])
 }
+
+function OpenSection() {
+  const { views, organization } = useContext(PanelContext)
+  return (
+    <div className="-mx-1.5 shrink-0">
+      <ChatContextHeader
+        views={views}
+        projects={organization?.projects ?? []}
+      />
+    </div>
+  )
+}
+
+function PinnedSection() {
+  const { views, organization } = useContext(PanelContext)
+  return (
+    <PinnedGroup projects={organization?.projects ?? []} byId={views.byId} />
+  )
+}
+
+function SettledSection({ config }: NavModuleProps) {
+  const { organization, readAtMs } = useContext(PanelContext)
+  const afterHours = parseLimitOption(config.afterHours, 24)
+  const limit = parseLimitOption(config.limit, 10)
+  return (
+    <SettledGroup
+      threads={organization?.threads ?? []}
+      readAtMs={readAtMs}
+      afterHours={afterHours}
+      limit={limit}
+    />
+  )
+}
+
+function ThreadsSection({ config }: NavModuleProps) {
+  const { pending, startingIn } = useContext(PanelContext)
+  const by = (config.group as SidebarGrouping | undefined) ?? 'project'
+  const threadSort =
+    (config.sort as SidebarThreadSort | undefined) ?? 'default'
+  const groupSort =
+    (config.groupSort as SidebarGroupSort | undefined) ?? 'default'
+  const showUnrecorded = config.unrecorded !== 'hidden'
+  const limitOption = config.limit
+  const projectLimit = parseLimitOption(limitOption, THREADS_SHOWN)
+  const chatsLimit =
+    limitOption === undefined || limitOption === '4'
+      ? CHATS_SHOWN
+      : projectLimit
+  const ungroupedLimit =
+    limitOption === undefined || limitOption === '4'
+      ? UNGROUPED_SHOWN
+      : projectLimit
+
+  return (
+    <>
+      {pending && (
+        <SidebarMenu className="gap-0.5">
+          {Array.from({ length: 4 }, (_, index) => (
+            <SidebarMenuSkeleton key={index} />
+          ))}
+        </SidebarMenu>
+      )}
+      {/* Listed by project, a new thread shows under the one it will be in. */}
+      {by !== 'project' && startingIn !== undefined && (
+        <SidebarMenuSub className={ROW_LIST}>
+          <StartingRow />
+        </SidebarMenuSub>
+      )}
+      {by === 'project' ? (
+        <ByProject
+          threadSort={threadSort}
+          groupSort={groupSort}
+          projectLimit={projectLimit}
+          chatsLimit={chatsLimit}
+        />
+      ) : by === 'none' ? (
+        <Ungrouped threadSort={threadSort} limit={ungroupedLimit} />
+      ) : (
+        <Grouped
+          by={by}
+          threadSort={threadSort}
+          groupSort={groupSort}
+          showUnrecorded={showUnrecorded}
+          projectLimit={projectLimit}
+        />
+      )}
+    </>
+  )
+}
+
+/** The person's projects in their own order (or chosen group sort), then the threads in none. */
+function ByProject({
+  threadSort,
+  groupSort,
+  projectLimit,
+  chatsLimit,
+}: {
+  threadSort: SidebarThreadSort
+  groupSort: SidebarGroupSort
+  projectLimit: number
+  chatsLimit: number
+}) {
+  const { views, organization, startingIn, onNewThread, placeProject } =
+    useContext(PanelContext)
+  const orderedProjects = useMemo(
+    () =>
+      sortProjectGroups(views.projects, groupSort).map((entry) => ({
+        ...entry,
+        threads: sortThreads(entry.threads, threadSort),
+      })),
+    [views.projects, groupSort, threadSort],
+  )
+  const sortedUnsorted = useMemo(
+    () => sortThreads(views.unsorted, threadSort),
+    [views.unsorted, threadSort],
+  )
+  const count = orderedProjects.length
+  const manualOrder = groupSort === 'default'
+  return (
+    <>
+      <SidebarGroup className={GROUP}>
+        <SidebarMenu className="gap-0.5">
+          <SortableContext
+            items={orderedProjects.map(({ project }) =>
+              projectItem(project.projectId),
+            )}
+            strategy={verticalListSortingStrategy}
+          >
+            {orderedProjects.map(({ project, threads }, index) => (
+              <ProjectNode
+                key={project.projectId}
+                project={project}
+                threads={threads}
+                starting={startingIn === project.projectId}
+                served={organization?.served ?? false}
+                onNewThread={onNewThread}
+                first={projectLimit}
+                onMove={{
+                  up:
+                    manualOrder && index > 0
+                      ? () => placeProject(index, index - 1)
+                      : undefined,
+                  down:
+                    manualOrder && index < count - 1
+                      ? () => placeProject(index, index + 1)
+                      : undefined,
+                }}
+              />
+            ))}
+          </SortableContext>
+        </SidebarMenu>
+      </SidebarGroup>
+      <ChatsGroup
+        threads={sortedUnsorted}
+        starting={startingIn === null}
+        onNewChat={() => onNewThread()}
+        first={chatsLimit}
+      />
+    </>
+  )
+}
+
+/** Every thread in one list, ordered by the chosen sort (newest activity by default). */
+function Ungrouped({
+  threadSort,
+  limit,
+}: {
+  threadSort: SidebarThreadSort
+  limit: number
+}) {
+  const { views } = useContext(PanelContext)
+  const effectiveSort = threadSort === 'default' ? 'recent' : threadSort
+  const threads = useMemo(
+    () => sortThreads([...views.byId.values()], effectiveSort),
+    [views, effectiveSort],
+  )
+  return (
+    <SidebarMenuSub className={ROW_LIST}>
+      <ThreadRows
+        threads={threads}
+        place="all"
+        variant="card"
+        first={limit}
+      />
+    </SidebarMenuSub>
+  )
+}
+
+/** The projects under the machine, or the provider, their threads last ran on. */
+function Grouped({
+  by,
+  threadSort,
+  groupSort,
+  showUnrecorded,
+  projectLimit,
+}: {
+  by: 'machine' | 'provider'
+  threadSort: SidebarThreadSort
+  groupSort: SidebarGroupSort
+  showUnrecorded: boolean
+  projectLimit: number
+}) {
+  const { views } = useContext(PanelContext)
+  const machineLabels = useSidebarPrefs((s) => s.machineLabels)
+  const { data: modelCatalog } = useModelCatalog()
+  const groups = useMemo(
+    () =>
+      groupThreads(
+        by,
+        { projects: views.projects, unfiled: views.unsorted },
+        {
+          groupSort,
+          threadSort,
+          showUnrecorded,
+          machineLabels,
+          catalog: modelCatalog,
+        },
+      ),
+    [by, views, groupSort, threadSort, showUnrecorded, machineLabels, modelCatalog],
+  )
+  return groups.map((group) => (
+    <GroupSection key={group.key} group={group} projectLimit={projectLimit} />
+  ))
+}
+
+function GroupSection({
+  group,
+  projectLimit,
+}: {
+  group: ThreadGroup
+  projectLimit: number
+}) {
+  const [open, setOpen] = useSectionOpen(`group:${group.key}`, true)
+  const Machine = group.machine?.kind === 'local' ? Monitor : Server
+  return (
+    <Collapsible
+      open={open}
+      onOpenChange={setOpen}
+      data-slot="thread-group"
+      className="border-separator [[data-slot=thread-group]+&]:mt-2 [[data-slot=thread-group]+&]:border-t [[data-slot=thread-group]+&]:pt-0.5"
+    >
+      <h3>
+        <CollapsibleTrigger className="group/heading hover:bg-hover focus-visible:outline-focus flex min-h-8 w-full items-center gap-2 rounded-lg px-2 text-start text-sm font-semibold outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 pointer-coarse:min-h-11">
+          {group.machine && (
+            <Machine
+              aria-hidden="true"
+              strokeWidth={1.75}
+              className="text-ink-faint size-4 shrink-0 p-px"
+            />
+          )}
+          {group.vendor && (
+            <ModelMark
+              vendor={group.vendor}
+              className="text-ink-muted size-3.5"
+            />
+          )}
+          <span className="min-w-0 flex-1 truncate">{group.label}</span>
+          {!open && (
+            <span className="text-ink-muted text-xs font-normal tabular-nums">
+              {group.count}
+            </span>
+          )}
+          <ChevronDown
+            aria-hidden="true"
+            className="text-ink-muted size-3.5 shrink-0 -rotate-90 transition-transform duration-(--duration-snap) ease-snap group-data-panel-open/heading:rotate-0"
+          />
+        </CollapsibleTrigger>
+      </h3>
+      <CollapsiblePanel className={panelMotion}>
+        {group.projects.map(({ project, threads }) => (
+          <GroupedProject
+            key={project.projectId}
+            id={`${group.key}:${project.projectId}`}
+            project={project}
+            threads={threads}
+            first={projectLimit}
+          />
+        ))}
+        {group.unfiled.length > 0 && (
+          <GroupedUnfiled
+            id={`${group.key}:unsorted`}
+            showHeading={group.projects.length > 0}
+            threads={group.unfiled}
+            first={projectLimit}
+          />
+        )}
+      </CollapsiblePanel>
+    </Collapsible>
+  )
+}
+
+/** One project's threads within a Machine/Provider group: collapsible, with actions and drop support. */
+function GroupedProject({
+  id,
+  project,
+  threads,
+  first,
+}: {
+  id: string
+  project: ProjectEntry
+  threads: readonly ThreadEntry[]
+  first: number
+}) {
+  const { organization, onNewThread } = useContext(PanelContext)
+  const [open, setOpen] = useSectionOpen(`grouped-project:${id}`, true)
+  const [editingState, setEditingState] = useState(false)
+  const pin: Pin = { kind: 'project', id: project.projectId }
+  const pinned = useSidebarPrefs((s) => isPinned(s.pins, pin))
+  const togglePin = useSidebarPrefs((s) => s.togglePin)
+  const { projectId: openProjectId } = useParams({ strict: false })
+  const current = openProjectId === project.projectId
+  const served = organization?.served ?? false
+  const { data: hasGraph } = useQuery({
+    ...organizationQuery(),
+    select: (read) => projectHasSessionGraph(read, project.projectId),
+  })
+  const aggregateTone = useMemo(
+    () => resolveProjectAggregateTone(threads, project.outputCount),
+    [threads, project.outputCount],
+  )
+  const { setNodeRef, isOver, active } = useDroppable({
+    id: `grouped:${id}`,
+    data: { projectId: project.projectId } satisfies DropTarget,
+  })
+  const subtree = `grouped-project-tree-${id}`
+
+  const projectMenuItems = (
+    <>
+      <MenuItem onClick={() => onNewThread(project.projectId)}>
+        <Icon.NewChat className="size-4" />
+        New thread here
+      </MenuItem>
+      <MenuItem onClick={() => togglePin(pin)}>
+        {pinned ? (
+          <Icon.Unpin className="size-4" />
+        ) : (
+          <Icon.Pin className="size-4" />
+        )}
+        {pinned ? 'Unpin' : 'Pin'}
+      </MenuItem>
+      {served && (
+        <MenuItem onClick={() => setEditingState(true)}>
+          <Icon.Notes className="size-4" />
+          Where it stands
+        </MenuItem>
+      )}
+      {hasGraph && (
+        <MenuLinkItem
+          render={
+            <Link
+              to="/spaces"
+              search={{
+                sessions: scopeParam({
+                  kind: 'project',
+                  projectId: project.projectId,
+                }),
+              }}
+            />
+          }
+        >
+          <Icon.Graph className="size-4" />
+          Open graph
+        </MenuLinkItem>
+      )}
+    </>
+  )
+
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(
+        'group/project',
+        isOver && takes(active, project.projectId) && dropRing,
+      )}
+    >
+      <FilesystemItem
+        open={open}
+        row={
+          <div
+            data-slot="project-row"
+            data-organize-row={current ? 'primary' : undefined}
+            className={cn(
+              'flex w-full min-w-0 items-center gap-0.5 rounded-md pe-1 hover:bg-hover/65',
+              current && 'bg-selected/85 ring-separator/60 ring-1 ring-inset',
+            )}
+          >
+            <ContextMenu.Root>
+              <ContextMenu.Trigger
+                render={
+                  <SidebarMenuButton
+                    className="min-h-7.5 min-w-0 flex-1 gap-2 px-2 hover:bg-transparent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                    render={
+                      <Link
+                        to="/projects/$projectId"
+                        params={{ projectId: project.projectId }}
+                        onClick={() =>
+                          useShell.getState().setProjectId(project.projectId)
+                        }
+                      />
+                    }
+                  />
+                }
+              >
+                <ProjectName name={project.title} />
+              </ContextMenu.Trigger>
+              <MenuPopup anchor={undefined} className="min-w-48">
+                {projectMenuItems}
+              </MenuPopup>
+            </ContextMenu.Root>
+
+            <ProjectStateDialog
+              project={project}
+              open={editingState}
+              onOpenChange={setEditingState}
+            />
+
+            <ProjectStatusDot tone={aggregateTone} />
+
+            <span className="relative z-[2] flex shrink-0 items-center">
+              {!open && threads.length > 0 && (
+                <span
+                  data-slot="project-collapsed-count"
+                  data-appearance-recipe="metadata"
+                  aria-label={`${threads.length} ${threads.length === 1 ? 'thread' : 'threads'}`}
+                  className="text-ink-muted shrink-0 px-1.5 tabular-nums group-focus-within/project:hidden group-hover/project:hidden"
+                >
+                  {threads.length}
+                </span>
+              )}
+              <span className="hidden shrink-0 items-center gap-0.5 group-focus-within/project:flex group-hover/project:flex pointer-coarse:flex">
+                <Menu>
+                  <MenuTrigger
+                    aria-label={`More options for ${project.title}`}
+                    className="text-ink-muted hover:bg-selected hover:text-ink focus-visible:outline-focus data-popup-open:bg-selected flex size-6 items-center justify-center rounded-md outline-none focus-visible:outline-2 pointer-coarse:size-11"
+                  >
+                    <Icon.More className="size-3.5" />
+                  </MenuTrigger>
+                  <MenuPopup side="right" align="start" className="min-w-48">
+                    {projectMenuItems}
+                  </MenuPopup>
+                </Menu>
+                <button
+                  type="button"
+                  aria-label={`New thread in ${project.title}`}
+                  title={`New thread in ${project.title}`}
+                  className="text-ink-muted hover:bg-selected hover:text-ink focus-visible:outline-focus flex size-6 items-center justify-center rounded-md outline-none focus-visible:outline-2 pointer-coarse:size-11"
+                  onClick={() => onNewThread(project.projectId)}
+                >
+                  <Icon.Add className="size-3.5" />
+                </button>
+              </span>
+            </span>
+
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-controls={subtree}
+              aria-label={`${open ? 'Hide' : 'Show'} sessions in ${project.title}`}
+              onClick={() => setOpen(!open)}
+              className="text-ink-muted hover:bg-selected hover:text-ink focus-visible:outline-focus relative z-[2] flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:outline-2 pointer-coarse:size-11"
+            >
+              <ChevronDown
+                aria-hidden="true"
+                className={cn(
+                  'size-3.5 transition-transform duration-(--duration-snap) ease-snap',
+                  !open && '-rotate-90',
+                )}
+              />
+            </button>
+          </div>
+        }
+      >
+        <SidebarMenuSub id={subtree} className={ROW_LIST}>
+          <ThreadRows
+            threads={threads}
+            place={project.projectId}
+            listKey={id}
+            variant="folder"
+            first={first}
+          />
+        </SidebarMenuSub>
+      </FilesystemItem>
+    </div>
+  )
+}
+
+function GroupedUnfiled({
+  id,
+  showHeading,
+  threads,
+  first,
+}: {
+  id: string
+  showHeading: boolean
+  threads: readonly ThreadEntry[]
+  first: number
+}) {
+  const { setNodeRef, isOver, active } = useDroppable({
+    id: `grouped:${id}`,
+    data: { projectId: null } satisfies DropTarget,
+  })
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(isOver && takes(active, null) && dropRing)}
+    >
+      {showHeading && (
+        <p className="text-ink-muted flex min-h-7.5 items-center px-2 text-sm font-medium">
+          No project
+        </p>
+      )}
+      <SidebarMenuSub className={ROW_LIST}>
+        <ThreadRows
+          threads={threads}
+          place="unsorted"
+          listKey={id}
+          variant="card"
+          first={first}
+        />
+      </SidebarMenuSub>
+    </div>
+  )
+}
+
+const THREADS_MODULE = 'theorem.organize.threads'
+
+const section = (
+  id: string,
+  label: string,
+  Component: NavModule['Component'],
+  extra: Partial<NavModule> = {},
+) =>
+  registerNavModule({
+    id,
+    label,
+    provider: 'theorem.organize',
+    role: 'objects',
+    scopes: [SIDEBAR],
+    Component,
+    ...extra,
+  })
+
+registerNavProvider({ id: 'theorem.organize', label: 'Chat' })
+section('theorem.organize.open', 'What is open', OpenSection, {
+  role: 'activity',
+})
+section('theorem.organize.pinned', 'Pinned', PinnedSection)
+section(THREADS_MODULE, 'Threads', ThreadsSection, {
+  options: [
+    {
+      key: 'group',
+      label: 'Group by',
+      choices: [
+        { value: 'project', label: 'Project' },
+        { value: 'machine', label: 'Machine' },
+        { value: 'provider', label: 'Provider' },
+        { value: 'none', label: 'Nothing' },
+      ],
+      default: 'project',
+    },
+    {
+      key: 'sort',
+      label: 'Sort threads by',
+      choices: [
+        { value: 'default', label: 'Project default' },
+        { value: 'recent', label: 'Recent' },
+        { value: 'created', label: 'Created' },
+        { value: 'title', label: 'A–Z' },
+      ],
+      default: 'default',
+    },
+    {
+      key: 'groupSort',
+      label: 'Sort groups by',
+      choices: [
+        { value: 'default', label: 'Default' },
+        { value: 'recent', label: 'Recent' },
+        { value: 'title', label: 'A–Z' },
+        { value: 'count', label: 'Count' },
+      ],
+      default: 'default',
+    },
+    {
+      key: 'unrecorded',
+      label: 'Unrecorded groups',
+      choices: [
+        { value: 'shown', label: 'Shown' },
+        { value: 'hidden', label: 'Hidden' },
+      ],
+      default: 'shown',
+    },
+    {
+      key: 'limit',
+      label: 'Show per group',
+      choices: [
+        { value: '4', label: '4' },
+        { value: '8', label: '8' },
+        { value: '15', label: '15' },
+        { value: 'all', label: 'All' },
+      ],
+      default: '4',
+    },
+    {
+      key: 'icons',
+      label: 'Icons beside project names',
+      choices: [
+        { value: 'hidden', label: 'Hidden' },
+        { value: 'shown', label: 'Shown' },
+      ],
+      default: 'hidden',
+    },
+  ],
+})
+section('theorem.organize.settled', 'Settled', SettledSection, {
+  role: 'history',
+  options: [
+    {
+      key: 'afterHours',
+      label: 'Settle after',
+      choices: [
+        { value: '12', label: '12h' },
+        { value: '24', label: '24h' },
+        { value: '72', label: '3d' },
+        { value: '168', label: '7d' },
+      ],
+      default: '24',
+    },
+    {
+      key: 'limit',
+      label: 'Show up to',
+      choices: [
+        { value: '10', label: '10' },
+        { value: '25', label: '25' },
+        { value: 'all', label: 'All' },
+      ],
+      default: '10',
+    },
+  ],
+})
+registerComposition({
+  id: SIDEBAR,
+  label: 'Chat',
+  modules: [
+    { id: 'open', module: 'theorem.organize.open', label: 'What is open' },
+    { id: 'pinned', module: 'theorem.organize.pinned', label: 'Pinned' },
+    { id: 'threads', module: THREADS_MODULE, label: 'Threads' },
+    { id: 'settled', module: 'theorem.organize.settled', label: 'Settled' },
+  ],
+})
 
 export function OrganizedPanel() {
   const { data, error, isPending, dataUpdatedAt } = useOrganization()
@@ -1203,18 +1944,20 @@ export function OrganizedPanel() {
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
     if ((event.target as HTMLElement).closest('input, [role="menu"]')) return
-    const links = [
-      ...(listRef.current?.querySelectorAll<HTMLAnchorElement>(
-        'a[href^="/c/"]',
+    const items = [
+      ...(listRef.current?.querySelectorAll<HTMLElement>(
+        'a[href^="/c/"], a[href^="/projects/"], [data-slot="thread-group"] h3 button',
       ) ?? []),
     ]
-    if (!links.length) return
-    const focused = (event.target as HTMLElement).closest('a')
+    if (!items.length) return
+    const focused = (event.target as HTMLElement).closest<HTMLElement>(
+      'a[href^="/c/"], a[href^="/projects/"], [data-slot="thread-group"] h3 button',
+    )
     const openHref = openThreadId ? `/c/${openThreadId}` : undefined
     const at = focused
-      ? links.indexOf(focused)
-      : links.findIndex((link) => link.getAttribute('href') === openHref)
-    const rows = links.map((_, index) => String(index))
+      ? items.indexOf(focused)
+      : items.findIndex((el) => el.getAttribute('href') === openHref)
+    const rows = items.map((_, index) => String(index))
     const next = neighbour(
       rows,
       at < 0 ? undefined : String(at),
@@ -1222,7 +1965,7 @@ export function OrganizedPanel() {
     )
     if (next === undefined) return
     event.preventDefault()
-    links[Number(next)]?.focus()
+    items[Number(next)]?.focus()
   }
 
   const prunePins = useSidebarPrefs((s) => s.prunePins)
@@ -1280,7 +2023,9 @@ export function OrganizedPanel() {
       )
       return
     }
-    const { projectId } = over.data.current as DropTarget
+    const target = over.data.current as Partial<DropTarget> | undefined
+    if (!target || !('projectId' in target)) return
+    const projectId = target.projectId ?? null
     mover.move(drag.thread, drag.from, projectId)
     if (projectId)
       useShell.getState().setOrganizeOpen(`project:${projectId}`, true)
@@ -1297,15 +2042,35 @@ export function OrganizedPanel() {
       views,
       served: data?.served ?? false,
       readAtMs: dataUpdatedAt,
-      recentEvents: data?.librarian.recent,
       draggingAny: sorting || Boolean(dragging),
       onCustomizeRows: () => setCustomizingRows(true),
     }),
     [data, views, dataUpdatedAt, sorting, dragging],
   )
 
+  const failure = error ?? mover.error ?? create.error
+  const density = useSidebarPrefs((s) => s.density)
+  const letterSpacing = useSidebarPrefs((s) => s.letterSpacing)
+  const { instances: sections } = useSidebarSections()
+  const list = sections.find((placed) => placed.module === THREADS_MODULE)
+  const panel: PanelData = {
+    views,
+    organization: data,
+    pending: isPending,
+    readAtMs: dataUpdatedAt,
+    startingIn: startingUnsorted ? null : startingIn,
+    onNewThread: newThread,
+    placeProject,
+    icons: list ? configOf(list.definition, list).icons === 'shown' : false,
+  }
+
   return (
-    <div data-organize-panel className="flex h-full flex-col">
+    <div
+      data-organize-panel
+      data-sidebar-density={density}
+      data-sidebar-tracking={letterSpacing}
+      className="flex h-full flex-col"
+    >
       <p role="status" className="sr-only">
         {reorderStatus}
       </p>
@@ -1323,14 +2088,6 @@ export function OrganizedPanel() {
           onNewThread={() => newThread()}
           onNewProject={createProject}
           onCustomizeRows={() => setCustomizingRows(true)}
-        />
-      </div>
-      {/* What is open, directly under the search. */}
-      <div hidden={searching} className="shrink-0 pt-0.5">
-        <ChatContextHeader
-          views={views}
-          projects={data?.projects ?? []}
-          onNewThread={newThread}
         />
       </div>
       <SharedThreadHoverProvider>
@@ -1351,6 +2108,7 @@ export function OrganizedPanel() {
             sorting && 'invisible',
           )}
         />
+        <PanelContext.Provider value={panel}>
         <OrganizeTree.Provider value={tree}>
           <DndContext
             sensors={sensors}
@@ -1366,54 +2124,25 @@ export function OrganizedPanel() {
               data-appearance-spacing-role="group-controls"
               className="flex flex-1 flex-col pt-1"
             >
-              <PinnedGroup projects={data?.projects ?? []} byId={views.byId} />
-              <SidebarGroup className={GROUP}>
-                <SidebarMenu className="gap-0.5">
-                  {isPending &&
-                    Array.from({ length: 4 }, (_, index) => (
-                      <SidebarMenuSkeleton key={index} />
-                    ))}
-                  <SortableContext
-                    items={projectItems}
-                    strategy={verticalListSortingStrategy}
-                  >
-                    {views.projects.map(({ project, threads }, index) => (
-                      <ProjectNode
-                        key={project.projectId}
-                        project={project}
-                        threads={threads}
-                        starting={startingIn === project.projectId}
-                        served={tree.served}
-                        onNewThread={newThread}
-                        onMove={{
-                          up:
-                            index > 0
-                              ? () => placeProject(index, index - 1)
-                              : undefined,
-                          down:
-                            index < projectIds.length - 1
-                              ? () => placeProject(index, index + 1)
-                              : undefined,
-                        }}
-                      />
-                    ))}
-                  </SortableContext>
-                </SidebarMenu>
-                {(error ?? mover.error ?? create.error) && (
-                  <p role="alert" className="px-2 py-1 text-xs text-error-ink">
-                    {describeError(error ?? mover.error ?? create.error)}
-                  </p>
-                )}
-              </SidebarGroup>
-              <ChatsGroup
-                threads={views.unsorted}
-                starting={startingUnsorted}
-                onNewChat={() => newThread()}
-              />
-              <SettledGroup
-                threads={data?.threads ?? []}
-                readAtMs={dataUpdatedAt}
-              />
+              {failure && (
+                <p role="alert" className="px-2 py-1 text-xs text-error-ink">
+                  {describeError(failure)}
+                </p>
+              )}
+              {sections.map((placed) => {
+                const { definition } = placed
+                if (!definition || placed.hidden) return null
+                const { Component } = definition
+                return (
+                  <Component
+                    key={placed.id}
+                    instance={placed}
+                    composition={SIDEBAR}
+                    config={configOf(definition, placed)}
+                    placement="body"
+                  />
+                )
+              })}
             </div>
             <DragOverlay dropAnimation={null}>
               {dragging && (
@@ -1426,6 +2155,7 @@ export function OrganizedPanel() {
             </DragOverlay>
           </DndContext>
         </OrganizeTree.Provider>
+        </PanelContext.Provider>
           </SidebarContent>
         )}
       </SharedThreadHoverProvider>
