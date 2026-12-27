@@ -25,6 +25,16 @@ const OFF: Record<TrustSurface, string> = {
   debug: 'Debugging is off.',
 }
 
+const STILL_ON: Record<TrustSurface, string> = {
+  workspace:
+    'Language help, run, tests, debug and source control still work in this folder.',
+  editor: 'Language help, reading and editing still work in this folder.',
+  terminal: 'This folder and the terminal still work.',
+  review: 'Source control still works in this folder.',
+  diagnostics: 'Language help still works in this folder.',
+  debug: 'Debugging still works in this folder.',
+}
+
 const WHY =
   'Language help, run, tests, debug and source control can run code that comes with a folder.'
 
@@ -58,6 +68,7 @@ const PERSON =
 /** One page can hold several strips, so a refused start is said once, from one region of the page's own. */
 const ANNOUNCER = '[data-folder-trust-announcer]'
 const announced = new WeakMap<FolderTrust, number>()
+let lastAnnouncedBy: FolderTrust | undefined
 let strips = 0
 
 function announcer(): Element {
@@ -187,14 +198,25 @@ function Notice({
     strips += 1
     return () => {
       strips -= 1
-      if (!strips) document.querySelector(ANNOUNCER)?.remove()
+      if (!strips) {
+        document.querySelector(ANNOUNCER)?.remove()
+        lastAnnouncedBy = undefined
+      }
     }
   }, [])
   const refusedPath = state.raised?.path
   useEffect(() => {
-    if (refusedPath === undefined || (announced.get(trust) ?? 0) >= count)
+    if (refusedPath === undefined) {
+      // Clear once the refusal is resolved so a later refusal for the same path still transitions.
+      if (lastAnnouncedBy === trust) {
+        lastAnnouncedBy = undefined
+        announcer().textContent = ''
+      }
       return
+    }
+    if ((announced.get(trust) ?? 0) >= count) return
     announced.set(trust, count)
+    lastAnnouncedBy = trust
     announcer().textContent = `Not started. Answer for ${visiblePath(refusedPath)} to turn this on.`
   }, [trust, count, refusedPath])
 
@@ -253,12 +275,14 @@ function Notice({
   const unanswered = entries.some((entry) => entry.trust === 'unasked')
   const open = chosen ?? (surface === 'workspace' && unanswered)
   const saving = state.saving !== undefined
-  // The folder, what is around it and what it depends on hold everything back.
+  // The folder, what is around it, and an external repository it depends on hold everything back.
+  // A repository inside the opened folder belongs to something nested, so this folder still starts.
   const needed = state.asked.filter(
     (entry) =>
       entry.trust !== 'trusted' &&
       (isAround(entry.path, state.folder.path) ||
-        NEEDED.has(entry.reason ?? '')),
+        (!isInside(entry.path, state.folder.path) &&
+          NEEDED.has(entry.reason ?? ''))),
   )
   const blocked = state.folder.trust !== 'trusted' || needed.length > 0
   const elsewhere = needed.some(
@@ -270,13 +294,27 @@ function Notice({
         ? ` ${elsewhere ? 'A repository it depends on' : 'The repository around it'} needs an answer too.`
         : ` ${elsewhere ? 'Repositories it depends on' : 'The repositories around it'} need answers too.`
       : ''
-  // A folder something would run in holds back only that. Any other may be one this folder depends on.
+  const untrustedAsked = state.asked.filter(
+    (entry) => entry.trust !== 'trusted',
+  )
+  // A folder something would run in, or a dependency repository inside this one, holds back only what runs there.
   const onlyThere = entries.every(
     (entry) =>
       entry.trust === 'trusted' ||
       entry.reason === 'starts_here' ||
-      (!entry.reason && isInside(entry.path, state.folder.path)),
+      (isInside(entry.path, state.folder.path) &&
+        (!entry.reason || NEEDED.has(entry.reason))),
   )
+  const hasNestedDependency = untrustedAsked.some(
+    (entry) =>
+      isInside(entry.path, state.folder.path) &&
+      NEEDED.has(entry.reason ?? ''),
+  )
+  const scopeOff = hasNestedDependency
+    ? untrustedAsked.length === 1
+      ? 'What would run in or depend on that folder stays off until it is trusted.'
+      : 'What would run in or depend on those folders stays off until they are trusted.'
+    : 'What would run from there stays off until it is trusted.'
 
   const notSaved = (entry: FolderEntry) =>
     entry.trust === 'restricted' && Boolean(state.unsaved?.includes(entry.path))
@@ -351,7 +389,7 @@ function Notice({
             : !held
               ? null
               : onlyThere
-                ? 'What would run from there stays off until it is trusted.'
+                ? `${STILL_ON[surface]} ${scopeOff}`
                 : 'Some things may stay off until it is trusted.'}
           {entries.some(notSaved) ? ` ${UNSAVED}` : null}
         </span>

@@ -125,6 +125,7 @@ export function createFolderTrust(env: Source): FolderTrust {
   let state: FolderTrustState = { status: 'loading' }
   let saving: string | undefined
   let raised: FolderTrustSnapshot['raised']
+  let raisedCount = 0
   let unsaved: readonly string[] = []
   let revision = 0
   let current: FolderTrustSnapshot = { ...state, revision }
@@ -284,7 +285,8 @@ export function createFolderTrust(env: Source): FolderTrust {
   /** A start was refused: show its folder at once, then read the record, which says what can be answered. */
   function raise(restriction: Restriction) {
     if (disposed) return
-    raised = { ...restriction, count: (raised?.count ?? 0) + 1 }
+    raisedCount += 1
+    raised = { ...restriction, count: raisedCount }
     if (state.status === 'ready') {
       const marked = (entry: FolderEntry) =>
         entry.path === restriction.path

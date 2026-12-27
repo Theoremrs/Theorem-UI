@@ -365,6 +365,34 @@ describe('a refused start', () => {
     })
   })
 
+  test('a later refusal after answering the refused folder moves count forward', async () => {
+    const made = host({ trust: 'trusted' })
+    await ready(made)
+    let refusedPath = AROUND
+    made.on((call) => {
+      if (call.url !== '/api/start') return undefined
+      made.record.asked = [{ path: refusedPath, trust: 'unasked' }]
+      return problem(409, 'folder_restricted', {
+        path: refusedPath,
+        trust: 'unasked',
+      })
+    })
+    await made.sdkFetch()('/api/start', { method: 'POST' })
+    const first = await until(made, (s) => s.raised !== undefined)
+    expect(first.raised).toMatchObject({ path: AROUND, count: 1 })
+
+    expect(await made.trust.answer(AROUND, false)).toEqual({ saved: true })
+    expect(made.trust.snapshot().raised).toBeUndefined()
+
+    refusedPath = `${DEMO}/vendor/lib`
+    await made.sdkFetch()('/api/start', { method: 'POST' })
+    const second = await until(made, (s) => s.raised !== undefined)
+    expect(second.raised).toMatchObject({
+      path: `${DEMO}/vendor/lib`,
+      count: 2,
+    })
+  })
+
   test('opening and editing raise nothing on any other answer', async () => {
     const made = host()
     await ready(made)
