@@ -85,6 +85,11 @@ export const unchecked = (error: unknown) =>
       : 'Theorem could not check who is signed in, so nothing was sent. Try again.',
   )
 
+const noAnswerArrived = (error: unknown) =>
+  error instanceof TypeError ||
+  (error instanceof TheoremError && error.statusCode === undefined) ||
+  (error instanceof DOMException && error.name === 'AbortError')
+
 /**
  * One read for the person the screen was built for. The server answers whoever
  * the browser's cookie names, and no answer here says who that was, so who is
@@ -110,7 +115,12 @@ export async function readFor<T>(
     )
   }
   const answer = await read().catch(async (error: unknown) => {
-    await confirm()
+    if (noAnswerArrived(error)) throw error
+    try {
+      await confirm()
+    } catch (checkError) {
+      if (checkError instanceof AccountChanged) throw checkError
+    }
     throw error
   })
   await confirm()

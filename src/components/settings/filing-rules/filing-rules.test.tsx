@@ -11,10 +11,20 @@ import {
 } from '@tanstack/react-router'
 import { act } from 'react'
 import type { ReactNode } from 'react'
+import {
+  AccountChanged,
+  ownerOf,
+  readFor,
+} from '@/components/connections/personal-context-api'
 import type { FilingRule } from '@/components/index/contract'
 import * as api from '@/components/index/api'
 import { RulesNotServed } from '@/components/index/api'
 import { Filing } from '@/components/index/inspector'
+import {
+  useCollections,
+  useFilingRuleDocuments,
+  useFilingRules,
+} from '@/components/index/queries'
 import { day, filedText } from './words'
 import { bootstrap } from '@/lib/theorem/client'
 import {
@@ -66,6 +76,7 @@ let intercept: (request: Request) => Response | Promise<Response> | undefined
 let account: { principalId: string; personKey?: string }
 let signIn: boolean
 let bootstrapResponse: (() => Response) | undefined
+let bootstrapReads: number
 let folderReads: number
 let folderList: [id: string, name: string][]
 let foldersWait: Promise<void> | undefined
@@ -84,6 +95,7 @@ beforeEach(() => {
   account = { principalId: 'p' }
   signIn = true
   bootstrapResponse = undefined
+  bootstrapReads = 0
   folderReads = 0
   folderList = [
     ['c-receipts', 'Receipts'],
@@ -97,7 +109,8 @@ beforeEach(() => {
     const url = new URL(
       input instanceof globalThis.Request ? input.url : String(input),
     )
-    if (url.pathname.endsWith('/bootstrap'))
+    if (url.pathname.endsWith('/bootstrap')) {
+      bootstrapReads += 1
       return (
         bootstrapResponse?.() ??
         Response.json({
@@ -106,6 +119,7 @@ beforeEach(() => {
           ...account,
         })
       )
+    }
     if (url.pathname.endsWith('/collections')) {
       folderReads += 1
       await foldersWait
@@ -1902,6 +1916,8 @@ describe('round 2 review repros', () => {
     const folderSelect = container.querySelector<HTMLSelectElement>(
       'select[aria-label="Folder"]',
     )!
+    expect(folderSelect.id.length).toBeGreaterThan(0)
+    expect(folderLabel!.htmlFor).toBe(folderSelect.id)
     expect(folderSelect.options[0]?.textContent).toBe('Folder no longer exists')
     await waitFolders.release()
 
@@ -1967,5 +1983,172 @@ describe('round 2 review repros', () => {
     await waitFor(() => alerts(container).includes('filed again meanwhile'))
     expect(alerts(container)).not.toContain('has been read again')
     expect(alerts(container)).toContain('Reading the list again')
+  })
+})
+
+describe('round 3 review guards', () => {
+  test('R3-B1: rules list is discarded when account changes during read and AccountChanged is not retried', async () => {
+    account = { principalId: 'p', personKey: PERSON_A }
+    rules = [rule({ id: 'a-only', reason: 'Account A rule' })]
+    let rulesReads = 0
+    const container = await screen()
+    await waitFor(() => says(container, 'Account A rule'))
+
+    const inFlight = held()
+    intercept = (request) => {
+      if (request.method === 'GET' && request.path === '/rules') {
+        rulesReads += 1
+        // Only hold the first refetch (for Account A's owner) so the cookie
+        // flips mid-flight and returns Account B's rules to Account A's query.
+        if (rulesReads === 1) {
+          return inFlight.promise.then(() =>
+            Response.json({
+              rules: [
+                rule({
+                  id: 'b-secret',
+                  destinationName: 'B Secret Folder',
+                  reason: 'B Secret Reason',
+                }),
+              ],
+              unreadable: [],
+            }),
+          )
+        }
+      }
+      return undefined
+    }
+
+    // Trigger refetch for Account A without switching session first.
+    const refetching = clients[0]!.refetchQueries({
+      queryKey: ['theorem', 'index', 'filing-rules'],
+    })
+    await waitFor(() => rulesReads === 1)
+    account = { principalId: 'q', personKey: PERSON_B }
+    rules = [rule({ id: 'b-own', destinationName: 'B Own Folder' })]
+    await inFlight.release()
+    await refetching
+
+    // Account A's query must discard B's response without retrying it for A.
+    const aKey = [
+      'theorem',
+      'index',
+      'filing-rules',
+      ownerOf({ tenantId: 't', principalId: 'p', personKey: PERSON_A }),
+    ]
+    expect(JSON.stringify(clients[0]!.getQueryData(aKey) ?? '')).not.toContain(
+      'B Secret Folder',
+    )
+    expect(says(container, 'B Secret Folder')).toBe(false)
+    await waitFor(() => says(container, 'Your sign-in changed.'))
+    await waitFor(() => says(container, 'B Own Folder'))
+    // Exactly 1 fetch for A's failed read + 1 fresh fetch for B's new owner (no retry for A).
+    expect(rulesReads).toBe(2)
+  })
+
+  test('R3-B1: folder list is discarded when account changes during read and AccountChanged is not retried', async () => {
+    account = { principalId: 'p', personKey: PERSON_A }
+    rules = [rule({ id: 'on' })]
+    const waitFolders = held()
+    foldersWait = waitFolders.promise
+    const container = await screen()
+    await waitFor(() => folderReads === 1)
+    const readsBeforeSwitch = folderReads
+
+    // Cookie switches while Account A's folder read is still in flight.
+    account = { principalId: 'q', personKey: PERSON_B }
+    folderList = [['c-b-secret', 'B Private Folder']]
+    foldersWait = undefined
+    await waitFolders.release()
+
+    const aFoldersKey = [
+      'theorem',
+      'index',
+      'collections',
+      ownerOf({ tenantId: 't', principalId: 'p', personKey: PERSON_A }),
+    ]
+    await waitFor(() => says(container, 'Your sign-in changed.'))
+    expect(
+      JSON.stringify(clients[0]!.getQueryData(aFoldersKey) ?? ''),
+    ).not.toContain('B Private Folder')
+    // 1 aborted read for A + 1 fresh read for B; no retry for A.
+    expect(folderReads).toBe(readsBeforeSwitch + 1)
+  })
+
+  test('R3-B1: AccountChanged is not retried by useFilingRules, useCollections, or useFilingRuleDocuments', async () => {
+    const ownerA = ownerOf({
+      tenantId: 't',
+      principalId: 'p',
+      personKey: PERSON_A,
+    })
+    account = { principalId: 'q', personKey: PERSON_B }
+    let rulesReads = 0
+    let docReads = 0
+    folderReads = 0
+    intercept = (request) => {
+      if (request.method === 'GET' && request.path === '/rules') {
+        rulesReads += 1
+        return Response.json({ rules: [], unreadable: [] })
+      }
+      if (request.method === 'GET' && request.path.endsWith('/documents')) {
+        docReads += 1
+        return Response.json([
+          { documentId: 'd-secret', receiptId: 'b', title: 'B Secret Doc' },
+        ])
+      }
+      return undefined
+    }
+    let allFailed = false
+    function Probe() {
+      const r = useFilingRules(ownerA)
+      const c = useCollections(ownerA)
+      const d = useFilingRuleDocuments('on', true, ownerA)
+      allFailed =
+        r.error instanceof AccountChanged &&
+        c.error instanceof AccountChanged &&
+        d.error instanceof AccountChanged
+      return null
+    }
+    await show(<Probe />)
+    await waitFor(() => allFailed)
+    await act(() => new Promise((resolve) => setTimeout(resolve, 40)))
+    expect(rulesReads).toBe(1)
+    expect(folderReads).toBe(1)
+    expect(docReads).toBe(1)
+  })
+
+  test('R3-B2: readFor skips bootstrap check on network error, keeps read error when check fails, and lets AccountChanged win', async () => {
+    const ownerA = ownerOf({
+      tenantId: 't',
+      principalId: 'p',
+      personKey: PERSON_A,
+    })
+
+    // 1. Network error (no answer arrived): do not call /bootstrap at all.
+    bootstrapReads = 0
+    await expect(
+      readFor(ownerA, async () => {
+        throw new TypeError('Failed to fetch')
+      }),
+    ).rejects.toBeInstanceOf(TypeError)
+    expect(bootstrapReads).toBe(0)
+
+    // 2. Server answered with an error (e.g. RulesNotServed / 501) and bootstrap check fails (503): read error wins.
+    bootstrapReads = 0
+    bootstrapResponse = () => new Response('down', { status: 503 })
+    await expect(
+      readFor(ownerA, async () => {
+        throw new RulesNotServed()
+      }),
+    ).rejects.toBeInstanceOf(RulesNotServed)
+    expect(bootstrapReads).toBe(1)
+
+    // 3. Server answered with an error and bootstrap check detects another account: AccountChanged wins.
+    bootstrapResponse = undefined
+    account = { principalId: 'q', personKey: PERSON_B }
+    await expect(
+      readFor(ownerA, async () => {
+        throw new RulesNotServed()
+      }),
+    ).rejects.toBeInstanceOf(AccountChanged)
   })
 })
