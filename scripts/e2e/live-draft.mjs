@@ -62,6 +62,8 @@ const SHARDS = {
     'patchRepeated',
     'switchAndReload',
     'patchSaves',
+    'patchUncommitted',
+    'patchDebouncedSwap',
   ],
   session: ['patchHandoff', 'patchPlain', 'patchLate', 'patchFails', 'looks'],
 }
@@ -74,6 +76,8 @@ const LIMITS = {
   patchLate: 180,
   switchAndReload: 120,
   patchSaves: 240,
+  patchUncommitted: 240,
+  patchDebouncedSwap: 180,
   looks: 240,
 }
 // A scenario that ran over keeps its promises: they must not drive the next one.
@@ -952,6 +956,273 @@ scenarios.patchSaves = async () => {
         problems.splice(at, 1)
     await shot(`${threadId}-kept`)
   }
+}
+
+/**
+ * A lookup box that saves only when the person commits the field (`change`),
+ * never while they are still typing.
+ */
+function commitAppHtml(version, { stealFocus = false } = {}) {
+  const steal = stealFocus
+    ? "input.addEventListener('focus', () => (document.getElementById('other') as HTMLButtonElement | null)?.focus(), { once: true })"
+    : ''
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Lookup</title></head>
+<body><div id="root"></div>
+<script type="text/theorem-source" data-path="main.tsx">
+const host = (window as any).theorem
+const session = { version: '${version}', readyAt: 0, saved: null as unknown, events: [] as string[] }
+Object.assign(window, { __session: session })
+document.getElementById('root')!.innerHTML =
+  '<h1>Lookup ${version}</h1><input id="query" aria-label="Query"><button id="other" type="button">Other</button><p id="status">Nothing to save</p>'
+const input = document.getElementById('query') as HTMLInputElement
+const status = document.getElementById('status')!
+void host.state('recent').then((c: any) => {
+  session.saved = { last: c.get('last') ?? '' }
+  input.value = c.get('last') ?? ''
+  input.addEventListener('change', () => {
+    session.events.push('change:' + input.value)
+    void c.set('last', input.value).then(() => { status.textContent = 'Saved ' + input.value })
+  })
+  ${steal}
+  session.readyAt = Date.now()
+})
+</script></body></html>`
+}
+
+/**
+ * A lookup box that saves on `input` after a short delay, recording which
+ * revisions wrote to shared state.
+ */
+function debouncedInputAppHtml(version, { gated = false } = {}) {
+  const gate = gated
+    ? 'await new Promise((release) => { (window as any).__release = release })'
+    : ''
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="theorem:readiness" content="explicit"><title>Debounced lookup</title></head>
+<body><div id="root"></div>
+<script type="text/theorem-source" data-path="main.tsx">
+const host = (window as any).theorem
+const session = { version: '${version}', readyAt: 0, saved: null as unknown, saves: [] as string[] }
+Object.assign(window, { __session: session })
+document.getElementById('root')!.innerHTML =
+  '<h1>Debounced ${version}</h1><input id="query" aria-label="Query"><p id="status">Idle</p>'
+const input = document.getElementById('query') as HTMLInputElement
+const status = document.getElementById('status')!
+let timer: any
+void (async () => {
+  const c = await host.state('recent')
+  session.saved = { last: c.get('last') ?? '', writers: c.get('writers') ?? [] }
+  input.value = c.get('last') ?? ''
+  input.addEventListener('input', () => {
+    const next = input.value
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      session.saves.push(next)
+      const writers = c.get('writers') ?? []
+      void c.set('last', next).then(() => { status.textContent = 'Saved ' + next })
+      if (!writers.includes('${version}'))
+        void c.set('writers', [...writers, '${version}'])
+    }, 800)
+  })
+  ${gate}
+  await host.readyForInteraction({ hydrated: true, subjectRendered: true, interactionReady: true })
+  session.readyAt = Date.now()
+})()
+</script></body></html>`
+}
+
+// Text typed into a field that saves on `change` must not be reported as saved
+// during a swap, and must save once when the person commits (blur, Enter, type
+// more and leave, across two quick swaps, or when focus could not return).
+scenarios.patchUncommitted = async () => {
+  const stored = async (documentId) =>
+    (await control('saved', { documentId })).saved?.recent?.last ?? ''
+  const startCommit = async (threadId) => {
+    const documentId = `doc-${threadId}`
+    await openThread(threadId)
+    await ask(threadId, 'Make a lookup box')
+    await save(documentId, commitAppHtml('v1'))
+    await emit(
+      threadId,
+      toolCall(`call-${documentId}`, 'write_app'),
+      artifact(documentId, 1),
+      toolResult(`call-${documentId}`, 'write_app'),
+    )
+    await end(threadId)
+    const first = await usable('v1')
+    return { documentId, first }
+  }
+  const inspect = async (app, documentId) => ({
+    value: await app.frame.locator('#query').inputValue(),
+    status: await app.frame.locator('#status').textContent(),
+    events: (await running()).session.events,
+    stored: await stored(documentId),
+  })
+
+  for (const mode of [
+    'control',
+    'blur',
+    'enter',
+    'typeMore',
+    'twoSwaps',
+    'unfocused',
+  ]) {
+    const threadId = `uncommitted-${mode}`
+    const { documentId, first } = await startCommit(threadId)
+    // Start the edit turn BEFORE typing so asking does not blur #query.
+    if (mode !== 'control') await ask(threadId, 'Change the heading')
+    await first.frame.locator('#query').click()
+    await first.frame.locator('#query').pressSequentially('invoice 7')
+    await sleep(300)
+    let app = first
+    if (mode !== 'control') {
+      await save(
+        documentId,
+        commitAppHtml('v2', { stealFocus: mode === 'unfocused' }),
+      )
+      await emit(
+        threadId,
+        patching(documentId, { step: 2, status: 'complete', streaming: false }),
+        toolCall(`patch-call-${documentId}-2`, 'patch_app'),
+        artifact(documentId, 2),
+        toolResult(`patch-call-${documentId}-2`, 'patch_app'),
+      )
+      app = await usable('v2')
+      if (mode === 'twoSwaps') {
+        await save(documentId, commitAppHtml('v3'))
+        await emit(
+          threadId,
+          patching(documentId, {
+            step: 3,
+            status: 'complete',
+            streaming: false,
+          }),
+          toolCall(`patch-call-${documentId}-3`, 'patch_app'),
+          artifact(documentId, 3),
+          toolResult(`patch-call-${documentId}-3`, 'patch_app'),
+        )
+        app = await usable('v3')
+      }
+      await end(threadId)
+      await sleep(1800)
+    }
+    const beforeCommit = await inspect(app, documentId)
+    if (mode === 'unfocused') {
+      const active = await app.frame.evaluate(
+        () => document.activeElement?.id ?? '',
+      )
+      check(
+        `${threadId}: focus did not stay in #query`,
+        active !== 'query',
+        `active=${JSON.stringify(active)}`,
+      )
+    }
+    check(
+      `${threadId}: shown and not reported as saved before commit`,
+      beforeCommit.value === 'invoice 7' &&
+        beforeCommit.status === 'Nothing to save' &&
+        beforeCommit.events.length === 0 &&
+        beforeCommit.stored === '',
+      JSON.stringify(beforeCommit),
+    )
+    if (mode === 'enter') {
+      await app.frame.locator('#query').press('Enter')
+      await until(
+        'Enter save',
+        async () => (await stored(documentId)) === 'invoice 7',
+      )
+      // Leaving after Enter must not save a second time.
+      await app.frame.locator('h1').click()
+      await sleep(800)
+    } else if (mode === 'typeMore') {
+      await app.frame.locator('#query').press('End')
+      await app.frame.locator('#query').pressSequentially('8')
+      await app.frame.locator('h1').click()
+      await until(
+        'typed-more save',
+        async () => (await stored(documentId)) === 'invoice 78',
+      )
+    } else {
+      await app.frame.locator('h1').click()
+      await until(
+        'blur save',
+        async () => (await stored(documentId)) === 'invoice 7',
+      )
+    }
+    const expected = mode === 'typeMore' ? 'invoice 78' : 'invoice 7'
+    const afterCommit = await inspect(app, documentId)
+    check(
+      `${threadId}: commits and stores exactly once`,
+      afterCommit.value === expected &&
+        afterCommit.status === `Saved ${expected}` &&
+        afterCommit.stored === expected &&
+        afterCommit.events.length === 1,
+      JSON.stringify(afterCommit),
+    )
+  }
+}
+
+// When a swap lands inside an input's debounce delay, the old frame's timer
+// dies with it; the replacement revision lets that unsaved delayed write go out
+// once, and a later revision does not repeat it.
+scenarios.patchDebouncedSwap = async () => {
+  const readSaved = async (documentId) =>
+    (await control('saved', { documentId })).saved?.recent ?? {}
+  const threadId = 'debounced-swap'
+  const documentId = `doc-${threadId}`
+  await openThread(threadId)
+  await ask(threadId, 'Make a debounced lookup box')
+  await save(documentId, debouncedInputAppHtml('v1'))
+  await emit(
+    threadId,
+    toolCall(`call-${documentId}`, 'write_app'),
+    artifact(documentId, 1),
+    toolResult(`call-${documentId}`, 'write_app'),
+  )
+  await end(threadId)
+  const first = await usable('v1')
+  await ask(threadId, 'Change the heading')
+  await save(documentId, debouncedInputAppHtml('v2', { gated: true }))
+  await emit(
+    threadId,
+    patching(documentId, { step: 2, status: 'complete', streaming: false }),
+    ...acceptedEdit(documentId, 2),
+  )
+  const next = await until('debounced v2 to wait', held, APP_PATIENCE)
+  await first.frame.locator('#query').click()
+  await first.frame.locator('#query').pressSequentially('invoice 7')
+  const beforeSwap = await readSaved(documentId)
+  await next.evaluate(() => window.__release())
+  const second = await usable('v2')
+  await end(threadId)
+  await until(
+    'debounced write to land',
+    async () => (await readSaved(documentId)).last === 'invoice 7',
+    10_000,
+  )
+  await sleep(1000)
+  const afterV2 = await readSaved(documentId)
+  check(
+    `${threadId}: swap inside debounce delay still stores what was typed`,
+    (beforeSwap.last ?? '') === '' &&
+      afterV2.last === 'invoice 7' &&
+      (afterV2.writers ?? []).join() === 'v2' &&
+      (await second.frame.locator('#status').textContent()) ===
+        'Saved invoice 7',
+    JSON.stringify({ beforeSwap, afterV2 }),
+  )
+  // A third revision after v2 saved it must not repeat the write.
+  await patchTo(threadId, documentId, 3, debouncedInputAppHtml('v3'))
+  await usable('v3')
+  await end(threadId)
+  await sleep(2500)
+  const afterV3 = await readSaved(documentId)
+  check(
+    `${threadId}: a later swap after the delayed write does not write again`,
+    afterV3.last === 'invoice 7' && (afterV3.writers ?? []).join() === 'v2',
+    JSON.stringify(afterV3),
+  )
 }
 
 // sandbox/place.ts in real documents, where `click()` fires trusted events.

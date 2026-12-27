@@ -431,10 +431,8 @@ export function BlockFrame({
           prevSlot.undo?.()
           prevSlot.undo = undefined
           nextSlot.undo = connect.current?.(nextSlot.connection)
-          if (hadFocus) {
-            nextSlot.frame.focus({ preventScroll: true })
-            focusPlace(nextSlot.connection)
-          }
+          if (hadFocus) nextSlot.frame.focus({ preventScroll: true })
+          focusPlace(nextSlot.connection, hadFocus)
         }
         presenting.current = nextSlot.presented
         resize.current = nextSlot.resize
