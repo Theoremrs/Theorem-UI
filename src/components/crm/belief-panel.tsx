@@ -330,8 +330,8 @@ function PanelNotices({
             </Button>
           }
         >
-          {/* A missing belief's detail is its key, which says nothing here. */}
-          {hasStatus(error, 404)
+          {/* A belief's key has bars in it, and says nothing to a person. */}
+          {hasStatus(error, 404) && describeError(error).includes('|')
             ? 'That belief is no longer here.'
             : `Could not load this belief: ${describeError(error)}`}
         </InlineBanner>
