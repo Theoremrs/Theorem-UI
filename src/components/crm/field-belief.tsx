@@ -1,6 +1,6 @@
 // SOURCING: the record property row (./record-fields): the quiet way from a value to why it is held, a mark in words when Theorem is not sure of it (./belief-model fieldMark), and the one question after a correction (interaction model: "It was always this" or "It changed on [date]"), decided by ./review-decisions; zustand holds the question until it is answered; lucide-react marks
 import { AlertCircle, HelpCircle, X } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import { Input } from '@/components/coss/input'
 import { Button } from '@/components/ui/button'
@@ -12,6 +12,7 @@ import {
   clearReceipts,
   useDecide,
 } from './review-decisions'
+import { hold, release, useHeld } from './held-state'
 import { useOnline } from './use-online'
 
 /** A saved correction waiting to be told whether the past was wrong. */
@@ -26,6 +27,29 @@ const useFieldQuestions = create<{ asked: Record<string, Question> }>(() => ({
 
 const keyOf = (recordId: string, fieldKey: string) =>
   `${recordId}\u0000${fieldKey}`
+
+const correctionKey = (recordId: string, fieldKey: string) =>
+  `correct:${keyOf(recordId, fieldKey)}`
+
+/** Asks the record, once it is drawn, to open this field for correcting. */
+export const requestCorrection = (recordId: string, fieldKey: string) =>
+  hold(correctionKey(recordId, fieldKey), true)
+
+/** Opens the field's editor if a correction was asked for. */
+export function useCorrectionRequest(
+  recordId: string,
+  fieldKey: string,
+  canEdit: boolean,
+  open: () => void,
+) {
+  const key = correctionKey(recordId, fieldKey)
+  const [asked] = useHeld(key, false)
+  useEffect(() => {
+    if (!asked || !canEdit) return
+    release(key)
+    open()
+  }, [asked, canEdit, key, open])
+}
 
 export function askAboutCorrection(
   recordId: string,

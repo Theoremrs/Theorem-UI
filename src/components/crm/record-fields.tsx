@@ -16,9 +16,7 @@ import {
   isEmptyValue,
   recordTitle,
 } from '@/components/records/model'
-import type {
-  BeliefAssessmentView,
-} from '@/lib/theorem/memory'
+import type { BeliefAssessmentView } from '@/lib/theorem/memory'
 import { useShell } from '@/components/shell/shell-state'
 import { Button } from '@/components/ui/button'
 import {
@@ -60,6 +58,7 @@ import {
   CorrectionQuestion,
   WhyValue,
   askAboutCorrection,
+  useCorrectionRequest,
 } from './field-belief'
 import { madeKind } from './made-links'
 import {
@@ -398,6 +397,7 @@ function PropertyRow({
         })
     })
   }
+  useCorrectionRequest(record.id, field.key, opens, () => setEditing(true))
   // A relation Theorem has a guess for shows the guess instead of "Empty".
   const suggested = useFieldSuggestions(record.id, field)
   const empty =
@@ -415,112 +415,114 @@ function PropertyRow({
       (kind === 'text' && !displayHint(type, field.key)?.display))
   return (
     <div role="listitem" className="group/row flex flex-col">
-    <div className="flex min-h-8 items-start gap-2">
-      <div
-        className="flex h-8 w-[108px] shrink-0 items-center gap-1.5 text-xs text-ink-muted"
-        title={field.description}
-      >
-        <FieldTypeIcon kind={field.field_type.kind} />
-        <span className="truncate">{field.label}</span>
-      </div>
-      <div className="flex min-w-0 flex-1 flex-col">
-      <div
-        ref={setAnchor}
-        className={cn(
-          'flex min-h-8 min-w-0 flex-1 gap-1.5 rounded-md px-1.5 text-sm text-ink',
-          written && !editing ? 'items-start' : 'items-center',
-          opens && !editing && 'cursor-text hover:bg-hover',
-          editing &&
-            style === 'inline' &&
-            'bg-background outline-2 outline-focus',
-        )}
-        onClick={opens && !editing ? () => setEditing(true) : undefined}
-      >
-        {editing && style === 'inline' ? (
-          <FieldEditor
-            field={field}
-            hint={displayHint(type, field.key)}
-            value={value}
-            row={record}
-            onCommit={commit}
-            onDiscard={() => setEditing(false)}
-          />
-        ) : (
-          <>
-            <span className="flex min-w-0 flex-1 items-center overflow-hidden">
-              {empty ? (
-                <span className="text-ink-faint">
-                  {opens ? 'Empty' : 'Not set'}
+      <div className="flex min-h-8 items-start gap-2">
+        <div
+          className="flex h-8 w-[108px] shrink-0 items-center gap-1.5 text-xs text-ink-muted"
+          title={field.description}
+        >
+          <FieldTypeIcon kind={field.field_type.kind} />
+          <span className="truncate">{field.label}</span>
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div
+            ref={setAnchor}
+            className={cn(
+              'flex min-h-8 min-w-0 flex-1 gap-1.5 rounded-md px-1.5 text-sm text-ink',
+              written && !editing ? 'items-start' : 'items-center',
+              opens && !editing && 'cursor-text hover:bg-hover',
+              editing &&
+                style === 'inline' &&
+                'bg-background outline-2 outline-focus',
+            )}
+            onClick={opens && !editing ? () => setEditing(true) : undefined}
+          >
+            {editing && style === 'inline' ? (
+              <FieldEditor
+                field={field}
+                hint={displayHint(type, field.key)}
+                value={value}
+                row={record}
+                onCommit={commit}
+                onDiscard={() => setEditing(false)}
+              />
+            ) : (
+              <>
+                <span className="flex min-w-0 flex-1 items-center overflow-hidden">
+                  {empty ? (
+                    <span className="text-ink-faint">
+                      {opens ? 'Empty' : 'Not set'}
+                    </span>
+                  ) : written ? (
+                    <span className="min-w-0 py-1.5 leading-5 break-words whitespace-pre-wrap">
+                      {value}
+                    </span>
+                  ) : (
+                    <CrmFieldValue
+                      type={type}
+                      record={record}
+                      field={field}
+                      value={value}
+                      suggestions
+                      onOpenRelated={onOpenRelated}
+                      onToggle={
+                        canEdit && changesInPlace(type, field)
+                          ? commit
+                          : undefined
+                      }
+                    />
+                  )}
                 </span>
-              ) : written ? (
-                <span className="min-w-0 py-1.5 leading-5 break-words whitespace-pre-wrap">
-                  {value}
-                </span>
-              ) : (
-                <CrmFieldValue
-                  type={type}
-                  record={record}
-                  field={field}
-                  value={value}
-                  suggestions
-                  onOpenRelated={onOpenRelated}
-                  onToggle={
-                    canEdit && changesInPlace(type, field) ? commit : undefined
-                  }
-                />
-              )}
-            </span>
-            <EditMark edit={edit} />
-            {source && onInspectField && !fieldMark(source) && (
+                <EditMark edit={edit} />
+                {source && onInspectField && !fieldMark(source) && (
+                  <WhyValue
+                    label={field.label}
+                    belief={source}
+                    onOpen={() => onInspectField(source.issueKey)}
+                  />
+                )}
+                {opens && (
+                  <button
+                    type="button"
+                    aria-label={`Edit ${field.label}`}
+                    data-edits={field.key}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      setEditing(true)
+                    }}
+                    className={cn(
+                      'flex size-5 shrink-0 items-center justify-center rounded-sm text-ink-faint opacity-0 group-hover/row:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus',
+                      written && 'mt-1.5',
+                    )}
+                  >
+                    <Pencil aria-hidden className="size-3" />
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+          {source && onInspectField && fieldMark(source) && (
+            <span className="px-1.5 pb-1">
               <WhyValue
                 label={field.label}
                 belief={source}
                 onOpen={() => onInspectField(source.issueKey)}
               />
-            )}
-            {opens && (
-              <button
-                type="button"
-                aria-label={`Edit ${field.label}`}
-                data-edits={field.key}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  setEditing(true)
-                }}
-                className={cn(
-                  'flex size-5 shrink-0 items-center justify-center rounded-sm text-ink-faint opacity-0 group-hover/row:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus',
-                  written && 'mt-1.5',
-                )}
-              >
-                <Pencil aria-hidden className="size-3" />
-              </button>
-            )}
-          </>
+            </span>
+          )}
+        </div>
+        {editing && style === 'popover' && (
+          <CrmEditorPopover
+            type={type}
+            record={record}
+            field={field}
+            value={value}
+            anchor={anchor}
+            onCommit={commit}
+            onDiscard={() => setEditing(false)}
+          />
         )}
       </div>
-      {source && onInspectField && fieldMark(source) && (
-        <span className="px-1.5 pb-1">
-          <WhyValue
-            label={field.label}
-            belief={source}
-            onOpen={() => onInspectField(source.issueKey)}
-          />
-        </span>
-      )}
-      </div>
-      {editing && style === 'popover' && (
-        <CrmEditorPopover
-          type={type}
-          record={record}
-          field={field}
-          value={value}
-          anchor={anchor}
-          onCommit={commit}
-          onDiscard={() => setEditing(false)}
-        />
-      )}
-    </div>
-    <CorrectionQuestion recordId={record.id} fieldKey={field.key} />
+      <CorrectionQuestion recordId={record.id} fieldKey={field.key} />
     </div>
   )
 }

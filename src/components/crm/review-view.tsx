@@ -28,7 +28,14 @@ import type {
 import { describeDecisionError } from './belief-model'
 import { EpistemicStatusBadge } from './belief-status'
 import { answersFor } from './review-answers'
-import { useCrmPanelItem, useMemoryNavigate } from './navigation'
+import {
+  useCrmNavigate,
+  useCrmPanelItem,
+  useMemoryNavigate,
+} from './navigation'
+import { useDataModel } from '@/components/records/queries'
+import { requestCorrection } from './field-belief'
+import { crmTypes, typeByName } from './model'
 import {
   DecisionError,
   REVIEWS_KEY,
@@ -94,8 +101,13 @@ interface Answering {
   /** The question the last refusal was about. */
   refused: string | undefined
   error: unknown
+  /** What that refusal was about. */
+  about: ReviewQueueItem | undefined
+  onAsked: () => void
   answer: (item: ReviewQueueItem, action: BeliefDecisionAction) => void
   openBelief: (issueKey: string) => void
+  /** Takes the person to the record's field, open for editing. */
+  correct: (item: ReviewQueueItem) => void
 }
 
 /** Yes on the row, every other answer in its menu. */
@@ -105,6 +117,7 @@ function Answers({
   refused,
   answer,
   openBelief,
+  correct,
 }: Answering & { item: ReviewQueueItem }) {
   return (
     <span className="flex items-center gap-1">
@@ -138,9 +151,7 @@ function Answers({
               key={action}
               disabled={unable}
               onClick={() =>
-                action === 'correct'
-                  ? openBelief(item.issueKey)
-                  : answer(item, action)
+                action === 'correct' ? correct(item) : answer(item, action)
               }
             >
               {label}
@@ -175,7 +186,12 @@ function reviewColumns(acts: Answering): ListColumn<ReviewQueueItem>[] {
             {item.prompt}
           </button>
           {acts.refused === item.issueKey && (
-            <DecisionError id={`${item.issueKey}:refused`} error={acts.error} />
+            <DecisionError
+              id={`${item.issueKey}:refused`}
+              error={acts.error}
+              about={acts.about}
+              onDone={acts.onAsked}
+            />
           )}
         </span>
       ),
@@ -262,6 +278,19 @@ function useBatch(
   return { selected, setSelected, marked, batch }
 }
 
+/** A record's value is corrected in the record; one without, in the panel. */
+function useCorrectInRecord(openBelief: (issueKey: string) => void) {
+  const types = crmTypes(useDataModel().data)
+  const { openRecord } = useCrmNavigate()
+  return (item: ReviewQueueItem) => {
+    const ref = item.currentAssessment.crmFieldRef
+    const type = typeByName(types, ref?.objectType)
+    if (!ref || !type) return openBelief(item.issueKey)
+    requestCorrection(ref.recordId, ref.field)
+    openRecord(type, ref.recordId)
+  }
+}
+
 export function ReviewView() {
   const reviews = useReviews()
   const decide = useDecide()
@@ -280,12 +309,17 @@ export function ReviewView() {
     decide.mutate({ item, action, allowPersonalization: false })
   }
 
+  const correct = useCorrectInRecord(openBelief)
+
   const columns = reviewColumns({
     unable,
     refused,
     error: decide.error,
+    about: decide.variables?.item as ReviewQueueItem | undefined,
+    onAsked: decide.reset,
     answer,
     openBelief,
+    correct,
   })
 
   return (

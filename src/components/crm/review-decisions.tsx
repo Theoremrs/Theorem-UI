@@ -15,6 +15,8 @@ import { describeDecisionError } from './belief-model'
 import { answersFor } from './review-answers'
 import { reviewToasts } from './undo-toasts'
 import { hasStatus } from '@/lib/theorem/client'
+import { TheoremError } from '@theoremharness/sdk'
+import { ConflictQuestion } from './conflict-question'
 
 export const REVIEWS_KEY = ['theorem', 'memory', 'reviews'] as const
 
@@ -96,7 +98,7 @@ interface DecideOptions {
 }
 
 /** What is being answered, and the revision of it the person is looking at. */
-type Answered = Pick<ReviewQueueItem, 'issueKey' | 'currentAssessment'>
+export type Answered = Pick<ReviewQueueItem, 'issueKey' | 'currentAssessment'>
 
 export type Decision = DecideOptions & {
   item: Answered
@@ -153,17 +155,31 @@ export function useDecide() {
   })
 }
 
+const isRecordConflict = (error: unknown) =>
+  error instanceof TheoremError &&
+  (error.body as { code?: unknown } | undefined)?.code ===
+    'belief_revision_conflict'
+
 /** Why an answer did not go through, with a way to read the question again. */
 export function DecisionError({
   error,
   id,
+  about,
+  onDone,
 }: {
+  /** What was being answered, to ask again when its record has moved on. */
+  about?: Answered
+  onDone?: () => void
   error: unknown
   /** So the control that was refused can point at why. */
   id?: string
 }) {
   const queryClient = useQueryClient()
   if (!error) return null
+  if (about?.currentAssessment.crmFieldRef && isRecordConflict(error))
+    return (
+      <ConflictQuestion about={about} id={id} onDone={onDone ?? (() => {})} />
+    )
   return (
     <span className="flex flex-wrap items-center gap-1.5 text-xs">
       <span id={id} role="alert" className="whitespace-normal text-error-ink">
@@ -173,7 +189,9 @@ export function DecisionError({
         size="xs"
         variant="outline"
         onClick={() =>
-          void queryClient.invalidateQueries({ queryKey: ['theorem', 'memory'] })
+          void queryClient.invalidateQueries({
+            queryKey: ['theorem', 'memory'],
+          })
         }
       >
         Refresh
@@ -299,7 +317,11 @@ export function ReviewAnswer({ item }: { item: ReviewQueueItem }) {
       </label>
 
       <OfflineNote />
-      <DecisionError error={decide.error} />
+      <DecisionError
+        error={decide.error}
+        about={decide.variables?.item}
+        onDone={decide.reset}
+      />
     </div>
   )
 }
