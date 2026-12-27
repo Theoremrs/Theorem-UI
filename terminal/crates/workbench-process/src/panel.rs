@@ -1548,10 +1548,6 @@ impl Panel for ProcessPanel {
         }
     }
 
-    fn awaiting_confirmation(&self) -> bool {
-        self.bound().is_some_and(|b| b.end == EndAsk::Asking)
-    }
-
     fn teardown(&mut self, cx: &mut Ctx, _destroy: bool) {
         // Closing a view detaches. It never ends the process, even when a
         // Destroy action is the one closing it: ending is its own action.

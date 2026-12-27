@@ -109,3 +109,23 @@ test('opening the workbench clears any lingering sideDrawer gallery overlay', ()
   expect(useShell.getState().sideDrawer).toBeUndefined()
   localStorage.removeItem('theorem-ui:shell')
 })
+
+test('openWorkbenchForAgent marks agent opens without persisting the flag and setWorkbench clears it', () => {
+  const previous = useShell.getState()
+  try {
+    useShell.setState({ workbench: 'closed', workbenchOpenedByAgent: false })
+    useShell.getState().openWorkbenchForAgent('side')
+    expect(useShell.getState().workbench).toBe('side')
+    expect(useShell.getState().workbenchOpenedByAgent).toBe(true)
+    const raw = localStorage.getItem('theorem-ui:shell')
+    if (raw) {
+      const saved = JSON.parse(raw) as { state?: Record<string, unknown> }
+      expect(saved.state?.workbenchOpenedByAgent).toBeUndefined()
+    }
+    useShell.getState().setWorkbench('side')
+    expect(useShell.getState().workbenchOpenedByAgent).toBe(false)
+  } finally {
+    useShell.setState(previous, true)
+    localStorage.removeItem('theorem-ui:shell')
+  }
+})

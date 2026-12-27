@@ -269,6 +269,7 @@ impl Panel for PickerPanel {
                 enabled: true,
                 reason: None,
                 title: None,
+                human_only: false,
             });
             add(&mut root, node);
         }
@@ -314,6 +315,7 @@ impl Panel for PickerPanel {
                 enabled,
                 reason,
                 title: None,
+                human_only: false,
             });
             if row.pinnable {
                 let verb = if row.pinned { ACTION_UNPIN } else { ACTION_PIN };
@@ -322,6 +324,7 @@ impl Panel for PickerPanel {
                     enabled: true,
                     reason: None,
                     title: None,
+                    human_only: false,
                 });
             }
             add(&mut root, node);

@@ -379,6 +379,22 @@ pub enum HostEvent {
     SwitchConversation { project: String, thread: String },
 }
 
+/// How long person keyboard input is paused after a non-person message moves
+/// which pane or modal holds the keyboard. Each dropped key restarts the wait.
+pub const KEY_HOLD_MS: f64 = 500.0;
+
+#[cfg(target_arch = "wasm32")]
+fn default_clock() -> f64 {
+    0.0
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn default_clock() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |since| since.as_secs_f64() * 1000.0)
+}
+
 pub struct Model {
     pub(crate) registry: Registry,
     pub(crate) factories: PanelFactories,
@@ -489,6 +505,12 @@ pub struct Model {
     pub(crate) queue_notices: bool,
     /// Every notice raised while an agent entry runs, for its answer.
     pub(crate) captured: Option<Vec<Notice>>,
+    /// Millisecond clock shared with the host (same clock as the approval card).
+    pub(crate) clock: fn() -> f64,
+    /// When a non-person message last moved keyboard focus (or a held key
+    /// restarted the wait). While within [`KEY_HOLD_MS`], keyboard and text
+    /// input is dropped.
+    pub(crate) key_hold_since: Option<f64>,
     pub(crate) dirty: bool,
 }
 
@@ -570,10 +592,56 @@ impl Model {
             transient_ttl: 0,
             queue_notices: true,
             captured: None,
+            clock: default_clock,
+            key_hold_since: None,
             dirty: true,
         };
         model.sync_shortcuts();
         model
+    }
+
+    /// Set the millisecond clock used for the post-move key-hold timer.
+    pub fn set_clock(&mut self, clock: fn() -> f64) {
+        self.clock = clock;
+    }
+
+    pub(crate) fn now_ms(&self) -> f64 {
+        (self.clock)()
+    }
+
+    /// True while person keyboard input is paused after a non-person message
+    /// changed which pane or modal receives keys.
+    pub fn keys_held(&self) -> bool {
+        let Some(since) = self.key_hold_since else {
+            return false;
+        };
+        let elapsed = self.now_ms() - since;
+        elapsed >= 0.0 && elapsed < KEY_HOLD_MS
+    }
+
+    pub(crate) fn hold_keys(&mut self) {
+        self.key_hold_since = Some(self.now_ms());
+        self.dirty = true;
+    }
+
+    pub(crate) fn clear_key_hold(&mut self) {
+        if self.key_hold_since.take().is_some() {
+            self.dirty = true;
+        }
+    }
+
+    /// Whether `id` is refused for agents (either in the registry or before it).
+    pub fn is_human_only_action(&self, id: &ActionId) -> bool {
+        let name = id.as_str();
+        name.starts_with(crate::builtin::ACTION_THEO_QUEUE)
+            || matches!(
+                name,
+                crate::picker::LAYOUT_DELETE | crate::picker::LAYOUT_RENAME
+            )
+            || self
+                .registry
+                .action(id)
+                .is_some_and(|(_, descriptor)| descriptor.human_only)
     }
 
     pub fn dock(&self) -> &Dock {

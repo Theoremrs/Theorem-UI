@@ -1325,6 +1325,12 @@ fn an_agent_revealing_a_panel_ends_where_the_persons_key_or_click_does() {
         action(&mut m, "chat.open");
         (m, log)
     };
+    let settle_key_hold = |m: &mut Model| {
+        if m.keys_held() {
+            m.set_clock(|| 1_000_000_000_000_000.0);
+            update(m, Msg::Tick);
+        }
+    };
     let agent = Actor::Agent {
         run_id: "r1".into(),
     };
@@ -1360,6 +1366,10 @@ fn an_agent_revealing_a_panel_ends_where_the_persons_key_or_click_does() {
             .map(|(_, k)| k.as_str().to_owned())
     };
     assert_eq!(focused_kind(&by_key).as_deref(), Some("doc"));
+    assert!(by_agent.keys_held());
+    assert!(by_agent_on.keys_held());
+    settle_key_hold(&mut by_agent);
+    settle_key_hold(&mut by_agent_on);
     let want = state_of(&mut by_key);
     assert_eq!(state_of(&mut by_agent), want, "the action by an agent");
     assert_eq!(
@@ -1382,6 +1392,8 @@ fn an_agent_revealing_a_panel_ends_where_the_persons_key_or_click_does() {
         },
     );
     assert!(node_fx.is_empty());
+    assert!(by_node.keys_held());
+    settle_key_hold(&mut by_node);
     assert_eq!(state_of(&mut by_node), state_of(&mut clicked));
 }
 
@@ -1405,6 +1417,10 @@ fn closing_a_view_by_its_tab_action_is_the_dock_close_and_emits_no_destroy() {
     let want = update(&mut by_dock, Msg::Dock(DockMsg::ClosePanel(twin)));
     assert_eq!(fx, want);
     assert!(panels_of(&m, "term").is_empty());
+    if m.keys_held() {
+        m.set_clock(|| 1_000_000_000_000_000.0);
+        update(&mut m, Msg::Tick);
+    }
     assert_eq!(state_of(&mut m), state_of(&mut by_dock));
 
     // A tab that is not there is refused in words and changes nothing.

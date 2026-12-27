@@ -50,18 +50,55 @@ use crate::results::SearchState;
 use crate::stale::{Binding, Stale, Verdict, judge};
 use keybinds::{Key, KeyInput, Mods};
 
+/// Who currently receives the person's keyboard input. Compared before and
+/// after every non-person message so a focus or modal move pauses keys briefly.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct KeyTarget {
+    group: GroupId,
+    panel: Option<PanelInstanceId>,
+    picker_holds_keys: bool,
+    modal: bool,
+    picker_target: Option<(crate::picker::Page, Option<ActionId>)>,
+}
+
+impl KeyTarget {
+    fn of(model: &Model) -> Self {
+        let focus = model.focus();
+        let picker_holds_keys = model.picker.holds_keys();
+        let picker_target = picker_holds_keys.then(|| {
+            let rows = model
+                .picker
+                .rows(&model.registry, &model.caps, &model.pinned);
+            let selected = rows.get(model.picker.selected()).map(|r| r.action.clone());
+            (model.picker.page(), selected)
+        });
+        Self {
+            group: focus.group,
+            panel: focus.panel,
+            picker_holds_keys,
+            modal: focus.modal,
+            picker_target,
+        }
+    }
+
+    fn has_recipient(&self) -> bool {
+        self.panel.is_some() || self.picker_holds_keys || self.modal
+    }
+}
+
 /// Apply `msg` and return the effects the host must perform.
 pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
     let tick = matches!(msg, Msg::Tick);
-    // The person moving somewhere themselves pauses Follow the agent: a key,
-    // click, dock move, picker choice or action of theirs that changes which
-    // panel has the keyboard. Typing in the focused panel does not, and
-    // nothing an agent or the host does can.
-    let by_person = matches!(
+    let is_key_input = matches!(
         msg,
-        Msg::Key(_)
-            | Msg::Pointer(_)
-            | Msg::Dock(_)
+        Msg::Key(_) | Msg::Text(_) | Msg::Paste(_) | Msg::Composition(_)
+    );
+    let ends_hold = matches!(
+        msg,
+        Msg::Pointer(Pointer {
+            kind: PointerKind::Down(_),
+            ..
+        }) | Msg::Dock(_)
             | Msg::Picker(_)
             | Msg::Action {
                 actor: Actor::Human,
@@ -75,20 +112,28 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
                 actor: Actor::Human,
                 ..
             }
-    );
-    let by_agent = matches!(
+    ) || matches!(
         msg,
-        Msg::Action {
-            actor: Actor::Agent { .. },
-            ..
-        } | Msg::ActionOn {
-            actor: Actor::Agent { .. },
-            ..
-        } | Msg::ActionWith {
-            actor: Actor::Agent { .. },
-            ..
-        }
+        Msg::Arrangement(ref m) if !matches!(m, crate::arrangement::ArrangementMsg::Load)
     );
+    // The person moving somewhere themselves pauses Follow the agent: a key,
+    // click, dock move, picker choice or action of theirs that changes which
+    // panel has the keyboard. Typing in the focused panel does not, and
+    // nothing an agent or the host does can.
+    let by_person = is_key_input || ends_hold || matches!(msg, Msg::Pointer(_));
+
+    if is_key_input {
+        if model.keys_held() {
+            model.hold_keys();
+            model.settle_for(false);
+            return vec![];
+        }
+        model.clear_key_hold();
+    } else if ends_hold {
+        model.clear_key_hold();
+    }
+
+    let before_target = (!by_person).then(|| KeyTarget::of(model));
     let held = by_person.then(|| (model.dock.focused(), model.focus_owner()));
     let effects = match msg {
         Msg::Key(key) => model.on_key(key),
@@ -170,7 +215,13 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
         model.follow.on = false;
         model.dirty = true;
     }
-    model.settle_for(!by_agent);
+    model.settle_for(by_person);
+    if let Some(before) = before_target {
+        let after = KeyTarget::of(model);
+        if after != before && after.has_recipient() {
+            model.hold_keys();
+        }
+    }
     if !tick {
         model.dirty = true;
     }
@@ -1073,6 +1124,9 @@ impl Model {
     }
 
     pub(crate) fn on_tick(&mut self) -> Vec<Effect> {
+        if self.key_hold_since.is_some() && !self.keys_held() {
+            self.clear_key_hold();
+        }
         self.tick_transient_notice();
         let mut effects = self.drain_pty_within(PTY_TICK_BUDGET);
         let ids: Vec<PanelInstanceId> = self.panels.keys().cloned().collect();
@@ -1091,60 +1145,11 @@ impl Model {
         actor: Actor,
         on: Option<PanelInstanceId>,
     ) -> Vec<Effect> {
-        let prev_focus = (!actor.is_human()).then(|| self.focus_owner()).flatten();
-        let prev_picker_held = self.picker.holds_keys();
         // Panels called while the action runs are told who it is for.
         let before = std::mem::replace(&mut self.acting, actor.clone());
-        let effects = self.run_action_for(id, actor.clone(), on);
-        if !actor.is_human() {
-            self.keep_agent_focus_off_confirmations(prev_focus, prev_picker_held);
-        }
+        let effects = self.run_action_for(id, actor, on);
         self.acting = before;
         effects
-    }
-
-    fn panel_awaits_confirmation(&self, id: &PanelInstanceId) -> bool {
-        self.panels
-            .get(id)
-            .is_some_and(|e| e.available && e.panel.awaiting_confirmation())
-    }
-
-    /// One-place focus guard for agent actions: an agent may show a pane where
-    /// a confirmation or approval is waiting (or show a resting picker), but
-    /// never moves keyboard focus onto it or makes the picker hold keys.
-    fn keep_agent_focus_off_confirmations(
-        &mut self,
-        prev_focus: Option<PanelInstanceId>,
-        prev_picker_held: bool,
-    ) {
-        if !prev_picker_held && self.picker.holds_keys() {
-            self.picker
-                .update(PickerMsg::Rest, &self.registry, &self.caps, &self.pinned);
-        }
-        if self.surface_mode == SurfaceMode::SinglePanel {
-            return;
-        }
-        let Some(now) = self.focus_owner() else {
-            return;
-        };
-        let moved_onto_confirmation =
-            Some(&now) != prev_focus.as_ref() && self.panel_awaits_confirmation(&now);
-        let moved_onto_picker =
-            Some(&now) != prev_focus.as_ref() && !prev_picker_held && self.is_picker_panel(&now);
-        if !moved_onto_confirmation && !moved_onto_picker {
-            return;
-        }
-        let safe = |me: &Self, id: &PanelInstanceId| {
-            me.panels.contains_key(id)
-                && !me.is_picker_panel(id)
-                && !me.panel_awaits_confirmation(id)
-        };
-        let fallback = prev_focus
-            .filter(|id| safe(self, id))
-            .or_else(|| self.panels.keys().find(|id| safe(self, id)).cloned());
-        if let Some(target) = fallback {
-            let _ = self.dock.focus_panel(&Self::dock_id(&target));
-        }
     }
 
     fn run_action_for(
@@ -2251,26 +2256,6 @@ impl Model {
     /// needs; `destroy` is true only while a `Destroy` action runs, and without
     /// it a destroying effect is refused (R36).
     pub(crate) fn close_panel(&mut self, id: &PanelInstanceId, destroy: bool) -> Vec<Effect> {
-        if !self.acting.is_human()
-            && !self.is_picker_panel(id)
-            && self.focus_owner().as_ref() == Some(id)
-        {
-            let has_confirming = self
-                .panels
-                .keys()
-                .any(|other| other != id && self.panel_awaits_confirmation(other));
-            let has_safe = self.panels.keys().any(|other| {
-                other != id
-                    && !self.is_picker_panel(other)
-                    && !self.panel_awaits_confirmation(other)
-            });
-            if has_confirming && !has_safe {
-                self.notify(Notice::Refused(Refusal::Unavailable {
-                    reason: "Cannot close the only pane without a pending confirmation while another pane waits for the person's answer.".into(),
-                }));
-                return vec![];
-            }
-        }
         if let Err(e) = self.dock.close_tab(&Self::dock_id(id)) {
             self.notify(Notice::Dock(e));
             return vec![];

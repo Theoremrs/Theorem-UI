@@ -1,14 +1,18 @@
 // SOURCING: bun:test over chat-shell's collapsed-sidebar slot and its focus
 // hand-off in happy-dom. No backend is running.
 import { afterEach, expect, test } from 'bun:test'
-import { act, useState } from 'react'
+import { act, useRef, useState } from 'react'
 import { cleanup, render } from '../../../test/blocks/render'
 import {
+  ShellWorkbench,
   SidebarSlot,
   SidebarVisible,
   isShellControlVisible,
   transferCollapsedNavigationFocus,
 } from './chat-shell'
+import { useShell } from './shell-state'
+import { WORKBENCH_LABEL } from '@/components/workbench/label'
+import { useWorkbenchPersonOpenFocus } from '@/components/workbench/workbench'
 
 afterEach(async () => {
   await cleanup()
@@ -172,4 +176,90 @@ test('an expanded sidebar keeps focus on its navigation', async () => {
   )
   expect(target).toBeNull()
   expect(document.activeElement).toBe(button)
+})
+
+test('ShellWorkbench leaves browser focus alone and announces politely on agent open, then focuses on a later person open', async () => {
+  const previous = useShell.getState()
+  const seenFocus: Array<{ shown?: boolean; focusOnMount?: boolean }> = []
+
+  function FakeWorkbench({
+    shown = true,
+    focusOnMount = true,
+  }: {
+    projectId: string
+    shown?: boolean
+    companion?: boolean
+    immersive?: boolean
+    focusOnMount?: boolean
+  }) {
+    const input = useRef<HTMLTextAreaElement>(null)
+    seenFocus.push({ shown, focusOnMount })
+    useWorkbenchPersonOpenFocus(input, true, shown, focusOnMount)
+    return (
+      <div data-terminal-type="">
+        <textarea ref={input} aria-label="Workbench terminal input" />
+      </div>
+    )
+  }
+
+  function Harness() {
+    const workbench = useShell((s) => s.workbench)
+    const [frame, setFrame] = useState<HTMLDivElement | null>(null)
+    return (
+      <div ref={setFrame}>
+        <button type="button" aria-label="Chat action">
+          Chat action
+        </button>
+        <ShellWorkbench
+          projectId="p1"
+          placement={workbench === 'closed' ? undefined : workbench}
+          frame={frame}
+          WorkbenchView={FakeWorkbench}
+        />
+      </div>
+    )
+  }
+
+  try {
+    useShell.setState({ workbench: 'closed', workbenchOpenedByAgent: false })
+    const { container } = await render(<Harness />)
+    const chatButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Chat action"]',
+    )!
+    chatButton.focus()
+    expect(document.activeElement).toBe(chatButton)
+
+    // 1. Agent opens the workbench: labelled region, polite status announcement,
+    // focusOnMount is false, and focus stays on the chat control.
+    await act(async () => {
+      useShell.getState().openWorkbenchForAgent('side')
+    })
+    const region = container.querySelector(
+      `[role="region"][aria-label="${WORKBENCH_LABEL}"]`,
+    )
+    expect(region).not.toBeNull()
+    const status = container.querySelector('[role="status"][aria-live="polite"]')
+    expect(status?.textContent).toContain(`${WORKBENCH_LABEL} opened by agent`)
+    expect(seenFocus.at(-1)).toEqual({ shown: true, focusOnMount: false })
+    expect(document.activeElement).toBe(chatButton)
+
+    // 2. Person closes it, then opens it themselves later while still mounted:
+    // announcement clears and the workbench input takes focus.
+    await act(async () => {
+      useShell.getState().setWorkbench('closed')
+    })
+    expect(status?.textContent?.trim()).toBe('')
+    chatButton.focus()
+    await act(async () => {
+      useShell.getState().setWorkbench('side')
+    })
+    const wbInput = container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Workbench terminal input"]',
+    )!
+    expect(seenFocus.at(-1)).toEqual({ shown: true, focusOnMount: true })
+    expect(document.activeElement).toBe(wbInput)
+    expect(status?.textContent?.trim()).toBe('')
+  } finally {
+    useShell.setState(previous, true)
+  }
 })

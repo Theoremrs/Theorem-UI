@@ -76,6 +76,7 @@ fn act(id: &str, reason: Option<String>) -> NodeAction {
         enabled: reason.is_none(),
         reason,
         title: None,
+        human_only: false,
     }
 }
 

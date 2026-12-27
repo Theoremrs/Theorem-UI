@@ -1009,6 +1009,7 @@ impl RunPanel {
             enabled: reason.is_none(),
             reason,
             title: None,
+            human_only: false,
         };
         let start = if !self.can_start {
             Some(self.unavailable_start())
@@ -1727,10 +1728,6 @@ impl Panel for RunPanel {
 
     fn text_entry(&self) -> bool {
         self.focus != Focus::Output && self.picker.is_none()
-    }
-
-    fn awaiting_confirmation(&self) -> bool {
-        self.asking
     }
 
     /// Closing the view sends nothing: the run belongs to the host, and a stop is its own

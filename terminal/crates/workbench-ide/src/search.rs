@@ -1420,6 +1420,7 @@ impl SearchPanel {
             enabled: reason.is_none(),
             reason,
             title: None,
+            human_only: false,
         };
         let mut all = vec![
             item(actions::RUN, run),
@@ -1450,6 +1451,7 @@ impl SearchPanel {
             enabled: reason.is_none(),
             reason: reason.map(str::to_owned),
             title: None,
+            human_only: false,
         };
         vec![
             item(
@@ -1758,6 +1760,7 @@ impl SearchPanel {
                 enabled: true,
                 reason: None,
                 title: None,
+                human_only: false,
             }];
             child(&mut root, node, &mut out);
         }
@@ -1776,6 +1779,7 @@ impl SearchPanel {
                 enabled: reason.is_none(),
                 reason,
                 title: None,
+                human_only: false,
             }];
             child(&mut root, node, &mut out);
         }
@@ -1849,6 +1853,7 @@ impl SearchPanel {
                     enabled: true,
                     reason: None,
                     title: None,
+                    human_only: false,
                 }];
             }
             results.children.push(node.id.clone());
@@ -2059,10 +2064,6 @@ impl Panel for SearchPanel {
 
     fn takes_chord(&self, key: &KeyInput) -> bool {
         toggle_chord(key).is_some() || replace_in_file_chord(key)
-    }
-
-    fn awaiting_confirmation(&self) -> bool {
-        matches!(self.job, Job::Confirm(_))
     }
 }
 

@@ -61,7 +61,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { CSSProperties, Ref } from 'react'
+import type { ComponentType, CSSProperties, Ref } from 'react'
 
 import { ActivityView } from '@/components/activity/activity-view'
 import { useActivityView } from '@/lib/workbench/activity/arrangement'
@@ -601,7 +601,6 @@ function DesktopShell(route: DockRoute) {
   } = useWorkbenchPlacement()
   useWorkbenchShortcut(toggleWorkbench)
   const full = requestedPlacement === 'full'
-  const workbenchOpenedByAgent = useShell((s) => s.workbenchOpenedByAgent)
   const activityOpen = useActivityView((s) => s.open)
   // Only the docked right placement takes space in the frame's row.
   const dockedSide = useShell(
@@ -798,40 +797,75 @@ function DesktopShell(route: DockRoute) {
           )}
         </div>
         {workbenchMounted && (
-          <WorkbenchDock
+          <ShellWorkbench
+            projectId={route.projectId}
             placement={activityOpen && !full ? undefined : requestedPlacement}
             frame={frame}
-            activityHost={activitySlot?.host}
-            activityShown={activitySlot?.shown}
-          >
-            {({ shown, companion, immersive }) => (
-              <div className="flex h-full min-h-0 flex-col">
-                {!activitySlot && <WorkspaceOriginHeader />}
-                <div className="min-h-0 flex-1">
-                  <Suspense
-                    fallback={
-                      <p role="status" className="p-3 text-sm">
-                        Opening workspace…
-                      </p>
-                    }
-                  >
-                    <Workbench
-                      key={route.projectId}
-                      projectId={route.projectId}
-                      shown={shown}
-                      companion={companion}
-                      immersive={immersive}
-                      focusOnMount={!activitySlot && !workbenchOpenedByAgent}
-                    />
-                  </Suspense>
-                </div>
-              </div>
-            )}
-          </WorkbenchDock>
+            activitySlot={activitySlot}
+          />
         )}
       </div>
       <NavigationDrawer open={drawerOpen} onOpenChange={setDrawerOpen} />
     </div>
+  )
+}
+
+/**
+ * The shell's workbench dock and surface wiring: mounts `<WorkbenchDock>` and
+ * passes `focusOnMount={!activitySlot && !workbenchOpenedByAgent}` so agent
+ * opens do not steal browser focus while person opens still focus the surface.
+ */
+export function ShellWorkbench({
+  projectId,
+  placement,
+  frame,
+  activitySlot = null,
+  WorkbenchView = Workbench,
+}: {
+  projectId: string
+  placement: ReturnType<typeof useWorkbenchPlacement>['requestedPlacement']
+  frame: HTMLElement | null
+  activitySlot?: { host: HTMLDivElement; shown: boolean } | null
+  WorkbenchView?: ComponentType<{
+    projectId: string
+    shown?: boolean
+    companion?: boolean
+    immersive?: boolean
+    focusOnMount?: boolean
+  }>
+}) {
+  const workbenchOpenedByAgent = useShell((s) => s.workbenchOpenedByAgent)
+  return (
+    <WorkbenchDock
+      placement={placement}
+      frame={frame}
+      activityHost={activitySlot?.host}
+      activityShown={activitySlot?.shown}
+    >
+      {({ shown, companion, immersive }) => (
+        <div className="flex h-full min-h-0 flex-col">
+          {!activitySlot && <WorkspaceOriginHeader />}
+          <div className="min-h-0 flex-1">
+            <Suspense
+              fallback={
+                <p role="status" className="p-3 text-sm">
+                  Opening workspace…
+                </p>
+              }
+            >
+              <WorkbenchView
+                key={projectId}
+                projectId={projectId}
+                shown={shown}
+                companion={companion}
+                immersive={immersive}
+                focusOnMount={!activitySlot && !workbenchOpenedByAgent}
+              />
+            </Suspense>
+          </div>
+        </div>
+      )}
+    </WorkbenchDock>
   )
 }
 /** Rail, panel, conversation and artifacts. Mounted inside TheoremRuntimeProvider. */

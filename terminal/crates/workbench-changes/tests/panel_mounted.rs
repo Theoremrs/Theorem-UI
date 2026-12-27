@@ -1171,8 +1171,8 @@ fn the_actions_are_in_the_catalog_with_a_reason_when_unavailable() {
     let with = registry.agent_catalog(&Capabilities::of(CAPS_AMEND));
     let without = registry.agent_catalog(&Capabilities::of(["files"]));
     for id in &ids {
-        // Confirmation-raising, confirming, and prompt-only actions are human-only:
-        // an agent's catalog omits them.
+        // Confirmation-raising, confirming, prompt-only, and view-mode actions
+        // are human-only: an agent's catalog omits them.
         if matches!(
             id.as_str(),
             actions::CONFIRM
@@ -1183,6 +1183,7 @@ fn the_actions_are_in_the_catalog_with_a_reason_when_unavailable() {
                 | actions::SWITCH_BRANCH
                 | actions::CREATE_BRANCH
                 | actions::MERGE
+                | actions::TOGGLE_VIEW
         ) {
             assert!(with.iter().all(|e| e.action.as_str() != id), "{id}");
             continue;

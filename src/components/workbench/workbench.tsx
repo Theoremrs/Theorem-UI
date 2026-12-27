@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import { CellProbe, loadWasm } from '@/components/terminal/terminal-screen'
 import { mutate, mutateThread, theorem } from '@/lib/theorem/client'
 import { readOrganization } from '@/lib/theorem/organization'
@@ -180,6 +180,36 @@ function mountWorkbench(host: HTMLElement) {
 }
 
 /**
+ * Focuses the workbench input whenever the person opens it (including a later
+ * person open after an agent mounted the surface earlier), unless focus is
+ * already in another editable control.
+ */
+export function useWorkbenchPersonOpenFocus(
+  input: RefObject<HTMLTextAreaElement | null>,
+  ready: boolean,
+  shown: boolean,
+  focusOnMount: boolean,
+) {
+  const focusedForOpen = useRef(false)
+  const personOpen = shown && focusOnMount
+  useEffect(() => {
+    if (!personOpen) {
+      focusedForOpen.current = false
+      return
+    }
+    if (!ready || focusedForOpen.current) return
+    focusedForOpen.current = true
+    const active = document.activeElement
+    const typing =
+      active instanceof HTMLElement &&
+      active !== input.current &&
+      (active.isContentEditable ||
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName))
+    if (!typing) input.current?.focus({ preventScroll: true })
+  }, [input, ready, personOpen])
+}
+
+/**
  * The workbench over an adapter. `connect` builds the effect dispatcher once the wasm is up and
  * is given the handle's `dispatch`; it is called again if the surface remounts. Children receive
  * the semantic feed (the overlay's seam) and are drawn over the grid.
@@ -232,12 +262,10 @@ export function WorkbenchSurface({
   const arranging = useRef(loadArrangements)
   const latest = useRef(connect)
   const drawn = useRef(onDrawn)
-  const mountFocus = useRef(focusOnMount)
   useEffect(() => {
     latest.current = connect
     drawn.current = onDrawn
     arranging.current = loadArrangements
-    mountFocus.current = focusOnMount
   })
 
   const [feed] = useState(createFeed)
@@ -316,15 +344,6 @@ export function WorkbenchSurface({
       // The adapter is ready (and can take the load's effect): read the account's saved arrangements.
       if (arranging.current)
         mounted.arrangement(JSON.stringify({ type: 'load' }))
-      // The keyboard works from load: take focus unless the person is already typing elsewhere.
-      const active = document.activeElement
-      const typing =
-        active instanceof HTMLElement &&
-        active !== input.current &&
-        (active.isContentEditable ||
-          ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName))
-      if (mountFocus.current && !typing)
-        input.current?.focus({ preventScroll: true })
       mounted.when_drawn(() => {
         if (!disposed) drawn.current?.()
       })
@@ -351,6 +370,13 @@ export function WorkbenchSurface({
   useEffect(() => {
     mountedHandle?.set_visible(shown)
   }, [mountedHandle, shown])
+
+  useWorkbenchPersonOpenFocus(
+    input,
+    Boolean(mountedHandle),
+    shown,
+    focusOnMount,
+  )
 
   // A run's agent reaches the workbench only while the person can see it: a
   // closed one is opened first (lib/workbench/agent/operations.ts).

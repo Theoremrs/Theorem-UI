@@ -1163,8 +1163,4 @@ impl Panel for ThreadsPanel {
         key.mods().contains(Mods::ALT)
             && matches!(key.key(), Key::Char(c) if c.eq_ignore_ascii_case(&'n'))
     }
-
-    fn awaiting_confirmation(&self) -> bool {
-        matches!(self.mode, Mode::Confirm(_))
-    }
 }

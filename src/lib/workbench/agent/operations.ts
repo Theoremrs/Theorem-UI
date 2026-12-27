@@ -61,7 +61,7 @@ export const WORKBENCH_OPERATIONS = [
   {
     name: WORKBENCH_ACT,
     description:
-      'Runs one workbench action as you, for this run: `action` (an id from `workbench.read`) and, for one panel, `panel` (a node id). `workbench.open` shows the workbench (`placement` side, bottom or full); any other action opens it first if closed. To hand off coding: `code.start` with `option` (theorem, claude or codex) and `input` (the task), no `panel` (it opens its own); `code.send` with `input` sends feedback to a session started with `code.start` (not a side chat the person opened) and `code.stop` stops it, both with its `panel`; once a person types in a shell they are refused until handback, then `code.claim` again, re-read and pass `option` = its control revision. Actions marked human-only (approvals, confirmations, sending or filling the person’s message) are refused. "accepted" means dispatched, not finished: follow with `workbench.read`. A coding session you started tells you when it stops working (finished, waiting for a person, stopped, failed or ended), in a message starting "Workbench:".',
+      'Runs one workbench action as you, for this run: `action` (an id from `workbench.read`) and, for one panel, `panel` (a node id). `workbench.open` shows the workbench (`placement` side, bottom or full); any other action opens it first if closed. To hand off coding: `code.start` with `option` (theorem, claude or codex) and `input` (the task), no `panel` (it opens its own); `code.send` with `input` sends feedback to a session started with `code.start` (not a side chat the person opened) and `code.stop` stops it, both with its `panel`; once a person types in a shell they are refused until handback, then `code.claim`, re-read and pass `option` = its control revision. Actions marked human-only (approvals, confirmations, prompts, choosers, sending or filling the person’s message) are refused; ask the person instead. "accepted" means dispatched, not finished: follow with `workbench.read`. Coding sessions you started post "Workbench:" when they stop working.',
     effect: 'presentation',
     inputSchema: {
       type: 'object',
@@ -332,19 +332,18 @@ export interface WorkbenchPage {
 const PLACEMENTS: ReadonlyArray<Placement> = ['side', 'bottom', 'full']
 
 /**
- * Whether the browser focus is currently in an editable field outside the
- * workbench (for example the main chat composer), where hiding the sheet would
- * interrupt typing and drop focus.
+ * Whether browser focus is currently on any control outside the workbench
+ * (for example the main chat composer, a sidebar button, or a message action),
+ * where hiding the sheet for full screen would interrupt work and drop focus.
  */
 export function isPersonTypingOutsideWorkbench(): boolean {
   if (typeof document === 'undefined') return false
   const active = document.activeElement
   if (!(active instanceof HTMLElement)) return false
+  if (active === document.body || active === document.documentElement)
+    return false
   if (active.closest('[data-terminal-type]')) return false
-  return (
-    active.isContentEditable ||
-    ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)
-  )
+  return true
 }
 
 /** The workbench once it is on screen, or undefined if it does not come up in time. */
@@ -422,7 +421,7 @@ export async function answerWorkbenchRequest(
         (page.typing?.() ?? isPersonTypingOutsideWorkbench())
       )
         return rejected(
-          'The person is typing in a composer; open the workbench side or bottom instead of full screen.',
+          'Focus is on a control outside the workbench; open the workbench side or bottom instead of full screen.',
         )
       const up = await opened(placement as Placement, page)
       if (isAnswer(up)) return up

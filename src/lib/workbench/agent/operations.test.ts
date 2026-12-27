@@ -544,7 +544,7 @@ describe('a workbench that is not on screen', () => {
     }
   })
 
-  test('workbench.open refuses full screen while the person is typing in a composer', async () => {
+  test('workbench.open refuses full screen while focus is on a control outside the workbench', async () => {
     const opened: string[] = []
     const answer = await answerWorkbenchRequest(
       request(WORKBENCH_ACT, { action: 'workbench.open', placement: 'full' }),
@@ -554,9 +554,9 @@ describe('a workbench that is not on screen', () => {
       },
     )
     expect(answer.outcome).toBe('rejected')
-    expect(answer.reason).toContain('typing')
+    expect(answer.reason).toContain('outside the workbench')
     expect(opened).toEqual([])
-    // Companion placement still opens without hiding the composer.
+    // Companion placement still opens without hiding the focused control.
     const side = await answerWorkbenchRequest(
       request(WORKBENCH_ACT, { action: 'workbench.open', placement: 'side' }),
       {

@@ -264,11 +264,6 @@ impl Picker {
         self.open && !self.resting
     }
 
-    /// Waiting for the person to confirm deleting a saved layout.
-    pub fn is_confirming(&self) -> bool {
-        self.open && self.confirm.is_some()
-    }
-
     pub fn page(&self) -> Page {
         self.page
     }

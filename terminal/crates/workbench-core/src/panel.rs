@@ -892,13 +892,6 @@ pub trait Panel {
         self.text_entry()
     }
 
-    /// Whether the panel holds a confirmation or approval waiting for the
-    /// person's answer. An agent's action may show the panel without moving
-    /// keyboard focus onto it.
-    fn awaiting_confirmation(&self) -> bool {
-        false
-    }
-
     /// The view is closing. Emit what the view's own lifetime rule needs (a
     /// terminal detaches, a document keeps its draft). `destroy` is true only
     /// when a `Destroy` action is running; without it the root refuses any

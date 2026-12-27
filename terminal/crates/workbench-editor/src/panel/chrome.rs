@@ -1428,6 +1428,7 @@ impl EditorPanel {
             enabled: why.is_none(),
             reason: why,
             title: None,
+            human_only: false,
         }
     }
 

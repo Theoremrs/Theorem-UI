@@ -4119,6 +4119,7 @@ impl Panel for TheoPanel {
                         enabled: true,
                         reason: None,
                         title: None,
+                        human_only: false,
                     }];
                 }
                 chooser.children.push(item.id.clone());
@@ -4205,6 +4206,7 @@ impl Panel for TheoPanel {
                 enabled: true,
                 reason: None,
                 title: Some(title.to_owned()),
+                human_only: false,
             };
             let blocks: Vec<_> = session
                 .blocks
@@ -4414,6 +4416,7 @@ impl Panel for TheoPanel {
                     enabled: true,
                     reason: None,
                     title: None,
+                    human_only: false,
                 }];
                 group.children.push(item.id.clone());
                 nodes.push(item);
@@ -4472,6 +4475,7 @@ impl Panel for TheoPanel {
                 enabled,
                 reason: (!enabled).then(|| why.to_owned()),
                 title: None,
+                human_only: false,
             }];
             node.state.disabled = !enabled;
             node
@@ -4528,6 +4532,7 @@ impl Panel for TheoPanel {
                 enabled: *l != level,
                 reason: (*l == level).then(|| "This is the level shown".to_owned()),
                 title: Some(format!("Show {}", l.word())),
+                human_only: false,
             }));
         if let Some(area) = Some(session.level_area).filter(|a| a.width > 0) {
             activity.rect = Some(theorem_workbench_core::semantics::CellRect::of(area));
@@ -4659,6 +4664,7 @@ impl Panel for TheoPanel {
                         enabled: true,
                         reason: None,
                         title: Some("Send it again".to_owned()),
+                        human_only: false,
                     });
                 }
                 item.actions.push(NodeAction {
@@ -4666,6 +4672,7 @@ impl Panel for TheoPanel {
                     enabled: row.removes(),
                     reason: (!row.removes()).then(|| "The owner holds it for the run".to_owned()),
                     title: Some("Remove it".to_owned()),
+                    human_only: false,
                 });
                 list.children.push(item.id.clone());
                 nodes.push(item);
@@ -4716,6 +4723,7 @@ impl Panel for TheoPanel {
                     enabled,
                     reason: (!enabled).then(|| why.to_owned()),
                     title: Some(title.to_owned()),
+                    human_only: false,
                 };
                 match item {
                     FooterItem::Effort => {
@@ -4811,15 +4819,6 @@ impl Panel for TheoPanel {
 
     fn takes_chord(&self, key: &KeyInput) -> bool {
         TheoPanel::takes_chord(self, key)
-    }
-
-    fn awaiting_confirmation(&self) -> bool {
-        self.bound()
-            && self
-                .owner
-                .approval
-                .as_ref()
-                .is_some_and(|a| self.answered.as_deref() != Some(a.approval_id.as_str()))
     }
 }
 

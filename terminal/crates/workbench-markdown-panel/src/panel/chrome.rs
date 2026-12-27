@@ -939,6 +939,7 @@ impl MarkdownPanel {
             enabled: why.is_none(),
             reason: why,
             title: None,
+            human_only: false,
         }
     }
 
@@ -1055,6 +1056,7 @@ impl MarkdownPanel {
                 enabled: true,
                 reason: None,
                 title: None,
+                human_only: false,
             }];
             modes.children.push(tab.id.clone());
             out.push(tab);

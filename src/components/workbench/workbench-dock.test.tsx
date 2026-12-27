@@ -401,11 +401,14 @@ describe('the drawer keeps only its edge handle around the terminal', () => {
     }
   })
 
-  test('an agent opening the workbench full screen is refused while a composer outside the workbench has focus', async () => {
+  test('an agent opening the workbench full screen is refused while any control outside the workbench has focus', async () => {
     const { container } = await render(
       <div>
         <div data-appearance-part="sheet-frame">
           <textarea aria-label="Message input" />
+          <button type="button" aria-label="Sidebar option">
+            Sidebar option
+          </button>
         </div>
         <div data-terminal-type="">
           <textarea aria-label="Workbench input" />
@@ -415,25 +418,30 @@ describe('the drawer keeps only its edge handle around the terminal', () => {
     const composer = container.querySelector<HTMLTextAreaElement>(
       '[aria-label="Message input"]',
     )!
+    const sidebarButton = container.querySelector<HTMLButtonElement>(
+      '[aria-label="Sidebar option"]',
+    )!
     const workbenchInput = container.querySelector<HTMLTextAreaElement>(
       '[aria-label="Workbench input"]',
     )!
 
-    composer.focus()
-    expect(isPersonTypingOutsideWorkbench()).toBe(true)
-    const opened: string[] = []
-    const answer = await answerWorkbenchRequest(
-      {
-        requestRef: 'req-dom-full',
-        runId: 'run-1',
-        expectedRevision: 1,
-        operation: WORKBENCH_ACT,
-        args: { action: 'workbench.open', placement: 'full' },
-      },
-      { open: (placement) => opened.push(placement) },
-    )
-    expect(answer.outcome).toBe('rejected')
-    expect(opened).toEqual([])
+    for (const outside of [composer, sidebarButton]) {
+      outside.focus()
+      expect(isPersonTypingOutsideWorkbench()).toBe(true)
+      const opened: string[] = []
+      const answer = await answerWorkbenchRequest(
+        {
+          requestRef: 'req-dom-full',
+          runId: 'run-1',
+          expectedRevision: 1,
+          operation: WORKBENCH_ACT,
+          args: { action: 'workbench.open', placement: 'full' },
+        },
+        { open: (placement) => opened.push(placement) },
+      )
+      expect(answer.outcome).toBe('rejected')
+      expect(opened).toEqual([])
+    }
 
     workbenchInput.focus()
     expect(isPersonTypingOutsideWorkbench()).toBe(false)

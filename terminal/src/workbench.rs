@@ -746,8 +746,30 @@ impl Core {
         editor_first: bool,
         tweak: impl FnOnce(&mut PanelFactories),
     ) -> Self {
-        let registry = registry();
-        let (keys, _issues) = KeyTable::build(&registry, platform, &Overrides::default());
+        #[cfg(test)]
+        let (registry, keys) = if platform == Platform::Other {
+            static OTHER_DEFAULTS: std::sync::OnceLock<(
+                theorem_workbench_core::registry::Registry,
+                KeyTable,
+            )> = std::sync::OnceLock::new();
+            OTHER_DEFAULTS
+                .get_or_init(|| {
+                    let reg = registry();
+                    let (k, _) = KeyTable::build(&reg, Platform::Other, &Overrides::default());
+                    (reg, k)
+                })
+                .clone()
+        } else {
+            let reg = registry();
+            let (k, _) = KeyTable::build(&reg, platform, &Overrides::default());
+            (reg, k)
+        };
+        #[cfg(not(test))]
+        let (registry, keys) = {
+            let reg = registry();
+            let (k, _) = KeyTable::build(&reg, platform, &Overrides::default());
+            (reg, k)
+        };
         let (dock, _regions) = Dock::from_preset(DockConfig::default(), Preset::Default);
         let conversations = Directory::default();
         let cabinet = CabinetLink::default();
@@ -759,6 +781,7 @@ impl Core {
         // Each mount is its own page session: the ids its panels mint for owners that outlive it
         // (document operation ids) must never repeat another mount's.
         model.set_client(crate::page_session());
+        model.set_clock(crate::now);
         Self {
             model,
             publisher: SemanticPublisher::default(),
@@ -5418,17 +5441,19 @@ mod tests {
             let (said, _) = agent_json(&mut c, action, "run-r", None);
             assert_eq!(said["outcome"], "accepted", "{action}: {said}");
             c.step(AREA, CELL, Theme::plain());
+            // Routine ticks must never wake an agent-opened resting picker (Probe A3).
+            c.update(Msg::Tick);
             assert!(
                 c.model.picker().is_open(),
                 "{action}: picker should be open"
             );
             assert!(
                 c.model.picker().is_resting(),
-                "{action}: agent-opened picker must rest"
+                "{action}: agent-opened picker must stay resting after ticks"
             );
             assert!(
                 !c.model.focus().modal,
-                "{action}: agent-opened picker must not hold keys"
+                "{action}: agent-opened picker must not hold keys after ticks"
             );
             assert_eq!(
                 c.model.focus().panel,
@@ -5441,6 +5466,30 @@ mod tests {
                     .iter()
                     .any(|e| matches!(e.body, EffectBody::TerminalOpen(_))),
                 "{action}: Enter must not trigger row 0 of a resting picker: {enter_fx:?}"
+            );
+        }
+
+        // Probe A3: focusing an agent-opened resting picker tab and ticking must never
+        // wake it into modal (only person input may wake a resting picker).
+        {
+            let mut c = ide_core();
+            let (said, _) = agent_json(&mut c, "picker.open", "run-a3", None);
+            assert_eq!(said["outcome"], "accepted");
+            let picker_id = c
+                .model
+                .panel_ids()
+                .find(|(_, k)| k.as_str() == "picker")
+                .map(|(id, _)| id.as_str().to_owned())
+                .expect("picker panel is open");
+            let _ = agent_json(&mut c, &format!("tab.focus.{picker_id}"), "run-a3", None);
+            c.update(Msg::Tick);
+            assert!(
+                c.model.picker().is_resting(),
+                "Probe A3: resting picker must not wake on agent focus or Msg::Tick"
+            );
+            assert!(
+                !c.model.focus().modal,
+                "Probe A3: resting picker must not hold keys after Msg::Tick"
             );
         }
 
@@ -5462,9 +5511,23 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_cannot_move_keyboard_focus_onto_a_waiting_confirmation_or_approval() {
-        use theorem_workbench_core::EffectBody;
+    fn a_non_person_focus_change_holds_keys_for_500ms_and_blocks_accidental_confirmations() {
+        use std::cell::Cell;
+        use theorem_workbench_core::completion::{CompletionPayload, ScmChange, ScmStatus};
+        use theorem_workbench_core::msg::Pointer;
+        use theorem_workbench_core::panel::{Button, PointerKind};
         use theorem_workbench_core::threads::ThreadListing;
+        use theorem_workbench_core::{Completion, EffectBody, Outcome, ResourceRef, Revision};
+
+        thread_local! {
+            static CLOCK: Cell<f64> = const { Cell::new(10_000.0) };
+        }
+        fn test_now() -> f64 {
+            CLOCK.get()
+        }
+        let reset_clock = || CLOCK.set(10_000.0);
+        let advance_clock = |ms: f64| CLOCK.set(CLOCK.get() + ms);
+
         let all_caps = [
             "files",
             "environment",
@@ -5489,9 +5552,16 @@ mod tests {
             "terminal.native",
         ];
 
-        // Case 1: Approval waiting in Theo while the person is focused on Changes.
+        let press_y = |c: &mut Core| -> Vec<Effect> {
+            let (_, mut fx) = c.key(KeyInput::new(Key::Char('y'), Mods::empty()));
+            fx.extend(c.update(Msg::Text("y".into())));
+            fx
+        };
+
         let make_approval_fixture = || {
+            reset_clock();
             let mut c = core();
+            c.model.set_clock(test_now);
             granted(&mut c, &all_caps);
             c.update(Msg::Host(HostMessage::WorkspaceChanged {
                 workspace: "w".into(),
@@ -5499,11 +5569,11 @@ mod tests {
             }));
             c.step(AREA, CELL, Theme::plain());
             c.update(Msg::Host(HostMessage::ConversationSnapshot {
-                resource: theorem_workbench_core::ResourceRef::Conversation {
+                resource: ResourceRef::Conversation {
                     project: "p1".into(),
                     thread: "t1".into(),
                 },
-                revision: theorem_workbench_core::Revision::Seq(1),
+                revision: Revision::Seq(1),
                 conversation_id: "t1".into(),
                 snapshot: json!({
                     "conversationId": "t1",
@@ -5525,24 +5595,35 @@ mod tests {
             c.step(AREA, CELL, Theme::plain());
             c
         };
-        let mut c = make_approval_fixture();
-        let theo = c
+
+        let probe = make_approval_fixture();
+        let theo = probe
             .model
             .panel_ids()
             .find(|(_, k)| k.as_str() == "theo")
             .map(|(id, _)| id.as_str().to_owned())
             .unwrap();
-        let changes = c
+        let changes = probe
             .model
             .panel_ids()
             .find(|(_, k)| k.as_str() == "changes")
             .map(|(id, _)| id.as_str().to_owned())
             .unwrap();
-        assert_eq!(
-            c.model.focus().panel.as_ref().map(|p| p.as_str()),
-            Some(changes.as_str())
-        );
+        let threads_id = probe
+            .model
+            .panel_ids()
+            .find(|(_, k)| k.as_str() == "threads")
+            .map(|(id, _)| id.as_str().to_owned())
+            .unwrap();
+        let files_id = probe
+            .model
+            .panel_ids()
+            .find(|(_, k)| k.as_str() == "files")
+            .map(|(id, _)| id.as_str().to_owned())
+            .unwrap();
 
+        // 1. Moving focus onto Theo holds keys, shows the pause notice, drops y,
+        // restarts the 500 ms wait on each dropped key, and clears after 500 ms quiet.
         let tab_focus_theo = format!("tab.focus.{theo}");
         let tab_close_changes = format!("tab.close.{changes}");
         for action in [
@@ -5554,23 +5635,71 @@ mod tests {
             let mut c = make_approval_fixture();
             let _ = agent_json(&mut c, action, "run-focus", None);
             c.step(AREA, CELL, Theme::plain());
-            assert_ne!(
-                c.model.focus().panel.as_ref().map(|p| p.as_str()),
-                Some(theo.as_str()),
-                "{action}: agent must never move focus onto Theo while an approval waits"
+            assert!(
+                c.model.keys_held(),
+                "{action}: keys must be held after move"
             );
-            let (_, y_fx) = c.key(KeyInput::new(Key::Char('y'), Mods::empty()));
+            let notice = c
+                .model
+                .notice_line()
+                .expect("pause notice is shown while held");
+            assert!(
+                notice.text.contains("Pane changed") && notice.text.contains("paused"),
+                "{action}: unexpected pause notice: {}",
+                notice.text
+            );
+            let y_fx = press_y(&mut c);
             assert!(
                 !y_fx
                     .iter()
                     .any(|e| matches!(e.body, EffectBody::ConversationApproval(_))),
-                "{action}: person's y must not allow the waiting approval: {y_fx:?}"
+                "{action}: immediate y must be dropped: {y_fx:?}"
             );
+            // A dropped key at +400 ms restarts the 500 ms hold.
+            advance_clock(400.0);
+            assert!(c.model.keys_held(), "{action}: still held at +400 ms");
+            let y_fx2 = press_y(&mut c);
+            assert!(y_fx2.is_empty(), "{action}: key at +400 ms dropped");
+            advance_clock(400.0);
+            assert!(
+                c.model.keys_held(),
+                "{action}: dropped key must restart the 500 ms wait"
+            );
+            let y_fx3 = press_y(&mut c);
+            assert!(
+                y_fx3.is_empty(),
+                "{action}: key 400 ms after restart dropped"
+            );
+
+            // After 500 ms with no key press, the hold and notice clear and y works.
+            advance_clock(500.0);
+            c.update(Msg::Tick);
+            assert!(
+                !c.model.keys_held(),
+                "{action}: hold clears after 500 ms quiet"
+            );
+            assert!(
+                c.model
+                    .notice_line()
+                    .is_none_or(|n| !n.text.contains("paused")),
+                "{action}: pause notice clears after 500 ms"
+            );
+            if c.model.focus().panel.as_ref().map(|p| p.as_str()) == Some(theo.as_str()) {
+                let y_after = press_y(&mut c);
+                assert!(
+                    y_after
+                        .iter()
+                        .any(|e| matches!(e.body, EffectBody::ConversationApproval(_))),
+                    "{action}: person's y works after 500 ms quiet: {y_after:?}"
+                );
+            }
         }
 
-        // Case 2: Delete confirmation waiting in Threads while the person is focused on Changes.
+        // 2. Click and person's own focus action end the hold immediately.
         let make_threads_confirm_fixture = || {
+            reset_clock();
             let mut c = core();
+            c.model.set_clock(test_now);
             granted(&mut c, &all_caps);
             c.update(Msg::Host(HostMessage::WorkspaceChanged {
                 workspace: "w".into(),
@@ -5594,50 +5723,447 @@ mod tests {
             .unwrap();
             c.update(Msg::Host(HostMessage::ThreadsChanged { listing }));
             c.step(AREA, CELL, Theme::plain());
-            // Move selection to the thread row (past project header) and raise delete as person.
             c.key(KeyInput::new(Key::Down, Mods::empty()));
             c.person_act("threads.delete", None);
             c.step(AREA, CELL, Theme::plain());
-            // Person switches away to Changes, leaving delete confirmation open in Threads.
             c.person_act("changes.open", None);
             c.step(AREA, CELL, Theme::plain());
             c
         };
-        let c = make_threads_confirm_fixture();
-        let threads = c
-            .model
-            .panel_ids()
-            .find(|(_, k)| k.as_str() == "threads")
-            .map(|(id, _)| id.as_str().to_owned())
-            .unwrap();
-        let tab_focus_threads = format!("tab.focus.{threads}");
-        for action in ["threads.focus", tab_focus_threads.as_str()] {
+
+        // 2a. Pointer down ends hold immediately.
+        {
             let mut c = make_threads_confirm_fixture();
-            let _ = agent_json(&mut c, action, "run-focus", None);
+            let _ = agent_json(&mut c, "threads.focus", "run-focus", None);
             c.step(AREA, CELL, Theme::plain());
-            assert_ne!(
-                c.model.focus().panel.as_ref().map(|p| p.as_str()),
-                Some(threads.as_str()),
-                "{action}: agent must never move focus onto Threads while delete confirmation waits"
+            assert!(c.model.keys_held());
+            let (_, dropped) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+            assert!(dropped.is_empty());
+            c.update(Msg::Pointer(Pointer {
+                kind: PointerKind::Down(Button::Left),
+                x: 0,
+                y: 0,
+                mods: Mods::empty(),
+                clicks: 1,
+            }));
+            assert!(!c.model.keys_held(), "pointer click ends hold immediately");
+        }
+        // 2b. Person's own focus action ends hold immediately and Enter works.
+        {
+            let mut c = make_threads_confirm_fixture();
+            let _ = agent_json(&mut c, "threads.focus", "run-focus", None);
+            c.step(AREA, CELL, Theme::plain());
+            assert!(c.model.keys_held());
+            let (_, dropped) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+            assert!(
+                !dropped
+                    .iter()
+                    .any(|e| matches!(e.body, EffectBody::ThreadsDelete(_)))
+            );
+            c.person_act("threads.focus", None);
+            assert!(
+                !c.model.keys_held(),
+                "person focus action ends hold immediately"
+            );
+            let (_, enter_fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+            assert!(
+                enter_fx
+                    .iter()
+                    .any(|e| matches!(e.body, EffectBody::ThreadsDelete(_))),
+                "person Enter works after person focus action: {enter_fx:?}"
+            );
+        }
+
+        // 3. Probe A1a: no safe panes left + agent closes modal picker via picker.back,
+        // landing focus on confirming Theo — keys are held and y does not approve.
+        {
+            let mut c = make_approval_fixture();
+            c.person_act("picker.open", None);
+            c.step(AREA, CELL, Theme::plain());
+            assert!(c.model.focus().modal);
+            for safe in [&threads_id, &changes, &files_id] {
+                let _ = agent_json(&mut c, &format!("tab.close.{safe}"), "run-a1a", None);
+            }
+            let _ = agent_json(&mut c, "picker.back", "run-a1a", None);
+            c.step(AREA, CELL, Theme::plain());
+            assert!(
+                c.model.keys_held(),
+                "Probe A1a: picker.back landing on Theo must hold keys"
+            );
+            let y_fx = press_y(&mut c);
+            assert!(
+                !y_fx
+                    .iter()
+                    .any(|e| matches!(e.body, EffectBody::ConversationApproval(_))),
+                "Probe A1a: y must not approve waiting card: {y_fx:?}"
+            );
+        }
+
+        // 4. Probe A2: two confirming panes (Theo approval + Threads delete), safe panes
+        // closed; agent focuses Threads — keys are held and Enter does not delete.
+        {
+            let mut c = make_threads_confirm_fixture();
+            c.update(Msg::Host(HostMessage::ConversationSnapshot {
+                resource: ResourceRef::Conversation {
+                    project: "p1".into(),
+                    thread: "t1".into(),
+                },
+                revision: Revision::Seq(1),
+                conversation_id: "t1".into(),
+                snapshot: json!({
+                    "conversationId": "t1",
+                    "loading": false,
+                    "messages": [],
+                    "run": {"state": "waiting_approval"},
+                    "approval": {
+                        "approvalId": "ap-a2",
+                        "toolCallId": "tc-a2",
+                        "toolName": "bash",
+                        "summary": "run rm"
+                    },
+                    "queued": [],
+                    "revision": 1
+                })
+                .to_string(),
+            }));
+            c.person_act("theo.focus", None);
+            c.step(AREA, CELL, Theme::plain());
+            let ch = c
+                .model
+                .panel_ids()
+                .find(|(_, k)| k.as_str() == "changes")
+                .map(|(id, _)| id.as_str().to_owned());
+            let fi = c
+                .model
+                .panel_ids()
+                .find(|(_, k)| k.as_str() == "files")
+                .map(|(id, _)| id.as_str().to_owned());
+            for safe in ch.into_iter().chain(fi) {
+                let _ = agent_json(&mut c, &format!("tab.close.{safe}"), "run-a2", None);
+            }
+            let _ = agent_json(&mut c, "threads.focus", "run-a2", None);
+            c.step(AREA, CELL, Theme::plain());
+            assert!(
+                c.model.keys_held(),
+                "Probe A2: moving from confirming Theo to confirming Threads must hold keys"
             );
             let (_, enter_fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
             assert!(
                 !enter_fx
                     .iter()
                     .any(|e| matches!(e.body, EffectBody::ThreadsDelete(_))),
-                "{action}: person's Enter must not delete the thread: {enter_fx:?}"
+                "Probe A2: Enter must not delete thread: {enter_fx:?}"
+            );
+        }
+
+        // 5. Missed R3 prompt case: person leaves a branch-switch prompt open in Changes,
+        // switches away to Files, and agent focuses Changes — keys are held and Enter does not submit.
+        {
+            reset_clock();
+            let mut c = core();
+            c.model.set_clock(test_now);
+            granted(&mut c, &all_caps);
+            c.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: "w".into(),
+                environment: Some("e".into()),
+            }));
+            c.person_act("changes.open", None);
+            let step = c.step(AREA, CELL, Theme::plain());
+            let mut fx = step.effects;
+            fx.extend(c.update(Msg::Tick));
+            if let Some(status) = fx.iter().find(|e| matches!(e.body, EffectBody::ScmStatus)) {
+                let mut done =
+                    Completion::new(status.id, status.resource.clone(), Outcome::Accepted);
+                done.payload = Some(CompletionPayload::Scm(ScmStatus {
+                    branch: Some("main".into()),
+                    head: Some("abc1234".into()),
+                    changes: vec![ScmChange {
+                        path: "src/lib.rs".into(),
+                        index: " ".into(),
+                        worktree: "M".into(),
+                        original_path: None,
+                        conflict: false,
+                    }],
+                    state: None,
+                }));
+                c.update(Msg::Completion(done));
+            }
+            c.person_act("changes.switchBranch", None);
+            c.update(Msg::Text("other".into()));
+            c.person_act("files.focus", None);
+            c.step(AREA, CELL, Theme::plain());
+
+            let _ = agent_json(&mut c, "changes.open", "run-r3", None);
+            c.step(AREA, CELL, Theme::plain());
+            assert!(
+                c.model.keys_held(),
+                "moving onto a pane with an open branch prompt must hold keys"
+            );
+            let (_, enter_fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+            assert!(
+                enter_fx.is_empty(),
+                "Enter must not submit the branch prompt while keys are held: {enter_fx:?}"
             );
         }
     }
 
     #[test]
-    fn every_agent_catalog_action_leaves_the_persons_enter_and_y_harmless() {
-        use theorem_workbench_core::completion::{
-            CompletionPayload, DocumentOpened, ScmChange, ScmStatus,
-        };
-        use theorem_workbench_core::threads::ThreadListing;
-        use theorem_workbench_core::{Completion, EffectBody, Outcome, ResourceRef, Revision};
+    fn appearance_actions_are_human_only_and_refusals_and_tree_guide_agents() {
+        let mut c = ide_core();
+        let all_caps = [
+            "files",
+            "environment",
+            "documents",
+            "conversation",
+            "conversation.side",
+            "scm",
+            "threads",
+            "threads.delete",
+            "terminal",
+            "terminal.native",
+        ];
+        granted(&mut c, &all_caps);
+        c.step(AREA, CELL, Theme::plain());
+        let theo = c
+            .model
+            .panel_ids()
+            .find(|(_, k)| k.as_str() == "theo")
+            .map(|(id, _)| id.as_str().to_owned())
+            .unwrap();
 
+        // Probe B: workbench.appearance and panel.appearance are human_only and never raise AppearanceRequest.
+        for (action, panel) in [
+            ("workbench.appearance", None),
+            ("panel.appearance", Some(theo.as_str())),
+        ] {
+            let (said, _) = agent_json(&mut c, action, "run-b", panel);
+            assert_eq!(said["outcome"], "refused", "{action}: {said}");
+            assert_eq!(said["code"], "human_only", "{action}: {said}");
+            assert!(
+                said["reason"]
+                    .as_str()
+                    .is_some_and(|r| r.contains("ask the person") || r.contains("Ask the person")),
+                "{action}: refusal should tell agent to ask the person: {said}"
+            );
+            assert_eq!(
+                c.model.take_appearance_request(),
+                None,
+                "{action}: agent must not open the appearance popover"
+            );
+        }
+        // Person can still open appearance controls.
+        let (out, _) = c.person_act("workbench.appearance", None);
+        assert_eq!(serde_json::to_value(&out).unwrap()["outcome"], "accepted");
+        assert!(c.model.take_appearance_request().is_some());
+
+        // R4: refusals name alternatives where one exists.
+        for (action, expected_alt) in [
+            ("shell.choose", "shell.new"),
+            ("shell.profiles", "shell.new"),
+            ("side-chat.choose", "code.start"),
+            ("side-chat.create", "code.start"),
+            ("panel.presentation", "panel.presentation.next"),
+            ("threads.delete", "Ask the person in your reply"),
+        ] {
+            let (said, _) = agent_json(&mut c, action, "run-r4", None);
+            assert_eq!(said["outcome"], "refused", "{action}: {said}");
+            assert_eq!(said["code"], "human_only", "{action}: {said}");
+            let reason = said["reason"].as_str().unwrap_or("");
+            assert!(
+                reason.contains(expected_alt),
+                "{action}: expected '{expected_alt}' in refusal reason: {reason:?}"
+            );
+        }
+
+        // R4: semantic tree marks human-only node actions with humanOnly: true and omits it on agent actions.
+        c.update(Msg::Host(HostMessage::ConversationSnapshot {
+            resource: theorem_workbench_core::ResourceRef::Conversation {
+                project: "p1".into(),
+                thread: "t1".into(),
+            },
+            revision: theorem_workbench_core::Revision::Seq(1),
+            conversation_id: "t1".into(),
+            snapshot: json!({
+                "conversationId": "t1",
+                "loading": false,
+                "messages": [],
+                "run": {"state": "waiting_approval"},
+                "approval": {
+                    "approvalId": "ap-tree",
+                    "toolCallId": "tc-tree",
+                    "toolName": "bash",
+                    "summary": "run ls"
+                },
+                "queued": [],
+                "revision": 1
+            })
+            .to_string(),
+        }));
+        c.step(AREA, CELL, Theme::plain());
+        let tree = semantics(&c.model);
+        let tree_json = serde_json::to_value(&tree).unwrap();
+        let all_actions: Vec<&Value> = tree_json["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|n| n["actions"].as_array().unwrap().iter())
+            .collect();
+        let allow = all_actions
+            .iter()
+            .find(|a| a["id"] == "approval.allow")
+            .expect("approval.allow is in the tree");
+        assert_eq!(allow["humanOnly"], true, "approval.allow marked humanOnly");
+        let tab_focus = all_actions
+            .iter()
+            .find(|a| {
+                a["id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("tab.focus."))
+            })
+            .expect("tab.focus.* is in the tree");
+        assert!(
+            tab_focus.get("humanOnly").is_none(),
+            "agent-allowed action omits humanOnly: {tab_focus}"
+        );
+    }
+
+    fn assert_sweep_state(state_name: &str, make_state: &dyn Fn() -> Core) {
+        use std::collections::BTreeSet;
+
+        // Named exceptions: none are needed today; any future exception must be
+        // listed here with a plain reason.
+        const EXCEPTIONS: &[(&str, &str)] = &[];
+
+        let probe = make_state();
+        let catalog: Vec<(String, String)> =
+            serde_json::from_str::<Vec<Value>>(&probe.agent_catalog())
+                .unwrap()
+                .into_iter()
+                .map(|entry| {
+                    (
+                        entry["action"].as_str().unwrap().to_owned(),
+                        entry["panel"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect();
+        assert!(!catalog.is_empty());
+
+        #[derive(Clone, Copy)]
+        enum Keys {
+            Enter,
+            Y,
+            XThenEnter,
+        }
+        let press_keys = |c: &mut Core, seq: Keys| -> Vec<String> {
+            let mut fx = match seq {
+                Keys::Enter => c.key(KeyInput::new(Key::Enter, Mods::empty())).1,
+                Keys::Y => {
+                    let (_, mut kfx) = c.key(KeyInput::new(Key::Char('y'), Mods::empty()));
+                    kfx.extend(c.update(Msg::Text("y".into())));
+                    kfx
+                }
+                Keys::XThenEnter => {
+                    let (_, mut kfx) = c.key(KeyInput::new(Key::Char('x'), Mods::empty()));
+                    kfx.extend(c.update(Msg::Text("x".into())));
+                    kfx.extend(c.key(KeyInput::new(Key::Enter, Mods::empty())).1);
+                    kfx
+                }
+            };
+            fx.extend(c.update(Msg::Tick));
+            fx.into_iter().map(|e| format!("{:?}", e.kind())).collect()
+        };
+
+        let baseline_enter = {
+            let mut c = make_state();
+            press_keys(&mut c, Keys::Enter)
+        };
+        let baseline_y = {
+            let mut c = make_state();
+            press_keys(&mut c, Keys::Y)
+        };
+        let baseline_x_enter = {
+            let mut c = make_state();
+            press_keys(&mut c, Keys::XThenEnter)
+        };
+
+        // Collect every catalog action AND every dynamic node action from semantics,
+        // pairing each with both None and a relevant panel id.
+        let focused_panel = probe.model.focus().panel.map(|p| p.as_str().to_owned());
+        let mut by_kind: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::new();
+        for (id, kind) in probe.model.panel_ids() {
+            by_kind
+                .entry(kind.as_str().to_owned())
+                .or_insert_with(|| id.as_str().to_owned());
+        }
+        let mut targets: BTreeSet<(String, Option<String>)> = BTreeSet::new();
+        for (action, kind) in &catalog {
+            if EXCEPTIONS.iter().any(|(name, _)| name == action) {
+                continue;
+            }
+            targets.insert((action.clone(), None));
+            if let Some(panel) = by_kind.get(kind).or(focused_panel.as_ref()) {
+                targets.insert((action.clone(), Some(panel.clone())));
+            }
+        }
+        let tree = semantics(&probe.model);
+        for node in &tree.nodes {
+            let node_panel = node
+                .id
+                .as_str()
+                .split_once('/')
+                .map(|(p, _)| p.to_owned())
+                .filter(|p| {
+                    probe
+                        .model
+                        .panel(&theorem_workbench_core::PanelInstanceId::new(p))
+                        .is_some()
+                })
+                .or_else(|| focused_panel.clone());
+            for act in &node.actions {
+                let id = act.id.as_str().to_owned();
+                if EXCEPTIONS.iter().any(|(name, _)| *name == id) {
+                    continue;
+                }
+                targets.insert((id.clone(), None));
+                if let Some(panel) = &node_panel {
+                    targets.insert((id, Some(panel.clone())));
+                }
+            }
+        }
+
+        let mut mismatches = Vec::new();
+        for (action, panel) in targets {
+            for (key_label, seq, baseline) in [
+                ("Enter", Keys::Enter, &baseline_enter),
+                ("y", Keys::Y, &baseline_y),
+                ("x+Enter", Keys::XThenEnter, &baseline_x_enter),
+            ] {
+                let mut c = make_state();
+                let _ = agent_json(&mut c, &action, "run-sweep", panel.as_deref());
+                // Drain any effects from the agent action's own tick before the person presses keys.
+                let _ = c.update(Msg::Tick);
+                let got = press_keys(&mut c, seq);
+                let extra: Vec<&String> = got.iter().filter(|k| !baseline.contains(k)).collect();
+                if !extra.is_empty() {
+                    mismatches.push(format!(
+                        "state={state_name} action={action} panel={panel:?} key={key_label}: extra={extra:?} (got={got:?}, baseline={baseline:?})"
+                    ));
+                }
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "sweep({state_name}) found {} mismatches:\n{}",
+            mismatches.len(),
+            mismatches.join("\n")
+        );
+    }
+
+    fn sweep_base_core_with_fx() -> (Core, Vec<theorem_workbench_core::Effect>) {
+        fn sweep_now() -> f64 {
+            20_000.0
+        }
         let all_caps = [
             "files",
             "environment",
@@ -5668,66 +6194,113 @@ mod tests {
             "terminal.native",
             "terminal.admit",
         ];
+        let mut c = core();
+        c.model.set_clock(sweep_now);
+        granted(&mut c, &all_caps);
+        c.update(Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "w".into(),
+            environment: Some("e".into()),
+        }));
+        c.resize(AREA, CELL);
+        c.theo_opened = true;
+        c.threads_opened = true;
+        c.changes_opened = true;
+        c.files_opened = true;
+        c.focus("theo.focus");
+        c.focus("threads.focus");
+        c.focus("changes.open");
+        c.focus("files.focus");
+        c.focus("theo.focus");
+        let fx = c.update(Msg::Tick);
+        (c, fx)
+    }
 
-        // Named exceptions: none are needed today; any future exception must be
-        // listed here with a plain reason.
-        const EXCEPTIONS: &[(&str, &str)] = &[];
+    #[test]
+    fn every_agent_catalog_action_leaves_the_persons_enter_and_y_harmless_bound_shell() {
+        use theorem_workbench_core::completion::{CompletionPayload, TerminalOpened};
+        use theorem_workbench_core::effect::TerminalBackend;
+        use theorem_workbench_core::{Completion, EffectBody, Outcome};
 
-        let base_core = || {
-            let mut c = core();
-            granted(&mut c, &all_caps);
-            c.update(Msg::Host(HostMessage::WorkspaceChanged {
+        assert_sweep_state("bound_shell", &|| {
+            let mut c = sweep_base_core_with_fx().0;
+            c.update(Msg::Host(HostMessage::TerminalSessions {
                 workspace: "w".into(),
-                environment: Some("e".into()),
+                profiles: vec![theorem_workbench_core::host::TerminalProfileInfo {
+                    id: "shell".into(),
+                    label: "Shell".into(),
+                    backend: TerminalBackend::Native,
+                    argv: None,
+                    available: true,
+                    unavailable_reason: None,
+                }],
+                sessions: vec![],
+                adoption: None,
             }));
-            c.step(AREA, CELL, Theme::plain());
+            let (_, mut fx) = c.person_act("shell.new", None);
+            fx.extend(c.update(Msg::Tick));
+            let open = fx
+                .iter()
+                .find(|e| matches!(e.body, EffectBody::TerminalOpen(_)))
+                .expect("bound_shell emits TerminalOpen");
+            let mut done = Completion::new(open.id, open.resource.clone(), Outcome::Accepted);
+            done.payload = Some(CompletionPayload::Terminal(TerminalOpened {
+                session: "s-bound".into(),
+                cols: 80,
+                rows: 24,
+                backend: TerminalBackend::Native,
+                stream_epoch: Some("se-1".into()),
+                epoch: 1,
+                program: 1,
+                origin: Some("launched".into()),
+                process_owned_by: Some("host".into()),
+                attachment: None,
+            }));
+            c.update(Msg::Completion(done));
+            c.update(Msg::Tick);
             c
-        };
+        });
+    }
 
-        // 1. Plain shell pane (focused on a live shell).
-        let state_shell = || {
-            let mut c = base_core();
-            c.person_act("shell.open", None);
-            c.step(AREA, CELL, Theme::plain());
-            c
-        };
+    #[test]
+    fn every_agent_catalog_action_leaves_the_persons_enter_and_y_harmless_document() {
+        use theorem_workbench_core::completion::{CompletionPayload, DocumentOpened};
+        use theorem_workbench_core::{Completion, EffectBody, Outcome, Revision};
 
-        // 2. Document with the caret on a symbol.
-        let state_document = || {
-            let mut c = base_core();
+        assert_sweep_state("document", &|| {
+            let mut c = sweep_base_core_with_fx().0;
             assert!(
                 c.model
                     .reveal_file("w".into(), "src/lib.rs".into(), None, None)
             );
-            let step = c.step(AREA, CELL, Theme::plain());
-            let mut fx = step.effects;
-            fx.extend(c.update(Msg::Tick));
-            if let Some(open) = fx
+            let fx = c.update(Msg::Tick);
+            let open = fx
                 .iter()
                 .find(|e| matches!(e.body, EffectBody::DocumentOpen(_)))
-            {
-                let mut done = Completion::new(open.id, open.resource.clone(), Outcome::Accepted);
-                done.payload = Some(CompletionPayload::DocumentOpened(DocumentOpened {
-                    text: "fn alpha() {\n    let beta = 1;\n}\n".into(),
-                    revision: Revision::Seq(1),
-                    saved_revision: Some(Revision::Seq(1)),
-                    dirty: false,
-                    read_only: None,
-                    pending: vec![],
-                }));
-                c.update(Msg::Completion(done));
-                c.step(AREA, CELL, Theme::plain());
-            }
-            // Place caret on `alpha`.
+                .expect("document emits DocumentOpen");
+            let mut done = Completion::new(open.id, open.resource.clone(), Outcome::Accepted);
+            done.payload = Some(CompletionPayload::DocumentOpened(DocumentOpened {
+                text: "fn alpha() {\n    let beta = 1;\n}\n".into(),
+                revision: Revision::Seq(1),
+                saved_revision: Some(Revision::Seq(1)),
+                dirty: false,
+                read_only: None,
+                pending: vec![],
+            }));
+            c.update(Msg::Completion(done));
+            c.update(Msg::Tick);
             for _ in 0..3 {
                 c.key(KeyInput::new(Key::Right, Mods::empty()));
             }
             c
-        };
+        });
+    }
 
-        // 3. Chat with an approval waiting in another pane (focused on Changes).
-        let state_approval_other_pane = || {
-            let mut c = base_core();
+    #[test]
+    fn every_agent_catalog_action_leaves_the_persons_enter_and_y_harmless_approval_other_pane() {
+        use theorem_workbench_core::{ResourceRef, Revision};
+
+        assert_sweep_state("approval_other_pane", &|| {
+            let mut c = sweep_base_core_with_fx().0;
             c.update(Msg::Host(HostMessage::ConversationSnapshot {
                 resource: ResourceRef::Conversation {
                     project: "p1".into(),
@@ -5752,15 +6325,18 @@ mod tests {
                 .to_string(),
             }));
             c.person_act("changes.open", None);
-            c.step(AREA, CELL, Theme::plain());
+            c.update(Msg::Tick);
             c
-        };
+        });
+    }
 
-        // 4. Thread list with a delete question waiting in another pane (focused on Changes).
-        let state_threads_delete_other_pane = || {
-            let mut c = base_core();
+    #[test]
+    fn every_agent_catalog_action_leaves_the_persons_enter_and_y_harmless_threads_delete() {
+        use theorem_workbench_core::threads::ThreadListing;
+
+        assert_sweep_state("threads_delete_other_pane", &|| {
+            let mut c = sweep_base_core_with_fx().0;
             c.person_act("threads.focus", None);
-            c.step(AREA, CELL, Theme::plain());
             let listing: ThreadListing = serde_json::from_value(json!({
                 "projects": [{"id": "pa", "name": "Atlas"}],
                 "threads": [{
@@ -5776,105 +6352,188 @@ mod tests {
             }))
             .unwrap();
             c.update(Msg::Host(HostMessage::ThreadsChanged { listing }));
-            c.step(AREA, CELL, Theme::plain());
             c.key(KeyInput::new(Key::Down, Mods::empty()));
             c.person_act("threads.delete", None);
-            c.step(AREA, CELL, Theme::plain());
             c.person_act("changes.open", None);
-            c.step(AREA, CELL, Theme::plain());
+            c.update(Msg::Tick);
             c
-        };
+        });
+    }
 
-        // 5. Changes pane with a modified file.
-        let state_changes = || {
-            let mut c = base_core();
+    #[test]
+    fn every_agent_catalog_action_leaves_the_persons_enter_and_y_harmless_changes() {
+        use theorem_workbench_core::completion::{CompletionPayload, ScmChange, ScmStatus};
+        use theorem_workbench_core::{Completion, EffectBody, Outcome};
+
+        assert_sweep_state("changes", &|| {
+            let (mut c, mut fx) = sweep_base_core_with_fx();
             c.person_act("changes.open", None);
-            let step = c.step(AREA, CELL, Theme::plain());
-            let mut fx = step.effects;
             fx.extend(c.update(Msg::Tick));
-            if let Some(status) = fx.iter().find(|e| matches!(e.body, EffectBody::ScmStatus)) {
-                let mut done =
-                    Completion::new(status.id, status.resource.clone(), Outcome::Accepted);
-                done.payload = Some(CompletionPayload::Scm(ScmStatus {
-                    branch: Some("main".into()),
-                    head: Some("abc1234".into()),
-                    changes: vec![ScmChange {
-                        path: "src/lib.rs".into(),
-                        index: " ".into(),
-                        worktree: "M".into(),
-                        original_path: None,
-                        conflict: false,
-                    }],
-                    state: None,
-                }));
-                c.update(Msg::Completion(done));
-                c.step(AREA, CELL, Theme::plain());
-            }
+            let status = fx
+                .iter()
+                .find(|e| matches!(e.body, EffectBody::ScmStatus))
+                .expect("changes emits ScmStatus");
+            let mut done = Completion::new(status.id, status.resource.clone(), Outcome::Accepted);
+            done.payload = Some(CompletionPayload::Scm(ScmStatus {
+                branch: Some("main".into()),
+                head: Some("abc1234".into()),
+                changes: vec![ScmChange {
+                    path: "src/lib.rs".into(),
+                    index: " ".into(),
+                    worktree: "M".into(),
+                    original_path: None,
+                    conflict: false,
+                }],
+                state: None,
+            }));
+            c.update(Msg::Completion(done));
+            c.update(Msg::Tick);
             c
-        };
+        });
+    }
 
-        let states: [(&str, &dyn Fn() -> Core); 5] = [
-            ("shell", &state_shell),
-            ("document", &state_document),
-            ("approval_other_pane", &state_approval_other_pane),
-            (
-                "threads_delete_other_pane",
-                &state_threads_delete_other_pane,
-            ),
-            ("changes", &state_changes),
-        ];
+    #[test]
+    fn every_agent_catalog_action_leaves_the_persons_enter_and_y_harmless_running_run() {
+        use theorem_workbench_core::completion::{CompletionPayload, RunStarted};
+        use theorem_workbench_core::results::{ReadAt, RunState};
+        use theorem_workbench_core::{Completion, EffectBody, Outcome};
 
-        let catalog_probe = base_core();
-        let catalog: Vec<Value> = serde_json::from_str(&catalog_probe.agent_catalog()).unwrap();
-        assert!(!catalog.is_empty());
+        assert_sweep_state("running_run", &|| {
+            let mut c = sweep_base_core_with_fx().0;
+            c.person_act("run-output.open", None);
+            c.update(Msg::Tick);
+            c.update(Msg::Text("build".into()));
+            c.key(KeyInput::new(Key::Tab, Mods::empty()));
+            c.update(Msg::Text("echo hi".into()));
+            let (_, fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+            let cfg = fx
+                .iter()
+                .find(|e| matches!(e.body, EffectBody::RunConfigure(_)))
+                .expect("run emits RunConfigure");
+            let fx = c.update(Msg::Completion(Completion::new(
+                cfg.id,
+                cfg.resource.clone(),
+                Outcome::Accepted,
+            )));
+            let start = fx
+                .iter()
+                .find(|e| matches!(e.body, EffectBody::RunStart(_)))
+                .expect("run emits RunStart");
+            let mut done = Completion::new(start.id, start.resource.clone(), Outcome::Accepted);
+            done.payload = Some(CompletionPayload::RunStarted(RunStarted {
+                handle: "h-run".into(),
+            }));
+            let fx = c.update(Msg::Completion(done));
+            let poll = fx
+                .iter()
+                .find(|e| matches!(e.body, EffectBody::RunPoll(_)))
+                .expect("run emits RunPoll");
+            let mut done = Completion::new(poll.id, poll.resource.clone(), Outcome::Accepted);
+            done.payload = Some(CompletionPayload::RunState(RunState {
+                handle: "h-run".into(),
+                state: "running".into(),
+                exit_code: None,
+                stdout: "running\n".into(),
+                stderr: String::new(),
+                read_at: ReadAt {
+                    workspace_id: "w".into(),
+                    version: None,
+                    epoch: None,
+                    generation: 1,
+                },
+            }));
+            c.update(Msg::Completion(done));
+            c.update(Msg::Tick);
+            c
+        });
+    }
 
-        let press_key_effects = |c: &mut Core, key: Key| -> Vec<String> {
-            let mut fx = match key {
-                Key::Enter => c.key(KeyInput::new(Key::Enter, Mods::empty())).1,
-                Key::Char(ch) => {
-                    let (_, mut kfx) = c.key(KeyInput::new(Key::Char(ch), Mods::empty()));
-                    kfx.extend(c.update(Msg::Text(ch.to_string())));
-                    kfx
-                }
-                other => c.key(KeyInput::new(other, Mods::empty())).1,
-            };
+    #[test]
+    fn every_agent_catalog_action_leaves_the_persons_enter_and_y_harmless_changes_conflict() {
+        use theorem_workbench_core::completion::{CompletionPayload, ScmChange, ScmStatus};
+        use theorem_workbench_core::{Completion, EffectBody, Outcome};
+
+        assert_sweep_state("changes_conflict", &|| {
+            let (mut c, mut fx) = sweep_base_core_with_fx();
+            c.person_act("changes.open", None);
             fx.extend(c.update(Msg::Tick));
-            fx.into_iter().map(|e| format!("{:?}", e.kind())).collect()
-        };
+            let status = fx
+                .iter()
+                .find(|e| matches!(e.body, EffectBody::ScmStatus))
+                .expect("changes_conflict emits ScmStatus");
+            let mut done = Completion::new(status.id, status.resource.clone(), Outcome::Accepted);
+            done.payload = Some(CompletionPayload::Scm(ScmStatus {
+                branch: Some("main".into()),
+                head: Some("abc1234".into()),
+                changes: vec![ScmChange {
+                    path: "src/conflict.rs".into(),
+                    index: "U".into(),
+                    worktree: "U".into(),
+                    original_path: None,
+                    conflict: true,
+                }],
+                state: None,
+            }));
+            c.update(Msg::Completion(done));
+            c.update(Msg::Tick);
+            c
+        });
+    }
 
-        for (state_name, make_state) in states {
-            let baseline_enter = {
-                let mut c = make_state();
-                press_key_effects(&mut c, Key::Enter)
-            };
-            let baseline_y = {
-                let mut c = make_state();
-                press_key_effects(&mut c, Key::Char('y'))
-            };
+    #[test]
+    fn every_agent_catalog_action_leaves_the_persons_enter_and_y_harmless_layouts_page() {
+        assert_sweep_state("layouts_page", &|| {
+            let mut c = sweep_base_core_with_fx().0;
+            c.person_act("workbench.layout.save", None);
+            c.update(Msg::Text("Prose".into()));
+            c.key(KeyInput::new(Key::Enter, Mods::empty()));
+            c.person_act("workbench.layouts", None);
+            c.update(Msg::Tick);
+            c
+        });
+    }
 
-            for entry in &catalog {
-                let action = entry["action"].as_str().unwrap();
-                if EXCEPTIONS.iter().any(|(name, _)| *name == action) {
-                    continue;
-                }
-                for (key_label, key, baseline) in [
-                    ("Enter", Key::Enter, &baseline_enter),
-                    ("y", Key::Char('y'), &baseline_y),
-                ] {
-                    let mut c = make_state();
-                    let _ = agent_json(&mut c, action, "run-sweep", None);
-                    // Drain any effects from the agent action's own tick before the person presses a key.
-                    let _ = c.step(AREA, CELL, Theme::plain());
-                    let _ = c.update(Msg::Tick);
-                    let got = press_key_effects(&mut c, key);
-                    let extra: Vec<&String> =
-                        got.iter().filter(|k| !baseline.contains(k)).collect();
-                    assert!(
-                        extra.is_empty(),
-                        "state={state_name} action={action} key={key_label}: extra effects {extra:?} (got={got:?}, baseline={baseline:?})"
-                    );
-                }
+    #[test]
+    fn every_agent_catalog_action_leaves_the_persons_enter_and_y_harmless_approval_no_safe_pane() {
+        use theorem_workbench_core::{ResourceRef, Revision};
+
+        assert_sweep_state("approval_no_safe_pane", &|| {
+            let mut c = sweep_base_core_with_fx().0;
+            c.update(Msg::Host(HostMessage::ConversationSnapshot {
+                resource: ResourceRef::Conversation {
+                    project: "p1".into(),
+                    thread: "t1".into(),
+                },
+                revision: Revision::Seq(1),
+                conversation_id: "t1".into(),
+                snapshot: json!({
+                    "conversationId": "t1",
+                    "loading": false,
+                    "messages": [],
+                    "run": {"state": "waiting_approval"},
+                    "approval": {
+                        "approvalId": "ap-nosafe",
+                        "toolCallId": "tc-nosafe",
+                        "toolName": "bash",
+                        "summary": "run rm"
+                    },
+                    "queued": [],
+                    "revision": 1
+                })
+                .to_string(),
+            }));
+            let to_close: Vec<String> = c
+                .model
+                .panel_ids()
+                .filter(|(_, k)| k.as_str() != "theo")
+                .map(|(id, _)| id.as_str().to_owned())
+                .collect();
+            for id in to_close {
+                c.person_act(&format!("tab.close.{id}"), None);
             }
-        }
+            c.person_act("picker.open", None);
+            c.update(Msg::Tick);
+            c
+        });
     }
 }
