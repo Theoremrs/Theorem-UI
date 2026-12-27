@@ -5,6 +5,7 @@
 // cancel, resume, and effect settlement) directly inside a canvas block so users never
 // leave the canvas to approve or recover a media run. It is a view: collecting the
 // result onto the block is the follower's job (program-run-follower.tsx).
+import { compareWires } from '@/lib/patch/wire-order'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
@@ -225,9 +226,7 @@ export function NodeProgramApproval({
       }
       const incoming = patch.wires
         .filter((w) => w.to.node === patchNodeId)
-        .sort(
-          (a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id),
-        )
+        .sort(compareWires)
       for (const wire of incoming) {
         const fromNode = patch.nodes.find((n) => n.id === wire.from.node)
         if (!fromNode) continue

@@ -4,6 +4,7 @@
 // product engine. Its routing is deliberately small (explicit port, parameter, or the
 // first input that takes the item; one json->text conversion) and its messages follow
 // the crate's wording where the tests read them. The real rules live in the crate.
+import { compareWires } from './wire-order'
 import { applyEdits, EditError, freshId } from './edit'
 import { accepts, itemsOf, kindLabel } from './kinds'
 import type { PatchTransport } from './api'
@@ -519,9 +520,7 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
     const unused: Array<Unused> = []
     const wires = patch.wires
       .filter((wire) => wire.to.node === node.id)
-      .sort(
-        (a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id),
-      )
+      .sort(compareWires)
     const canConvert = (target: PortSpec, item: Item) =>
       item.kind === 'application/json' && accepts(target.kinds, 'text/plain')
 

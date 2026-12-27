@@ -5,6 +5,7 @@
 // any image to Original via `image_order`, exclude/restore individual images via
 // `excluded_images` without disconnecting wires, and switch Combine together vs Edit
 // independently.
+import { compareWires } from '@/lib/patch/wire-order'
 import {
   DndContext,
   KeyboardSensor,
@@ -154,7 +155,7 @@ export function resolveConnectedImages(args: {
 
   const wires = patch.wires
     .filter((wire) => wire.to.node === node.id)
-    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id))
+    .sort(compareWires)
 
   const wireIds = new Set<string>()
   const sourceBucket: Array<RawImageCandidate> = []
@@ -929,9 +930,7 @@ export function IncomingRoleSummary({
       .filter(
         (wire) => wire.to.node === node.id && !excludeWireIds?.has(wire.id),
       )
-      .sort(
-        (a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id),
-      )
+      .sort(compareWires)
     let imageIndex = 0
     return wires.flatMap((wire) => {
       const fromNode = patch.nodes.find((n) => n.id === wire.from.node)

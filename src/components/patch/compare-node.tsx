@@ -3,6 +3,7 @@
 // supports Split curtain wipe (Shadcn Slider), Side by side, and A/B Toggle views, lets
 // the user pick the winning output (`params.selected`), and offers 1-click "Continue from
 // selected" to branch downstream.
+import { compareWires } from '@/lib/patch/wire-order'
 import {
   ArrowRight,
   Check,
@@ -68,7 +69,7 @@ function resolveCompareCandidates(
 ): Array<Candidate> {
   const wires = patch.wires
     .filter((wire) => wire.to.node === nodeId)
-    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id))
+    .sort(compareWires)
 
   // The engine's one `items` port: every item in wire order, then item order.
   const candidates: Array<Candidate> = []
