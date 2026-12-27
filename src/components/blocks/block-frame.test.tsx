@@ -4,8 +4,8 @@ import { afterEach, expect, test } from 'bun:test'
 import { act } from 'react'
 import type { BridgeHost } from '@/lib/blocks/bridge'
 import { inlineFillHeight } from '@/lib/blocks/presentation'
-import { call } from '@/lib/blocks/sandbox/protocol'
-import type { PageMethods } from '@/lib/blocks/sandbox/protocol'
+import { call, serve } from '@/lib/blocks/sandbox/protocol'
+import type { PageMethods, SandboxMethods } from '@/lib/blocks/sandbox/protocol'
 import { StateReplica } from '@/lib/blocks/state'
 import type { FrameRoom } from './block-frame'
 import { BlockFrame } from './block-frame'
@@ -180,4 +180,83 @@ test('a replacement with no readiness tag takes over only once its document has 
   await waitFor(() => !old.isConnected)
   first.close()
   next.close()
+})
+
+test('a superseded standby stops after await in verifyReady and never restores place into a stale frame', async () => {
+  let releaseCheck!: () => void
+  let checkStarted = false
+  let v2Restores = 0
+  let v3Restores = 0
+  const bridge = host()
+  const app = (src: string, verify?: () => Promise<{ ok: true }>) => (
+    <BlockFrame
+      src={src}
+      host={bridge}
+      title="App"
+      doubleBuffer
+      verifyStandbyReady={verify}
+    />
+  )
+  const { container, rerender } = await render(
+    app('https://blocks.test/v1.html'),
+  )
+  const v1 = await resized(container, { height: 300 })
+  serve<SandboxMethods, 'frame.read_place'>(v1.rpc, 'frame.read_place', () => ({
+    fields: [
+      { keys: ['id:q'], kind: 'input:text', changed: true, value: 'invoice 7' },
+    ],
+  }))
+
+  await rerender(
+    app('https://blocks.test/v2.html', async () => {
+      checkStarted = true
+      await new Promise<void>((resolve) => {
+        releaseCheck = resolve
+      })
+      return { ok: true }
+    }),
+  )
+  const standby = '[data-slot=block-frame-standby] iframe'
+  const v2 = await connectAppFrame(container, standby)
+  serve<SandboxMethods, 'frame.restore_place'>(
+    v2.rpc,
+    'frame.restore_place',
+    () => {
+      v2Restores++
+      return null
+    },
+  )
+  await act(() =>
+    call<PageMethods, 'frame.ready'>(v2.rpc, 'frame.ready', {
+      hydrated: true,
+      subjectRendered: true,
+      interactionReady: true,
+    }),
+  )
+  await waitFor(() => checkStarted)
+
+  // Supersede v2 with v3 while v2's verifyReady is awaiting.
+  await rerender(app('https://blocks.test/v3.html'))
+  const v3 = await connectAppFrame(container, standby)
+  serve<SandboxMethods, 'frame.restore_place'>(
+    v3.rpc,
+    'frame.restore_place',
+    () => {
+      v3Restores++
+      return null
+    },
+  )
+  releaseCheck()
+  await act(() =>
+    call<PageMethods, 'frame.ready'>(v3.rpc, 'frame.ready', {
+      hydrated: true,
+      subjectRendered: true,
+      interactionReady: true,
+    }),
+  )
+  await waitFor(() => v3Restores > 0)
+  expect(v2Restores).toBe(0)
+  v1.close()
+  v2.close()
+  v3.close()
 })
