@@ -291,6 +291,7 @@ describe('alpha10 and upstream native integration', () => {
       ['zero-width & bidi controls', '\u200B\u200C\u200D\u202E\uFEFF\u0007', undefined],
       ['braille pattern blank U+2800', '\u2800', undefined],
       ['braille blank with spaces', '  \u2800\u2800  ', undefined],
+      ['object replacement char U+FFFC', '\uFFFC', undefined],
       ['standalone variation selector FE0F', '\uFE0F', undefined],
       ['standalone variation selector FE0E', '\uFE0E', undefined],
       ['standalone supplemental variation selector E0100', '\u{E0100}', undefined],
@@ -305,7 +306,7 @@ describe('alpha10 and upstream native integration', () => {
       ['unicode tag characters U+E0000-U+E007F', '\u{E0001}\u{E0061}\u{E007F}', undefined],
       ['unassigned tag block U+E0080-U+E00FF', '\u{E0080}\u{E00FF}', undefined],
       ['unicode noncharacters', '\uFDD0\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{10FFFF}', undefined],
-      ['strips embedded controls, bidi, surrogate, tags & noncharacters', 'alice\u202Ebob\u0007\u001B[31m\uD800\u{E0061}\u{E0080}\uFFFF\uFDD0', 'alicebob[31m'],
+      ['strips embedded controls, bidi, surrogate, tags & noncharacters', 'alice\u202Ebob\u0007\u001B[31m\uD800\u{E0061}\u{E0080}\uFFFF\uFDD0\uFFFC', 'alicebob[31m'],
       ['strips embedded braille blank & fillers', 'a\u2800b\u034Fc\u180Ed\u3164e\uFFA0f', 'abcdef'],
       ['strips Latin ZWJ and ZWNJ', 'alice\u200Dbob\u200Ccarol', 'alicebobcarol'],
       ['collapses whitespace, newlines, and U+0085 NEL', 'alice\n\tYou\u0085said:   approve', 'alice You said: approve'],
@@ -330,7 +331,7 @@ describe('alpha10 and upstream native integration', () => {
       expect(cleanDisplayLabel(input)).toBe(expected)
     }
 
-    for (const invisible of ['', '   \t\n\u0085  ', '\u2800', '\uFE0F', '\u{E0100}', '\u0301', '\u{E0080}', '\uFFFF', '\uFDD0']) {
+    for (const invisible of ['', '   \t\n\u0085\u00A0  ', '\u2800', '\uFFFC', '\uFE0F', '\u{E0100}', '\u0301', '\u{E0080}', '\uFFFF', '\uFDD0']) {
       expect(hasVisibleText(invisible)).toBe(false)
     }
     for (const visible of ['hello', '  \u2800x\uFFFF  ', 'e\u0301', '👩‍💻', 'می‌خواهم']) {
@@ -344,6 +345,13 @@ describe('alpha10 and upstream native integration', () => {
     expect(zalgoCapped.startsWith('a')).toBe(true)
     expect(zalgoCapped.endsWith('…')).toBe(true)
     expect(cleanDisplayLabel('a'.repeat(250), 250)).toBe(`${'a'.repeat(199)}…`)
+
+    // Cutting away the only visible base character returns undefined with and without Intl.Segmenter.
+    expect(cleanDisplayLabel(`${'\u0301'.repeat(205)}a`)).toBeUndefined()
+    expect(cleanDisplayLabel(`${'\uFE0F '.repeat(130)}a`)).toBeUndefined()
+    expect(cleanDisplayLabel(`${'\u0301'.repeat(205)}a`, 120, null)).toBeUndefined()
+    expect(cleanDisplayLabel(`${'\uFE0F '.repeat(130)}a`, 120, null)).toBeUndefined()
+    expect(cleanDisplayLabel(`${'\u0301'.repeat(150)}a`, 120, null)).toBeUndefined()
 
     // Double quotes inside sender names are replaced by single quotes in headings, leaving cleanDisplayLabel neutral.
     expect(quoteSafeName('“You” "bot"')).toBe("‘You’ 'bot'")

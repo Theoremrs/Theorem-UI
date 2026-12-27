@@ -1,5 +1,6 @@
-import { expect, spyOn, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import {
+  MAX_OUTSIDE_BODY_SLICE,
   cleanDisplayLabel,
   cleanOutsideBodyLine,
   cleanOutsideLabel,
@@ -24,6 +25,7 @@ test.each<[string, unknown, string | undefined]>([
   ],
   ['braille pattern blank U+2800', '\u2800', undefined],
   ['braille blank with spaces', '  \u2800\u2800  ', undefined],
+  ['object replacement char U+FFFC', '\uFFFC', undefined],
   ['standalone variation selector FE0F', '\uFE0F', undefined],
   ['standalone variation selector FE0E', '\uFE0E', undefined],
   ['standalone supplemental variation selector E0100', '\u{E0100}', undefined],
@@ -52,7 +54,7 @@ test.each<[string, unknown, string | undefined]>([
   ],
   [
     'strips embedded controls, bidi, surrogate, tags & noncharacters',
-    'alice\u202Ebob\u0007\u001B[31m\uD800\u{E0061}\u{E0080}\uFFFF\uFDD0',
+    'alice\u202Ebob\u0007\u001B[31m\uD800\u{E0061}\u{E0080}\uFFFF\uFDD0\uFFFC',
     'alicebob[31m',
   ],
   [
@@ -94,9 +96,10 @@ test.each<[string, unknown, string | undefined]>([
 test('hasVisibleText uses the same strip set and visible-base rule without altering text', () => {
   for (const invisible of [
     '',
-    '   \t\n\u0085  ',
+    '   \t\n\u0085\u00A0  ',
     '\u200B\u200C\u200D\u202E\uFEFF\u0007',
     '\u2800',
+    '\uFFFC',
     '\uFE0F',
     '\uFE0E',
     '\u{E0100}',
@@ -123,7 +126,7 @@ test('hasVisibleText uses the same strip set and visible-base rule without alter
   }
 })
 
-test('cleanDisplayLabel caps length at 120 graphemes and 200 code points without splitting emoji', () => {
+test('cleanDisplayLabel caps length at 120 graphemes and 200 code points and rejects invisible-only cuts', () => {
   const exact = 'a'.repeat(120)
   expect(cleanDisplayLabel(exact)).toBe(exact)
 
@@ -153,9 +156,13 @@ test('cleanDisplayLabel caps length at 120 graphemes and 200 code points without
   const highMax = cleanDisplayLabel('a'.repeat(250), 250)!
   expect(Array.from(highMax).length).toBe(200)
   expect(highMax).toBe(`${'a'.repeat(199)}…`)
+
+  // When cutting drops the only visible base character, return undefined instead of invisible marks + "…".
+  expect(cleanDisplayLabel(`${'\u0301'.repeat(205)}a`)).toBeUndefined()
+  expect(cleanDisplayLabel(`${'\uFE0F '.repeat(130)}a`)).toBeUndefined()
 })
 
-test('cleanOutsideBodyLine, graphemeColumns, and formatOutsideBody wrap by display columns and stop early', () => {
+test('cleanOutsideBodyLine, graphemeColumns, and formatOutsideBody wrap by display columns, cap marks, and check visible remainder', () => {
   expect(cleanOutsideBodyLine('hello\u202Eworld\u001B[31m\u0007\t👩‍💻')).toBe(
     'helloworld[31m  👩‍💻',
   )
@@ -187,44 +194,268 @@ test('cleanOutsideBodyLine, graphemeColumns, and formatOutsideBody wrap by displ
   expect(wrappedEmoji[0]).toBe('👩‍💻'.repeat(36))
   expect(wrappedEmoji[1]).toBe('👩‍💻'.repeat(36))
 
-  // 40 lines + trailing newline or empty/invisible rest is not truncated; non-empty rest is.
+  // Stacked combining marks and ZWJ chains are capped at 32 code points per grapheme.
+  const stacked = formatOutsideBody(`a${'\u0301'.repeat(120)}`, 72, 40)
+  expect(stacked.truncated).toBe(false)
+  expect(stacked.lines).toEqual([`a${'\u0301'.repeat(31)}`])
+  const longZwj = formatOutsideBody(`👩${'\u200D👩'.repeat(35)}`, 72, 40)
+  expect(longZwj.truncated).toBe(false)
+  expect(Array.from(longZwj.lines[0]!).length).toBeLessThanOrEqual(32)
+  expect(longZwj.lines[0]!.endsWith('\u200D')).toBe(false)
+
+  // Trailing NBSP, variation selectors, combining marks, or U+FFFC after row 40 give no "more" row.
   const fortyLines = Array.from({ length: 40 }, (_, i) => `row ${i + 1}`).join(
     '\n',
   )
-  expect(formatOutsideBody(`${fortyLines}\n`, 72, 40)).toEqual({
-    lines: fortyLines.split('\n'),
-    truncated: false,
-  })
-  expect(formatOutsideBody(`${fortyLines}\n   \n\u200B`, 72, 40)).toEqual({
-    lines: fortyLines.split('\n'),
-    truncated: false,
-  })
+  for (const tail of [
+    '\n',
+    '\n   \n\u200B',
+    '\n\u00A0',
+    '\n\uFE0F',
+    '\n\u0301',
+    '\n\uFFFC',
+  ]) {
+    expect(formatOutsideBody(`${fortyLines}${tail}`, 72, 40)).toEqual({
+      lines: fortyLines.split('\n'),
+      truncated: false,
+    })
+  }
+  // Same for non-visible remainder left on a single long line after row 40.
+  const fortyWrapped = 'a'.repeat(72 * 40)
+  expect(
+    formatOutsideBody(`${fortyWrapped} \u00A0\uFE0F\u0301`, 72, 40).truncated,
+  ).toBe(false)
+
+  // Visible text after row 40 or past the 16 KB slice (even before row 40) sets truncated: true.
   expect(formatOutsideBody(`${fortyLines}\n\nrow 42`, 72, 40)).toEqual({
     lines: fortyLines.split('\n'),
     truncated: true,
   })
-
-  // Early stop on a 256 KB single-paragraph body: only a small prefix is segmented.
-  const bigSingleLine = 'word '.repeat(52_428)
-  let segmentedChars = 0
-  const originalSegment = Intl.Segmenter.prototype.segment
-  const segmentSpy = spyOn(
-    Intl.Segmenter.prototype,
-    'segment',
-  ).mockImplementation(function (
-    this: Intl.Segmenter,
-    input: string,
-  ): Intl.Segments {
-    segmentedChars += input.length
-    return originalSegment.call(this, input)
+  const shortSliceVisibleTail = `hello\n${' '.repeat(MAX_OUTSIDE_BODY_SLICE)}tail`
+  expect(formatOutsideBody(shortSliceVisibleTail, 72, 40)).toEqual({
+    lines: ['hello', ''],
+    truncated: true,
   })
-  try {
-    const preview = formatOutsideBody(bigSingleLine, 72, 40)
-    expect(preview.lines).toHaveLength(40)
-    expect(preview.truncated).toBe(true)
-    expect(segmentedChars).toBeLessThan(16_000)
-  } finally {
-    segmentSpy.mockRestore()
+  // Surrogate pair straddling the slice edge is never split (tail keeps the full emoji and marks truncated).
+  expect(
+    formatOutsideBody(`${' '.repeat(MAX_OUTSIDE_BODY_SLICE - 1)}🚀`, 72, 40),
+  ).toEqual({
+    lines: [''],
+    truncated: true,
+  })
+  // Only blanks or combining marks past the 16 KB slice give truncated: false.
+  expect(
+    formatOutsideBody(`hello\n${' '.repeat(262_144)}`, 72, 40).truncated,
+  ).toBe(false)
+  expect(formatOutsideBody('\u0301'.repeat(262_144), 72, 40)).toEqual({
+    lines: [''],
+    truncated: false,
+  })
+  // Base char + 262 KB combining marks drops the cut grapheme and marks truncated without bloating output.
+  const bigZalgo = formatOutsideBody(`a${'\u0301'.repeat(262_143)}`, 72, 40)
+  expect(bigZalgo).toEqual({ lines: [''], truncated: true })
+})
+
+test('formatOutsideBody preserves flags, Indic marks, long chains, and joiners at wrap points and never splits clusters across the slice edge', () => {
+  // Ordinary wrap points (including offsets around 500..515 and width-72 wrap boundaries).
+  const flagAt72 = formatOutsideBody(
+    `${'中'.repeat(64)}${'a'.repeat(446)}🇺🇸end`,
+    72,
+    40,
+  )
+  expect(flagAt72.lines.join('')).toContain('🇺🇸end')
+  for (const row of flagAt72.lines) {
+    expect(row.endsWith('🇺')).toBe(false)
+    expect(row.startsWith('🇸')).toBe(false)
+  }
+
+  const twoFlags = formatOutsideBody(`${'a'.repeat(510)}🇺🇸🇬🇧tail`, 16, 40)
+  for (const row of twoFlags.lines) {
+    expect(row.endsWith('🇺')).toBe(false)
+    expect(row.startsWith('🇸')).toBe(false)
+  }
+  expect(twoFlags.lines.join('')).toContain('🇺🇸🇬🇧tail')
+
+  const devanagariAt72 = formatOutsideBody(
+    `${'中'.repeat(64)}${'a'.repeat(447)}क\u093Eend`,
+    72,
+    40,
+  )
+  expect(devanagariAt72.lines.join('')).toContain('क\u093Eend')
+  for (const row of devanagariAt72.lines) {
+    expect(row.startsWith('\u093E')).toBe(false)
+  }
+
+  for (let pad = 500; pad <= 515; pad++) {
+    const prefix = 'a'.repeat(pad)
+    expect(
+      formatOutsideBody(`${prefix}👩\u200B\u200D💻 tail`, 72, 40).lines.join(
+        ' ',
+      ),
+    ).toContain('👩‍💻')
+    expect(
+      formatOutsideBody(`${prefix}می\u200B\u200Cخواهم`, 72, 40).lines.join(''),
+    ).toContain('می‌خواهم')
+    expect(formatOutsideBody(`${prefix}🇺🇸🇬🇧`, 72, 40).lines.join('')).toContain(
+      '🇺🇸🇬🇧',
+    )
+    const markRun = formatOutsideBody(
+      `${prefix}e${'\u0301'.repeat(120)}`,
+      72,
+      40,
+    )
+    for (const row of markRun.lines) {
+      expect(row.startsWith('\u0301')).toBe(false)
+    }
+  }
+
+  // Every offset across the 16,384 UTF-16 slice edge: never emit a lone surrogate,
+  // half flag, orphaned spacing mark, dangling ZWJ, or broken invisible-preceded joiner.
+  const probes = [
+    { name: 'flag', seq: '🇺🇸🇬🇧tail' },
+    { name: 'devanagari', seq: 'क\u093Eend' },
+    { name: 'long-marks', seq: `e${'\u0301'.repeat(120)}end` },
+    { name: 'long-zwj', seq: `👩${'\u200D👩'.repeat(35)}end` },
+    { name: 'emoji-invis-zwj', seq: '👩\u200B\u200D💻tail' },
+    { name: 'persian-invis-zwnj', seq: 'می\u200B\u200Cخواهم' },
+  ]
+  for (const { seq } of probes) {
+    // Exact fit at MAX_OUTSIDE_BODY_SLICE is not cut.
+    const exactBody = `${'\u200B'.repeat(MAX_OUTSIDE_BODY_SLICE - 20 - seq.length)}${'x'.repeat(20)}${seq}`
+    expect(formatOutsideBody(exactBody, 72, 40).truncated).toBe(false)
+
+    // Every cut offset across MAX_OUTSIDE_BODY_SLICE.
+    for (let offset = -seq.length + 1; offset <= 2; offset++) {
+      // Pad with invisible characters so the single line finishes well before 40 rows
+      // and the probe lands directly on MAX_OUTSIDE_BODY_SLICE.
+      const padLen = MAX_OUTSIDE_BODY_SLICE - 20 + offset
+      const body = `${'\u200B'.repeat(padLen)}${'x'.repeat(20)}${seq}`
+      const res = formatOutsideBody(body, 72, 40)
+      expect(res.truncated).toBe(true)
+      const joined = res.lines.join('\n')
+      // No lone surrogate anywhere in emitted lines.
+      for (let i = 0; i < joined.length; i++) {
+        const code = joined.charCodeAt(i)
+        if (code >= 0xd800 && code <= 0xdbff) {
+          const next = joined.charCodeAt(i + 1)
+          expect(next >= 0xdc00 && next <= 0xdfff).toBe(true)
+          i += 1
+        } else {
+          expect(code >= 0xdc00 && code <= 0xdfff).toBe(false)
+        }
+      }
+      // Last emitted row must not end with half a flag, lone base before dropped mark, or dangling joiner.
+      const last = res.lines.at(-1) ?? ''
+      expect(last.endsWith('🇺')).toBe(false)
+      expect(last.endsWith('🇬')).toBe(false)
+      expect(last.endsWith('\u200D')).toBe(false)
+      expect(last.endsWith('\u200C')).toBe(false)
+      expect(last.endsWith('क')).toBe(false)
+    }
+  }
+})
+
+test('formatOutsideBody matches a plain whole-body reference on seeded random inputs under the slice', () => {
+  const seg = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+  const lineBreaks = /\r\n|\r|\n|\u0085|\u2028|\u2029/
+  const cap32 = (g: string) => {
+    const pts = Array.from(g)
+    if (pts.length <= 32) return g
+    return pts
+      .slice(0, 32)
+      .join('')
+      .replace(/[\u200C\u200D]+$/, '')
+  }
+
+  function referenceFormat(text: string, width: number, maxLines: number) {
+    const rawLines = text
+      .replaceAll('\u000B', '\n')
+      .replaceAll('\u000C', '\n')
+      .split(lineBreaks)
+    const lines: string[] = []
+    let truncated = false
+    for (const rawLine of rawLines) {
+      const cleaned = cleanOutsideBodyLine(rawLine)
+      if (lines.length >= maxLines) {
+        if (hasVisibleText(cleaned)) truncated = true
+        continue
+      }
+      const gs = [...seg.segment(cleaned)].map((e) => e.segment)
+      if (gs.length === 0) {
+        lines.push('')
+        continue
+      }
+      let start = 0
+      while (start < gs.length) {
+        if (lines.length >= maxLines) {
+          if (hasVisibleText(gs.slice(start).join(''))) truncated = true
+          break
+        }
+        let fit = start
+        let used = 0
+        while (fit < gs.length) {
+          const cols = graphemeColumns(gs[fit]!)
+          if (used + cols > width && fit > start) break
+          used += cols
+          fit += 1
+        }
+        if (fit === gs.length) {
+          lines.push(gs.slice(start).map(cap32).join(''))
+          break
+        }
+        let splitAt = fit
+        for (let i = fit; i > start; i--) {
+          if (gs[i - 1] === ' ') {
+            splitAt = i
+            break
+          }
+        }
+        lines.push(gs.slice(start, splitAt).map(cap32).join('').trimEnd())
+        start = splitAt
+        while (start < gs.length && gs[start] === ' ') start += 1
+      }
+    }
+    return { lines, truncated }
+  }
+
+  const alphabet = [
+    'a',
+    'word',
+    ' ',
+    '   ',
+    '\n',
+    '\r\n',
+    '\r',
+    '\u0085',
+    '\u2028',
+    '中',
+    '🇺🇸',
+    'क\u093E',
+    '👩‍💻',
+    'می\u200B\u200Cخواهم',
+    '\u200B',
+    '\u0301',
+    '\uFE0F',
+    '\u00A0',
+    '\t',
+  ]
+  let seed = 0x12345678
+  const nextInt = (max: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return seed % max
+  }
+
+  for (let trial = 0; trial < 100; trial++) {
+    const len = 10 + nextInt(400)
+    let text = ''
+    for (let i = 0; i < len; i++) {
+      text += alphabet[nextInt(alphabet.length)]!
+    }
+    const width = [16, 40, 72][trial % 3]!
+    const cap = [5, 12, 40][trial % 3]!
+    expect(formatOutsideBody(text, width, cap)).toEqual(
+      referenceFormat(text, width, cap),
+    )
   }
 })
 
@@ -299,6 +530,7 @@ test('outsideSource, quoteSafeName, and outsideHeading quote sender names safely
   for (const invisible of [
     '   \u200B  ',
     '\u2800',
+    '\uFFFC',
     '\uFE0F',
     '\u{E0100}',
     '\u0301',

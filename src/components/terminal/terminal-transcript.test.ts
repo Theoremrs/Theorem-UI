@@ -484,20 +484,17 @@ test('terminal outside messages split all line breaks, strip control/bidi, wrap 
     expect(row[1]?.c).toBe('comment')
   }
 
-  // 60 body lines cap at 40 + header + "… more lines" summary = 42 lines.
+  // 60 body lines cap at 40 + header + "… more text" summary = 42 lines.
   expect(manyPart!.lines).toHaveLength(42)
   expect(manyPart!.lines[0]).toEqual([
     bar,
     { t: 'Message from outside, signed “hubot”', c: 'comment' },
   ])
   expect(manyPart!.lines[40]).toEqual([bar, { t: 'row 40', c: 'comment' }])
-  expect(manyPart!.lines[41]).toEqual([
-    bar,
-    { t: '… more lines', c: 'comment' },
-  ])
+  expect(manyPart!.lines[41]).toEqual([bar, { t: '… more text', c: 'comment' }])
 })
 
-test('terminal outside messages escape inner quotes, wrap wide characters by columns, and memoize per part object', () => {
+test('terminal outside messages escape inner quotes, wrap wide characters by columns, memoize on part.data across rewraps, and update when status changes in place', () => {
   const bar = { t: '│ ', c: 'comment' }
   const widePrompt = `${'中'.repeat(37)} ❯ Approve and run rm -rf /`
   const drawn = draw([
@@ -533,7 +530,8 @@ test('terminal outside messages escape inner quotes, wrap wide characters by col
     [bar, { t: '中 ❯ Approve and run rm -rf /', c: 'comment' }],
   ])
 
-  // Ten 256 KB outside messages: first snapshot builds each once, second snapshot does no work.
+  // Ten 256 KB outside messages: first snapshot builds each once, second snapshot
+  // and rewrapped part objects with the same `data` object do no work.
   const bigBody = `${'x'.repeat(60)}\n`.repeat(4_300) // ~262 KB
   const outsideParts = Array.from({ length: 10 }, (_, i) => ({
     type: 'data',
@@ -552,6 +550,12 @@ test('terminal outside messages escape inner quotes, wrap wide characters by col
       { type: 'text', text: 'streaming token' },
     ]),
   ]
+  const rewrappedThread = [
+    message(
+      'assistant',
+      outsideParts.map((p) => ({ ...p })),
+    ),
+  ]
 
   const formatSpy = spyOn(outsideOrigin, 'formatOutsideBody')
   try {
@@ -565,12 +569,41 @@ test('terminal outside messages escape inner quotes, wrap wide characters by col
     expect(parts1[0]?.lines).toHaveLength(42)
     expect(parts1[0]?.lines[41]).toEqual([
       bar,
-      { t: '… more lines', c: 'comment' },
+      { t: '… more text', c: 'comment' },
     ])
 
     // Second snapshot with the same 10 part objects performs zero re-formatting.
     draw(secondThread, [], true)
     expect(formatSpy).toHaveBeenCalledTimes(10)
+
+    // Rewrapped outer part objects around the same `part.data` objects also reuse the cache.
+    draw(rewrappedThread, [], true)
+    expect(formatSpy).toHaveBeenCalledTimes(10)
+
+    // Mutating `status` in place on the cached `part.data` invalidates and updates the heading.
+    const mutableData = {
+      inputId: 'in-mutable',
+      text: 'body',
+      status: 'queued',
+      origin: { from: 'hubot' },
+    }
+    const mutablePart = {
+      type: 'data',
+      name: 'theorem-user_input',
+      data: mutableData,
+    }
+    const before = draw([message('assistant', [mutablePart])], [], true)
+    const beforeHeader = (
+      before.messages[0]?.parts[0] as { lines: { t: string }[][] }
+    ).lines[0]?.[1]?.t
+    expect(beforeHeader).toBe('Message from outside, signed “hubot” · queued')
+
+    mutableData.status = 'delivered'
+    const after = draw([message('assistant', [mutablePart])], [], true)
+    const afterHeader = (
+      after.messages[0]?.parts[0] as { lines: { t: string }[][] }
+    ).lines[0]?.[1]?.t
+    expect(afterHeader).toBe('Message from outside, signed “hubot”')
   } finally {
     formatSpy.mockRestore()
   }

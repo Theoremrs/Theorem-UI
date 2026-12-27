@@ -130,39 +130,62 @@ function toolSummary(args: Record<string, unknown>, argsText: string) {
 
 const MAX_OUTSIDE_LINES = 40
 
-/** An outside message block, formatted once per part object like its neighbours. */
-const outsideParts = new WeakMap<object, CodePart>()
+type CachedOutsidePart = {
+  text: string
+  status: string
+  origin: unknown
+  built: CodePart
+}
+
+/**
+ * An outside message block, cached on `part.data` (when an object, so
+ * rewrapped parts reuse it) or on `part`, and rebuilt whenever text, status,
+ * or origin changes.
+ */
+const outsideParts = new WeakMap<object, CachedOutsidePart>()
 function outsidePart(
-  part: object,
+  part: { data?: unknown },
   input: { text: string; status: string; origin: unknown },
 ): CodePart {
-  let built = outsideParts.get(part)
-  if (!built) {
-    const heading = outsideOrigin.outsideHeading(input.origin)
-    const note =
-      input.status === 'delivered'
-        ? undefined
-        : input.status === 'not_delivered'
-          ? 'not delivered'
-          : 'queued'
-    const header = note ? `${heading} · ${note}` : heading
-    const bar: Token = { t: '│ ', c: 'comment' }
-    const { lines: visible, truncated } = outsideOrigin.formatOutsideBody(
-      input.text,
-      72,
-      MAX_OUTSIDE_LINES,
-    )
-    built = {
-      type: 'code',
-      lang: '',
-      lines: [
-        [bar, { t: header, c: 'comment' }],
-        ...visible.map((line) => [bar, { t: line, c: 'comment' }]),
-        ...(truncated ? [[bar, { t: '… more lines', c: 'comment' }]] : []),
-      ],
-    }
-    outsideParts.set(part, built)
+  const key = part.data && typeof part.data === 'object' ? part.data : part
+  const cached = outsideParts.get(key)
+  if (
+    cached &&
+    cached.text === input.text &&
+    cached.status === input.status &&
+    cached.origin === input.origin
+  ) {
+    return cached.built
   }
+  const heading = outsideOrigin.outsideHeading(input.origin)
+  const note =
+    input.status === 'delivered'
+      ? undefined
+      : input.status === 'not_delivered'
+        ? 'not delivered'
+        : 'queued'
+  const header = note ? `${heading} · ${note}` : heading
+  const bar: Token = { t: '│ ', c: 'comment' }
+  const { lines: visible, truncated } = outsideOrigin.formatOutsideBody(
+    input.text,
+    72,
+    MAX_OUTSIDE_LINES,
+  )
+  const built: CodePart = {
+    type: 'code',
+    lang: '',
+    lines: [
+      [bar, { t: header, c: 'comment' }],
+      ...visible.map((line) => [bar, { t: line, c: 'comment' }]),
+      ...(truncated ? [[bar, { t: '… more text', c: 'comment' }]] : []),
+    ],
+  }
+  outsideParts.set(key, {
+    text: input.text,
+    status: input.status,
+    origin: input.origin,
+    built,
+  })
   return built
 }
 

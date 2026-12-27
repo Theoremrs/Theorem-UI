@@ -181,12 +181,13 @@ const OUTSIDE_COMPLEX_SCRIPT =
   /[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Myanmar}\p{Script=Khmer}]/u
 
 const OUTSIDE_ALWAYS_STRIP =
-  /[\p{Cc}\p{Cs}\p{Noncharacter_Code_Point}]|[\u{E0000}-\u{E00FF}]|\u034F|\u115F|\u1160|\u17B4|\u17B5|\u180E|\u2800|\u3164|\uFFA0|(?!\u200C|\u200D)\p{Cf}/gu
+  /[\p{Cc}\p{Cs}\p{Noncharacter_Code_Point}]|[\u{E0000}-\u{E00FF}]|\u034F|\u115F|\u1160|\u17B4|\u17B5|\u180E|\u2800|\u3164|\uFFA0|\uFFFC|(?!\u200C|\u200D)\p{Cf}/gu
 
 const OUTSIDE_EMOJI_BEFORE_ZWJ = /\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?$/u
 const OUTSIDE_EMOJI_AFTER_ZWJ = /^\p{Extended_Pictographic}/u
 const OUTSIDE_WHITESPACE = /[\s\u0085]+/g
-const OUTSIDE_VISIBLE_BASE = /[^\s\u0085\p{Mn}\p{Me}\u2800]/u
+const OUTSIDE_VISIBLE_BASE =
+  /[^\s\u0085\p{Mn}\p{Me}\p{Cc}\p{Cs}\p{Cf}\p{Noncharacter_Code_Point}\u{E0000}-\u{E00FF}\u115F\u1160\u180E\u2800\u3164\uFFA0\uFFFC]/u
 const MAX_OUTSIDE_CODE_POINTS = 200
 const TRAILING_INCOMPLETE_JOIN = /(?:\u200D|\u200C|\uFE0F|\p{Emoji_Modifier}|\p{Mn}|\p{Me})+$/u
 const OUTSIDE_QUOTE_REPLACEMENTS: Record<string, string> = {
@@ -239,7 +240,7 @@ function stripDisallowedOutsideChars(text: string): string {
 
 export function hasVisibleText(text: unknown): boolean {
   if (typeof text !== 'string' || !text) return false
-  return OUTSIDE_VISIBLE_BASE.test(stripDisallowedOutsideChars(text))
+  return OUTSIDE_VISIBLE_BASE.test(text)
 }
 
 export function cleanDisplayLabel(
@@ -251,7 +252,7 @@ export function cleanDisplayLabel(
   const cleaned = stripDisallowedOutsideChars(value.replace(OUTSIDE_WHITESPACE, ' '))
     .replace(OUTSIDE_WHITESPACE, ' ')
     .trim()
-  if (!cleaned || !OUTSIDE_VISIBLE_BASE.test(cleaned)) return undefined
+  if (!cleaned || !hasVisibleText(cleaned)) return undefined
   const graphemeLimit = Math.max(2, maxGraphemes)
   if (segmenter) {
     const graphemes = [...segmenter.segment(cleaned)].map((entry) => entry.segment)
@@ -279,7 +280,9 @@ export function cleanDisplayLabel(
         .join('')
         .replace(/[\u200C\u200D]+$/, '')
     }
-    return `${out.trimEnd()}…`
+    const trimmed = out.trimEnd()
+    if (!hasVisibleText(trimmed)) return undefined
+    return `${trimmed}…`
   }
   const points = Array.from(cleaned)
   const pointLimit = Math.min(graphemeLimit, MAX_OUTSIDE_CODE_POINTS)
@@ -289,7 +292,8 @@ export function cleanDisplayLabel(
     .join('')
     .replace(TRAILING_INCOMPLETE_JOIN, '')
     .trimEnd()
-  return cut ? `${cut}…` : '…'
+  if (!hasVisibleText(cut)) return undefined
+  return `${cut}…`
 }
 
 export function quoteSafeName(name: string): string {
