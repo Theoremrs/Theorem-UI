@@ -964,6 +964,23 @@ test('a refused address Revoke and a refused Mint are both said', async () => {
   expect(container.textContent).toContain('mint was refused')
 })
 
+test('Revoke clears an earlier refused Mint', async () => {
+  const container = await open({
+    life_aliases: () => ({
+      domain: 'mail.example',
+      aliases: [{ alias: 'alpha', counterparty: 'Alpha', status: 'active' }],
+    }),
+    life_mint_alias: refused(422, 'mint was refused'),
+    life_revoke_alias: () => ({}),
+  })
+  await waitFor(() => buttonNamed(container, 'Revoke'))
+  await type(container, 'Who this address is for', 'Beta')
+  await click(buttonNamed(container, 'Mint')!)
+  await says(container, 'mint was refused')
+  await click(buttonNamed(container, 'Revoke')!)
+  expect(container.textContent).not.toContain('mint was refused')
+})
+
 test('a refused inbox Revoke and a refused Connect are both said', async () => {
   const container = await open(
     {
