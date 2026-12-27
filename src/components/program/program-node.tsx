@@ -422,7 +422,7 @@ function NodeFrame({
           <Mark className="size-3.5" />
         </span>
         <BaseNodeHeaderTitle className="min-w-0 truncate text-xs font-medium tracking-tight text-ink">
-          {node.contract.name || id}
+          {node.contract?.name || id}
         </BaseNodeHeaderTitle>
         {node.muted && (
           <span
@@ -494,7 +494,7 @@ function NodeFrame({
             type="button"
             size="icon-xs"
             variant="ghost"
-            aria-label={`Inspect ${node.contract.name || id}`}
+            aria-label={`Inspect ${node.contract?.name || id}`}
             title="Inspect operator"
             className="nodrag -mr-1 size-5 text-ink-muted hover:text-ink"
             onClick={(event) => {
@@ -518,7 +518,7 @@ function NodeFrame({
             determinate && nodeProgress
               ? Math.max(0, Math.min(nodeProgress.done, nodeProgress.total))
               : undefined
-          const progressName = `${node.contract.name || id} progress`
+          const progressName = `${node.contract?.name || id} progress`
           if (nodeProgress) {
             const valueText =
               nodeProgress.note ??
@@ -558,7 +558,7 @@ function NodeFrame({
               className="relative h-1 w-full overflow-hidden bg-primary/15"
             >
               <progress
-                aria-label={`Executing ${node.contract.name || id}`}
+                aria-label={`Executing ${node.contract?.name || id}`}
                 className="block h-full w-full overflow-hidden accent-primary motion-reduce:animate-none"
               />
             </div>
@@ -655,7 +655,7 @@ export const ProgramNodeView = memo(function ProgramNodeView({
       zoomTier={zoomTier}
       onFocusCapture={() => setFocusedInside(true)}
       onBlurCapture={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
           setFocusedInside(false)
         }
       }}
@@ -1543,7 +1543,7 @@ export const SchemaNodeView = memo(function SchemaNodeView({
       zoomTier={zoomTier}
       onFocusCapture={() => setFocusedInside(true)}
       onBlurCapture={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
           setFocusedInside(false)
         }
       }}

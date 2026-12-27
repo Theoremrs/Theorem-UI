@@ -176,4 +176,48 @@ describe('ProgramNodeView video output and progress', () => {
     expect(settled.container.querySelector('progress')).toBeNull()
     expect(settled.container.textContent).not.toContain('frame 120 of 684')
   })
+
+  test('falls back to node id when a draft node has no contract name at runtime', async () => {
+    const draftNode = {
+      ...renderNode,
+      contract: { capabilities: [] },
+    } as unknown as ProgramNode
+    openDocWithOutput(undefined)
+    useProgramDoc.getState().setRunProgress({
+      nodeId: 'render',
+      done: 10,
+      total: 100,
+      note: 'frame 10 of 100',
+    })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { container } = await render(
+      <QueryClientProvider client={client}>
+        <ReactFlowProvider>
+          <ProgramNodeView
+            id="render"
+            type="program"
+            selected={false}
+            zIndex={0}
+            isConnectable
+            positionAbsoluteX={0}
+            positionAbsoluteY={0}
+            dragging={false}
+            selectable
+            deletable
+            draggable
+            data={{
+              node: draftNode,
+              liveness: 'running',
+              connected: ['out:video'],
+            }}
+          />
+        </ReactFlowProvider>
+      </QueryClientProvider>,
+    )
+    expect(container.textContent).toContain('render')
+    expect(container.querySelector('button[aria-label="Inspect render"]')).toBeTruthy()
+    expect(container.querySelector('progress')?.getAttribute('aria-label')).toBe(
+      'render progress',
+    )
+  })
 })

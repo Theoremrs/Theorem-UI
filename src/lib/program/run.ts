@@ -63,7 +63,9 @@ export async function followRunEvents(
       { runId, cursor },
       { abortSignal: signal, timeoutInSeconds: STREAM_TIMEOUT_SECONDS },
     )
-    let gap: { next_cursor: number; message: string } | undefined
+    let gap:
+      | { next_cursor: number; message: string; code?: string }
+      | undefined
     for await (const frame of stream) {
       if ('sequence' in frame) {
         cursor = frame.sequence
@@ -81,14 +83,24 @@ export async function followRunEvents(
     }
     if (signal.aborted) return undefined
     if (gap) {
-      // The run goes on unseen. Read on from where the server stopped, unless the last
-      // read brought nothing new: then the server's own words are the answer.
-      if (gap.next_cursor === asked) throw new Error(gap.message)
-      cursor = gap.next_cursor
-      continue
+      // A quiet node (such as a long render reporting progress via run_result)
+      // can hit stream_idle_timeout repeatedly without advancing the cursor.
+      // Check the durable record before reconnecting instead of giving up.
+      if (
+        gap.code === 'stream_idle_timeout' &&
+        gap.next_cursor === (asked ?? 0)
+      ) {
+        cursor = gap.next_cursor
+      } else {
+        // The run goes on unseen. Read on from where the server stopped, unless the last
+        // read brought nothing new: then the server's own words are the answer.
+        if (gap.next_cursor === asked) throw new Error(gap.message)
+        cursor = gap.next_cursor
+        continue
+      }
     }
-    // Cut before its closing frame, as the proxy ends a stream Theorem dropped. That
-    // says nothing about the run, so its record does.
+    // Cut before its closing frame, or closed on stream_idle_timeout with no
+    // new events. That says nothing about the run, so its record does.
     const record = await whenFree(() => runResult(runId))
     if (!isLiveRun(record.status))
       return record.settlement ?? { status: record.status }

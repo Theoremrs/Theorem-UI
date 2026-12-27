@@ -34,6 +34,7 @@ import { outputsOfReceipt } from './outputs'
 import { declaredParameters } from './parameters'
 import {
   RUN_PROGRESS_POLL,
+  followRunEvents,
   reattachProgramRun,
   startProgramRun,
 } from './run'
@@ -502,6 +503,113 @@ describe('following the original run', () => {
     expect(reads).toBe(2)
     expect(useProgramDoc.getState().receipt?.run_id).toBe('run-9')
     expect(useProgramDoc.getState().run?.active).toBe(false)
+  })
+
+  const gapStream = (
+    code: 'stream_idle_timeout' | 'stream_poll_failed',
+    nextCursor: number,
+    message: string,
+  ) =>
+    new Response(
+      `event: program_run_unavailable\ndata: ${JSON.stringify({
+        run_id: 'run-gap',
+        terminal: false,
+        retryable: true,
+        code,
+        next_cursor: nextCursor,
+        message,
+      })}\n\n`,
+      { headers: { 'content-type': 'text/event-stream' } },
+    )
+
+  test('three idle gaps in a row on a live run still settle as finished with no failure', async () => {
+    let reads = 0
+    fake = installMediaFake({
+      tools: {
+        run_result: () => ({
+          run_id: 'run-idle',
+          program_id: 'content-1',
+          status: 'running',
+          outputs: [],
+          effects: [],
+        }),
+        run_receipt: () => ({
+          run_id: 'run-idle',
+          program_id: 'content-1',
+          inspections: {},
+          events: [],
+          final_liveness: {},
+        }),
+      },
+      routes: {
+        [`GET ${EVENTS}`]: () => {
+          reads += 1
+          if (reads <= 3) {
+            return gapStream(
+              'stream_idle_timeout',
+              0,
+              'stream closed after idle timeout',
+            )
+          }
+          return settledStream(
+            [
+              {
+                sequence: 1,
+                node_id: 'generate',
+                kind: 'node_finished',
+                cached: false,
+              },
+            ],
+            { status: 'finished' },
+          )
+        },
+      },
+    })
+    open({ last_run_id: 'run-idle' })
+    await reattachProgramRun('run-idle')
+    const doc = useProgramDoc.getState()
+    expect(reads).toBe(4)
+    expect(doc.receipt?.run_id).toBe('run-idle')
+    expect(doc.run?.active).toBe(false)
+    expect(doc.run?.detached).toBeFalsy()
+    expect(doc.run?.failure).toBeUndefined()
+    expect(doc.run?.events.map((event) => event.sequence)).toEqual([1])
+  })
+
+  test('an idle gap on an interrupted run returns its interrupted status', async () => {
+    fake = installMediaFake({
+      tools: {
+        run_result: () => ({
+          run_id: 'run-int',
+          program_id: 'content-1',
+          status: 'interrupted',
+          outputs: [],
+          effects: [],
+        }),
+      },
+      routes: {
+        [`GET ${EVENTS}`]: () =>
+          gapStream('stream_idle_timeout', 0, 'stream closed after idle timeout'),
+      },
+    })
+    const settlement = await followRunEvents(
+      'run-int',
+      new AbortController().signal,
+      () => {},
+    )
+    expect(settlement).toEqual({ status: 'interrupted' })
+  })
+
+  test('a repeated stream_poll_failed gap still throws the server message', async () => {
+    fake = installMediaFake({
+      routes: {
+        [`GET ${EVENTS}`]: () =>
+          gapStream('stream_poll_failed', 0, 'event log read failed'),
+      },
+    })
+    await expect(
+      followRunEvents('run-err', new AbortController().signal, () => {}),
+    ).rejects.toThrow('event log read failed')
   })
 
   test('a start refused for capacity is retried as the same run', async () => {

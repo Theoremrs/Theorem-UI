@@ -875,7 +875,7 @@ export function NodeInspector() {
     doc.selected ? doc.receipt?.inspections[doc.selected] : undefined,
   )
   const runtimeReceipt = useProgramDoc((doc) =>
-    doc.selected ? doc.receipt?.runtime_receipts[doc.selected] : undefined,
+    doc.selected ? doc.receipt?.runtime_receipts?.[doc.selected] : undefined,
   )
   const refusal = useProgramDoc((doc) =>
     doc.run && doc.run.failureNode === doc.selected
@@ -903,7 +903,7 @@ export function NodeInspector() {
   return (
     <div key={node.id}>
       <Section
-        title={node.contract.name || formatDisplayLabel(node.id)}
+        title={node.contract?.name || formatDisplayLabel(node.id)}
         action={
           <Button size="xs" variant="ghost" onClick={() => removeNode(node.id)}>
             Delete
