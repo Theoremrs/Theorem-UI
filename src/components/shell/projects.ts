@@ -1,6 +1,12 @@
 // SOURCING: @tanstack/react-query (server state for Theorem projects and the session tenant via @theoremharness/sdk)
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { bootstrap, isSignedOut, mutate, theorem } from '@/lib/theorem/client'
+import {
+  bootstrap,
+  hasStatus,
+  isSignedOut,
+  mutate,
+  theorem,
+} from '@/lib/theorem/client'
 import type { Theorem } from '@/lib/theorem/client'
 import { inboxOf, organizationKey } from '@/lib/theorem/organization'
 import type { OrganizationRead } from '@/lib/theorem/organization'
@@ -17,6 +23,9 @@ const MAX_PROJECT_PAGES = 20
 
 /** Default home for chats when a tenant has no projects yet. */
 const DEFAULT_PROJECT = 'Chats'
+
+/** How soon to ask a server that is not answering yet again. */
+const STARTING_RETRY_MS = 3_000
 
 export function useProjects() {
   return useQuery({
@@ -39,6 +48,9 @@ export function useProjects() {
     staleTime: 60_000,
     // Signed out is an answer, not a failure: the layout shows the sign-in.
     retry: (failures, error) => !isSignedOut(error) && failures < 1,
+    // The whole layout waits on this, and a server that is starting answers soon.
+    refetchInterval: ({ state }) =>
+      hasStatus(state.error, 502, 503, 504) ? STARTING_RETRY_MS : false,
   })
 }
 
