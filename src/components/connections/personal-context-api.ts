@@ -92,7 +92,10 @@ const unchecked = (error: unknown) =>
  * this person's is thrown away before it can be cached or shown. A switch and a
  * switch back within one read would not be seen.
  */
-async function readFor<T>(owner: string, read: () => Promise<T>): Promise<T> {
+export async function readFor<T>(
+  owner: string,
+  read: () => Promise<T>,
+): Promise<T> {
   const confirm = async () => {
     // Asked past the shared cache, which other work in the app relies on.
     const session = await theorem().session.bootstrap(
