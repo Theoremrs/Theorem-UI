@@ -8,17 +8,43 @@ import type { Rpc } from './protocol'
 const NOTE =
   "Not sent: the App was restoring the person's choices into a new revision."
 
-/** A call that expects a result, held back. It is not reported as the App's error. */
+/** A call held back during a restore. It is not reported as the App's error. */
 export class DroppedByRestore extends Error {
   override name = 'DroppedByRestore'
 }
 
+export interface RestoreWriteGate {
+  restoring: () => boolean
+  /**
+   * Whether a persistence write during a restore may go out because the old
+   * revision never stored what was typed into a restored field.
+   */
+  allowUnsaved?: (params: unknown) => boolean
+  /** Waits until a standby replacement has taken over, if it has not yet. */
+  whenActive?: () => Promise<void> | undefined
+  /** Notes that a persistence write was sent to the page. */
+  notedWrite?: (fromRestore: boolean) => void
+}
+
 const refused = () => Promise.reject(new DroppedByRestore(NOTE))
+
+/** Persistence calls that store what a person typed in a field. */
+function isPersistenceWrite(method: string, params: unknown): boolean {
+  switch (method) {
+    case 'state.set':
+    case 'state.delete':
+    case 'files.write':
+      return true
+    case 'db.call':
+      return (params as { method?: unknown }).method === 'mutate'
+    default:
+      return false
+  }
+}
 
 /**
  * What a held call answers in place of the page; undefined for a call that only
- * reads, which is sent. A write that returns nothing resolves; one that returns
- * a result answers as its method answers a refusal.
+ * reads, which is sent. A dropped write never answers as if it succeeded.
  */
 function held(
   method: string,
@@ -29,14 +55,13 @@ function held(
     case 'state.delete':
     case 'files.write':
     case 'dossier.ask':
-      return () => Promise.resolve(null)
+    case 'artifacts.record':
+    case 'artifacts.result':
+    case 'trace.recording':
+      return refused
     case 'db.call':
       return (params as { method?: unknown }).method === 'mutate'
-        ? () =>
-            Promise.resolve({
-              ok: true,
-              value: { txnId: 0, graphVersion: 0 },
-            })
+        ? refused
         : undefined
     case 'run.request':
       return () =>
@@ -55,20 +80,34 @@ function held(
       return isComputeReadOnly((params as { request?: unknown }).request)
         ? undefined
         : refused
-    case 'artifacts.record':
-    case 'artifacts.result':
-    case 'trace.recording':
-      return refused
     default:
       return undefined
   }
 }
 
-/** Holds back the writes `rpc` would send while `restoring` says so. */
-export function holdRestoreWrites(rpc: Rpc, restoring: () => boolean): void {
+/** Holds back the writes `rpc` would send while `gate` says so. */
+export function holdRestoreWrites(
+  rpc: Rpc,
+  gate: (() => boolean) | RestoreWriteGate,
+): void {
+  const policy: RestoreWriteGate =
+    typeof gate === 'function' ? { restoring: gate } : gate
   const request = rpc.request.bind(rpc)
   rpc.request = ((method: string, params?: unknown, client?: undefined) => {
-    const answer = restoring() ? held(method, params) : undefined
-    return answer ? answer() : request(method, params, client)
+    const answer = held(method, params)
+    if (!answer) return request(method, params, client)
+    const persists = isPersistenceWrite(method, params)
+    if (!policy.restoring()) {
+      if (persists) policy.notedWrite?.(false)
+      return request(method, params, client)
+    }
+    if (!persists || !policy.allowUnsaved?.(params)) return answer()
+    const send = () => {
+      if (policy.restoring() && !policy.allowUnsaved?.(params)) return answer()
+      policy.notedWrite?.(true)
+      return request(method, params, client)
+    }
+    const wait = policy.whenActive?.()
+    return wait ? wait.then(send) : send()
   }) as Rpc['request']
 }

@@ -69,3 +69,53 @@ test('what is carried into controlled fields is held by React, so a render keeps
     'dunes',
   )
 })
+
+test('an uncommitted controlled input updates React on restore and fires native change once on blur without duplicating React onChange', async () => {
+  let reactChanges = 0
+  function Controlled() {
+    const [value, setValue] = useState('')
+    return (
+      <input
+        id="controlled"
+        value={value}
+        onChange={(event) => {
+          reactChanges++
+          setValue(event.target.value)
+        }}
+      />
+    )
+  }
+
+  const view = await render(<Controlled />)
+  const input = view.container.querySelector<HTMLInputElement>('#controlled')!
+  const nativeChanges: Array<string> = []
+  input.addEventListener('change', () => nativeChanges.push(input.value))
+
+  const tracker = keepPlace(document)
+  await act(async () =>
+    tracker.restore({
+      fields: [
+        {
+          keys: ['id:controlled'],
+          kind: 'input:text',
+          changed: true,
+          value: 'invoice 7',
+          uncommitted: true,
+          focused: true,
+        },
+      ],
+    }),
+  )
+  tracker.focus()
+
+  expect(input.value).toBe('invoice 7')
+  expect(reactChanges).toBe(1)
+  expect(nativeChanges).toEqual([])
+
+  await act(async () => {
+    input.blur()
+  })
+
+  expect(nativeChanges).toEqual(['invoice 7'])
+  expect(reactChanges).toBe(1)
+})
