@@ -985,13 +985,13 @@ Object.assign(window, { __session: session })
 document.getElementById('root')!.innerHTML =
   '<h1>Lookup ${version}</h1><input id="query" aria-label="Query"><button id="other" type="button">Other</button><p id="status">Nothing to save</p>'
 const input = document.getElementById('query') as HTMLInputElement
-const status = document.getElementById('status')!
+const out = document.getElementById('status')!
 void host.state('recent').then((c: any) => {
   session.saved = { last: c.get('last') ?? '' }
   input.value = c.get('last') ?? ''
   input.addEventListener('change', () => {
     session.events.push('change:' + input.value)
-    void c.set('last', input.value).then(() => { status.textContent = 'Saved ' + input.value })
+    void c.set('last', input.value).then(() => { out.textContent = 'Saved ' + input.value })
   })
   ${steal}
   session.readyAt = Date.now()
@@ -1017,7 +1017,7 @@ Object.assign(window, { __session: session })
 document.getElementById('root')!.innerHTML =
   '<h1>Debounced ${version}</h1><input id="query" aria-label="Query"><p id="status">Idle</p>'
 const input = document.getElementById('query') as HTMLInputElement
-const status = document.getElementById('status')!
+const out = document.getElementById('status')!
 let timer: any
 void (async () => {
   const c = await host.state('recent')
@@ -1029,7 +1029,7 @@ void (async () => {
     timer = setTimeout(() => {
       session.saves.push(next)
       const writers = c.get('writers') ?? []
-      void c.set('last', next).then(() => { status.textContent = 'Saved ' + next })
+      void c.set('last', next).then(() => { out.textContent = 'Saved ' + next })
       if (!writers.includes('${version}'))
         void c.set('writers', [...writers, '${version}'])
     }, 800)
@@ -1290,7 +1290,7 @@ Object.assign(window, { __session: session })
 document.getElementById('root')!.innerHTML =
   '<h1>TryCatch ${version}</h1><input id="query" aria-label="Query"><p id="status">Idle</p>'
 const input = document.getElementById('query') as HTMLInputElement
-const status = document.getElementById('status')!
+const out = document.getElementById('status')!
 void host.state('recent').then((c: any) => {
   let prev = ''
   input.addEventListener('input', async () => {
@@ -1298,11 +1298,11 @@ void host.state('recent').then((c: any) => {
     try {
       await c.set('last', val)
       prev = val
-      status.textContent = 'Saved ' + val
+      out.textContent = 'Saved ' + val
     } catch (err: any) {
       session.errors.push(String(err))
       input.value = prev
-      status.textContent = 'Could not save'
+      out.textContent = 'Could not save'
     }
   })
   session.readyAt = Date.now()
