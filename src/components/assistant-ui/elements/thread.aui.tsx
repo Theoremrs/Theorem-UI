@@ -1242,7 +1242,7 @@ const SentBy: FC = () => {
   const marked = useAuiState((s) => s.message.metadata.custom?.[ORIGIN_METADATA])
   const origin = readDisplayOrigin(marked)
   if (!origin) return null
-  const { prefix, name } = originLabelParts(origin)
+  const { prefix, name, suffix } = originLabelParts(origin)
   return (
     <span
       data-slot="aui_user-message-origin"
@@ -1250,6 +1250,7 @@ const SentBy: FC = () => {
     >
       {prefix}
       {name && <bdi>{name}</bdi>}
+      {suffix}
     </span>
   )
 }

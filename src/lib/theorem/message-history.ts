@@ -40,6 +40,13 @@ function sentOrigins(messages: Parameters<typeof toAssistantMessages>[0]) {
   const sent = new Map<string, DisplayOrigin>()
   for (const message of messages) {
     if (message.role !== 'user') continue
+    // A user_input part renders its own OutsideInput box, so skip message-level SentBy.
+    const hasOrigin = (part: { payload?: unknown }) => {
+      const p = part.payload as { origin?: unknown } | undefined
+      return Boolean(p && Object.hasOwn(p, 'origin') && p.origin !== undefined && p.origin !== null)
+    }
+    if (message.parts.some((part) => part.type === 'user_input' && hasOrigin(part)))
+      continue
     for (const part of message.parts) {
       // The stored payload keeps the mark; the SDK's mapping drops it.
       const payload = part.payload as { origin?: unknown } | undefined

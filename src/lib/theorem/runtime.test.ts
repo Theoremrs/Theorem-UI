@@ -26,9 +26,10 @@ import { usePendingStyle } from './response-styles'
 import {
   bootstrap,
   clearRefusedOriginSend,
+  clearSessionOnSignOut,
+  holdRefusedOriginSend,
   mutateThread,
   pendingSendKey,
-  sweepRefusedOrigins,
   takeRefusedText,
   theorem,
 } from './client'
@@ -2029,7 +2030,7 @@ test('a refused send with an origin survives reload for its account and thread, 
   )
   expect(firstOpen.composer()?.textContent).toBe('')
   expect(takeRefusedText(threadId)).toBeUndefined()
-  expect(refusedCard.textContent).toContain('From the App Budget App')
+  expect(refusedCard.textContent).toContain('From the App “Budget App”')
   expect(refusedCard.querySelector('bdi')?.textContent).toBe('Budget App')
   expect(refusedCard.querySelector('[role="alert"]')?.textContent).toContain('not sent')
   expect(
@@ -2053,7 +2054,7 @@ test('a refused send with an origin survives reload for its account and thread, 
   const reloadedCard = await waitFor(() =>
     document.body.querySelector<HTMLElement>('[data-slot="refused-origin-send"]'),
   )
-  expect(reloadedCard.textContent).toContain('From the App Budget App')
+  expect(reloadedCard.textContent).toContain('From the App “Budget App”')
   expect(
     reloadedCard.querySelector('[data-slot="refused-origin-text"]')?.textContent,
   ).toBe('Recalculate totals')
@@ -2097,7 +2098,7 @@ test('a refused send with an origin survives reload for its account and thread, 
 
 test('refused origin send survives throwing storage in memory, drops on conversation delete, sweeps on account switch/sign-out, and restores on BFCache pageshow', async () => {
   clearRefusedOriginSends()
-  sweepRefusedOrigins(null)
+  clearSessionOnSignOut()
   bootstrapPrincipal = 'person'
   await bootstrap(true)
 
@@ -2268,14 +2269,64 @@ test('refused origin send survives throwing storage in memory, drops on conversa
     globalThis.fetch = (async () =>
       new Response(null, { status: 500 })) as unknown as typeof fetch
     await signOut()
+    globalThis.fetch = savedFetch
     expect(window.sessionStorage.getItem(signOutKey)).not.toBeNull()
 
-    // Successful /auth/sign-out sweeps refused-origin records before navigating.
-    globalThis.fetch = (async () =>
-      new Response(null, { status: 200 })) as unknown as typeof fetch
-    await signOut()
+    // Successful /auth/sign-out sweeps refused-origin records, clears this tab's
+    // live session/card, and broadcasts the cross-tab storage signal before leaving.
+    await openChat(signOutThread)
+    await waitFor(() =>
+      document.body.querySelector('[data-slot="refused-origin-send"]'),
+    )
+    const signaledKeys: string[] = []
+    const savedLocalDesc = Object.getOwnPropertyDescriptor(
+      window,
+      'localStorage',
+    )
+    const origLocal = window.localStorage
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (key: string) => origLocal.getItem(key),
+        setItem: (key: string, value: string) => {
+          signaledKeys.push(key)
+          origLocal.setItem(key, value)
+        },
+        removeItem: (key: string) => origLocal.removeItem(key),
+        clear: () => origLocal.clear(),
+        key: (index: number) => origLocal.key(index),
+        get length() {
+          return origLocal.length
+        },
+      },
+    })
+    try {
+      globalThis.fetch = (async () =>
+        new Response(null, { status: 200 })) as unknown as typeof fetch
+      await act(async () => {
+        await signOut()
+      })
+    } finally {
+      if (savedLocalDesc)
+        Object.defineProperty(window, 'localStorage', savedLocalDesc)
+    }
     expect(window.sessionStorage.getItem(signOutKey)).toBeNull()
+    expect(signaledKeys).toContain('theorem.session-sign-out')
+    expect(
+      document.body.querySelector('[data-slot="refused-origin-send"]'),
+    ).toBeNull()
     expect(assigned.at(-1)).toBe('/')
+    // Direct holdRefusedOriginSend refuses writes while signed out.
+    expect(
+      holdRefusedOriginSend(signOutThread, {
+        text: 'Stale after sign-out',
+        reason: 'Refused',
+        origin: { kind: 'app', name: 'Budget App' },
+        owner: { tenantId: 'tenant', principalId: 'person' },
+      }),
+    ).toBe(false)
+    expect(window.sessionStorage.getItem(signOutKey)).toBeNull()
+    await cleanup()
   } finally {
     globalThis.fetch = savedFetch
     Object.defineProperty(window, 'location', {
@@ -2308,6 +2359,79 @@ test('refused origin send survives throwing storage in memory, drops on conversa
   )
   expect(window.sessionStorage.getItem(tabKey)).toBeNull()
   await cleanup()
+
+  // A late RefusedSend arriving after cross-tab sign-out (or another account
+  // signing in) neither writes to sessionStorage nor shows a card on screen.
+  bootstrapPrincipal = 'person'
+  await bootstrap(true)
+  const lateThread = `thread-late-refusal-${crypto.randomUUID()}`
+  const lateKey = `theorem.refused-origin:${lateThread}`
+  const lateOrigin = { kind: 'app', name: 'Budget App' }
+  const lateOpts: ChatModelRunOptions = {
+    ...options('Late refusal after sign-out'),
+    runConfig: { custom: { theoremTurnOptions: { origin: lateOrigin } } },
+  }
+  ;(lateOpts.messages[0] as unknown as { metadata: { custom: Record<string, unknown> } }).metadata = {
+    custom: { [ORIGIN_METADATA]: lateOrigin },
+  }
+  lostReplies = 1
+  await expect(drain(runTurn(lateThread, lateOpts))).rejects.toThrow()
+  let releaseRefusal!: () => void
+  const origFetch = globalThis.fetch
+  const refusalGate = new Promise<void>((resolve) => {
+    releaseRefusal = resolve
+  })
+  let sawPost = false
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    const method = init?.method ?? (input instanceof Request ? input.method : 'GET')
+    if (method === 'POST' && url.includes(`/threads/${lateThread}/messages`)) {
+      sawPost = true
+      await refusalGate
+      return revisionConflict()
+    }
+    return origFetch(input, init)
+  }) as unknown as typeof fetch
+  try {
+    const inFlight = retrySavedSend(lateThread)
+    await waitFor(() => (sawPost ? true : null))
+    // Another tab signs out while retrySavedSend is still waiting on the server.
+    await act(async () => {
+      const storageEvent = new Event('storage')
+      Object.defineProperty(storageEvent, 'key', {
+        value: 'theorem.session-sign-out',
+      })
+      Object.defineProperty(storageEvent, 'newValue', {
+        value: String(Date.now()),
+      })
+      window.dispatchEvent(storageEvent)
+    })
+    releaseRefusal()
+    await expect(inFlight).rejects.toThrow()
+    expect(window.sessionStorage.getItem(lateKey)).toBeNull()
+    await openChat(lateThread)
+    const lateCard = document.body.querySelector(
+      '[data-slot="refused-origin-send"]',
+    )
+    await cleanup()
+    expect(lateCard === null).toBe(true)
+
+    // Also verify holdRefusedOriginSend refuses a mismatched owner when Account B is live.
+    bootstrapPrincipal = 'other-person'
+    await bootstrap(true)
+    expect(
+      holdRefusedOriginSend(lateThread, {
+        text: 'Account A refusal',
+        reason: 'Refused',
+        origin: { kind: 'app', name: 'Budget App' },
+        owner: { tenantId: 'tenant', principalId: 'person' },
+      }),
+    ).toBe(false)
+    expect(window.sessionStorage.getItem(lateKey)).toBeNull()
+  } finally {
+    globalThis.fetch = origFetch
+    await cleanup()
+  }
 
   // 6. Real sign-out (401 from bootstrap) sweeps all stored refused-origin records.
   await bootstrap(true)

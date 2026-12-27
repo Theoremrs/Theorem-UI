@@ -4,11 +4,11 @@
 // posts only on a trusted person press of Send after 500 ms unchanged while
 // the page is visible.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useVisibleSettle } from '@/components/assistant-ui/utils/use-visible-settle'
 import { Button } from '@/components/ui/button'
 import { subscribeSessionOwner } from '@/lib/theorem/client'
 import type { MessageOrigin } from '@/lib/theorem/message-origin'
-
-const APP_ASK_SETTLE_MS = 500
+import { quoteSafeName } from '@/lib/theorem/outside-origin'
 
 /** A snapshotted message request from a running App waiting for the person. */
 export interface PendingAppAsk {
@@ -17,26 +17,6 @@ export interface PendingAppAsk {
   readonly conversation?: string
   readonly origin: MessageOrigin
   readonly text: string
-}
-
-export function announcementForAsk(ask: PendingAppAsk | undefined): string {
-  if (!ask) return ''
-  return ask.origin.name === 'App'
-    ? 'This App wants to send a message to this chat.'
-    : `${ask.origin.name} wants to send a message to this chat.`
-}
-
-export function AskLiveNotice({ text }: { text: string }) {
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      aria-atomic="true"
-      className="sr-only pointer-events-none"
-    >
-      {text}
-    </div>
-  )
 }
 
 function overflowsBelow(el: HTMLElement | null): boolean {
@@ -61,19 +41,17 @@ export function AppAskConfirm({
   pending,
   onSend,
   onCancel,
-  announce = true,
+  moreWaiting = 0,
 }: {
   pending: PendingAppAsk | undefined
   onSend: () => void
   onCancel: () => void
-  announce?: boolean
+  moreWaiting?: number
 }) {
   const headingId = useId()
   const textBoxRef = useRef<HTMLDivElement | null>(null)
   const pressRef = useRef(freshPress())
-  const pageHiddenRef = useRef(false)
   const [ownerEpoch, setOwnerEpoch] = useState(0)
-  const [readyKey, setReadyKey] = useState<string | null>(null)
   const [hasMoreBelow, setHasMoreBelow] = useState(false)
 
   useEffect(() => {
@@ -95,59 +73,21 @@ export function AppAskConfirm({
   const askKey = pending
     ? `${pending.id}\u0000${pending.documentId ?? ''}\u0000${pending.origin.name}\u0000${pending.text}\u0000${ownerEpoch}`
     : null
-  const ready = askKey !== null && readyKey === askKey
+  const ready = useVisibleSettle(askKey)
 
   useLayoutEffect(() => {
     const held = pressRef.current.keyHeld
     pressRef.current = { ...freshPress(), keyHeld: held, blockedKey: held }
-    if (!askKey) return
-    if (textBoxRef.current) textBoxRef.current.scrollTop = 0
+    if (askKey && textBoxRef.current) textBoxRef.current.scrollTop = 0
+  }, [askKey])
 
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const clear = (hidePage = false) => {
-      if (hidePage) pageHiddenRef.current = true
-      if (timer !== undefined) {
-        clearTimeout(timer)
-        timer = undefined
-      }
+  useLayoutEffect(() => {
+    if (!ready) {
       pressRef.current.spaceArmed = false
       pressRef.current.pointerReady = false
       if (pressRef.current.keyHeld) pressRef.current.blockedKey = true
-      setReadyKey(null)
     }
-    const start = (showPage = false) => {
-      if (showPage) pageHiddenRef.current = false
-      clear()
-      if (
-        pageHiddenRef.current ||
-        (typeof document !== 'undefined' &&
-          document.visibilityState === 'hidden')
-      )
-        return
-      timer = setTimeout(() => {
-        timer = undefined
-        setReadyKey(askKey)
-      }, APP_ASK_SETTLE_MS)
-    }
-
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') clear()
-      else start(true)
-    }
-    const onPageShow = () => start(true)
-    const onPageHide = () => clear(true)
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    window.addEventListener('pageshow', onPageShow)
-    window.addEventListener('pagehide', onPageHide)
-    start()
-
-    return () => {
-      if (timer !== undefined) clearTimeout(timer)
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-      window.removeEventListener('pageshow', onPageShow)
-      window.removeEventListener('pagehide', onPageHide)
-    }
-  }, [askKey])
+  }, [ready])
 
   useLayoutEffect(() => {
     if (!askKey || !textBoxRef.current) return
@@ -168,10 +108,22 @@ export function AppAskConfirm({
   }, [askKey])
 
   const unnamedApp = pending?.origin.name === 'App'
+  const safeName = pending ? quoteSafeName(pending.origin.name) : ''
 
   return (
     <>
-      {announce && <AskLiveNotice text={announcementForAsk(pending)} />}
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="sr-only pointer-events-none"
+      >
+        {pending
+          ? unnamedApp
+            ? 'This App wants to send a message to this chat.'
+            : `“${safeName}” wants to send a message to this chat.`
+          : ''}
+      </div>
       {pending && (
         <section
           aria-labelledby={headingId}
@@ -182,9 +134,13 @@ export function AppAskConfirm({
             {unnamedApp ? (
               <span className="font-medium text-ink">This App</span>
             ) : (
-              <bdi className="font-medium break-words text-ink">
-                {pending.origin.name}
-              </bdi>
+              <>
+                {'“'}
+                <bdi className="font-medium break-words text-ink">
+                  {safeName}
+                </bdi>
+                {'”'}
+              </>
             )}{' '}
             wants to send this message to the chat:
           </p>
@@ -212,8 +168,18 @@ export function AppAskConfirm({
           </div>
           <div
             data-slot="app-ask-actions"
-            className="flex flex-wrap items-center justify-end gap-2"
+            className="flex items-center justify-end gap-2"
           >
+            {moreWaiting > 0 && (
+              <span
+                data-slot="app-ask-waiting"
+                className="mr-auto min-w-0 truncate text-[11px] leading-4 text-ink-muted"
+              >
+                {moreWaiting === 1
+                  ? '1 more app is waiting'
+                  : `${moreWaiting} more apps are waiting`}
+              </span>
+            )}
             <Button
               type="button"
               size="xs"
@@ -247,8 +213,15 @@ export function AppAskConfirm({
                 pressRef.current.spaceArmed = event.key === ' '
               }}
               onKeyUp={(event) => {
-                if (event.key === 'Enter' || event.key === ' ')
-                  pressRef.current.keyHeld = false
+                if (event.key !== 'Enter' && event.key !== ' ') return
+                pressRef.current.keyHeld = false
+                if (pressRef.current.blockedKey) {
+                  if (event.key === ' ') event.preventDefault()
+                  setTimeout(() => {
+                    if (!pressRef.current.keyHeld)
+                      pressRef.current.blockedKey = false
+                  }, 0)
+                }
               }}
               onBlur={() => {
                 pressRef.current = freshPress()

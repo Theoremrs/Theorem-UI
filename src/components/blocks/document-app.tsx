@@ -91,6 +91,7 @@ import type { PendingAppAsk } from './app-ask-confirm'
 import {
   publishPendingAsk,
   readAskConversation,
+  useAskConversation,
   useHasExternalAskHost,
 } from './app-ask-slots'
 import { AppElement } from './app-element'
@@ -941,12 +942,7 @@ function useAppDossier(
   const threadShown = useAuiState((s) => s.optional.thread !== undefined)
   const available = threadShown && !elsewhere
   const running = useAuiState((s) => s.optional.thread?.isRunning ?? false)
-  const mainThreadId = useAuiState((s) => s.optional.threads?.mainThreadId)
-  const conversation = threadShown
-    ? mainThreadId && mainThreadId !== 'DEFAULT_THREAD_ID'
-      ? mainThreadId
-      : readAskConversation(aui)
-    : undefined
+  const conversation = useAskConversation()
   const runtimeRef = useRef({ aui, openSource, elsewhere, appRunning })
   useLayoutEffect(() => {
     runtimeRef.current = { aui, openSource, elsewhere, appRunning }

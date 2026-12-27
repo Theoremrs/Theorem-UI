@@ -8,6 +8,11 @@ import type { AppendMessage, ThreadMessageLike } from '@assistant-ui/react'
 import { defaultGenerativeUILibrary } from '@assistant-ui/generative-ui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ORIGIN_METADATA } from '@/lib/theorem/message-origin'
+import {
+  CardPressContext,
+  createCardPress,
+  withCardButtonGate,
+} from './card-press'
 import { createPressGate } from '@/lib/theorem/person-press'
 import { Thread } from '../assistant-ui/elements/thread.aui'
 import { TheoremPartRenderers } from './theorem-parts'
@@ -315,9 +320,9 @@ test('messages with any stored origin show isolated bdi labels and hide Edit, wh
     ...container.querySelectorAll('[data-slot="aui_user-message-origin"]'),
   ]
   expect(originNodes.map((el) => el.textContent)).toEqual([
-    'From the App Trip planner',
-    'From the card ops',
-    'From Nightly job',
+    'From the App “Trip planner”',
+    'From the card “ops”',
+    'From “Nightly job”',
     'Not written by you',
   ])
   // Named origins are wrapped in <bdi> so directional marks stay isolated.
@@ -868,7 +873,10 @@ test('card undoable buttons isolate trust per mounted button without adding layo
     await press(btnA, false) // untrusted click must not cancel
     await nextTask()
     await act(async () => {
-      const fakeEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+      const fakeEsc = new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+      })
       Object.defineProperty(fakeEsc, 'isTrusted', { value: false })
       btnA.dispatchEvent(fakeEsc)
     })
@@ -909,6 +917,223 @@ test('card undoable buttons isolate trust per mounted button without adding layo
     await nextTask()
     await flushCountdowns()
     expect(sent).toHaveLength(5)
+  } finally {
+    timerSpy.mockRestore()
+  }
+})
+
+test('card undoable buttons stay synchronized when $action arrives later or undoable toggles while counting down', async () => {
+  const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+  const action = (name: string) => ({
+    type: 'a2ui:action',
+    name,
+    surfaceId: 'undo-desync',
+  })
+  const sent: AppendMessage[] = []
+  const countdowns: Array<() => void> = []
+  const realSetTimeout = globalThis.setTimeout
+  const timerSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((
+    fn: (...args: unknown[]) => void,
+    ms?: number,
+    ...args: unknown[]
+  ) => {
+    if (ms === 1000) {
+      countdowns.push(() => fn(...args))
+      return countdowns.length as unknown as ReturnType<typeof setTimeout>
+    }
+    return realSetTimeout(fn, ms, ...args)
+  }) as typeof setTimeout)
+
+  const flushCountdowns = async () => {
+    for (let step = 0; step < 6; step += 1) {
+      const pending = countdowns.splice(0, countdowns.length)
+      if (!pending.length) break
+      await act(async () => {
+        for (const fn of pending) fn()
+      })
+    }
+  }
+
+  try {
+    // Case 4a: undoable=true without $action initially, clicked once, then $action arrives on re-render.
+    const { container, rerender } = await render(
+      <Harness
+        messages={[
+          presentTreeMessage({
+            $type: 'Col',
+            children: [{ $type: 'Button', label: 'Archive', undoable: true }],
+          }),
+        ]}
+        onNew={async (message) => {
+          sent.push(message)
+        }}
+      />,
+    )
+    const btn1 = await waitFor(() => buttonNamed(container, 'Archive'))
+    await press(btn1, true)
+    await nextTask()
+    expect(btn1.getAttribute('data-aui-state')).toBeNull()
+
+    await rerender(
+      <Harness
+        messages={[
+          presentTreeMessage({
+            $type: 'Col',
+            children: [
+              {
+                $type: 'Button',
+                label: 'Archive',
+                undoable: true,
+                $action: action('archive-later'),
+              },
+            ],
+          }),
+        ]}
+        onNew={async (message) => {
+          sent.push(message)
+        }}
+      />,
+    )
+    await press(btn1, true)
+    await nextTask()
+    expect(btn1.getAttribute('data-aui-state')).toBe('pending')
+    await flushCountdowns()
+    expect(sent).toHaveLength(1)
+
+    // Case 4b: undoable flips false then true while ButtonRender's countdown is pending ->
+    // clicking while pending cancels cleanly, and the next click arms and sends.
+    await press(btn1, true)
+    await nextTask()
+    expect(btn1.getAttribute('data-aui-state')).toBe('pending')
+
+    await rerender(
+      <Harness
+        messages={[
+          presentTreeMessage({
+            $type: 'Col',
+            children: [
+              {
+                $type: 'Button',
+                label: 'Archive',
+                undoable: false,
+                $action: action('archive-later'),
+              },
+            ],
+          }),
+        ]}
+        onNew={async (message) => {
+          sent.push(message)
+        }}
+      />,
+    )
+    await rerender(
+      <Harness
+        messages={[
+          presentTreeMessage({
+            $type: 'Col',
+            children: [
+              {
+                $type: 'Button',
+                label: 'Archive',
+                undoable: true,
+                $action: action('archive-later'),
+              },
+            ],
+          }),
+        ]}
+        onNew={async (message) => {
+          sent.push(message)
+        }}
+      />,
+    )
+    await press(btn1, true)
+    await nextTask()
+    expect(btn1.getAttribute('data-aui-state')).toBeNull()
+    await flushCountdowns()
+    expect(sent).toHaveLength(1)
+
+    await press(btn1, true)
+    await nextTask()
+    expect(btn1.getAttribute('data-aui-state')).toBe('pending')
+    await flushCountdowns()
+    expect(sent).toHaveLength(2)
+
+    // Case 4c: an undoable button with no $action does not consume the press gate,
+    // and an undoable button reads data-aui-state="pending" directly on click.
+    const directPress = createCardPress()
+    const directDispatched: string[] = []
+    let pendingAttr: string | undefined = 'pending'
+    let capturedDispatch: ((action: { type: string }) => void) | undefined
+    const gated = withCardButtonGate({
+      Button: {
+        render: (p: {
+          label?: string
+          $dispatch?: (action: { type: string }) => void
+        }) => {
+          capturedDispatch = p.$dispatch
+          return (
+            <button
+              type="button"
+              data-aui-state={pendingAttr}
+              onClick={() => {}}
+            >
+              {p.label}
+            </button>
+          )
+        },
+      },
+    } as never)
+    const GatedButton = gated.Button!.render
+    let unconsumedDuringNoAction = false
+    const directTree = (watchBubble: boolean) => (
+      <CardPressContext.Provider value={directPress}>
+        <div
+          {...directPress.press.handlers}
+          onClick={() => {
+            if (watchBubble)
+              unconsumedDuringNoAction = directPress.consumeAction()
+          }}
+        >
+          <GatedButton
+            key="no-action"
+            label="No Action Undo"
+            undoable
+            $dispatch={() => {
+              directDispatched.push('no-action')
+            }}
+          />
+          <GatedButton
+            key="state-driven"
+            label="State Driven Undo"
+            undoable
+            $action={{ type: 'a2ui:action', name: 'state-driven' }}
+            $dispatch={() => {
+              directDispatched.push('state-driven')
+            }}
+          />
+        </div>
+      </CardPressContext.Provider>
+    )
+    const directView = await render(directTree(true))
+    const noActionBtn = buttonNamed(directView.container, 'No Action Undo')!
+    await press(noActionBtn, true)
+    expect(unconsumedDuringNoAction).toBe(true)
+    await nextTask()
+
+    // Clicking while data-aui-state="pending" cancels (disarming $dispatch);
+    // clicking while idle arms ($dispatch runs).
+    await directView.rerender(directTree(false))
+    const stateBtn = buttonNamed(directView.container, 'State Driven Undo')!
+    await press(stateBtn, true)
+    capturedDispatch?.({ type: 'a2ui:action' })
+    expect(directDispatched).toEqual([])
+    await nextTask()
+
+    pendingAttr = undefined
+    await directView.rerender(directTree(false))
+    await press(stateBtn, true)
+    capturedDispatch?.({ type: 'a2ui:action' })
+    expect(directDispatched).toEqual(['state-driven'])
   } finally {
     timerSpy.mockRestore()
   }

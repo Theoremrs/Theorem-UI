@@ -64,6 +64,7 @@ import {
   holdRefusedOriginSend,
   holdRefusedText,
   hasStatus,
+  matchesCurrentSession,
   mutate,
   mutateThread,
   pendingSendKey,
@@ -897,31 +898,33 @@ export async function retrySavedSend(threadId: string, signal = new AbortControl
     if (error instanceof RefusedSend) {
       const displayOrigin = readDisplayOrigin(error.origin)
       if (displayOrigin) {
-        // Words with an origin never go back into the person's composer: keep
-        // them visible with their label, reason and Retry carrying the origin.
-        const reason = describeError(error)
-        const outgoing = outgoingOrigin(error.origin)
-        const contextReferences = Array.isArray(error.contextReferences)
-          ? (error.contextReferences as ReadonlyArray<TheoremContextReference>)
-          : undefined
-        useRefusedOriginSends.setState({
-          [threadId]: {
+        // Words with an origin never go back into the person's composer, and
+        // are shown or stored only while the live session still owns them.
+        if (matchesCurrentSession(error.owner)) {
+          const reason = describeError(error)
+          const outgoing = outgoingOrigin(error.origin)
+          const contextReferences = Array.isArray(error.contextReferences)
+            ? (error.contextReferences as ReadonlyArray<TheoremContextReference>)
+            : undefined
+          useRefusedOriginSends.setState({
+            [threadId]: {
+              text: error.text,
+              reason,
+              origin: displayOrigin,
+              outgoing,
+              ...(error.agent ? { agent: error.agent } : {}),
+              ...(contextReferences ? { contextReferences } : {}),
+            },
+          })
+          holdRefusedOriginSend(threadId, {
             text: error.text,
             reason,
-            origin: displayOrigin,
-            outgoing,
+            origin: outgoing ?? error.origin,
             ...(error.agent ? { agent: error.agent } : {}),
             ...(contextReferences ? { contextReferences } : {}),
-          },
-        })
-        holdRefusedOriginSend(threadId, {
-          text: error.text,
-          reason,
-          origin: outgoing ?? error.origin,
-          ...(error.agent ? { agent: error.agent } : {}),
-          ...(contextReferences ? { contextReferences } : {}),
-          ...(error.owner ? { owner: error.owner } : {}),
-        })
+            ...(error.owner ? { owner: error.owner } : {}),
+          })
+        }
       } else {
         holdRefusedText(threadId, error.text, error.agent)
       }

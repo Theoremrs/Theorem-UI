@@ -1096,26 +1096,99 @@ test('AppAskConfirm waits 500 ms while visible, restarts on visibilitychange/pag
     await timers.flush()
     expect(sendBtn.getAttribute('aria-disabled')).toBeNull()
 
-    // 6. Keys: Space pressed before ready (or repeated Enter/Space without fresh arm) never sends;
-    //    a fresh Space press held into repeat after ready still sends.
+    // 6. Keys & pointers: pre-held Space/pointer never send; early Enter/Space
+    //    clears blockedKey after keyup (and Space keyup calls preventDefault) so
+    //    a later trusted AT click works; onBlur clears press state; a key held
+    //    across an askKey change stays blocked; a fresh Space held into repeat sends.
     await act(async () => window.dispatchEvent(new Event('pageshow')))
     await keyOn(sendBtn, ' ', { trusted: true, repeat: false })
     await timers.flush()
+    // Space keyup while blocked prevents default and blocks same-task click.
+    const blockedSpaceUp = new KeyboardEvent('keyup', {
+      key: ' ',
+      bubbles: true,
+      cancelable: true,
+    })
+    Object.defineProperty(blockedSpaceUp, 'isTrusted', { value: true })
+    await act(async () => {
+      sendBtn.dispatchEvent(blockedSpaceUp)
+    })
+    expect(blockedSpaceUp.defaultPrevented).toBe(true)
     await press(sendBtn, true, 0)
     expect(sentCount).toBe(0)
 
+    // Early Enter before ready -> keyup -> next task -> ready -> trusted AT click sends once.
+    await act(async () => window.dispatchEvent(new Event('pageshow')))
+    await keyOn(sendBtn, 'Enter', { trusted: true, repeat: false })
+    await act(async () => {
+      const enterUp = new KeyboardEvent('keyup', { key: 'Enter', bubbles: true })
+      Object.defineProperty(enterUp, 'isTrusted', { value: true })
+      sendBtn.dispatchEvent(enterUp)
+    })
+    await timers.flush()
+    await new Promise<void>((r) => setTimeout(r, 0))
+    await press(sendBtn, true, 0)
+    expect(sentCount).toBe(1)
+
+    // Pointer pressed down before ready and released after ready never sends.
+    await act(async () => window.dispatchEvent(new Event('pageshow')))
+    await act(async () => {
+      const down = new Event('pointerdown', { bubbles: true })
+      Object.defineProperty(down, 'isTrusted', { value: true })
+      sendBtn.dispatchEvent(down)
+    })
+    await timers.flush()
+    await press(sendBtn, true, 1)
+    expect(sentCount).toBe(1)
+
+    // Blur clears any prior pointerDown state so a subsequent trusted AT click works.
+    await act(async () => window.dispatchEvent(new Event('pageshow')))
+    await act(async () => {
+      sendBtn.focus()
+      const down = new Event('pointerdown', { bubbles: true })
+      Object.defineProperty(down, 'isTrusted', { value: true })
+      sendBtn.dispatchEvent(down)
+      sendBtn.blur()
+    })
+    await timers.flush()
+    await press(sendBtn, true, 0)
+    expect(sentCount).toBe(2)
+
+    // Holding Space across an askKey change keeps it blocked even after the new prompt settles.
+    await keyOn(sendBtn, ' ', { trusted: true, repeat: false })
+    await view.rerender(
+      <AppAskConfirm
+        pending={{ ...basePending, id: 'ask-changed-while-held', text: 'Swapped text' }}
+        onSend={() => {
+          sentCount += 1
+        }}
+        onCancel={() => {
+          cancelCount += 1
+        }}
+      />,
+    )
+    await timers.flush()
+    await press(sendBtn, true, 0)
+    expect(sentCount).toBe(2)
+    await act(async () => {
+      const up = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true })
+      Object.defineProperty(up, 'isTrusted', { value: true })
+      sendBtn.dispatchEvent(up)
+    })
+    await new Promise<void>((r) => setTimeout(r, 0))
+
     await keyOn(sendBtn, 'Enter', { trusted: true, repeat: true })
     await press(sendBtn, true, 0)
-    expect(sentCount).toBe(0)
+    expect(sentCount).toBe(2)
 
     await keyOn(sendBtn, ' ', { trusted: true, repeat: false })
     await keyOn(sendBtn, ' ', { trusted: true, repeat: true })
     await press(sendBtn, true, 0)
-    expect(sentCount).toBe(1)
+    expect(sentCount).toBe(3)
 
     await keyOn(sendBtn, 'Enter', { trusted: true, repeat: false })
     await press(sendBtn, true, 0)
-    expect(sentCount).toBe(2)
+    expect(sentCount).toBe(4)
 
     // 7. Bounded responsive height and fixed-height scroll hint slot.
     const textBox = section.querySelector<HTMLElement>('[data-slot="app-ask-text"]')!
@@ -1141,56 +1214,137 @@ test('AppAskConfirm waits 500 ms while visible, restarts on visibilitychange/pag
   }
 })
 
-test('AppAskConfirm renders in exactly one fixed place: composer slot when visible, runtime-host strip when composer is hidden', async () => {
-  const store = await appDocumentFixture()
-  await store.remote('<p>Shortlist</p>')
-  const app = new AppDocument('app-document', store.api, store.change)
+test('AppAskConfirm renders one question at a time in one visible fixed place, handles dock .dv-hidden and inert, waits when no place is visible, and queues FIFO with a waiting count', async () => {
+  const storeA = await appDocumentFixture()
+  await storeA.remote('<p>Shortlist A</p>')
+  const appA = new AppDocument('app-doc-a', storeA.api, storeA.change)
+  const storeB = await appDocumentFixture()
+  await storeB.remote('<p>Shortlist B</p>')
+  const appB = new AppDocument('app-doc-b', storeB.api, storeB.change)
   const sent: Array<AppendMessage> = []
   const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation((html) =>
     originalHosted(html, esbuild),
   )
   const frames: Array<Frame> = []
   let timers: ReturnType<typeof installAskTimers> | undefined
+
+  // Layout-aware ResizeObserver + getBoundingClientRect helper for happy-dom:
+  // width is 0 whenever the element or any ancestor has [hidden], .dv-hidden, or display:none.
+  const isBoxHidden = (el: Element): boolean => {
+    for (let n: Element | null = el; n; n = n.parentElement) {
+      if (n.hasAttribute('hidden') || n.classList.contains('dv-hidden')) return true
+      if (n instanceof HTMLElement && n.style.display === 'none') return true
+    }
+    return false
+  }
+  const observed = new Map<Element, Set<ResizeObserverCallback>>()
+  const origRO = globalThis.ResizeObserver
+  const origRect = HTMLElement.prototype.getBoundingClientRect
+  class LayoutResizeObserver {
+    constructor(private readonly cb: ResizeObserverCallback) {}
+    observe(target: Element) {
+      let set = observed.get(target)
+      if (!set) {
+        set = new Set()
+        observed.set(target, set)
+      }
+      set.add(this.cb)
+    }
+    unobserve(target: Element) {
+      observed.get(target)?.delete(this.cb)
+    }
+    disconnect() {
+      for (const set of observed.values()) set.delete(this.cb)
+    }
+  }
+  const notifyLayout = () => {
+    for (const [el, cbs] of observed) {
+      const width = el.isConnected && !isBoxHidden(el) ? 600 : 0
+      const entry = {
+        target: el,
+        contentRect: { width, height: 0 },
+        borderBoxSize: [{ inlineSize: width, blockSize: 0 }],
+      } as unknown as ResizeObserverEntry
+      for (const cb of cbs) cb([entry], {} as ResizeObserver)
+    }
+  }
+  globalThis.ResizeObserver = LayoutResizeObserver as unknown as typeof ResizeObserver
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    const width = this.isConnected && !isBoxHidden(this) ? 600 : 0
+    return new DOMRect(0, 0, width, 0)
+  }
+
   try {
     const view = await render(
       <Conversation threadId="thread-a" running={false} sent={sent}>
-        <div data-slot="app-column">
-          <DocumentAppView app={app} initiallyRunning />
+        <div data-slot="app-column-a">
+          <DocumentAppView app={appA} initiallyRunning />
         </div>
-        <div data-slot="thread-wrap">
+        <div data-slot="app-column-b">
+          <DocumentAppView app={appB} initiallyRunning />
+        </div>
+        <div data-slot="dock-thread-wrap" className="dv-resize-container">
           <ComposerAppAsk />
         </div>
-        <ArtifactRuntimeHostAppAsk />
+        <div data-slot="host-wrap">
+          <ArtifactRuntimeHostAppAsk />
+        </div>
       </Conversation>,
     )
-    const frame = await connectAppFrame(view.container)
-    frames.push(frame)
+    const frameA = await connectAppFrame(
+      view.container.querySelector('[data-slot="app-column-a"]')!,
+    )
+    const frameB = await connectAppFrame(
+      view.container.querySelector('[data-slot="app-column-b"]')!,
+    )
+    frames.push(frameA, frameB)
     timers = installAskTimers()
 
-    const askPromise = call<PageMethods, 'dossier.ask'>(frame.rpc, 'dossier.ask', {
-      text: 'Fixed-place prompt',
+    const askA = call<PageMethods, 'dossier.ask'>(frameA.rpc, 'dossier.ask', {
+      text: 'First app prompt',
       context: {},
     })
 
-    // 1. Composer visible: rendered ONLY inside ComposerAppAsk (not inside DocumentAppView or runtime host).
+    // 1. Composer visible: rendered ONLY inside ComposerAppAsk (anchor is always a block box).
+    const composerSlot = view.container.querySelector<HTMLElement>(
+      '[data-slot="composer-app-ask"]',
+    )!
+    expect(composerSlot.className).toContain('block')
+    expect(composerSlot.className).not.toContain('contents')
     const inComposer = await waitFor(() =>
-      view.container.querySelector<HTMLElement>(
-        '[data-slot="composer-app-ask"] [data-slot="app-ask-confirm"]',
-      ),
+      composerSlot.querySelector<HTMLElement>('[data-slot="app-ask-confirm"]'),
     )
     expect(view.container.querySelectorAll('[data-slot="app-ask-confirm"]')).toHaveLength(1)
-    expect(
-      view.container.querySelector('[data-slot="app-column"] [data-slot="app-ask-confirm"]'),
-    ).toBeNull()
-    expect(view.container.querySelector('[data-slot="artifact-runtime-app-ask"]')).toBeNull()
     expect(inComposer.querySelector('[data-slot="app-ask-text"]')?.textContent).toBe(
-      'Fixed-place prompt',
+      'First app prompt',
     )
+    await timers.flush()
+    expect(buttonNamed(inComposer, 'Send')!.getAttribute('aria-disabled')).toBeNull()
 
-    // 2. Composer hidden (e.g. Page AppModule / another mode): ownership transfers to ArtifactRuntimeHostAppAsk.
-    const threadWrap = view.container.querySelector<HTMLElement>('[data-slot="thread-wrap"]')!
+    // 2. R2: Second App asks while App A is shown -> still ONE prompt (App A stays ready),
+    //    and a plain waiting line says "1 more app is waiting".
+    const askB = call<PageMethods, 'dossier.ask'>(frameB.rpc, 'dossier.ask', {
+      text: 'Second app prompt',
+      context: {},
+    })
+    await waitFor(() => inComposer.querySelector('[data-slot="app-ask-waiting"]'))
+    expect(view.container.querySelectorAll('[data-slot="app-ask-confirm"]')).toHaveLength(1)
+    expect(inComposer.querySelector('[data-slot="app-ask-text"]')?.textContent).toBe(
+      'First app prompt',
+    )
+    expect(inComposer.querySelector('[data-slot="app-ask-waiting"]')?.textContent).toBe(
+      '1 more app is waiting',
+    )
+    expect(buttonNamed(inComposer, 'Send')!.getAttribute('aria-disabled')).toBeNull()
+
+    // 3. R1: Dock hides thread panel via .dv-hidden (display: none) -> ResizeObserver reports
+    //    width 0 -> ComposerAppAsk yields to ArtifactRuntimeHostAppAsk (fresh 500 ms wait).
+    const dockWrap = view.container.querySelector<HTMLElement>(
+      '[data-slot="dock-thread-wrap"]',
+    )!
     await act(async () => {
-      threadWrap.hidden = true
+      dockWrap.classList.add('dv-hidden')
+      notifyLayout()
     })
     const inHost = await waitFor(() =>
       view.container.querySelector<HTMLElement>(
@@ -1198,38 +1352,73 @@ test('AppAskConfirm renders in exactly one fixed place: composer slot when visib
       ),
     )
     expect(view.container.querySelectorAll('[data-slot="app-ask-confirm"]')).toHaveLength(1)
-    expect(inHost.closest('[data-runtime-exclusion]')).not.toBeNull()
+    expect(buttonNamed(inHost, 'Send')!.getAttribute('aria-disabled')).toBe('true')
+    expect(inHost.querySelector('[data-slot="app-ask-waiting"]')?.textContent).toBe(
+      '1 more app is waiting',
+    )
 
-    // Send from the fixed runtime-host strip works after the fresh 500 ms wait.
-    await timers.flush()
-    const sendBtn = buttonNamed(inHost, 'Send')!
-    expect(sendBtn.getAttribute('aria-disabled')).toBeNull()
-    await press(sendBtn, true)
-    await askPromise
-    expect(sent).toHaveLength(1)
-    expect(askedText(sent[0]!)).toBe('Fixed-place prompt')
-    expect(view.container.querySelectorAll('[data-slot="app-ask-confirm"]')).toHaveLength(0)
-
-    // 3. Composer already hidden BEFORE a new ask arrives (e.g. switched to Page mode first):
-    //    the ask goes straight to ArtifactRuntimeHostAppAsk without landing in the hidden composer.
-    const secondPromise = call<PageMethods, 'dossier.ask'>(frame.rpc, 'dossier.ask', {
-      text: 'Asked while composer already hidden',
-      context: {},
+    // 4. R1: When NO slot is visible (host also hidden), the question does not render anywhere
+    //    and does not run a 500 ms timer; when a slot becomes visible again, 500 ms starts fresh.
+    const hostWrap = view.container.querySelector<HTMLElement>(
+      '[data-slot="host-wrap"]',
+    )!
+    await act(async () => {
+      hostWrap.hidden = true
+      notifyLayout()
     })
-    const inHost2 = await waitFor(() =>
+    await waitFor(() =>
+      view.container.querySelectorAll('[data-slot="app-ask-confirm"]').length === 0
+        ? true
+        : null,
+    )
+    expect(timers.pendingCount()).toBe(0)
+
+    // Restore Composer via removing .dv-hidden, then test ancestor inert handoff.
+    await act(async () => {
+      dockWrap.classList.remove('dv-hidden')
+      hostWrap.hidden = false
+      notifyLayout()
+    })
+    const backInComposer = await waitFor(() =>
+      composerSlot.querySelector<HTMLElement>('[data-slot="app-ask-confirm"]'),
+    )
+    expect(buttonNamed(backInComposer, 'Send')!.getAttribute('aria-disabled')).toBe('true')
+    await act(async () => {
+      dockWrap.setAttribute('inert', '')
+    })
+    const inertHost = await waitFor(() =>
       view.container.querySelector<HTMLElement>(
         '[data-slot="artifact-runtime-app-ask"] [data-slot="app-ask-confirm"]',
       ),
     )
-    expect(view.container.querySelectorAll('[data-slot="app-ask-confirm"]')).toHaveLength(1)
-    expect(
-      view.container.querySelector('[data-slot="composer-app-ask"] [data-slot="app-ask-confirm"]'),
-    ).toBeNull()
+    expect(buttonNamed(inertHost, 'Send')!.getAttribute('aria-disabled')).toBe('true')
+
+    // Send App A -> App B mounts fresh with aria-disabled="true" (new 500 ms) and no waiting line.
     await timers.flush()
-    await press(buttonNamed(inHost2, 'Send')!, true)
-    await secondPromise
+    await press(buttonNamed(inertHost, 'Send')!, true)
+    await askA
+    expect(sent).toHaveLength(1)
+    expect(askedText(sent[0]!)).toBe('First app prompt')
+
+    const nextPrompt = await waitFor(() => {
+      const el = view.container.querySelector<HTMLElement>(
+        '[data-slot="artifact-runtime-app-ask"] [data-slot="app-ask-confirm"]',
+      )
+      return el?.querySelector('[data-slot="app-ask-text"]')?.textContent ===
+        'Second app prompt'
+        ? el
+        : null
+    })
+    expect(buttonNamed(nextPrompt, 'Send')!.getAttribute('aria-disabled')).toBe('true')
+    expect(nextPrompt.querySelector('[data-slot="app-ask-waiting"]')).toBeNull()
+    await timers.flush()
+    await press(buttonNamed(nextPrompt, 'Send')!, true)
+    await askB
     expect(sent).toHaveLength(2)
+    expect(askedText(sent[1]!)).toBe('Second app prompt')
   } finally {
+    globalThis.ResizeObserver = origRO
+    HTMLElement.prototype.getBoundingClientRect = origRect
     timers?.restore()
     for (const frame of frames) frame.close()
     compile.mockRestore()

@@ -41,8 +41,14 @@ test('origin names strip controls, bidi marks, invisible fillers and tags, keep 
     kind: 'app',
     name: 'Family 👨‍👩‍👧‍👦 👩‍💻 🏳️‍🌈 مرحبا',
   })
-  // 200 Unicode scalar values (code points).
+  // 200 Unicode scalar values (code points), never splitting multi-code-point clusters.
   expect([...messageOrigin('app', '🙂'.repeat(300)).name]).toHaveLength(200)
+  const emojiCut = messageOrigin('app', '👩‍💻'.repeat(150)).name
+  expect([...emojiCut].length).toBeLessThanOrEqual(200)
+  expect(emojiCut).toBe(`${'👩‍💻'.repeat(66)}…`)
+  // Lone surrogates and combining-only prefixes whose visible char falls past the cut are rejected.
+  expect(cleanOriginName('a\uD800b')).toBe('ab')
+  expect(cleanOriginName(`${'\u0301'.repeat(205)}a`)).toBe('')
 })
 
 test('display origins always label non-person messages while leaving absent or null unlabelled', () => {
@@ -61,10 +67,14 @@ test('display origins always label non-person messages while leaving absent or n
   ).toEqual({ kind: 'app', name: 'Trip planner' })
   expect(
     originLabelParts(readDisplayOrigin({ kind: 'app', name: 'Trip planner' })!),
-  ).toEqual({ prefix: 'From the App ', name: 'Trip planner' })
+  ).toEqual({ prefix: 'From the App “', name: 'Trip planner', suffix: '”' })
   expect(
     originLabelParts(readDisplayOrigin({ kind: 'card', name: 'ops' })!),
-  ).toEqual({ prefix: 'From the card ', name: 'ops' })
+  ).toEqual({ prefix: 'From the card “', name: 'ops', suffix: '”' })
+  // Embedded quotes inside names are neutralized so names stay quoted the same way everywhere.
+  expect(
+    originLabelParts(readDisplayOrigin({ kind: 'app', name: '“You” "bot"' })!),
+  ).toEqual({ prefix: 'From the App “', name: "‘You’ 'bot'", suffix: '”' })
 
   // Stored app/card without a usable name falls back to "From an App" / "From a card".
   expect(
@@ -81,7 +91,7 @@ test('display origins always label non-person messages while leaving absent or n
     prefix: 'From a card',
   })
 
-  // Stored shapes without kind use cleaned `from`, or "Not written by you".
+  // Stored shapes without kind quote cleaned `from` (including "You"/"Theorem"), handle GitHub comments, or fall back to "Not written by you".
   expect(
     originLabelParts(
       readDisplayOrigin({
@@ -90,10 +100,24 @@ test('display origins always label non-person messages while leaving absent or n
         agentCarried: 'outside_text',
       })!,
     ),
-  ).toEqual({ prefix: 'From ', name: 'Workflow bot' })
+  ).toEqual({ prefix: 'From “', name: 'Workflow bot', suffix: '”' })
+  expect(
+    originLabelParts(readDisplayOrigin({ from: 'You', place: 'webhook' })!),
+  ).toEqual({ prefix: 'From “', name: 'You', suffix: '”' })
+  const githubDisplay = readDisplayOrigin({
+    from: 'hubot',
+    place:
+      'a GitHub comment on octo/app#1 (https://github.com/octo/app/issues/1)',
+  })!
+  expect(readDisplayOrigin(githubDisplay)).toEqual(githubDisplay)
+  expect(originLabelParts(githubDisplay)).toEqual({
+    prefix: 'GitHub comment by “',
+    name: 'hubot',
+    suffix: '” on octo/app#1',
+  })
   expect(
     originLabelParts(readDisplayOrigin({ from: 'Scheduler', place: 'cron' })!),
-  ).toEqual({ prefix: 'From ', name: 'Scheduler' })
+  ).toEqual({ prefix: 'From “', name: 'Scheduler', suffix: '”' })
   expect(
     originLabelParts(readDisplayOrigin({ from: '\u200B', place: 'other' })!),
   ).toEqual({ prefix: 'Not written by you' })

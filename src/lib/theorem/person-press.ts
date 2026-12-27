@@ -62,7 +62,7 @@ interface NativePressEventLike {
   readonly target?: EventTarget | null
 }
 
-export interface PressEventLike extends Partial<NativePressEventLike> {
+interface PressEventLike extends Partial<NativePressEventLike> {
   readonly currentTarget?: EventTarget | null
   readonly nativeEvent?: NativePressEventLike
 }

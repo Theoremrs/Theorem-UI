@@ -1,177 +1,50 @@
 // SOURCING: none. Where a message came from when the person did not write it:
-// the request field, stored display shapes, text validation and metadata are
-// Theorem's own.
+// delegates display-label cleaning, visible-text checking and name quoting to
+// outside-origin.ts so every sender label uses one cleaner and one quote style.
+import {
+  cleanDisplayLabel,
+  hasVisibleText,
+  outsideSource,
+  quoteSafeName,
+} from './outside-origin'
 
-/**
- * Outgoing wire origin for a message a running App or a presented card sent.
- * Its words are the App's or the agent's, not the person's, so the request
- * says where they came from and the chat shows it.
- */
+/** Outgoing wire origin for a message a running App or a presented card sent. */
 export interface MessageOrigin {
   kind: 'app' | 'card'
   name: string
 }
 
-/**
- * Display origin read from a stored or in-session message. Absent or null
- * means the person wrote it; any other value produces a visible label so a
- * message from another writer never looks like the person's.
- */
+/** Display origin read from a stored or in-session message (absent/null = person). */
 export type DisplayOrigin =
   | { kind: 'app'; name?: string }
   | { kind: 'card'; name?: string }
-  | { kind: 'other'; from?: string }
+  | { kind: 'other'; from?: string; github?: boolean; item?: string }
 
 /** Where a user message's origin is put on its metadata. */
 export const ORIGIN_METADATA = 'theoremOrigin'
 
-/** The longest name the server takes, in Unicode code points. */
 const NAME_LIMIT = 200
+const DISALLOWED_CONTROL = /(?!\t|\n|\r)\p{Cc}/u
+const BIDI_OVERRIDE_OR_ISOLATE = /[\u202A-\u202E\u2066-\u2069]/
+const TAG_CHAR = /[\u{E0000}-\u{E00FF}]/u
 
-const EXTENDED_PICTOGRAPHIC = /\p{Extended_Pictographic}/u
-const EMOJI_MODIFIER = /\p{Emoji_Modifier}/u
-const WHITESPACE_CHAR = /[\s\u0085]/u
-
-function isControlCodePoint(cp: number): boolean {
-  return cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f)
-}
-
-function isDisallowedMessageControlCodePoint(cp: number): boolean {
-  return (
-    isControlCodePoint(cp) &&
-    cp !== 0x09 && // tab
-    cp !== 0x0a && // newline
-    cp !== 0x0d // carriage return
-  )
-}
-
-function isBidiOverrideOrIsolateCodePoint(cp: number): boolean {
-  return (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069)
-}
-
-function isTagCodePoint(cp: number): boolean {
-  return cp >= 0xe0000 && cp <= 0xe00ff
-}
-
-function isInvisibleFillerCodePoint(cp: number): boolean {
-  return (
-    cp === 0x00ad ||
-    cp === 0x034f ||
-    (cp >= 0x0600 && cp <= 0x0605) ||
-    cp === 0x061c ||
-    cp === 0x06dd ||
-    cp === 0x070f ||
-    cp === 0x0890 ||
-    cp === 0x0891 ||
-    cp === 0x08e2 ||
-    cp === 0x115f ||
-    cp === 0x1160 ||
-    cp === 0x17b4 ||
-    cp === 0x17b5 ||
-    (cp >= 0x180b && cp <= 0x180f) ||
-    (cp >= 0x200b && cp <= 0x200f) ||
-    (cp >= 0x2060 && cp <= 0x2065) ||
-    (cp >= 0x206a && cp <= 0x206f) ||
-    cp === 0x2800 ||
-    cp === 0x3164 ||
-    cp === 0xfeff ||
-    cp === 0xffa0 ||
-    (cp >= 0xfff0 && cp <= 0xfffc) ||
-    cp === 0x110bd ||
-    cp === 0x110cd ||
-    (cp >= 0x13430 && cp <= 0x1343f) ||
-    (cp >= 0x1bca0 && cp <= 0x1bca3) ||
-    (cp >= 0x1d173 && cp <= 0x1d17a)
-  )
-}
-
-function isNameStripCodePoint(cp: number): boolean {
-  return (
-    isControlCodePoint(cp) ||
-    isBidiOverrideOrIsolateCodePoint(cp) ||
-    isInvisibleFillerCodePoint(cp) ||
-    isTagCodePoint(cp)
-  )
-}
-
-function hasVisibleCharacter(text: string): boolean {
-  for (const ch of text) {
-    const cp = ch.codePointAt(0)!
-    if (WHITESPACE_CHAR.test(ch)) continue
-    if (isInvisibleFillerCodePoint(cp)) continue
-    if (cp >= 0xfe00 && cp <= 0xfe0f) continue // variation selectors
-    if (cp >= 0xe0100 && cp <= 0xe01ef) continue // variation selectors supplement
-    if (isTagCodePoint(cp) || isBidiOverrideOrIsolateCodePoint(cp)) continue
-    return true
-  }
-  return false
-}
-
-/**
- * Cleans an origin display name: converts whitespace (including U+0085) to
- * spaces, removes control characters, bidi controls, invisible fillers and
- * tag characters while preserving ZWJ inside emoji sequences, collapses spaces,
- * and caps to the server's 200-code-point limit. Returns '' if nothing visible
- * remains.
- */
+/** Cleans an origin display name using the shared grapheme-safe cleaner (<= 200 CP). */
 export function cleanOriginName(raw: string | undefined): string {
-  if (typeof raw !== 'string') return ''
-  const chars = [...raw]
-  const filtered: string[] = []
-  for (let i = 0; i < chars.length; i++) {
-    const ch = chars[i]!
-    if (WHITESPACE_CHAR.test(ch)) {
-      filtered.push(' ')
-      continue
-    }
-    if (ch === '\u200D') {
-      // Preserve ZWJ only when it joins emoji sequences (e.g. 👨‍👩‍👧‍👦, 👩‍💻, 🏳️‍🌈).
-      let prevIdx = filtered.length - 1
-      while (
-        prevIdx >= 0 &&
-        (filtered[prevIdx] === '\uFE0F' ||
-          EMOJI_MODIFIER.test(filtered[prevIdx]!))
-      ) {
-        prevIdx--
-      }
-      const prev = prevIdx >= 0 ? filtered[prevIdx]! : ''
-      const next = chars[i + 1] ?? ''
-      if (
-        EXTENDED_PICTOGRAPHIC.test(prev) &&
-        EXTENDED_PICTOGRAPHIC.test(next)
-      ) {
-        filtered.push(ch)
-      }
-      continue
-    }
-    if (isNameStripCodePoint(ch.codePointAt(0)!)) continue
-    filtered.push(ch)
-  }
-  const collapsed = filtered.join('').replace(/\s+/g, ' ').trim()
-  const capped = [...collapsed].slice(0, NAME_LIMIT)
-  while (capped.length > 0 && capped.at(-1) === '\u200D') capped.pop()
-  const result = capped.join('').trim()
-  if (!hasVisibleCharacter(result)) return ''
-  return result
+  return cleanDisplayLabel(raw, NAME_LIMIT) ?? ''
 }
 
 /**
  * Validates message text from an App or card without altering it.
- * Returns a plain error message when the text contains disallowed control,
- * bidi override/embedding/isolate, or tag characters, or has no visible text.
  * U+200E/U+200F, ZWJ (U+200D) and ZWNJ (U+200C) stay allowed.
  */
 export function validateOriginMessageText(text: string): string | undefined {
-  for (const ch of text) {
-    const cp = ch.codePointAt(0)!
-    if (isDisallowedMessageControlCodePoint(cp))
-      return 'This message contains unsupported control characters and cannot be sent.'
-    if (isBidiOverrideOrIsolateCodePoint(cp))
-      return 'This message contains unsupported text-direction characters and cannot be sent.'
-    if (isTagCodePoint(cp))
-      return 'This message contains hidden tag characters and cannot be sent.'
-  }
-  if (!hasVisibleCharacter(text))
+  if (DISALLOWED_CONTROL.test(text))
+    return 'This message contains unsupported control characters and cannot be sent.'
+  if (BIDI_OVERRIDE_OR_ISOLATE.test(text))
+    return 'This message contains unsupported text-direction characters and cannot be sent.'
+  if (TAG_CHAR.test(text))
+    return 'This message contains hidden tag characters and cannot be sent.'
+  if (!hasVisibleText(text))
     return 'This message has no visible text and cannot be sent.'
   return undefined
 }
@@ -184,37 +57,41 @@ export function messageOrigin(
   return { kind, name: plain || (kind === 'app' ? 'App' : 'card') }
 }
 
-/**
- * Breaks a display origin into prefix and optional isolated name (so callers
- * can wrap the name in `<bdi>`).
- */
+/** Breaks a display origin into prefix, optional isolated quoted name, and suffix. */
 export function originLabelParts(origin: DisplayOrigin): {
   prefix: string
   name?: string
+  suffix?: string
 } {
   if (origin.kind === 'app') {
     const name = cleanOriginName(origin.name)
     return name && name !== 'App'
-      ? { prefix: 'From the App ', name }
+      ? { prefix: 'From the App “', name: quoteSafeName(name), suffix: '”' }
       : { prefix: 'From an App' }
   }
   if (origin.kind === 'card') {
     const name = cleanOriginName(origin.name)
     return name && name !== 'card'
-      ? { prefix: 'From the card ', name }
+      ? { prefix: 'From the card “', name: quoteSafeName(name), suffix: '”' }
       : { prefix: 'From a card' }
   }
   const from = cleanOriginName(origin.from)
+  const item = cleanOriginName(origin.item)
+  if (origin.github) {
+    return from
+      ? {
+          prefix: 'GitHub comment by “',
+          name: quoteSafeName(from),
+          suffix: item ? `” on ${item}` : '”',
+        }
+      : { prefix: item ? `GitHub comment on ${item}` : 'GitHub comment' }
+  }
   return from
-    ? { prefix: 'From ', name: from }
+    ? { prefix: 'From “', name: quoteSafeName(from), suffix: '”' }
     : { prefix: 'Not written by you' }
 }
 
-/**
- * Outgoing wire origin derived from a message's stored or display origin.
- * Only App and card origins may be sent on a turn; other stored origins
- * return undefined.
- */
+/** Outgoing wire origin derived from a stored/display origin (App and card only). */
 export function outgoingOrigin(value: unknown): MessageOrigin | undefined {
   if (!value || typeof value !== 'object') return undefined
   const { kind, name } = value as Record<string, unknown>
@@ -222,28 +99,31 @@ export function outgoingOrigin(value: unknown): MessageOrigin | undefined {
   return messageOrigin(kind, typeof name === 'string' ? name : undefined)
 }
 
-/**
- * Display reader for any stored or in-session origin value.
- * Absent or null means the person wrote the message (returns undefined).
- * Any other value produces a `DisplayOrigin` so a non-person message never
- * appears unlabelled.
- */
+/** Display reader for any stored/in-session origin (absent or null = person). */
 export function readDisplayOrigin(value: unknown): DisplayOrigin | undefined {
   if (value === undefined || value === null) return undefined
   if (typeof value !== 'object' || Array.isArray(value))
     return { kind: 'other' }
   const record = value as Record<string, unknown>
-  if (record.kind === 'app') {
+  if (record.kind === 'app' || record.kind === 'card') {
+    const fallback = record.kind === 'app' ? 'App' : 'card'
     const name =
       typeof record.name === 'string' ? cleanOriginName(record.name) : ''
-    return name && name !== 'App' ? { kind: 'app', name } : { kind: 'app' }
+    return name && name !== fallback
+      ? { kind: record.kind, name }
+      : { kind: record.kind }
   }
-  if (record.kind === 'card') {
-    const name =
-      typeof record.name === 'string' ? cleanOriginName(record.name) : ''
-    return name && name !== 'card' ? { kind: 'card', name } : { kind: 'card' }
+  const parsed = outsideSource(record)
+  const github = parsed.github || record.github === true
+  const item =
+    parsed.item ??
+    (typeof record.item === 'string'
+      ? cleanOriginName(record.item) || undefined
+      : undefined)
+  return {
+    kind: 'other',
+    ...(parsed.from ? { from: parsed.from } : {}),
+    ...(github ? { github: true } : {}),
+    ...(item ? { item } : {}),
   }
-  const from =
-    typeof record.from === 'string' ? cleanOriginName(record.from) : ''
-  return from ? { kind: 'other', from } : { kind: 'other' }
 }

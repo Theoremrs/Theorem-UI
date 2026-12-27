@@ -112,4 +112,44 @@ test('reload keeps every non-person origin shape while leaving absent or null un
   expect(malformed?.metadata?.custom?.theoremOrigin).toEqual({ kind: 'other' })
   expect(nullOrigin?.metadata?.custom?.theoremOrigin).toBeUndefined()
   expect(typed?.metadata?.custom?.theoremOrigin).toBeUndefined()
+
+  // A user message carrying a user_input part with origin does not also receive
+  // message-level ORIGIN_METADATA, so one message never gets two labels.
+  const [withUserInputOnly, withTextAndUserInput] = toHistoryMessages([
+    {
+      ...assistant('user-input-only', [
+        {
+          partId: 'ui-1',
+          type: 'user_input',
+          payload: {
+            text: 'External comment',
+            status: 'delivered',
+            origin: { from: 'hubot', place: 'a GitHub comment on octo/app#1' },
+          },
+        },
+      ]),
+      role: 'user',
+    },
+    {
+      ...assistant('user-text-and-input', [
+        {
+          partId: 't-1',
+          type: 'text',
+          payload: { text: 'Body', origin: { from: 'hubot' } },
+        },
+        {
+          partId: 'ui-2',
+          type: 'user_input',
+          payload: {
+            text: 'External comment',
+            status: 'delivered',
+            origin: { from: 'hubot', place: 'a GitHub comment on octo/app#1' },
+          },
+        },
+      ]),
+      role: 'user',
+    },
+  ])
+  expect(withUserInputOnly?.metadata?.custom?.theoremOrigin).toBeUndefined()
+  expect(withTextAndUserInput?.metadata?.custom?.theoremOrigin).toBeUndefined()
 })

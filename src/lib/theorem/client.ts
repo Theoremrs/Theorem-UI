@@ -43,12 +43,20 @@ export async function recoverPendingSend(
   if (verifyOwner && !owner) {
     throw new Error('The owner of this saved send could not be verified.')
   }
+  const generation = bootstrapGeneration
   const session = await theorem().session.bootstrap(
     {},
     { abortSignal, timeoutInSeconds: 30, maxRetries: 0 },
   )
   if (owner && (session.tenantId !== owner.tenantId || session.principalId !== owner.principalId)) {
     throw new Error('The signed-in account for this saved send has changed.')
+  }
+  if (generation === bootstrapGeneration && !authoritativeBootstrap) {
+    authoritativeBootstrap = session
+    latestCsrfToken = session.csrfToken
+    const live = sessionOwner(session)
+    if (live) sendRecovery?.sweepRefusedOrigins(live)
+    publishSessionOwner(live)
   }
   return sendRecovery.resume(
     threadId,
@@ -103,33 +111,36 @@ export function subscribeRefusedOriginCleared(
   }
 }
 
-/** Keeps a refused App or card send in session storage for its thread and account. */
+function currentSessionOwner(): SendOwner | null {
+  const owner = authoritativeBootstrap ? sessionOwner(authoritativeBootstrap) : null
+  return owner ? { tenantId: owner.tenantId, principalId: owner.principalId } : null
+}
+
+/** Whether a live verified session exists and matches `owner` (when supplied). */
+export function matchesCurrentSession(owner?: SendOwner): boolean {
+  const current = currentSessionOwner()
+  if (!current) return false
+  return !owner || (owner.tenantId === current.tenantId && owner.principalId === current.principalId)
+}
+
+/** Keeps a refused App or card send in session storage only for the live signed-in owner. */
 export function holdRefusedOriginSend(
   threadId: string,
   record: StoredRefusedOriginSend,
-) {
-  if (typeof window === 'undefined') return
+): boolean {
+  const current = currentSessionOwner()
+  if (!current || !matchesCurrentSession(record.owner)) return false
+  if (typeof window === 'undefined') return true
   theorem()
-  const owner =
-    record.owner ??
-    (authoritativeBootstrap
-      ? (sessionOwner(authoritativeBootstrap) ?? undefined)
-      : undefined)
-  if (!owner?.tenantId || !owner.principalId) return
-  sendRecovery?.holdRefusedOrigin(threadId, {
-    ...record,
-    owner: { tenantId: owner.tenantId, principalId: owner.principalId },
-  })
+  sendRecovery?.holdRefusedOrigin(threadId, { ...record, owner: current })
+  return true
 }
 
 /** Reads a refused App or card send only for the signed-in account that sent it. */
 export function readRefusedOriginSend(threadId: string) {
   if (typeof window === 'undefined') return undefined
   theorem()
-  const owner = authoritativeBootstrap
-    ? sessionOwner(authoritativeBootstrap)
-    : null
-  return sendRecovery?.readRefusedOrigin(threadId, owner)
+  return sendRecovery?.readRefusedOrigin(threadId, currentSessionOwner())
 }
 
 export function clearRefusedOriginSend(threadId: string) {
@@ -142,15 +153,24 @@ export function clearRefusedOriginSend(threadId: string) {
 const SIGN_OUT_SIGNAL_KEY = 'theorem.session-sign-out'
 
 /** Removes stored refused App/card sends that do not belong to `owner`, or all when `null`. */
-export function sweepRefusedOrigins(owner: SendOwner | null) {
+function sweepRefusedOrigins(owner: SendOwner | null) {
   if (typeof window === 'undefined') return
   theorem()
   sendRecovery?.sweepRefusedOrigins(owner)
 }
 
-/** Sweeps stored refused sends for this tab and signals other open tabs after sign-out succeeds. */
+function clearCurrentSession(sweepStorage: boolean) {
+  bootstrapGeneration++
+  authoritativeBootstrap = undefined
+  bootstrapPromise = undefined
+  latestCsrfToken = undefined
+  if (sweepStorage) sweepRefusedOrigins(null)
+  publishSessionOwner(null)
+}
+
+/** Clears this tab's session and stored refused sends, and signals other open tabs after sign-out succeeds. */
 export function clearSessionOnSignOut() {
-  sweepRefusedOrigins(null)
+  clearCurrentSession(true)
   if (typeof window === 'undefined') return
   try {
     window.localStorage.setItem(SIGN_OUT_SIGNAL_KEY, String(Date.now()))
@@ -230,24 +250,13 @@ export function cachedCsrfToken(): string | undefined {
 function forgetSessionOnLeave() {
   if (forgetsOnLeave || typeof window === 'undefined') return
   forgetsOnLeave = true
-  window.addEventListener('pagehide', () => {
-    bootstrapGeneration++
-    authoritativeBootstrap = undefined
-    bootstrapPromise = undefined
-    latestCsrfToken = undefined
-    publishSessionOwner(null)
-  })
+  window.addEventListener('pagehide', () => clearCurrentSession(false))
   window.addEventListener('pageshow', (event) => {
     if (event.persisted) void bootstrap().catch(() => undefined)
   })
   window.addEventListener('storage', (event) => {
     if (event.key !== SIGN_OUT_SIGNAL_KEY || !event.newValue) return
-    bootstrapGeneration++
-    authoritativeBootstrap = undefined
-    bootstrapPromise = undefined
-    latestCsrfToken = undefined
-    sweepRefusedOrigins(null)
-    publishSessionOwner(null)
+    clearCurrentSession(true)
   })
 }
 

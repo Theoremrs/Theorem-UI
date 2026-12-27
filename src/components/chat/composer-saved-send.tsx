@@ -55,6 +55,7 @@ export function ComposerSavedSend() {
             <span className="min-w-0 break-words font-medium text-ink">
               {originParts.prefix}
               {originParts.name && <bdi>{originParts.name}</bdi>}
+              {originParts.suffix}
             </span>
             <span role="alert" className="min-w-0 break-words text-error-ink">
               {refusedOrigin.reason}

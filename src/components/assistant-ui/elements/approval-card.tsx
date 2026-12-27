@@ -7,6 +7,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { VisibleText } from '@/components/ui/visible-text'
 import { cn } from '@/lib/utils'
 import { useIsomorphicLayoutEffect } from '../utils/useIsomorphicLayoutEffect'
+import { useVisibleSettle } from '../utils/use-visible-settle'
 import { field, ghostButton, inkButton, liveEnter, mono } from './surfaces'
 import { useReceiptFocus } from './receipt-focus'
 
@@ -17,8 +18,6 @@ const receiptText: Record<Exclude<ApprovalState, 'request'>, string> = {
   done: 'Finished',
   denied: 'Denied',
 }
-
-const ALLOW_SETTLE_MS = 500
 
 const FIXED_LABELS = {
   deny: 'Deny',
@@ -211,22 +210,28 @@ export function ApprovalCard({
     revision: 1,
     changed: false,
   }))
-  const [settledRevision, setSettledRevision] = useState(0)
   const contentChanged = !sameAsked(asked.snapshot, currentAsked)
-  const needReturnWait =
-    state === 'request' &&
-    asked.state !== 'request' &&
-    settledRevision >= asked.revision
-  if (contentChanged || needReturnWait || asked.state !== state) {
+  const returningToRequest = state === 'request' && asked.state !== 'request'
+  if (contentChanged || returningToRequest || asked.state !== state) {
+    const leavingRequest = asked.state === 'request' && state !== 'request'
     setAsked({
       snapshot: currentAsked,
       state,
       revision:
-        contentChanged || needReturnWait ? asked.revision + 1 : asked.revision,
-      changed: contentChanged ? true : needReturnWait ? false : asked.changed,
+        contentChanged || returningToRequest
+          ? asked.revision + 1
+          : asked.revision,
+      changed: contentChanged
+        ? true
+        : leavingRequest
+          ? false
+          : asked.changed,
     })
   }
-  const allowBlocked = state === 'request' && settledRevision < asked.revision
+  const allowReady = useVisibleSettle(
+    state === 'request' ? asked.revision : null,
+  )
+  const allowBlocked = state === 'request' && !allowReady
 
   // Buttons always carry our fixed words so a server-supplied label cannot
   // dress up Allow as Deny. Differing supplied names sit outside the scrolling
@@ -252,45 +257,6 @@ export function ApprovalCard({
     asked.revision,
     showSuppliedOptions,
   )
-
-  // One effect, one timer: starts when in `request` and the page is visible;
-  // restarts from zero on asked change, return to `request`, or visibility
-  // return (`visibilitychange`, `pageshow`); clears on hide, `pagehide`, and
-  // unmount.
-  useIsomorphicLayoutEffect(() => {
-    if (!allowBlocked) return
-    const target = asked.revision
-    let timer: ReturnType<typeof setTimeout> | undefined
-
-    const stop = () => {
-      if (timer !== undefined) {
-        clearTimeout(timer)
-        timer = undefined
-      }
-    }
-    const start = () => {
-      stop()
-      if (document.visibilityState === 'visible') {
-        timer = setTimeout(() => {
-          timer = undefined
-          setSettledRevision(target)
-        }, ALLOW_SETTLE_MS)
-      }
-    }
-    const onVisibilityChange = () =>
-      document.visibilityState === 'visible' ? start() : stop()
-
-    start()
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    window.addEventListener('pageshow', start)
-    window.addEventListener('pagehide', stop)
-    return () => {
-      stop()
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-      window.removeEventListener('pageshow', start)
-      window.removeEventListener('pagehide', stop)
-    }
-  }, [allowBlocked, asked.revision])
 
   // Ignore held keys (`event.repeat`) and any Space pressed down before the
   // current request settled so key hold/release cannot answer across a change.

@@ -1,24 +1,18 @@
 // SOURCING: zustand store + @assistant-ui/react conversation state. Single-owner
-// fixed slot registry so each waiting App ask renders in exactly one place:
-// above the conversation's composer when on screen, or in ArtifactRuntimeHost's
-// fixed strip when no composer is visible.
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+// fixed slot registry so each waiting App ask renders one at a time in one
+// visible place: above the conversation's composer when shown, or in
+// ArtifactRuntimeHost's fixed strip when no composer is visible.
+import { useLayoutEffect, useRef, useState } from 'react'
+import type { RefObject } from 'react'
 import { useAui, useAuiState } from '@assistant-ui/react'
 import { create } from 'zustand'
-import {
-  AppAskConfirm,
-  AskLiveNotice,
-  announcementForAsk,
-} from './app-ask-confirm'
+import { AppAskConfirm } from './app-ask-confirm'
 import type { PendingAppAsk } from './app-ask-confirm'
 
 const DEFAULT_UNSET_THREAD_ID = 'DEFAULT_THREAD_ID'
 const runtimeBucketIds = new WeakMap<object, string>()
 
-/**
- * Stable bucket id for a conversation runtime: the durable thread id when
- * available, else a per-root-client key shared between inline Apps and Composer.
- */
+/** Stable bucket id for a conversation runtime (thread id or per-root-client key). */
 export function readAskConversation(
   aui: ReturnType<typeof useAui>,
 ): string | undefined {
@@ -45,6 +39,18 @@ export function readAskConversation(
   return id
 }
 
+/** Reactive conversation bucket id for the active thread runtime. */
+export function useAskConversation(): string | undefined {
+  const aui = useAui()
+  const threadShown = useAuiState((s) => s.optional.thread !== undefined)
+  const mainThreadId = useAuiState((s) => s.optional.threads?.mainThreadId)
+  return threadShown
+    ? mainThreadId && mainThreadId !== DEFAULT_UNSET_THREAD_ID
+      ? mainThreadId
+      : readAskConversation(aui)
+    : undefined
+}
+
 interface RegisteredAppAsk extends PendingAppAsk {
   readonly documentId: string
   readonly conversation: string
@@ -54,8 +60,9 @@ interface RegisteredAppAsk extends PendingAppAsk {
 
 interface AskHostSlot {
   readonly id: symbol
-  /** Set for a visible Composer slot; undefined for the ArtifactRuntimeHost fallback. */
+  /** Set for a Composer slot; undefined for the ArtifactRuntimeHost fallback. */
   readonly conversation?: string
+  readonly visible: boolean
 }
 
 interface AskSlotsState {
@@ -65,17 +72,14 @@ interface AskSlotsState {
 
 const useAskSlots = create<AskSlotsState>(() => ({ asks: [], slots: [] }))
 
-function ownerSlotId(
-  state: AskSlotsState,
-  conversation: string,
-): symbol | undefined {
+function ownerSlotId(state: AskSlotsState, conversation: string) {
   return (
-    state.slots.find((slot) => slot.conversation === conversation)?.id ??
-    state.slots.find((slot) => slot.conversation === undefined)?.id
+    state.slots.find((s) => s.visible && s.conversation === conversation)?.id ??
+    state.slots.find((s) => s.visible && s.conversation === undefined)?.id
   )
 }
 
-/** Registers a waiting App ask so the active fixed host slot renders it in one place. */
+/** Registers a waiting App ask so the active visible fixed host slot renders it. */
 export function publishPendingAsk(ask: RegisteredAppAsk): () => void {
   useAskSlots.setState((s) => ({
     asks: [...s.asks.filter((a) => a.id !== ask.id), ask],
@@ -89,39 +93,37 @@ export function publishPendingAsk(ask: RegisteredAppAsk): () => void {
   }
 }
 
-function setHostSlot(id: symbol, active: boolean, conversation?: string) {
+function setHostSlot(
+  id: symbol,
+  mounted: boolean,
+  visible: boolean,
+  conversation?: string,
+) {
   const { slots } = useAskSlots.getState()
-  const existing = slots.find((slot) => slot.id === id)
-  if (!active ? !existing : existing && existing.conversation === conversation)
+  const cur = slots.find((s) => s.id === id)
+  if (
+    !mounted
+      ? !cur
+      : cur?.visible === visible && cur.conversation === conversation
+  )
     return
-  const rest = slots.filter((slot) => slot.id !== id)
+  const rest = slots.filter((s) => s.id !== id)
   useAskSlots.setState({
-    slots: active ? [...rest, { id, conversation }] : rest,
+    slots: mounted ? [...rest, { id, conversation, visible }] : rest,
   })
 }
 
-/** Whether a fixed external host slot currently owns asks for `conversation`. */
+/** Whether any external host slot is mounted for `conversation` (even if hidden). */
 export function useHasExternalAskHost(
   conversation: string | undefined,
 ): boolean {
   return useAskSlots((s) =>
-    Boolean(conversation && ownerSlotId(s, conversation) !== undefined),
-  )
-}
-
-function AskStack({ asks }: { asks: ReadonlyArray<RegisteredAppAsk> }) {
-  return (
-    <>
-      {asks.map((ask) => (
-        <AppAskConfirm
-          key={ask.id}
-          pending={ask}
-          onSend={ask.onSend}
-          onCancel={ask.onCancel}
-          announce={false}
-        />
-      ))}
-    </>
+    Boolean(
+      conversation &&
+      s.slots.some(
+        (slot) => !slot.conversation || slot.conversation === conversation,
+      ),
+    ),
   )
 }
 
@@ -132,54 +134,84 @@ function useOwnedAsks(slotId: symbol): ReadonlyArray<RegisteredAppAsk> {
   )
 }
 
+/** Width > 0 via ResizeObserver (covers dock display:none and [hidden]) and no inert ancestor. */
+function useRegisterVisibleSlot(
+  anchorRef: RefObject<HTMLDivElement | null>,
+  slotId: symbol,
+  mounted: boolean,
+  conversation?: string,
+) {
+  useLayoutEffect(() => {
+    const el = anchorRef.current
+    if (!mounted || !el) {
+      setHostSlot(slotId, false, false, conversation)
+      return
+    }
+    let width = el.getBoundingClientRect().width
+    const sync = () =>
+      setHostSlot(
+        slotId,
+        true,
+        el.isConnected && width > 0 && !el.closest('[inert]'),
+        conversation,
+      )
+    sync()
+    const resize =
+      typeof ResizeObserver === 'undefined'
+        ? undefined
+        : new ResizeObserver((entries) => {
+            const entry = entries.at(-1)
+            if (!entry) return
+            width =
+              entry.borderBoxSize[0]?.inlineSize ?? entry.contentRect.width
+            sync()
+          })
+    resize?.observe(el)
+    const inert =
+      typeof MutationObserver === 'undefined'
+        ? undefined
+        : new MutationObserver(sync)
+    if (inert) {
+      for (let node: Element | null = el; node; node = node.parentElement)
+        inert.observe(node, { attributes: true, attributeFilter: ['inert'] })
+    }
+    return () => {
+      resize?.disconnect()
+      inert?.disconnect()
+      setHostSlot(slotId, false, false, conversation)
+    }
+  }, [anchorRef, slotId, mounted, conversation])
+}
+
 /** Primary fixed slot above the conversation composer, next to ComposerSavedSend. */
 export function ComposerAppAsk() {
   const [slotId] = useState(() => Symbol('composer-app-ask'))
   const anchorRef = useRef<HTMLDivElement | null>(null)
-  const aui = useAui()
-  const threadShown = useAuiState((s) => s.optional.thread !== undefined)
-  const mainThreadId = useAuiState((s) => s.optional.threads?.mainThreadId)
-  const conversation = threadShown
-    ? mainThreadId && mainThreadId !== DEFAULT_UNSET_THREAD_ID
-      ? mainThreadId
-      : readAskConversation(aui)
-    : undefined
-  const hasAsks = useAskSlots((s) => s.asks.length > 0)
+  const conversation = useAskConversation()
   const owned = useOwnedAsks(slotId)
-
-  const syncSlot = useCallback(() => {
-    const el = anchorRef.current
-    const shown = Boolean(
-      el && el.isConnected && !el.closest('[hidden], [inert]'),
-    )
-    setHostSlot(slotId, Boolean(conversation && shown), conversation)
-  }, [slotId, conversation])
-
-  useLayoutEffect(() => () => setHostSlot(slotId, false), [slotId])
-
-  useLayoutEffect(() => {
-    syncSlot()
-    if (!hasAsks || typeof MutationObserver === 'undefined') return
-    const observer = new MutationObserver(syncSlot)
-    observer.observe(document.body, {
-      attributes: true,
-      attributeFilter: ['hidden', 'inert'],
-      childList: true,
-      subtree: true,
-    })
-    return () => observer.disconnect()
-  }, [hasAsks, syncSlot])
+  const current = owned[0]
+  useRegisterVisibleSlot(
+    anchorRef,
+    slotId,
+    conversation !== undefined,
+    conversation,
+  )
 
   return (
     <div
       ref={anchorRef}
       data-slot="composer-app-ask"
-      className={
-        owned.length > 0 ? 'flex flex-col gap-2 px-2 pb-2' : 'contents'
-      }
+      className={current ? 'block w-full px-2 pb-2' : 'block h-0 w-full'}
     >
-      <AskLiveNotice text={announcementForAsk(owned.at(-1))} />
-      <AskStack asks={owned} />
+      {current && (
+        <AppAskConfirm
+          key={current.id}
+          pending={current}
+          moreWaiting={owned.length - 1}
+          onSend={current.onSend}
+          onCancel={current.onCancel}
+        />
+      )}
     </div>
   )
 }
@@ -187,29 +219,35 @@ export function ComposerAppAsk() {
 /** Fallback fixed strip in ArtifactRuntimeHost when no conversation composer is on screen. */
 export function ArtifactRuntimeHostAppAsk() {
   const [hostId] = useState(() => Symbol('runtime-host-app-ask'))
+  const anchorRef = useRef<HTMLDivElement | null>(null)
   const owned = useOwnedAsks(hostId)
-
-  useLayoutEffect(() => {
-    setHostSlot(hostId, true)
-    return () => setHostSlot(hostId, false)
-  }, [hostId])
+  const current = owned[0]
+  useRegisterVisibleSlot(anchorRef, hostId, true)
 
   return (
-    <>
-      <AskLiveNotice text={announcementForAsk(owned.at(-1))} />
-      {owned.length > 0 && (
+    <div
+      ref={anchorRef}
+      data-slot="artifact-runtime-app-ask"
+      className={
+        current
+          ? 'pointer-events-none fixed inset-x-0 bottom-0 z-10 flex justify-center p-3'
+          : 'pointer-events-none fixed inset-x-0 bottom-0 z-10 block h-0'
+      }
+    >
+      {current && (
         <div
-          data-slot="artifact-runtime-app-ask"
-          className="pointer-events-none fixed inset-x-0 bottom-0 z-10 flex justify-center p-3"
+          data-runtime-exclusion=""
+          className="pointer-events-auto w-full max-w-xl"
         >
-          <div
-            data-runtime-exclusion=""
-            className="pointer-events-auto flex w-full max-w-xl flex-col gap-2"
-          >
-            <AskStack asks={owned} />
-          </div>
+          <AppAskConfirm
+            key={current.id}
+            pending={current}
+            moreWaiting={owned.length - 1}
+            onSend={current.onSend}
+            onCancel={current.onCancel}
+          />
         </div>
       )}
-    </>
+    </div>
   )
 }

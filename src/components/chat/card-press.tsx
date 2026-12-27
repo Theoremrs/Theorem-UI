@@ -6,7 +6,6 @@ import {
   createContext,
   isValidElement,
   useContext,
-  useEffect,
   useRef,
 } from 'react'
 import type { ComponentProps } from 'react'
@@ -76,10 +75,8 @@ export function withCardButtonGate(
           ctx !== null &&
           Boolean(props.undoable) &&
           !props.submit &&
+          props.$action !== undefined &&
           typeof props.$dispatch === 'function'
-        useEffect(() => {
-          if (!undoable) trustedClick.current = false
-        }, [undoable])
         const baseDispatch = props.$dispatch as
           ((action: GenerativeUIAction) => void) | undefined
         const nextProps =
@@ -102,8 +99,9 @@ export function withCardButtonGate(
         return cloneElement(element, {
           onClick: (event) => {
             if (!ctx.press.consume()) return
-            // Clicking while counting down cancels the countdown rather than starting one.
-            trustedClick.current = !trustedClick.current
+            // ButtonRender marks an active countdown with data-aui-state="pending".
+            trustedClick.current =
+              event.currentTarget.getAttribute('data-aui-state') !== 'pending'
             innerOnClick?.(event)
           },
           onKeyDown: (event) => {
