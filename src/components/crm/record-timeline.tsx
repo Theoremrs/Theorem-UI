@@ -17,7 +17,10 @@ import {
 import { Button } from '@/components/ui/button'
 import { describeError } from '@/lib/theorem/client'
 import { queryBeliefs } from '@/lib/theorem/memory'
-import type { ActivityCategory, BeliefActivityEntry } from '@/lib/theorem/memory'
+import type {
+  ActivityCategory,
+  BeliefActivityEntry,
+} from '@/lib/theorem/memory'
 import { isNotServed } from '@/lib/theorem/passthrough'
 import type { CrmRecord, RecordChange } from './api'
 import {
@@ -70,7 +73,7 @@ const filterLabel = (filter: Filter) =>
       : ACTIVITY_CATEGORY_LABELS[filter]
 
 const ITEM =
-  "relative flex gap-3 pb-4 ps-4 before:absolute before:top-1.5 before:left-0 before:size-1.5 before:rounded-full before:bg-ink-faint after:absolute after:top-4 after:bottom-0 after:left-[2.5px] after:w-px after:bg-separator last:after:hidden"
+  'relative flex gap-3 pb-4 ps-4 before:absolute before:top-1.5 before:left-0 before:size-1.5 before:rounded-full before:bg-ink-faint after:absolute after:top-4 after:bottom-0 after:left-[2.5px] after:w-px after:bg-separator last:after:hidden'
 
 function ChangeItem({
   change,
@@ -150,13 +153,15 @@ function ActivityItem({ entry }: { entry: BeliefActivityEntry }) {
           </p>
         )}
         <p className="text-xs leading-5 text-ink-muted tabular-nums">
-          {entry.occurredAt
-            ? `Occurred ${formatDay(entry.occurredAt)} · `
-            : ''}
+          {entry.occurredAt ? `Occurred ${formatDay(entry.occurredAt)} · ` : ''}
           Recorded {WHEN.format(time(entry.recordedAt))}
         </p>
         <StaleDrafts draftIds={entry.staleDraftIds} />
-        <Button size="xs" variant="ghost" onClick={() => openBelief(entry.issueKey)}>
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() => openBelief(entry.issueKey)}
+        >
           Open belief
         </Button>
       </div>
@@ -206,23 +211,103 @@ function merged(
     .map((item) => item.node)
 }
 
-export function RecordTimeline({
-  type,
-  record,
+function TimelineFilter({
+  filter,
+  byBelief,
+  onFilter,
+  onByBelief,
 }: {
-  type: ObjectType
-  record: CrmRecord
+  filter: Filter
+  byBelief: boolean
+  onFilter: (next: Filter) => void
+  onByBelief: (next: boolean) => void
 }) {
-  const [filter, setFilter] = useState<Filter>('all')
-  const [byBelief, setByBelief] = useState(false)
+  return (
+    <div className="flex items-center justify-end border-b border-separator px-3 py-1">
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button size="xs" variant="ghost" aria-label="Filter the timeline">
+              <ListFilter aria-hidden />
+              {filter === 'all' ? 'Filter' : filterLabel(filter)}
+              {byBelief ? ', by belief' : ''}
+            </Button>
+          }
+        />
+        <MenuPopup align="end">
+          <MenuRadioGroup
+            value={filter}
+            onValueChange={(next) => onFilter(next as Filter)}
+          >
+            {FILTERS.map((item) => (
+              <MenuRadioItem key={item} value={item}>
+                {filterLabel(item)}
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+          <MenuSeparator />
+          <MenuCheckboxItem checked={byBelief} onCheckedChange={onByBelief}>
+            Group by belief
+          </MenuCheckboxItem>
+        </MenuPopup>
+      </Menu>
+    </div>
+  )
+}
+
+/** Belief activity grouped under each belief, with the record's changes last. */
+function ByBelief({
+  groups,
+  changes,
+  type,
+}: {
+  groups: ReturnType<typeof filterAndGroupActivity>['groups']
+  changes: readonly RecordChange[]
+  type: ObjectType
+}) {
+  return (
+    <div className="flex flex-col gap-3 px-4 py-3">
+      {groups.map((group) => (
+        <section key={group.issueKey}>
+          <h3 className="pb-2 text-xs font-medium text-ink-muted">
+            {predicateWords(group.entries[0]!.predicate)}
+          </h3>
+          <ol className="flex flex-col">
+            {group.entries.map((entry) => (
+              <ActivityItem key={entry.receiptId} entry={entry} />
+            ))}
+          </ol>
+        </section>
+      ))}
+      {changes.length > 0 && (
+        <section>
+          <h3 className="pb-2 text-xs font-medium text-ink-muted">
+            Record changes
+          </h3>
+          <ol className="flex flex-col">
+            {changes.map((change) => (
+              <ChangeItem key={change.id} change={change} type={type} />
+            ))}
+          </ol>
+        </section>
+      )}
+    </div>
+  )
+}
+
+const showsChanges = (filter: Filter) =>
+  filter === 'all' || filter === 'changes'
+
+/** The two reads behind the Timeline, narrowed as its filter says. */
+function useTimeline(recordId: string, filter: Filter, byBelief: boolean) {
   const category = filter === 'all' || filter === 'changes' ? 'all' : filter
   const groupBy = byBelief ? 'issue' : 'chronological'
-  const changes = useRecordChanges(record.id)
+  const changes = useRecordChanges(recordId)
   const beliefs = useQuery({
-    queryKey: ['theorem', 'memory', 'activity', record.id, category, groupBy],
+    queryKey: ['theorem', 'memory', 'activity', recordId, category, groupBy],
     queryFn: () =>
       queryBeliefs({
-        recordId: record.id,
+        recordId,
         ...(category !== 'all' ? { activityFilter: category } : {}),
         groupBy,
       }),
@@ -231,58 +316,32 @@ export function RecordTimeline({
   })
   // A server that predates the contract has no belief activity; that is not a failure.
   const served = !isNotServed(beliefs.error)
-  const view = filterAndGroupActivity(
-    filter === 'changes' ? [] : (beliefs.data?.activity ?? []),
-    category,
-    groupBy,
-  )
-  const shownChanges =
-    filter === 'all' || filter === 'changes' ? (changes.data ?? []) : []
-  const loading = changes.isPending && !shownChanges.length
+  const activity = filter === 'changes' ? [] : (beliefs.data?.activity ?? [])
+  const view = filterAndGroupActivity(activity, category, groupBy)
+  const shown = showsChanges(filter) ? (changes.data ?? []) : []
+  const failed = served && beliefs.error
+  const loading = changes.isPending && !shown.length
   const empty =
     !loading &&
     !changes.isError &&
-    !(served && beliefs.error) &&
-    !shownChanges.length &&
+    !failed &&
+    !shown.length &&
     !view.chronological.length
+  return { changes, beliefs, served, failed, view, shown, loading, empty }
+}
 
+function TimelineStates({
+  timeline,
+  type,
+  filter,
+}: {
+  timeline: ReturnType<typeof useTimeline>
+  type: ObjectType
+  filter: Filter
+}) {
+  const { changes, beliefs, failed, loading, empty } = timeline
   return (
-    <div className="flex flex-col">
-      {served && (
-        <div className="flex items-center justify-end border-b border-separator px-3 py-1">
-          <Menu>
-            <MenuTrigger
-              render={
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  aria-label="Filter the timeline"
-                >
-                  <ListFilter aria-hidden />
-                  {filter === 'all' ? 'Filter' : filterLabel(filter)}
-                  {byBelief ? ', by belief' : ''}
-                </Button>
-              }
-            />
-            <MenuPopup align="end">
-              <MenuRadioGroup
-                value={filter}
-                onValueChange={(next) => setFilter(next as Filter)}
-              >
-                {FILTERS.map((item) => (
-                  <MenuRadioItem key={item} value={item}>
-                    {filterLabel(item)}
-                  </MenuRadioItem>
-                ))}
-              </MenuRadioGroup>
-              <MenuSeparator />
-              <MenuCheckboxItem checked={byBelief} onCheckedChange={setByBelief}>
-                Group by belief
-              </MenuCheckboxItem>
-            </MenuPopup>
-          </Menu>
-        </div>
-      )}
+    <>
       {loading && (
         <p role="status" className="px-4 py-4 text-[13px] text-ink-muted">
           Loading changes
@@ -293,48 +352,52 @@ export function RecordTimeline({
           The changes could not be loaded. {crmErrorText(changes.error, type)}
         </Failure>
       )}
-      {served && beliefs.error && (
+      {failed && (
         <Failure onRetry={() => void beliefs.refetch()}>
-          Could not load belief activity: {describeError(beliefs.error)}
+          Could not load belief activity: {describeError(failed)}
         </Failure>
       )}
       {empty && (
         <p className="px-4 py-4 text-[13px] text-ink-muted">
-          {filter === 'all' || filter === 'changes'
+          {showsChanges(filter)
             ? `No changes are recorded for this ${type.label_singular.toLowerCase()}.`
             : 'No belief activity receipts for this filter yet.'}
         </p>
       )}
+    </>
+  )
+}
+
+export function RecordTimeline({
+  type,
+  record,
+}: {
+  type: ObjectType
+  record: CrmRecord
+}) {
+  const [filter, setFilter] = useState<Filter>('all')
+  const [byBelief, setByBelief] = useState(false)
+  const timeline = useTimeline(record.id, filter, byBelief)
+  const { served, view, shown } = timeline
+  return (
+    <div className="flex flex-col">
+      {served && (
+        <TimelineFilter
+          filter={filter}
+          byBelief={byBelief}
+          onFilter={setFilter}
+          onByBelief={setByBelief}
+        />
+      )}
+      <TimelineStates timeline={timeline} type={type} filter={filter} />
       {byBelief ? (
-        <div className="flex flex-col gap-3 px-4 py-3">
-          {view.groups.map((group) => (
-            <section key={group.issueKey}>
-              <h3 className="pb-2 text-xs font-medium text-ink-muted">
-                {predicateWords(group.entries[0]?.predicate ?? 'belief')}
-              </h3>
-              <ol className="flex flex-col">
-                {group.entries.map((entry) => (
-                  <ActivityItem key={entry.receiptId} entry={entry} />
-                ))}
-              </ol>
-            </section>
-          ))}
-          {shownChanges.length > 0 && (
-            <section>
-              <h3 className="pb-2 text-xs font-medium text-ink-muted">
-                Record changes
-              </h3>
-              <ol className="flex flex-col">
-                {shownChanges.map((change) => (
-                  <ChangeItem key={change.id} change={change} type={type} />
-                ))}
-              </ol>
-            </section>
-          )}
-        </div>
+        <ByBelief groups={view.groups} changes={shown} type={type} />
       ) : (
-        <ol aria-label="Changes, newest first" className="flex flex-col px-4 py-3">
-          {merged(shownChanges, view.chronological, type)}
+        <ol
+          aria-label="Changes, newest first"
+          className="flex flex-col px-4 py-3"
+        >
+          {merged(shown, view.chronological, type)}
         </ol>
       )}
     </div>
