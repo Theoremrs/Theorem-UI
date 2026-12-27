@@ -1,74 +1,27 @@
 // What the card draws for the text a person decides on. Layout (line breaks,
 // scrolling, the buttons staying on screen) is also verified in a real browser.
 import { act } from 'react'
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
 import { VisibleText } from '@/components/ui/visible-text'
 import { LONG_LINE_LIMIT } from '@/lib/theorem/visible-text'
 import { ApprovalCard } from './approval-card'
 import { cleanup, click, render } from '../../../../test/blocks/render'
 
-type MockIO = {
-  callback: IntersectionObserverCallback
-  targets: Element[]
-}
-
-const RealIntersectionObserver = globalThis.IntersectionObserver
-let initialIntersecting = true
-let ioInstances: MockIO[] = []
-
-function emitIntersection(isIntersecting: boolean) {
-  for (const inst of ioInstances) {
-    if (inst.targets.length === 0) continue
-    inst.callback(
-      inst.targets.map(
-        (target) => ({ target, isIntersecting }) as IntersectionObserverEntry,
-      ),
-      {} as IntersectionObserver,
-    )
-  }
-}
-
-beforeEach(() => {
-  initialIntersecting = true
-  ioInstances = []
-  globalThis.IntersectionObserver = class {
-    private record: MockIO
-    constructor(callback: IntersectionObserverCallback) {
-      this.record = { callback, targets: [] }
-      ioInstances.push(this.record)
-    }
-    observe(target: Element) {
-      this.record.targets.push(target)
-      this.record.callback(
-        [
-          {
-            target,
-            isIntersecting: initialIntersecting,
-          } as IntersectionObserverEntry,
-        ],
-        this as unknown as IntersectionObserver,
-      )
-    }
-    unobserve(target: Element) {
-      this.record.targets = this.record.targets.filter((t) => t !== target)
-    }
-    disconnect() {
-      this.record.targets = []
-    }
-    takeRecords() {
-      return []
-    }
-  } as unknown as typeof IntersectionObserver
-})
-
 afterEach(async () => {
   await cleanup()
-  globalThis.IntersectionObserver = RealIntersectionObserver
   Object.defineProperty(document, 'visibilityState', {
     configurable: true,
     value: 'visible',
   })
 })
+
+const wait = (ms: number) =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms))
+  })
+
+const isWaiting = (btn: HTMLButtonElement) =>
+  btn.getAttribute('aria-disabled') === 'true'
 
 const HINT = 'Scroll to read all of it.'
 const OPTIONS_HINT = 'Scroll options to read all of them.'
@@ -287,7 +240,7 @@ test('hidden characters in subtitle, description, details, statusLabel, and cust
   expect(container.textContent).not.toContain('\u202E')
 })
 
-test('Allow waits 500 ms on first appearance with no change message, while Deny works at once', async () => {
+test('Allow waits 500 ms on first appearance with aria-disabled and no change message, while Deny works at once', async () => {
   let allowed = 0
   let denied = 0
   const { container, rerender } = await render(
@@ -314,8 +267,10 @@ test('Allow waits 500 ms on first appearance with no change message, while Deny 
     '[data-slot="approval-card-change-notice"]',
   )!
 
-  expect(allowBtn.disabled).toBe(true)
+  expect(allowBtn.disabled).toBe(false)
+  expect(isWaiting(allowBtn)).toBe(true)
   expect(denyBtn.disabled).toBe(false)
+  expect(isWaiting(denyBtn)).toBe(false)
   expect(notice.textContent).toBe('')
 
   await click(allowBtn)
@@ -323,8 +278,8 @@ test('Allow waits 500 ms on first appearance with no change message, while Deny 
   await click(denyBtn)
   expect(denied).toBe(1)
 
-  await act(() => new Promise((resolve) => setTimeout(resolve, 550)))
-  expect(allowBtn.disabled).toBe(false)
+  await wait(550)
+  expect(isWaiting(allowBtn)).toBe(false)
 
   // Unrelated prop changes (className, callback identity) do not re-block Allow.
   await rerender(
@@ -342,12 +297,12 @@ test('Allow waits 500 ms on first appearance with no change message, while Deny 
       }}
     />,
   )
-  expect(allowBtn.disabled).toBe(false)
+  expect(isWaiting(allowBtn)).toBe(false)
   await click(allowBtn)
   expect(allowed).toBe(1)
 })
 
-test('changing what is asked scrolls back to top, blurs Allow, shows change notice, blocks Allow until 500 ms unchanged, and keeps Deny immediate', async () => {
+test('changing what is asked scrolls back to top, keeps focus on Allow, shows one non-repeating change notice, blocks Allow until 500 ms unchanged, and keeps Deny immediate', async () => {
   let allowed = 0
   let alwaysAllowed = 0
   let denied = 0
@@ -368,7 +323,7 @@ test('changing what is asked scrolls back to top, blurs Allow, shows change noti
       }}
     />,
   )
-  await act(() => new Promise((resolve) => setTimeout(resolve, 550)))
+  await wait(550)
 
   const body = container.querySelector('[data-slot="approval-card-body"]')!
   const allowBtn = container.querySelector(
@@ -406,15 +361,19 @@ test('changing what is asked scrolls back to top, blurs Allow, shows change noti
   )
 
   expect(body.scrollTop).toBe(0)
-  expect(document.activeElement).not.toBe(allowBtn)
-  expect(allowBtn.disabled).toBe(true)
-  expect(alwaysBtn.disabled).toBe(true)
-  expect(denyBtn.disabled).toBe(false)
+  expect(document.activeElement).toBe(allowBtn)
+  expect(allowBtn.disabled).toBe(false)
+  expect(alwaysBtn.disabled).toBe(false)
+  expect(isWaiting(allowBtn)).toBe(true)
+  expect(isWaiting(alwaysBtn)).toBe(true)
+  expect(isWaiting(denyBtn)).toBe(false)
   expect(notice.textContent).toBe('This request just changed.')
 
-  // Continuous changes keep Allow blocked with no upper cap.
+  // Continuous streaming changes keep Allow blocked with no upper cap and keep
+  // the same notice text without repeating.
+  const noticeTextNode = notice.firstChild
   for (let i = 0; i < 3; i += 1) {
-    await act(() => new Promise((resolve) => setTimeout(resolve, 200)))
+    await wait(200)
     await rerender(
       <ApprovalCard
         state="request"
@@ -432,8 +391,10 @@ test('changing what is asked scrolls back to top, blurs Allow, shows change noti
         }}
       />,
     )
-    expect(allowBtn.disabled).toBe(true)
+    expect(isWaiting(allowBtn)).toBe(true)
+    expect(document.activeElement).toBe(allowBtn)
     expect(notice.textContent).toBe('This request just changed.')
+    expect(notice.firstChild).toBe(noticeTextNode)
   }
 
   await click(allowBtn)
@@ -444,9 +405,9 @@ test('changing what is asked scrolls back to top, blurs Allow, shows change noti
   await click(denyBtn)
   expect(denied).toBe(1)
 
-  await act(() => new Promise((resolve) => setTimeout(resolve, 550)))
-  expect(allowBtn.disabled).toBe(false)
-  expect(alwaysBtn.disabled).toBe(false)
+  await wait(550)
+  expect(isWaiting(allowBtn)).toBe(false)
+  expect(isWaiting(alwaysBtn)).toBe(false)
   expect(notice.textContent).toBe('')
   await click(allowBtn)
   await click(alwaysBtn)
@@ -454,7 +415,7 @@ test('changing what is asked scrolls back to top, blurs Allow, shows change noti
   expect(alwaysAllowed).toBe(1)
 })
 
-test('a change made while not in request state still blocks Allow for 500 ms on return to request', async () => {
+test('request -> running -> request waits 500 ms again (without change notice for same text, with change notice if changed)', async () => {
   const { container, rerender } = await render(
     <ApprovalCard
       state="request"
@@ -464,16 +425,46 @@ test('a change made while not in request state still blocks Allow for 500 ms on 
       onDeny={() => {}}
     />,
   )
-  await act(() => new Promise((resolve) => setTimeout(resolve, 550)))
+  await wait(550)
   expect(
-    (
+    isWaiting(
       container.querySelector(
         '[data-slot="approval-card-allow-once"]',
-      ) as HTMLButtonElement
-    ).disabled,
+      ) as HTMLButtonElement,
+    ),
   ).toBe(false)
 
-  // Changes while `running`, then returns to `request` (e.g. failed round-trip).
+  // Return to `request` with the same text: waits 500 ms again, no change notice.
+  await rerender(
+    <ApprovalCard
+      state="running"
+      title="Step 1"
+      subtitle="Run code"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Step 1"
+      subtitle="Run code"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  const allowSame = container.querySelector(
+    '[data-slot="approval-card-allow-once"]',
+  ) as HTMLButtonElement
+  expect(isWaiting(allowSame)).toBe(true)
+  expect(
+    container.querySelector('[data-slot="approval-card-change-notice"]')!
+      .textContent,
+  ).toBe('')
+  await wait(550)
+  expect(isWaiting(allowSame)).toBe(false)
+
+  // Changes while `running`, then returns to `request`: waits 500 ms with change notice.
   await rerender(
     <ApprovalCard
       state="running"
@@ -492,10 +483,10 @@ test('a change made while not in request state still blocks Allow for 500 ms on 
       onDeny={() => {}}
     />,
   )
-  const allowBtn = container.querySelector(
+  const allowChanged = container.querySelector(
     '[data-slot="approval-card-allow-once"]',
   ) as HTMLButtonElement
-  expect(allowBtn.disabled).toBe(true)
+  expect(isWaiting(allowChanged)).toBe(true)
   expect(
     container.querySelector('[data-slot="approval-card-change-notice"]')!
       .textContent,
@@ -658,12 +649,12 @@ test('shared VisibleText keeps lines under 64 KB uncut and marks > 64 KB single-
   expect(withoutMarks).toBe(`Alt ${'⟨U+200B⟩⟨U+200C⟩'.repeat(pairs80k)} end`)
 })
 
-test('Allow settle counts only while the page is visible and restarts if hidden before 500 ms', async () => {
+test('Allow settle counts only while visible, restarts on hide/visibilitychange/pageshow, and clears on pagehide', async () => {
   Object.defineProperty(document, 'visibilityState', {
     configurable: true,
     value: 'hidden',
   })
-  const { container } = await render(
+  const { container, rerender } = await render(
     <ApprovalCard
       state="request"
       title="Hidden tab request"
@@ -675,10 +666,10 @@ test('Allow settle counts only while the page is visible and restarts if hidden 
   const allow = container.querySelector<HTMLButtonElement>(
     '[data-slot="approval-card-allow-once"]',
   )!
-  await new Promise((r) => setTimeout(r, 600))
-  expect(allow.disabled).toBe(true)
+  await wait(600)
+  expect(isWaiting(allow)).toBe(true)
 
-  // Become visible, wait 300 ms, hide again before 500 ms elapses -> restarts.
+  // Become visible via `visibilitychange`, wait 300 ms, hide before 500 ms -> clears timer.
   Object.defineProperty(document, 'visibilityState', {
     configurable: true,
     value: 'visible',
@@ -686,8 +677,8 @@ test('Allow settle counts only while the page is visible and restarts if hidden 
   await act(async () => {
     document.dispatchEvent(new Event('visibilitychange'))
   })
-  await new Promise((r) => setTimeout(r, 300))
-  expect(allow.disabled).toBe(true)
+  await wait(300)
+  expect(isWaiting(allow)).toBe(true)
 
   Object.defineProperty(document, 'visibilityState', {
     configurable: true,
@@ -696,10 +687,10 @@ test('Allow settle counts only while the page is visible and restarts if hidden 
   await act(async () => {
     document.dispatchEvent(new Event('visibilitychange'))
   })
-  await new Promise((r) => setTimeout(r, 300))
-  expect(allow.disabled).toBe(true)
+  await wait(300)
+  expect(isWaiting(allow)).toBe(true)
 
-  // Become visible again: must wait a fresh 500 ms (still disabled at 300 ms).
+  // Become visible via `visibilitychange` alone -> unlocks after 500 ms.
   Object.defineProperty(document, 'visibilityState', {
     configurable: true,
     value: 'visible',
@@ -707,104 +698,159 @@ test('Allow settle counts only while the page is visible and restarts if hidden 
   await act(async () => {
     document.dispatchEvent(new Event('visibilitychange'))
   })
-  await new Promise((r) => setTimeout(r, 300))
-  expect(allow.disabled).toBe(true)
-  await new Promise((r) => setTimeout(r, 250))
-  expect(allow.disabled).toBe(false)
-})
+  await wait(300)
+  expect(isWaiting(allow)).toBe(true)
+  await wait(250)
+  expect(isWaiting(allow)).toBe(false)
 
-test('Allow settle counts only while the Allow row is on screen, restarts if scrolled away early, and stays settled once unlocked', async () => {
-  initialIntersecting = false
-  const { container, rerender } = await render(
-    <ApprovalCard
-      state="request"
-      title="Below the fold request"
-      subtitle="Run code"
-      onAllowOnce={() => {}}
-      onDeny={() => {}}
-    />,
-  )
-  const allow = container.querySelector<HTMLButtonElement>(
-    '[data-slot="approval-card-allow-once"]',
-  )!
-  await new Promise((r) => setTimeout(r, 600))
-  expect(allow.disabled).toBe(true)
-
-  // Scroll into view for 300 ms, then scroll away -> timer restarts from 0.
-  await act(async () => {
-    emitIntersection(true)
+  // Next request starts hidden; `pageshow` (bfcache restore without `visibilitychange`)
+  // starts the timer, `pagehide` clears it, and `pageshow` restarts from zero.
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: 'hidden',
   })
-  await new Promise((r) => setTimeout(r, 300))
-  expect(allow.disabled).toBe(true)
-
-  await act(async () => {
-    emitIntersection(false)
-  })
-  await new Promise((r) => setTimeout(r, 300))
-  expect(allow.disabled).toBe(true)
-
-  // Scroll back into view -> needs a fresh 500 ms.
-  await act(async () => {
-    emitIntersection(true)
-  })
-  await new Promise((r) => setTimeout(r, 300))
-  expect(allow.disabled).toBe(true)
-  await new Promise((r) => setTimeout(r, 250))
-  expect(allow.disabled).toBe(false)
-
-  // Once settled, scrolling away does NOT lock Allow again.
-  await act(async () => {
-    emitIntersection(false)
-  })
-  expect(allow.disabled).toBe(false)
-
-  // A changed request DOES lock Allow again until visible on screen for 500 ms.
   await rerender(
     <ApprovalCard
       state="request"
-      title="Updated request after scroll"
+      title="Hidden tab request 2"
       subtitle="Run code"
       onAllowOnce={() => {}}
       onDeny={() => {}}
     />,
   )
-  expect(allow.disabled).toBe(true)
-})
-
-test('without IntersectionObserver, Allow settle still gates on page visibility', async () => {
-  // @ts-expect-error simulating an environment without IntersectionObserver
-  globalThis.IntersectionObserver = undefined
-  Object.defineProperty(document, 'visibilityState', {
-    configurable: true,
-    value: 'hidden',
-  })
-  const { container } = await render(
-    <ApprovalCard
-      state="request"
-      title="No IO fallback"
-      subtitle="Run code"
-      onAllowOnce={() => {}}
-      onDeny={() => {}}
-    />,
-  )
-  const allow = container.querySelector<HTMLButtonElement>(
-    '[data-slot="approval-card-allow-once"]',
-  )!
-  await new Promise((r) => setTimeout(r, 550))
-  expect(allow.disabled).toBe(true)
+  expect(isWaiting(allow)).toBe(true)
 
   Object.defineProperty(document, 'visibilityState', {
     configurable: true,
     value: 'visible',
   })
   await act(async () => {
-    document.dispatchEvent(new Event('visibilitychange'))
+    window.dispatchEvent(new Event('pageshow'))
   })
-  await new Promise((r) => setTimeout(r, 550))
-  expect(allow.disabled).toBe(false)
+  await wait(300)
+  expect(isWaiting(allow)).toBe(true)
+
+  await act(async () => {
+    window.dispatchEvent(new Event('pagehide'))
+  })
+  await wait(350)
+  expect(isWaiting(allow)).toBe(true)
+
+  await act(async () => {
+    window.dispatchEvent(new Event('pageshow'))
+  })
+  await wait(300)
+  expect(isWaiting(allow)).toBe(true)
+  await wait(250)
+  expect(isWaiting(allow)).toBe(false)
 })
 
-test('adding a new option button or changing/reordering details re-arms the 500 ms guard, while equal details in order do not', async () => {
+test('Allow buttons ignore held Enter/Space (event.repeat) and Space pressed down before a change, while normal presses after settle work', async () => {
+  let allowed = 0
+  const { container, rerender } = await render(
+    <ApprovalCard
+      state="request"
+      title="First request"
+      subtitle="Run code"
+      onAllowOnce={() => {
+        allowed += 1
+      }}
+      onDeny={() => {}}
+    />,
+  )
+  const allow = container.querySelector<HTMLButtonElement>(
+    '[data-slot="approval-card-allow-once"]',
+  )!
+  allow.focus()
+
+  // Enter and Space while waiting are prevented.
+  const enterWhileWaiting = new KeyboardEvent('keydown', {
+    key: 'Enter',
+    bubbles: true,
+    cancelable: true,
+  })
+  await act(async () => {
+    allow.dispatchEvent(enterWhileWaiting)
+  })
+  expect(enterWhileWaiting.defaultPrevented).toBe(true)
+
+  await wait(550)
+  expect(isWaiting(allow)).toBe(false)
+
+  // Held Enter and held Space (`event.repeat: true`) are prevented even after settle.
+  for (const key of ['Enter', ' ']) {
+    const repeated = new KeyboardEvent('keydown', {
+      key,
+      repeat: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    await act(async () => {
+      allow.dispatchEvent(repeated)
+    })
+    expect(repeated.defaultPrevented).toBe(true)
+  }
+
+  // Space pressed down BEFORE the request changes must not count on release after settle.
+  const spaceDownBeforeChange = new KeyboardEvent('keydown', {
+    key: ' ',
+    bubbles: true,
+    cancelable: true,
+  })
+  await act(async () => {
+    allow.dispatchEvent(spaceDownBeforeChange)
+  })
+  expect(spaceDownBeforeChange.defaultPrevented).toBe(false)
+
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Changed while Space held"
+      subtitle="Run code"
+      onAllowOnce={() => {
+        allowed += 1
+      }}
+      onDeny={() => {}}
+    />,
+  )
+  await wait(550)
+  expect(isWaiting(allow)).toBe(false)
+
+  const spaceUpAfterChange = new KeyboardEvent('keyup', {
+    key: ' ',
+    bubbles: true,
+    cancelable: true,
+  })
+  await act(async () => {
+    allow.dispatchEvent(spaceUpAfterChange)
+  })
+  expect(spaceUpAfterChange.defaultPrevented).toBe(true)
+  // Even if a click fires immediately with that keyup, it is ignored.
+  await click(allow)
+  expect(allowed).toBe(0)
+
+  // A fresh normal Space press after settle is not prevented and answers once.
+  const freshSpaceDown = new KeyboardEvent('keydown', {
+    key: ' ',
+    bubbles: true,
+    cancelable: true,
+  })
+  const freshSpaceUp = new KeyboardEvent('keyup', {
+    key: ' ',
+    bubbles: true,
+    cancelable: true,
+  })
+  await act(async () => {
+    allow.dispatchEvent(freshSpaceDown)
+    allow.dispatchEvent(freshSpaceUp)
+  })
+  expect(freshSpaceDown.defaultPrevented).toBe(false)
+  expect(freshSpaceUp.defaultPrevented).toBe(false)
+  await click(allow)
+  expect(allowed).toBe(1)
+})
+
+test('changing option presence (onDeny, onAllowOnce, onAlwaysAllow), option labels, or details/order re-arms the 500 ms guard, while equal details in order do not', async () => {
   const detailsA = [
     { label: 'Target', value: '/tmp/a' },
     { label: 'Scope', value: 'workspace' },
@@ -819,11 +865,12 @@ test('adding a new option button or changing/reordering details re-arms the 500 
       onDeny={() => {}}
     />,
   )
-  const allowOnce = container.querySelector<HTMLButtonElement>(
-    '[data-slot="approval-card-allow-once"]',
-  )!
-  await new Promise((r) => setTimeout(r, 550))
-  expect(allowOnce.disabled).toBe(false)
+  const allowOnce = () =>
+    container.querySelector<HTMLButtonElement>(
+      '[data-slot="approval-card-allow-once"]',
+    )!
+  await wait(550)
+  expect(isWaiting(allowOnce())).toBe(false)
 
   // Re-rendering with fresh array / equal details in the same order keeps Allow unlocked.
   await rerender(
@@ -839,9 +886,9 @@ test('adding a new option button or changing/reordering details re-arms the 500 
       onDeny={() => {}}
     />,
   )
-  expect(allowOnce.disabled).toBe(false)
+  expect(isWaiting(allowOnce())).toBe(false)
 
-  // Changing a detail value re-arms the guard (catches dropping details comparison).
+  // Changing a detail value re-arms the guard.
   await rerender(
     <ApprovalCard
       state="request"
@@ -855,13 +902,13 @@ test('adding a new option button or changing/reordering details re-arms the 500 
       onDeny={() => {}}
     />,
   )
-  expect(allowOnce.disabled).toBe(true)
+  expect(isWaiting(allowOnce())).toBe(true)
   expect(
     container.querySelector('[data-slot="approval-card-change-notice"]')
       ?.textContent,
   ).toBe('This request just changed.')
-  await new Promise((r) => setTimeout(r, 550))
-  expect(allowOnce.disabled).toBe(false)
+  await wait(550)
+  expect(isWaiting(allowOnce())).toBe(false)
 
   // Reordering details counts as a change and re-arms the guard.
   await rerender(
@@ -877,11 +924,11 @@ test('adding a new option button or changing/reordering details re-arms the 500 
       onDeny={() => {}}
     />,
   )
-  expect(allowOnce.disabled).toBe(true)
-  await new Promise((r) => setTimeout(r, 550))
-  expect(allowOnce.disabled).toBe(false)
+  expect(isWaiting(allowOnce())).toBe(true)
+  await wait(550)
+  expect(isWaiting(allowOnce())).toBe(false)
 
-  // Adding onAlwaysAllow after settle (even with its default label) re-arms the guard.
+  // Adding onAlwaysAllow after settle re-arms the guard.
   await rerender(
     <ApprovalCard
       state="request"
@@ -896,17 +943,97 @@ test('adding a new option button or changing/reordering details re-arms the 500 
       onDeny={() => {}}
     />,
   )
-  const alwaysAllow = container.querySelector<HTMLButtonElement>(
-    '[data-slot="approval-card-always-allow"]',
-  )!
-  expect(allowOnce.disabled).toBe(true)
-  expect(alwaysAllow.disabled).toBe(true)
-  expect(
-    container.querySelector('[data-slot="approval-card-change-notice"]')
-      ?.textContent,
-  ).toBe('This request just changed.')
-  await new Promise((r) => setTimeout(r, 550))
-  expect(alwaysAllow.disabled).toBe(false)
+  const alwaysAllow = () =>
+    container.querySelector<HTMLButtonElement>(
+      '[data-slot="approval-card-always-allow"]',
+    )!
+  expect(isWaiting(allowOnce())).toBe(true)
+  expect(isWaiting(alwaysAllow())).toBe(true)
+  await wait(550)
+  expect(isWaiting(alwaysAllow())).toBe(false)
+
+  // Removing onDeny (hasDeny change) re-arms the guard.
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Run tool"
+      subtitle="Check details"
+      details={[
+        { label: 'Scope', value: 'workspace' },
+        { label: 'Target', value: '/etc/passwd' },
+      ]}
+      onAllowOnce={() => {}}
+      onAlwaysAllow={() => {}}
+    />,
+  )
+  expect(isWaiting(allowOnce())).toBe(true)
+  await wait(550)
+  expect(isWaiting(allowOnce())).toBe(false)
+
+  // Removing onAllowOnce (hasAllowOnce change) re-arms the guard on Always allow.
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Run tool"
+      subtitle="Check details"
+      details={[
+        { label: 'Scope', value: 'workspace' },
+        { label: 'Target', value: '/etc/passwd' },
+      ]}
+      onAlwaysAllow={() => {}}
+    />,
+  )
+  expect(isWaiting(alwaysAllow())).toBe(true)
+  await wait(550)
+  expect(isWaiting(alwaysAllow())).toBe(false)
+
+  // Changing allowOnceLabel re-arms the guard.
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Run tool"
+      subtitle="Check details"
+      details={[
+        { label: 'Scope', value: 'workspace' },
+        { label: 'Target', value: '/etc/passwd' },
+      ]}
+      onAlwaysAllow={() => {}}
+      allowOnceLabel="Allow this step"
+    />,
+  )
+  expect(isWaiting(alwaysAllow())).toBe(true)
+  await wait(550)
+  expect(isWaiting(alwaysAllow())).toBe(false)
+})
+
+test('empty statusLabel falls back to the default receipt text', async () => {
+  const { container, rerender } = await render(
+    <ApprovalCard
+      state="running"
+      title="Run tool"
+      subtitle="Check status"
+      statusLabel=""
+    />,
+  )
+  expect(container.textContent).toContain('Approved, running')
+  await rerender(
+    <ApprovalCard
+      state="done"
+      title="Run tool"
+      subtitle="Check status"
+      statusLabel=""
+    />,
+  )
+  expect(container.textContent).toContain('Finished')
+  await rerender(
+    <ApprovalCard
+      state="denied"
+      title="Run tool"
+      subtitle="Check status"
+      statusLabel=""
+    />,
+  )
+  expect(container.textContent).toContain('Denied')
 })
 
 test('a styled mark before a > 64 KB piece stays inline in the first block without a false break', async () => {

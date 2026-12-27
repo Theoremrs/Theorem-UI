@@ -125,11 +125,9 @@ test('switching approvalId on the same tool call remounts TheoremApprovalCard in
   )
   expect(denySecond).not.toBeNull()
   expect(container.textContent).toContain('Second approval question')
-  expect(
-    (
-      container.querySelector(
-        '[data-slot="approval-card-allow-once"]',
-      ) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true)
+  const allowSecond = container.querySelector(
+    '[data-slot="approval-card-allow-once"]',
+  ) as HTMLButtonElement
+  expect(allowSecond.disabled).toBe(false)
+  expect(allowSecond.getAttribute('aria-disabled')).toBe('true')
 })

@@ -1,7 +1,7 @@
 'use client'
 
 import { useId, useRef, useState } from 'react'
-import type { ComponentProps, ReactNode } from 'react'
+import type { ComponentProps, KeyboardEvent, ReactNode } from 'react'
 import { Icon } from '@/components/icons'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { VisibleText } from '@/components/ui/visible-text'
@@ -127,6 +127,7 @@ function useOverflow<T extends HTMLElement = HTMLDivElement>(
   }
 }
 
+// Direct callers reusing one card across distinct requests should pass key={requestId}.
 export function ApprovalCard({
   state,
   command,
@@ -183,13 +184,9 @@ export function ApprovalCard({
   const titleId = useId()
   const descriptionId = useId()
   const { receiptRef, focusHandlers } = useReceiptFocus<HTMLDivElement>(props)
-  const actionsRef = useRef<HTMLDivElement>(null)
 
-  // One rule for Allow: it works only after what is asked (text, command,
-  // details in order, option existence, and option labels — not other props)
-  // has been visible on screen unchanged for 500 ms. That covers first
-  // appearance, a remounted request in the same place, and changes made while
-  // not in `request` state. Deny works at once.
+  // Allow works once the current request has been drawn unchanged for 500 ms
+  // while the page is visible. Deny works at once, always.
   const currentAsked: AskedSnapshot = {
     title,
     subtitle,
@@ -205,50 +202,49 @@ export function ApprovalCard({
   }
   const [asked, setAsked] = useState<{
     snapshot: AskedSnapshot
+    state: ApprovalState
     revision: number
     changed: boolean
   }>(() => ({
     snapshot: currentAsked,
+    state,
     revision: 1,
     changed: false,
   }))
-  if (!sameAsked(asked.snapshot, currentAsked)) {
+  const [settledRevision, setSettledRevision] = useState(0)
+  const contentChanged = !sameAsked(asked.snapshot, currentAsked)
+  const needReturnWait =
+    state === 'request' &&
+    asked.state !== 'request' &&
+    settledRevision >= asked.revision
+  if (contentChanged || needReturnWait || asked.state !== state) {
     setAsked({
       snapshot: currentAsked,
-      revision: asked.revision + 1,
-      changed: true,
+      state,
+      revision:
+        contentChanged || needReturnWait ? asked.revision + 1 : asked.revision,
+      changed: contentChanged ? true : needReturnWait ? false : asked.changed,
     })
   }
-  const [settledRevision, setSettledRevision] = useState(0)
   const allowBlocked = state === 'request' && settledRevision < asked.revision
 
   // Buttons always carry our fixed words so a server-supplied label cannot
   // dress up Allow as Deny. Differing supplied names sit outside the scrolling
   // text right above the buttons so they stay visible on screen.
-  const suppliedOptions: Array<{ action: string; label: string }> = []
-  if (onDeny && denyLabel.length > 0 && denyLabel !== FIXED_LABELS.deny) {
-    suppliedOptions.push({ action: FIXED_LABELS.deny, label: denyLabel })
-  }
-  if (
-    onAlwaysAllow &&
-    alwaysAllowLabel.length > 0 &&
-    alwaysAllowLabel !== FIXED_LABELS.alwaysAllow
-  ) {
-    suppliedOptions.push({
-      action: FIXED_LABELS.alwaysAllow,
-      label: alwaysAllowLabel,
-    })
-  }
-  if (
-    onAllowOnce &&
-    allowOnceLabel.length > 0 &&
-    allowOnceLabel !== FIXED_LABELS.allowOnce
-  ) {
-    suppliedOptions.push({
-      action: FIXED_LABELS.allowOnce,
-      label: allowOnceLabel,
-    })
-  }
+  const suppliedOptions = [
+    onDeny ? { action: FIXED_LABELS.deny, label: denyLabel } : null,
+    onAlwaysAllow
+      ? { action: FIXED_LABELS.alwaysAllow, label: alwaysAllowLabel }
+      : null,
+    onAllowOnce
+      ? { action: FIXED_LABELS.allowOnce, label: allowOnceLabel }
+      : null,
+  ].filter(
+    (option): option is NonNullable<typeof option> =>
+      option !== null &&
+      option.label.length > 0 &&
+      option.label !== option.action,
+  )
 
   const showSuppliedOptions = state === 'request' && suppliedOptions.length > 0
   const body = useOverflow(asked.revision, true)
@@ -257,91 +253,97 @@ export function ApprovalCard({
     showSuppliedOptions,
   )
 
-  // While Allow waits to settle: blur a focused approval button (on change)
-  // and count 500 ms only while the page is visible and the Allow row is on
-  // screen. If hidden or scrolled away before 500 ms elapse, restart from 0.
-  // Once settled, scrolling away does not lock Allow again; only a changed
-  // request re-arms the guard.
+  // One effect, one timer: starts when in `request` and the page is visible;
+  // restarts from zero on asked change, return to `request`, or visibility
+  // return (`visibilitychange`, `pageshow`); clears on hide, `pagehide`, and
+  // unmount.
   useIsomorphicLayoutEffect(() => {
     if (!allowBlocked) return
-    if (asked.changed) {
-      const active = document.activeElement
-      if (
-        active instanceof HTMLElement &&
-        actionsRef.current?.contains(active)
-      ) {
-        if (active instanceof HTMLButtonElement && active.disabled) {
-          active.disabled = false
-          active.blur()
-          active.disabled = true
-        } else {
-          active.blur()
-        }
-      }
-    }
-
     const target = asked.revision
-    const observerTarget =
-      typeof IntersectionObserver !== 'undefined' ? actionsRef.current : null
-    let pageVisible = document.visibilityState !== 'hidden'
-    let onScreen = !observerTarget
     let timer: ReturnType<typeof setTimeout> | undefined
 
-    const stopTimer = () => {
+    const stop = () => {
       if (timer !== undefined) {
         clearTimeout(timer)
         timer = undefined
       }
     }
-
-    const syncTimer = () => {
-      if (pageVisible && onScreen) {
-        if (timer === undefined) {
-          timer = setTimeout(() => {
-            timer = undefined
-            setSettledRevision(target)
-          }, ALLOW_SETTLE_MS)
-        }
-      } else {
-        stopTimer()
+    const start = () => {
+      stop()
+      if (document.visibilityState === 'visible') {
+        timer = setTimeout(() => {
+          timer = undefined
+          setSettledRevision(target)
+        }, ALLOW_SETTLE_MS)
       }
     }
+    const onVisibilityChange = () =>
+      document.visibilityState === 'visible' ? start() : stop()
 
-    const onVisibilityChange = () => {
-      pageVisible = document.visibilityState !== 'hidden'
-      syncTimer()
-    }
+    start()
     document.addEventListener('visibilitychange', onVisibilityChange)
-
-    let observer: IntersectionObserver | undefined
-    if (observerTarget) {
-      observer = new IntersectionObserver((entries) => {
-        const latest = entries[entries.length - 1]
-        if (!latest) return
-        onScreen = latest.isIntersecting
-        syncTimer()
-      })
-      observer.observe(observerTarget)
-    }
-
-    syncTimer()
-
+    window.addEventListener('pageshow', start)
+    window.addEventListener('pagehide', stop)
     return () => {
-      stopTimer()
+      stop()
       document.removeEventListener('visibilitychange', onVisibilityChange)
-      observer?.disconnect()
+      window.removeEventListener('pageshow', start)
+      window.removeEventListener('pagehide', stop)
     }
-  }, [allowBlocked, asked.revision, asked.changed])
+  }, [allowBlocked, asked.revision])
 
-  const handleAllowOnce = () => {
-    if (allowBlocked) return
-    onAllowOnce?.()
+  // Ignore held keys (`event.repeat`) and any Space pressed down before the
+  // current request settled so key hold/release cannot answer across a change.
+  const spaceRevisionRef = useRef<number | null>(null)
+  const ignoreSpaceClickRef = useRef(false)
+
+  const handleAllowKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const isSpace = event.key === ' ' || event.key === 'Spacebar'
+    if (event.key !== 'Enter' && !isSpace) return
+    if (event.repeat || allowBlocked) {
+      event.preventDefault()
+      if (isSpace && !event.repeat) spaceRevisionRef.current = -1
+      return
+    }
+    ignoreSpaceClickRef.current = false
+    if (isSpace) spaceRevisionRef.current = asked.revision
   }
 
-  const handleAlwaysAllow = () => {
-    if (allowBlocked) return
-    onAlwaysAllow?.()
+  const handleAllowKeyUp = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== ' ' && event.key !== 'Spacebar') return
+    const started = spaceRevisionRef.current
+    spaceRevisionRef.current = null
+    if (allowBlocked || (started !== null && started !== asked.revision)) {
+      event.preventDefault()
+      ignoreSpaceClickRef.current = true
+      setTimeout(() => {
+        ignoreSpaceClickRef.current = false
+      }, 0)
+    }
   }
+
+  const clearSpaceState = () => {
+    spaceRevisionRef.current = null
+    ignoreSpaceClickRef.current = false
+  }
+
+  const handleAllowClick = (action: (() => void) | undefined) => {
+    if (ignoreSpaceClickRef.current) {
+      ignoreSpaceClickRef.current = false
+      return
+    }
+    if (allowBlocked) return
+    action?.()
+  }
+
+  const allowButtonProps = (action: (() => void) | undefined) => ({
+    'aria-disabled': allowBlocked || undefined,
+    onKeyDown: handleAllowKeyDown,
+    onKeyUp: handleAllowKeyUp,
+    onBlur: clearSpaceState,
+    onPointerDown: clearSpaceState,
+    onClick: () => handleAllowClick(action),
+  })
 
   const buttonWrap =
     'max-w-full min-h-8 h-auto whitespace-normal break-words py-1.5 text-left'
@@ -502,10 +504,7 @@ export function ApprovalCard({
           </div>
         ) : null}
 
-        <div
-          ref={actionsRef}
-          className="flex min-h-8 flex-wrap items-center justify-end gap-2"
-        >
+        <div className="flex min-h-8 flex-wrap items-center justify-end gap-2">
           {state === 'request' ? (
             <>
               {onDeny && (
@@ -526,12 +525,11 @@ export function ApprovalCard({
                 <button
                   type="button"
                   data-slot="approval-card-always-allow"
-                  disabled={allowBlocked}
-                  onClick={handleAlwaysAllow}
+                  {...allowButtonProps(onAlwaysAllow)}
                   className={cn(
                     ghostButton,
                     buttonWrap,
-                    'px-3.5 text-xs font-medium disabled:pointer-events-none disabled:opacity-50',
+                    'px-3.5 text-xs font-medium aria-disabled:cursor-not-allowed aria-disabled:opacity-50',
                   )}
                 >
                   {FIXED_LABELS.alwaysAllow}
@@ -541,14 +539,13 @@ export function ApprovalCard({
                 <button
                   type="button"
                   data-slot="approval-card-allow-once"
-                  disabled={allowBlocked}
-                  onClick={handleAllowOnce}
+                  {...allowButtonProps(onAllowOnce)}
                   className={cn(
                     variant === 'destructive'
                       ? 'bg-error-ink text-on-redwood transition-[background-color,scale] duration-150 hover:bg-error-ink/90 motion-reduce:transition-none'
                       : inkButton,
                     buttonWrap,
-                    'flex items-center rounded-full px-3.5 text-xs font-medium disabled:pointer-events-none disabled:opacity-50',
+                    'flex items-center rounded-full px-3.5 text-xs font-medium aria-disabled:cursor-not-allowed aria-disabled:opacity-50',
                   )}
                 >
                   {FIXED_LABELS.allowOnce}
@@ -564,27 +561,15 @@ export function ApprovalCard({
               className="fade-in animate-in text-muted-foreground flex min-w-0 items-start gap-2 text-xs duration-300 motion-reduce:animate-none"
             >
               {state === 'running' ? (
-                <>
-                  <Icon.Refresh className="text-muted-foreground mt-0.5 size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
-                  <span className={cn(written, 'min-w-0')}>
-                    <VisibleText text={statusLabel ?? receiptText.running} />
-                  </span>
-                </>
+                <Icon.Refresh className="text-muted-foreground mt-0.5 size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
               ) : state === 'denied' ? (
-                <>
-                  <Icon.Close className="text-muted-foreground mt-0.5 size-3.5 shrink-0" />
-                  <span className={cn(written, 'min-w-0')}>
-                    <VisibleText text={statusLabel ?? receiptText.denied} />
-                  </span>
-                </>
+                <Icon.Close className="text-muted-foreground mt-0.5 size-3.5 shrink-0" />
               ) : (
-                <>
-                  <Icon.Approved className="mt-0.5 size-3.5 shrink-0" />
-                  <span className={cn(written, 'min-w-0')}>
-                    <VisibleText text={statusLabel ?? receiptText.done} />
-                  </span>
-                </>
+                <Icon.Approved className="mt-0.5 size-3.5 shrink-0" />
               )}
+              <span className={cn(written, 'min-w-0')}>
+                <VisibleText text={statusLabel || receiptText[state]} />
+              </span>
             </div>
           )}
         </div>
