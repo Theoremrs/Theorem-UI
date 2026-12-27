@@ -40,12 +40,12 @@ function sentOrigins(messages: Parameters<typeof toAssistantMessages>[0]) {
   const sent = new Map<string, DisplayOrigin>()
   for (const message of messages) {
     if (message.role !== 'user') continue
-    // A user_input part renders its own OutsideInput box, so skip message-level SentBy.
-    const hasOrigin = (part: { payload?: unknown }) => {
-      const p = part.payload as { origin?: unknown } | undefined
-      return Boolean(p && Object.hasOwn(p, 'origin') && p.origin !== undefined && p.origin !== null)
+    // Skip message-level SentBy only when every part renders its own OutsideInput box.
+    const rendersOwnOrigin = (part: { type?: unknown; payload?: unknown }) => {
+      const p = part.payload as { text?: unknown; origin?: unknown } | undefined
+      return part.type === 'user_input' && typeof p?.text === 'string' && p.text.length > 0 && p.origin != null
     }
-    if (message.parts.some((part) => part.type === 'user_input' && hasOrigin(part)))
+    if (message.parts.length > 0 && message.parts.every(rendersOwnOrigin))
       continue
     for (const part of message.parts) {
       // The stored payload keeps the mark; the SDK's mapping drops it.

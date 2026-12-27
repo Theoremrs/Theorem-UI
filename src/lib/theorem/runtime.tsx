@@ -59,12 +59,12 @@ import { documentThreadIds } from '@/lib/documents/ask-store'
 import { settleKitExpression, useKitClock, useKitSource } from '@/lib/kit/store'
 import {
   clearRefusedOriginSend,
+  confirmCurrentSession,
   describeError,
   describeRunFailure,
   holdRefusedOriginSend,
   holdRefusedText,
   hasStatus,
-  matchesCurrentSession,
   mutate,
   mutateThread,
   pendingSendKey,
@@ -900,7 +900,7 @@ export async function retrySavedSend(threadId: string, signal = new AbortControl
       if (displayOrigin) {
         // Words with an origin never go back into the person's composer, and
         // are shown or stored only while the live session still owns them.
-        if (matchesCurrentSession(error.owner)) {
+        if (await confirmCurrentSession(error.owner)) {
           const reason = describeError(error)
           const outgoing = outgoingOrigin(error.origin)
           const contextReferences = Array.isArray(error.contextReferences)

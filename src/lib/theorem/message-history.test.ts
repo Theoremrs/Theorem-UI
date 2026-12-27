@@ -113,9 +113,16 @@ test('reload keeps every non-person origin shape while leaving absent or null un
   expect(nullOrigin?.metadata?.custom?.theoremOrigin).toBeUndefined()
   expect(typed?.metadata?.custom?.theoremOrigin).toBeUndefined()
 
-  // A user message carrying a user_input part with origin does not also receive
-  // message-level ORIGIN_METADATA, so one message never gets two labels.
-  const [withUserInputOnly, withTextAndUserInput] = toHistoryMessages([
+  // Message-level ORIGIN_METADATA is omitted ONLY when every part is a
+  // rendered user_input part carrying its own origin. Multi-part messages or
+  // empty/non-string user_input parts keep ORIGIN_METADATA so nothing renders
+  // unlabelled or editable.
+  const [
+    withUserInputOnly,
+    withTextAndUserInput,
+    withEmptyUserInput,
+    withNonStringUserInput,
+  ] = toHistoryMessages([
     {
       ...assistant('user-input-only', [
         {
@@ -135,7 +142,7 @@ test('reload keeps every non-person origin shape while leaving absent or null un
         {
           partId: 't-1',
           type: 'text',
-          payload: { text: 'Body', origin: { from: 'hubot' } },
+          payload: { text: 'Body', origin: { kind: 'app', name: 'Board' } },
         },
         {
           partId: 'ui-2',
@@ -149,7 +156,56 @@ test('reload keeps every non-person origin shape while leaving absent or null un
       ]),
       role: 'user',
     },
+    {
+      ...assistant('user-text-and-empty-input', [
+        {
+          partId: 't-2',
+          type: 'text',
+          payload: { text: 'Body', origin: { kind: 'app', name: 'Board' } },
+        },
+        {
+          partId: 'ui-3',
+          type: 'user_input',
+          payload: {
+            text: '',
+            status: 'delivered',
+            origin: { from: 'hubot' },
+          },
+        },
+      ]),
+      role: 'user',
+    },
+    {
+      ...assistant('user-text-and-bad-input', [
+        {
+          partId: 't-3',
+          type: 'text',
+          payload: { text: 'Visible text' },
+        },
+        {
+          partId: 'ui-4',
+          type: 'user_input',
+          payload: {
+            text: 42,
+            status: 'delivered',
+            origin: { from: 'hubot' },
+          },
+        },
+      ]),
+      role: 'user',
+    },
   ])
   expect(withUserInputOnly?.metadata?.custom?.theoremOrigin).toBeUndefined()
-  expect(withTextAndUserInput?.metadata?.custom?.theoremOrigin).toBeUndefined()
+  expect(withTextAndUserInput?.metadata?.custom?.theoremOrigin).toEqual({
+    kind: 'app',
+    name: 'Board',
+  })
+  expect(withEmptyUserInput?.metadata?.custom?.theoremOrigin).toEqual({
+    kind: 'app',
+    name: 'Board',
+  })
+  expect(withNonStringUserInput?.metadata?.custom?.theoremOrigin).toEqual({
+    kind: 'other',
+    from: 'hubot',
+  })
 })

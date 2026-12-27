@@ -25,11 +25,15 @@ import { usePlanning, useWebSearch } from '@/components/chat/composer-tools'
 import { usePendingStyle } from './response-styles'
 import {
   bootstrap,
+  cachedCsrfToken,
   clearRefusedOriginSend,
   clearSessionOnSignOut,
   holdRefusedOriginSend,
+  matchesCurrentSession,
   mutateThread,
   pendingSendKey,
+  recoverPendingSend,
+  subscribeSessionOwner,
   takeRefusedText,
   theorem,
 } from './client'
@@ -2443,4 +2447,325 @@ test('refused origin send survives throwing storage in memory, drops on conversa
   await expect(bootstrap(true)).rejects.toThrow()
   expect(window.sessionStorage.getItem(unauthKey)).toBeNull()
   clearRefusedOriginSends()
+})
+
+test('recoverPendingSend installs the session via bootstrap(true), avoids races and post-sign-out resumes, and ComposerSavedSend isolates GitHub items in bdi', async () => {
+  // 1. Cold-start recoverPendingSend after pagehide installs the session,
+  //    publishes the owner once, reuses bootstrapPromise on bootstrap(false),
+  //    and enables a cold-start RefusedSend to be held and rendered.
+  bootstrapPrincipal = 'person'
+  await bootstrap(true)
+  const coldThread = `thread-cold-rec-${crypto.randomUUID()}`
+  const coldKey = `theorem.refused-origin:${coldThread}`
+  const coldOrigin = {
+    from: 'hubot',
+    place: 'a GitHub comment on مشروع/أ#12 (https://github.com/octo/app/issues/1)',
+  }
+  const coldOpts: ChatModelRunOptions = {
+    ...options('Cold start recovery'),
+    runConfig: {
+      custom: { theoremTurnOptions: { origin: { kind: 'app', name: 'Board' } } },
+    },
+  }
+  ;(
+    coldOpts.messages[0] as unknown as {
+      metadata: { custom: Record<string, unknown> }
+    }
+  ).metadata = {
+    custom: { [ORIGIN_METADATA]: { kind: 'app', name: 'Board' } },
+  }
+  lostReplies = 1
+  await expect(drain(runTurn(coldThread, coldOpts))).rejects.toThrow()
+
+  // Simulate cold start (no authoritativeBootstrap, no bootstrapPromise).
+  window.dispatchEvent(new Event('pagehide'))
+  expect(matchesCurrentSession({ tenantId: 't', principalId: 'person' })).toBe(false)
+
+  const published: Array<string | null> = []
+  const unsub = subscribeSessionOwner((o) =>
+    published.push(o ? `${o.tenantId}:${o.principalId}` : null),
+  )
+  let bootstrapCalls = 0
+  const savedFetch = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url
+    if (url.endsWith('/bootstrap')) bootstrapCalls += 1
+    if (url.includes(`/threads/${coldThread}/messages`)) return revisionConflict()
+    return savedFetch(input, init)
+  }) as unknown as typeof fetch
+  try {
+    await expect(retrySavedSend(coldThread)).rejects.toThrow()
+    expect(matchesCurrentSession({ tenantId: 't', principalId: 'person' })).toBe(true)
+    expect(window.sessionStorage.getItem(coldKey)).not.toBeNull()
+    expect(published).toEqual(['t:person'])
+    // Subsequent bootstrap(false) reuses the cached promise with 0 extra fetches and 0 extra publishes.
+    await bootstrap(false)
+    expect(bootstrapCalls).toBe(1)
+    expect(published).toEqual(['t:person'])
+  } finally {
+    globalThis.fetch = savedFetch
+    unsub()
+  }
+
+  // 2. Concurrent stale bootstrap() resolving AFTER recoverPendingSend does NOT
+  //    overwrite the live session or CSRF token, and sign-out while recoverPendingSend
+  //    waits on bootstrap(true) aborts without resuming or clearing the pending send.
+  const raceThread = `thread-race-rec-${crypto.randomUUID()}`
+  const raceOpts: ChatModelRunOptions = {
+    ...options('Race recovery'),
+    runConfig: {
+      custom: { theoremTurnOptions: { origin: { kind: 'app', name: 'Board' } } },
+    },
+  }
+  lostReplies = 1
+  await expect(drain(runTurn(raceThread, raceOpts))).rejects.toThrow()
+  let releaseStaleBoot!: () => void
+  const staleGate = new Promise<void>((r) => {
+    releaseStaleBoot = r
+  })
+  let releaseSignOutBoot!: () => void
+  const signOutGate = new Promise<void>((r) => {
+    releaseSignOutBoot = r
+  })
+  let phase: 'stale-first' | 'recover-second' | 'signout-wait' | 'pass' = 'stale-first'
+  let signOutBootStarted = false
+  let resumedDuringRace = 0
+  const savedFetch2 = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url
+    const method =
+      init?.method ?? (input instanceof Request ? input.method : 'GET')
+    if (url.endsWith('/bootstrap')) {
+      if (phase === 'stale-first') {
+        phase = 'recover-second'
+        await staleGate
+        return Response.json({
+          csrfToken: 'csrf-stale-alice',
+          tenantId: 't',
+          principalId: 'alice-stale',
+        })
+      }
+      if (phase === 'recover-second') {
+        phase = 'pass'
+        return Response.json({
+          csrfToken: 'csrf-fresh-person',
+          tenantId: 't',
+          principalId: 'person',
+        })
+      }
+      if (phase === 'signout-wait') {
+        signOutBootStarted = true
+        await signOutGate
+        return Response.json({
+          csrfToken: 'csrf-pre-signout',
+          tenantId: 't',
+          principalId: 'person',
+        })
+      }
+    }
+    if (method === 'POST' && url.includes(`/threads/${raceThread}/messages`) && phase !== 'pass') {
+      resumedDuringRace += 1
+      return Response.json({ run: { runId: 'run-race' } })
+    }
+    if (method === 'POST' && url.includes(`/threads/${raceThread}/messages`) && phase === 'pass' && !lostReplies) {
+      resumedDuringRace += 1
+      return Response.json({ run: { runId: 'run-race' } })
+    }
+    return savedFetch2(input, init)
+  }) as unknown as typeof fetch
+  try {
+    // Case 2A: stale bootstrap(true) starts first; recoverPendingSend starts second and wins.
+    const staleBoot = bootstrap(true)
+    const recovered = await recoverPendingSend(raceThread, undefined, undefined, true)
+    expect(recovered).toBe('run-race')
+    expect(cachedCsrfToken()).toBe('csrf-fresh-person')
+    releaseStaleBoot()
+    await staleBoot
+    expect(cachedCsrfToken()).toBe('csrf-fresh-person')
+    expect(matchesCurrentSession({ tenantId: 't', principalId: 'person' })).toBe(true)
+    expect(matchesCurrentSession({ tenantId: 't', principalId: 'alice-stale' })).toBe(false)
+
+    // Case 2C: sign-out while recoverPendingSend awaits bootstrap(true) leaves pending send intact and never resumes.
+    lostReplies = 1
+    await expect(drain(runTurn(raceThread, raceOpts))).rejects.toThrow()
+    resumedDuringRace = 0
+    phase = 'signout-wait'
+    const pendingKeyBefore = pendingSendKey(raceThread)
+    const signOutRecovery = recoverPendingSend(raceThread, undefined, undefined, true)
+    await waitFor(() => (signOutBootStarted ? true : null))
+    clearSessionOnSignOut()
+    releaseSignOutBoot()
+    await expect(signOutRecovery).rejects.toThrow(/session changed/i)
+    expect(resumedDuringRace).toBe(0)
+    expect(pendingSendKey(raceThread)).toBe(pendingKeyBefore)
+  } finally {
+    globalThis.fetch = savedFetch2
+  }
+
+  // 3. ComposerSavedSend wraps both GitHub author and RTL item in separate <bdi> elements.
+  bootstrapPrincipal = 'person'
+  await bootstrap(true)
+  const bdiThread = `thread-bdi-${crypto.randomUUID()}`
+  expect(
+    holdRefusedOriginSend(bdiThread, {
+      text: 'GitHub body',
+      reason: 'Refused',
+      origin: coldOrigin,
+      owner: { tenantId: 't', principalId: 'person' },
+    }),
+  ).toBe(true)
+  const view = await render(
+    createElement(TheoremRuntimeProvider, {
+      projectId: 'project',
+      threadId: bdiThread,
+      onThreadIdChange: () => {},
+      children: createElement(ComposerSavedSend),
+    }),
+  )
+  const card = await waitFor(() =>
+    view.container.querySelector('[data-slot="refused-origin-send"]'),
+  )
+  const bdis = [...card.querySelectorAll('bdi')].map((el) => el.textContent)
+  expect(bdis).toEqual(['hubot', 'مشروع/أ#12'])
+  await cleanup()
+  clearRefusedOriginSends()
+})
+
+test('RefusedSend during an in-flight bootstrap(true) waits for refresh, keeps for same account, drops for other account, and on refresh failure stores nothing while reporting why the send failed', async () => {
+  const stagePending = async (threadId: string, text: string) => {
+    bootstrapPrincipal = 'person'
+    bootstrapStatus = undefined
+    await bootstrap(true)
+    const opts: ChatModelRunOptions = {
+      ...options(text),
+      runConfig: {
+        custom: { theoremTurnOptions: { origin: { kind: 'app', name: 'Budget App' } } },
+      },
+    }
+    lostReplies = 1
+    await expect(drain(runTurn(threadId, opts))).rejects.toThrow()
+  }
+
+  // Case A: bootstrap(true) refresh in flight for the SAME account -> refusal is kept!
+  const sameThread = `thread-r3-same-${crypto.randomUUID()}`
+  await stagePending(sameThread, 'Keep during same-account refresh')
+  let releaseRefreshA!: () => void
+  const gateA = new Promise<void>((r) => {
+    releaseRefreshA = r
+  })
+  let releasePostA!: () => void
+  const postGateA = new Promise<void>((r) => {
+    releasePostA = r
+  })
+  let sawPostA = false
+  let refreshStartedA = false
+  const origFetch = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url
+    const method =
+      init?.method ?? (input instanceof Request ? input.method : 'GET')
+    if (method === 'POST' && url.includes(`/threads/${sameThread}/messages`)) {
+      sawPostA = true
+      await postGateA
+      return revisionConflict()
+    }
+    if (sawPostA && url.endsWith('/bootstrap')) {
+      refreshStartedA = true
+      await gateA
+      return Response.json({
+        csrfToken: 'csrf-refreshed-same',
+        tenantId: 't',
+        principalId: 'person',
+      })
+    }
+    return origFetch(input, init)
+  }) as unknown as typeof fetch
+  try {
+    const retryPromise = retrySavedSend(sameThread)
+    await waitFor(() => (sawPostA ? true : null))
+    const refresh = bootstrap(true)
+    await waitFor(() => (refreshStartedA ? true : null))
+    expect(matchesCurrentSession({ tenantId: 't', principalId: 'person' })).toBe(false)
+    releasePostA()
+    await new Promise((r) => setTimeout(r, 20))
+    releaseRefreshA()
+    await refresh
+    await expect(retryPromise).rejects.toThrow()
+    expect(
+      window.sessionStorage.getItem(`theorem.refused-origin:${sameThread}`),
+    ).not.toBeNull()
+  } finally {
+    globalThis.fetch = origFetch
+  }
+
+  // Case B: bootstrap(true) refresh in flight fails with 500 -> nothing kept in
+  // storage for another account, and retrySavedSend still rejects with the RefusedSend
+  // explaining why the send failed.
+  const failThread = `thread-r3-fail-${crypto.randomUUID()}`
+  await stagePending(failThread, 'Drop storage when refresh fails')
+  let releaseRefreshB!: () => void
+  const gateB = new Promise<void>((r) => {
+    releaseRefreshB = r
+  })
+  let releasePostB!: () => void
+  const postGateB = new Promise<void>((r) => {
+    releasePostB = r
+  })
+  let sawPostB = false
+  let refreshStartedB = false
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url
+    const method =
+      init?.method ?? (input instanceof Request ? input.method : 'GET')
+    if (method === 'POST' && url.includes(`/threads/${failThread}/messages`)) {
+      sawPostB = true
+      await postGateB
+      return revisionConflict()
+    }
+    if (sawPostB && url.endsWith('/bootstrap')) {
+      refreshStartedB = true
+      await gateB
+      return Response.json({ detail: 'bootstrap down' }, { status: 500 })
+    }
+    return origFetch(input, init)
+  }) as unknown as typeof fetch
+  try {
+    const retryPromise = retrySavedSend(failThread)
+    await waitFor(() => (sawPostB ? true : null))
+    const refresh = bootstrap(true).catch(() => undefined)
+    await waitFor(() => (refreshStartedB ? true : null))
+    releasePostB()
+    await new Promise((r) => setTimeout(r, 20))
+    releaseRefreshB()
+    await refresh
+    const err = await retryPromise.catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(TheoremError)
+    expect((err as TheoremError).statusCode).toBe(409)
+    expect(
+      window.sessionStorage.getItem(`theorem.refused-origin:${failThread}`),
+    ).toBeNull()
+  } finally {
+    globalThis.fetch = origFetch
+    clearRefusedOriginSends()
+  }
 })

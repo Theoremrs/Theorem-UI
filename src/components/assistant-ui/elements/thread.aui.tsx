@@ -1242,7 +1242,7 @@ const SentBy: FC = () => {
   const marked = useAuiState((s) => s.message.metadata.custom?.[ORIGIN_METADATA])
   const origin = readDisplayOrigin(marked)
   if (!origin) return null
-  const { prefix, name, suffix } = originLabelParts(origin)
+  const { prefix, name, suffix, item } = originLabelParts(origin)
   return (
     <span
       data-slot="aui_user-message-origin"
@@ -1251,6 +1251,7 @@ const SentBy: FC = () => {
       {prefix}
       {name && <bdi>{name}</bdi>}
       {suffix}
+      {item && <> on <bdi>{item}</bdi></>}
     </span>
   )
 }
@@ -1344,9 +1345,14 @@ const UserTextPart: TextMessagePartComponent = (part) => {
 
 const UserActionBar: FC = () => {
   const marked = useAuiState((s) => s.message.metadata.custom?.[ORIGIN_METADATA])
+  const hasOriginPart = useAuiState((s) =>
+    s.message.parts.some(
+      (p) => p.type === 'data' && p.name === 'theorem-user_input' && (p.data as { origin?: unknown } | null)?.origin != null,
+    ),
+  )
   // Assistant-ui's edit composer drops custom message metadata on the edited
   // copy, so hide Edit on messages that did not come from the person.
-  if (readDisplayOrigin(marked)) return null
+  if (readDisplayOrigin(marked) || hasOriginPart) return null
   return (
     <ActionBarPrimitive.Root
       hideWhenRunning

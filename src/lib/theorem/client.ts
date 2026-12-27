@@ -30,6 +30,19 @@ export function theorem(): TheoremClient {
   return client
 }
 
+function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  void promise.catch(() => undefined)
+  let stop = () => {}
+  const aborted = new Promise<never>((_, reject) => {
+    const onAbort = () =>
+      reject(signal.reason instanceof Error ? signal.reason : new Error('Aborted'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    stop = () => signal.removeEventListener('abort', onAbort)
+  })
+  return Promise.race([promise, aborted]).finally(stop)
+}
+
 /** Recover the exact saved send before the SDK's pending-turn guard runs. */
 export async function recoverPendingSend(
   threadId: string,
@@ -43,20 +56,13 @@ export async function recoverPendingSend(
   if (verifyOwner && !owner) {
     throw new Error('The owner of this saved send could not be verified.')
   }
-  const generation = bootstrapGeneration
-  const session = await theorem().session.bootstrap(
-    {},
-    { abortSignal, timeoutInSeconds: 30, maxRetries: 0 },
-  )
+  abortSignal?.throwIfAborted()
+  const session = await raceAbort(bootstrap(true), abortSignal)
+  if (!isCurrentBootstrap(session)) {
+    throw new Error('The signed-in session changed before this saved send could resume.')
+  }
   if (owner && (session.tenantId !== owner.tenantId || session.principalId !== owner.principalId)) {
     throw new Error('The signed-in account for this saved send has changed.')
-  }
-  if (generation === bootstrapGeneration && !authoritativeBootstrap) {
-    authoritativeBootstrap = session
-    latestCsrfToken = session.csrfToken
-    const live = sessionOwner(session)
-    if (live) sendRecovery.sweepRefusedOrigins(live)
-    publishSessionOwner(live)
   }
   return sendRecovery.resume(
     threadId,
@@ -121,6 +127,16 @@ export function matchesCurrentSession(owner?: SendOwner): boolean {
   const current = currentSessionOwner()
   if (!current) return false
   return !owner || (owner.tenantId === current.tenantId && owner.principalId === current.principalId)
+}
+
+/** Waits for an in-flight session refresh before comparing ownership. */
+export async function confirmCurrentSession(owner?: SendOwner): Promise<boolean> {
+  while (!authoritativeBootstrap && bootstrapPromise) {
+    const pending = bootstrapPromise
+    if (!(await pending.then(() => true, () => false))) return false
+    if (bootstrapPromise === pending) break
+  }
+  return matchesCurrentSession(owner)
 }
 
 /** Keeps a refused App or card send in session storage only for the live signed-in owner. */

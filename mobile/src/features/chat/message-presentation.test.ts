@@ -385,6 +385,13 @@ describe('alpha10 and upstream native integration', () => {
     expect(long.title).toBe(`Message from outside, signed “${'x'.repeat(119)}…”`)
     expect(long.plain).toBe(true)
 
+    // Embedded Mongolian FVS (U+180B-U+180D, U+180F), U+2065, and Specials (U+FFF0-U+FFF8)
+    // are stripped inside names and rejected standalone, matching web and server rules.
+    for (const ch of ['\u180B', '\u180C', '\u180D', '\u180F', '\u2065', '\uFFF0', '\uFFF8']) {
+      expect(cleanDisplayLabel(`Board${ch}Name`, 120)).toBe('BoardName')
+      expect(cleanDisplayLabel(ch, 120)).toBeUndefined()
+    }
+
     expect(
       userInputPresentation({
         text: 'my **follow-up**',

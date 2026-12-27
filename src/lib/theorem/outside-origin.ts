@@ -13,7 +13,7 @@ const COMPLEX_SCRIPT =
 // contextually so emoji sequences and complex scripts stay intact while
 // standalone or Latin joiners are stripped.
 const ALWAYS_STRIP =
-  /[\u200B\u200E\u200F\u202A-\u202E\u2060-\u206F\u115F\u1160\u180E\u2800\u3164\uFFA0\uFEFF\uFFFC]+|[\p{Cc}\p{Cs}\p{Noncharacter_Code_Point}]|[\u{E0000}-\u{E00FF}]|\u034F|\u17B4|\u17B5|(?!\u200C|\u200D)\p{Cf}/gu
+  /[\u200B\u200E\u200F\u202A-\u202E\u2060-\u206F\u115F\u1160\u180E\u2800\u3164\uFFA0\uFEFF\uFFF0-\uFFF8\uFFFC]+|[\p{Cc}\p{Cs}\p{Noncharacter_Code_Point}]|[\u{E0000}-\u{E00FF}]|\u034F|\u17B4|\u17B5|\u180B|\u180C|\u180D|\u180F|(?!\u200C|\u200D)\p{Cf}/gu
 
 const KEEP_EMOJI_BEFORE_ZWJ =
   /\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?$/u
@@ -21,7 +21,7 @@ const KEEP_EMOJI_AFTER_ZWJ = /^\p{Extended_Pictographic}/u
 const WHITESPACE = /[\s\u0085]+/g
 const ASCII_PRINTABLE = /^[ -~]*$/
 const VISIBLE_BASE_CHAR =
-  /[^\s\u0085\p{Mn}\p{Me}\p{Cc}\p{Cs}\p{Cf}\p{Noncharacter_Code_Point}\u{E0000}-\u{E00FF}\u115F\u1160\u180E\u2065\u2800\u3164\uFFA0\uFFFC]/u
+  /[^\s\u0085\p{Mn}\p{Me}\p{Cc}\p{Cs}\p{Cf}\p{Noncharacter_Code_Point}\u{E0000}-\u{E00FF}\u115F\u1160\u180E\u2065\u2800\u3164\uFFA0\uFFF0-\uFFF8\uFFFC]/u
 const NON_COMMON_INVISIBLE =
   /[^\u0300-\u036F\uFE00-\uFE0F \t\r\n\u0085\u00A0\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\uFEFF\uFFFC]/g
 const WIDE_EMOJI = /[\p{Extended_Pictographic}\p{Regional_Indicator}]/u

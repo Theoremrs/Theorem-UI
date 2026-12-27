@@ -49,6 +49,20 @@ test('origin names strip controls, bidi marks, invisible fillers and tags, keep 
   // Lone surrogates and combining-only prefixes whose visible char falls past the cut are rejected.
   expect(cleanOriginName('a\uD800b')).toBe('ab')
   expect(cleanOriginName(`${'\u0301'.repeat(205)}a`)).toBe('')
+  // Embedded Mongolian Free Variation Selectors (U+180B-U+180D, U+180F) and
+  // Specials (U+FFF0-U+FFF8) are stripped inside names and rejected standalone.
+  for (const ch of [
+    '\u180B',
+    '\u180C',
+    '\u180D',
+    '\u180F',
+    '\uFFF0',
+    '\uFFF4',
+    '\uFFF8',
+  ]) {
+    expect(cleanOriginName(`Board${ch}Name`)).toBe('BoardName')
+    expect(cleanOriginName(ch)).toBe('')
+  }
 })
 
 test('display origins always label non-person messages while leaving absent or null unlabelled', () => {
@@ -113,7 +127,28 @@ test('display origins always label non-person messages while leaving absent or n
   expect(originLabelParts(githubDisplay)).toEqual({
     prefix: 'GitHub comment by “',
     name: 'hubot',
-    suffix: '” on octo/app#1',
+    suffix: '”',
+    item: 'octo/app#1',
+  })
+  // Item is always returned separately so callers wrap it in its own <bdi> (safe for RTL).
+  expect(
+    originLabelParts({
+      kind: 'other',
+      github: true,
+      from: 'hubot',
+      item: 'مشروع/أ#12',
+    }),
+  ).toEqual({
+    prefix: 'GitHub comment by “',
+    name: 'hubot',
+    suffix: '”',
+    item: 'مشروع/أ#12',
+  })
+  expect(
+    originLabelParts({ kind: 'other', github: true, item: 'مشروع/أ#12' }),
+  ).toEqual({
+    prefix: 'GitHub comment',
+    item: 'مشروع/أ#12',
   })
   expect(
     originLabelParts(readDisplayOrigin({ from: 'Scheduler', place: 'cron' })!),
@@ -179,6 +214,9 @@ test('origin message validation refuses disallowed characters or invisible-only 
       '\u034F\u0600\u06DD\u070F\u0890\u08E2\u17B4\u180B\u180E\u2065\u206A\uFFF9\u{110BD}\u{110CD}\u{13430}\u{1BCA0}\u{1D173}\u{E0100}',
     ),
   ).toBeDefined()
+  for (const ch of ['\u180B', '\u180F', '\uFFF0', '\uFFF8']) {
+    expect(validateOriginMessageText(ch)).toBeDefined()
+  }
 })
 
 test('card press gate allows one action per active trusted card event with no time window', async () => {

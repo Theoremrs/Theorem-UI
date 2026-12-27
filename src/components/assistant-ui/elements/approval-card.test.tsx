@@ -1050,3 +1050,101 @@ test('a styled mark before a > 64 KB piece stays inline in the first block witho
     blocks[0]!.querySelector('[data-slot="line-continues"]')?.textContent,
   ).toBe('⟨line continues⟩')
 })
+
+test('pagehide while requesting, transitioning through running (key=null), pageshow, and returning to request does not wedge Allow disabled', async () => {
+  let allowed = 0
+  const { container, rerender } = await render(
+    <ApprovalCard
+      state="request"
+      title="Run tool?"
+      subtitle="Shell"
+      onAllowOnce={() => {
+        allowed += 1
+      }}
+      onDeny={() => {}}
+    />,
+  )
+  const allow = () =>
+    container.querySelector<HTMLButtonElement>(
+      '[data-slot="approval-card-allow-once"]',
+    )!
+  await wait(550)
+  expect(isWaiting(allow())).toBe(false)
+
+  // pagehide marks the page hidden; moving to running drops key to null, then
+  // pageshow arrives while key is null. Listeners stay mounted so pageshow
+  // clears pageHiddenRef and the next request settles normally after 500 ms.
+  await act(async () => {
+    window.dispatchEvent(new Event('pagehide'))
+  })
+  await rerender(
+    <ApprovalCard state="running" title="Run tool?" subtitle="Shell" />,
+  )
+  await act(async () => {
+    window.dispatchEvent(new Event('pageshow'))
+  })
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Run tool?"
+      subtitle="Shell"
+      onAllowOnce={() => {
+        allowed += 1
+      }}
+      onDeny={() => {}}
+    />,
+  )
+  expect(isWaiting(allow())).toBe(true)
+  await wait(550)
+  expect(isWaiting(allow())).toBe(false)
+  await click(allow())
+  expect(allowed).toBe(1)
+})
+
+test('leaving request after a content change clears the changed notice when returning with the same content', async () => {
+  const { container, rerender } = await render(
+    <ApprovalCard
+      state="request"
+      title="First request"
+      subtitle="Shell"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Updated request"
+      subtitle="Shell"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  expect(
+    container.querySelector('[data-slot="approval-card-change-notice"]')
+      ?.textContent,
+  ).toBe('This request just changed.')
+
+  await rerender(
+    <ApprovalCard
+      state="running"
+      title="Updated request"
+      subtitle="Shell"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Updated request"
+      subtitle="Shell"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  expect(
+    container.querySelector('[data-slot="approval-card-change-notice"]')
+      ?.textContent,
+  ).toBe('')
+})

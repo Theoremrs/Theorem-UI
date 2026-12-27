@@ -359,6 +359,56 @@ test('messages with any stored origin show isolated bdi labels and hide Edit, wh
         .length === 1,
   )
   expect(onlyApp.querySelectorAll('.aui-user-action-edit')).toHaveLength(0)
+
+  // GitHub item in SentBy gets its own <bdi> (safe for RTL), and a user message
+  // whose only part is an originated user_input renders one label and hides Edit.
+  await cleanup()
+  const { container: ghAndInput } = await render(
+    <Harness
+      messages={[
+        {
+          id: 'u-gh-rtl',
+          role: 'user',
+          content: [{ type: 'text', text: 'External body' }],
+          metadata: {
+            custom: {
+              [ORIGIN_METADATA]: {
+                kind: 'other',
+                github: true,
+                from: 'hubot',
+                item: 'مشروع/أ#12',
+              },
+            },
+          },
+        },
+        {
+          id: 'u-input-only',
+          role: 'user',
+          content: [
+            {
+              type: 'data',
+              name: 'theorem-user_input',
+              data: {
+                text: 'From outside input',
+                status: 'delivered',
+                origin: { kind: 'app', name: 'Board App' },
+              },
+            },
+          ],
+        },
+      ]}
+      onNew={async () => {}}
+      onEdit={async () => {}}
+    />,
+  )
+  const sentBy = await waitFor(() =>
+    ghAndInput.querySelector('[data-slot="aui_user-message-origin"]'),
+  )
+  expect([...sentBy.querySelectorAll('bdi')].map((el) => el.textContent)).toEqual([
+    'hubot',
+    'مشروع/أ#12',
+  ])
+  expect(ghAndInput.querySelectorAll('.aui-user-action-edit')).toHaveLength(0)
 })
 
 test('card press gate covers every interactive control exported by the generative UI library', async () => {

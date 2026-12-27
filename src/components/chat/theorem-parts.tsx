@@ -21,6 +21,8 @@ import {
   cleanOriginName,
   messageOrigin,
   ORIGIN_METADATA,
+  originLabelParts,
+  readDisplayOrigin,
   validateOriginMessageText,
 } from '@/lib/theorem/message-origin'
 import {
@@ -1312,7 +1314,17 @@ const OutsideInput: FC<{
   status: string | undefined
   note: string | undefined
 }> = ({ origin, text, status, note }) => {
-  const { from, github, item, url } = outsideSource(origin)
+  const display = readDisplayOrigin(origin)
+  const heading =
+    display?.kind === 'app' || display?.kind === 'card'
+      ? originLabelParts(display)
+      : undefined
+  const { from, github, item, url } = heading ? {} : outsideSource(origin)
+  const name = heading ? heading.name : from ? quoteSafeName(from) : undefined
+  const prefix =
+    heading?.prefix ??
+    `${github ? 'GitHub comment' : 'Message from outside'}${from ? (github ? ' by “' : ', signed “') : ''}`
+  const suffix = heading ? heading.suffix : from ? '”' : undefined
   return (
     <div
       data-slot="theorem-outside-input"
@@ -1320,14 +1332,9 @@ const OutsideInput: FC<{
       className="my-2 overflow-hidden rounded-md border border-separator px-3 py-2 text-sm"
     >
       <p className="mb-1 break-words text-xs text-ink-muted">
-        {github ? 'GitHub comment' : 'Message from outside'}
-        {from && (
-          <>
-            {github ? ' by “' : ', signed “'}
-            <bdi className="font-medium text-ink">{quoteSafeName(from)}</bdi>
-            {'”'}
-          </>
-        )}
+        {prefix}
+        {name && <bdi className="font-medium text-ink">{name}</bdi>}
+        {suffix}
         {item && (
           <>
             {' on '}

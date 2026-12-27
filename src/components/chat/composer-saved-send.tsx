@@ -56,6 +56,12 @@ export function ComposerSavedSend() {
               {originParts.prefix}
               {originParts.name && <bdi>{originParts.name}</bdi>}
               {originParts.suffix}
+              {originParts.item && (
+                <>
+                  {' '}
+                  on <bdi>{originParts.item}</bdi>
+                </>
+              )}
             </span>
             <span role="alert" className="min-w-0 break-words text-error-ink">
               {refusedOrigin.reason}

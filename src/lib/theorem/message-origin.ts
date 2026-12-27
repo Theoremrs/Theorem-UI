@@ -57,11 +57,12 @@ export function messageOrigin(
   return { kind, name: plain || (kind === 'app' ? 'App' : 'card') }
 }
 
-/** Breaks a display origin into prefix, optional isolated quoted name, and suffix. */
+/** Breaks a display origin into prefix, optional isolated quoted name, suffix, and isolated item. */
 export function originLabelParts(origin: DisplayOrigin): {
   prefix: string
   name?: string
   suffix?: string
+  item?: string
 } {
   if (origin.kind === 'app') {
     const name = cleanOriginName(origin.name)
@@ -82,9 +83,10 @@ export function originLabelParts(origin: DisplayOrigin): {
       ? {
           prefix: 'GitHub comment by “',
           name: quoteSafeName(from),
-          suffix: item ? `” on ${item}` : '”',
+          suffix: '”',
+          ...(item ? { item } : {}),
         }
-      : { prefix: item ? `GitHub comment on ${item}` : 'GitHub comment' }
+      : { prefix: 'GitHub comment', ...(item ? { item } : {}) }
   }
   return from
     ? { prefix: 'From “', name: quoteSafeName(from), suffix: '”' }

@@ -301,3 +301,16 @@ test("a null origin is no origin, so the words are the person's", async () => {
     container.querySelector('[data-slot="theorem-outside-input"]'),
   ).toBeNull()
 })
+
+test('an App or card origin on a user_input part shows its isolated App or card name', async () => {
+  const app = await outside({ kind: 'app', name: 'Budget App' })
+  expect(app.heading).toBe('From the App “Budget App”')
+  expect(app.box.querySelector('bdi')?.textContent).toBe('Budget App')
+
+  const card = await outside({ kind: 'card', name: 'Ops Card' })
+  expect(card.heading).toBe('From the card “Ops Card”')
+  expect(card.box.querySelector('bdi')?.textContent).toBe('Ops Card')
+
+  const unnamed = await outside({ kind: 'app' })
+  expect(unnamed.heading).toBe('From an App')
+})

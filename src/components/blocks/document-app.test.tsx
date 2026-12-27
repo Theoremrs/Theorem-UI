@@ -1,4 +1,5 @@
-import { act } from 'react'
+import { act, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
 import * as esbuild from 'esbuild-wasm'
 import { call, serve } from '@/lib/blocks/sandbox/protocol'
@@ -1759,3 +1760,260 @@ test('stopping an App while viewing another conversation drops its held question
     useDossierQueue.setState({ buckets: {} })
   }
 }, 30_000)
+
+test('a composer slot first rendered in a detached portal, attached, moved, or hidden with visibility:hidden tracks inert and visibility', async () => {
+  const store = await appDocumentFixture()
+  await store.remote('<p>Portal App</p>')
+  const app = new AppDocument('app-portal', store.api, store.change)
+  const sent: Array<AppendMessage> = []
+  const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation((html) =>
+    originalHosted(html, esbuild),
+  )
+  const origRO = globalThis.ResizeObserver
+  const origRect = HTMLElement.prototype.getBoundingClientRect
+  const observed = new Map<Element, Set<ResizeObserverCallback>>()
+  class LayoutRO implements ResizeObserver {
+    constructor(private readonly cb: ResizeObserverCallback) {}
+    observe(el: Element) {
+      let set = observed.get(el)
+      if (!set) {
+        set = new Set()
+        observed.set(el, set)
+      }
+      set.add(this.cb)
+    }
+    unobserve(el: Element) {
+      observed.get(el)?.delete(this.cb)
+    }
+    disconnect() {
+      for (const set of observed.values()) set.delete(this.cb)
+    }
+  }
+  const notifyLayout = () => {
+    for (const [el, cbs] of observed) {
+      const width = el.isConnected ? 600 : 0
+      const entry = {
+        target: el,
+        contentRect: { width, height: 0 },
+        borderBoxSize: [{ inlineSize: width, blockSize: 0 }],
+      } as unknown as ResizeObserverEntry
+      for (const cb of cbs) cb([entry], {} as ResizeObserver)
+    }
+  }
+  globalThis.ResizeObserver = LayoutRO
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    return new DOMRect(0, 0, this.isConnected ? 600 : 0, 0)
+  }
+
+  function DetachedPortalSlot({ which }: { which: 'first' | 'second' }) {
+    const [layer] = useState(() => {
+      const div = document.createElement('div')
+      div.style.display = 'contents'
+      return div
+    })
+    const firstRef = useRef<HTMLDivElement | null>(null)
+    const secondRef = useRef<HTMLDivElement | null>(null)
+    useLayoutEffect(() => {
+      const target = which === 'first' ? firstRef.current : secondRef.current
+      if (target && layer.parentElement !== target) target.append(layer)
+    }, [layer, which])
+    return (
+      <>
+        <div data-slot="sheet-first" ref={firstRef} />
+        <div data-slot="sheet-second" ref={secondRef} />
+        {createPortal(<ComposerAppAsk />, layer)}
+      </>
+    )
+  }
+
+  const portalTree = (which: 'first' | 'second') => (
+    <Conversation threadId="thread-portal" running={false} sent={sent}>
+      <div data-slot="app-col">
+        <DocumentAppView app={app} initiallyRunning />
+      </div>
+      <DetachedPortalSlot which={which} />
+      <div data-slot="host-wrap">
+        <ArtifactRuntimeHostAppAsk />
+      </div>
+    </Conversation>
+  )
+
+  const frames: Array<Frame> = []
+  try {
+    const view = await render(portalTree('first'))
+    const frame = await connectAppFrame(
+      view.container.querySelector('[data-slot="app-col"]')!,
+    )
+    frames.push(frame)
+    await act(async () => {
+      notifyLayout()
+    })
+
+    const askError = call<PageMethods, 'dossier.ask'>(frame.rpc, 'dossier.ask', {
+      text: 'Portal prompt',
+      context: {},
+    }).then(
+      () => '',
+      (e: Error) => e.message,
+    )
+    await waitFor(() =>
+      view.container.querySelector(
+        '[data-slot="sheet-first"] [data-slot="app-ask-confirm"]',
+      ),
+    )
+
+    // 1. Setting inert on sheet-first (attached AFTER child effect ran) hands off to host.
+    const first = view.container.querySelector<HTMLElement>(
+      '[data-slot="sheet-first"]',
+    )!
+    await act(async () => {
+      first.setAttribute('inert', '')
+    })
+    await waitFor(() =>
+      view.container.querySelector(
+        '[data-slot="host-wrap"] [data-slot="app-ask-confirm"]',
+      ),
+    )
+    await act(async () => {
+      first.removeAttribute('inert')
+    })
+    await waitFor(() =>
+      view.container.querySelector(
+        '[data-slot="sheet-first"] [data-slot="app-ask-confirm"]',
+      ),
+    )
+
+    // 2. Moving the portal container into sheet-second still observes inert on sheet-second.
+    await view.rerender(portalTree('second'))
+    await act(async () => {
+      notifyLayout()
+    })
+    const second = view.container.querySelector<HTMLElement>(
+      '[data-slot="sheet-second"]',
+    )!
+    await act(async () => {
+      second.setAttribute('inert', '')
+    })
+    await waitFor(() =>
+      view.container.querySelector(
+        '[data-slot="host-wrap"] [data-slot="app-ask-confirm"]',
+      ),
+    )
+
+    // 3. visibility: hidden on an ancestor hides the composer slot even without inert.
+    await act(async () => {
+      second.style.visibility = 'hidden'
+      second.removeAttribute('inert')
+      notifyLayout()
+    })
+    expect(
+      view.container.querySelector(
+        '[data-slot="host-wrap"] [data-slot="app-ask-confirm"]',
+      ),
+    ).not.toBeNull()
+    expect(
+      view.container.querySelector(
+        '[data-slot="sheet-second"] [data-slot="app-ask-confirm"]',
+      ),
+    ).toBeNull()
+
+    await click(
+      buttonNamed(
+        view.container.querySelector('[data-slot="host-wrap"]')!,
+        'Cancel',
+      )!,
+    )
+    expect(await askError).toContain('Cancel')
+  } finally {
+    for (const frame of frames) frame.close()
+    globalThis.ResizeObserver = origRO
+    HTMLElement.prototype.getBoundingClientRect = origRect
+    compile.mockRestore()
+  }
+}, 30_000)
+
+test('AppAskConfirm keeps a fast second Space press blocked when held before the queued clear runs', async () => {
+  let sends = 0
+  const timers = installAskTimers()
+  try {
+    const view = await render(
+      <AppAskConfirm
+        pending={{
+          id: 'ask-fast-rehold',
+          documentId: 'doc-1',
+          origin: { kind: 'app', name: 'Key App' },
+          text: 'Fast rehold test',
+        }}
+        onSend={() => {
+          sends += 1
+        }}
+        onCancel={() => {}}
+      />,
+    )
+    const sendBtn = buttonNamed(view.container, 'Send')!
+    sendBtn.focus()
+
+    // First Space down while waiting -> blockedKey = true.
+    await act(async () => {
+      const kd1 = new KeyboardEvent('keydown', {
+        key: ' ',
+        bubbles: true,
+        cancelable: true,
+      })
+      Object.defineProperty(kd1, 'isTrusted', { value: true })
+      sendBtn.dispatchEvent(kd1)
+    })
+
+    // Settle passes while Space is held, then Space up queues setTimeout(0) clear,
+    // and a second Space down arrives immediately inside the same task (still held).
+    await timers.flush()
+    const origSetTimeout = globalThis.setTimeout
+    const queued: Array<() => void> = []
+    globalThis.setTimeout = ((fn: TimerHandler) => {
+      if (typeof fn === 'function') queued.push(fn as () => void)
+      return 1 as unknown as ReturnType<typeof setTimeout>
+    }) as unknown as typeof setTimeout
+    try {
+      await act(async () => {
+        const ku1 = new KeyboardEvent('keyup', {
+          key: ' ',
+          bubbles: true,
+          cancelable: true,
+        })
+        Object.defineProperty(ku1, 'isTrusted', { value: true })
+        sendBtn.dispatchEvent(ku1)
+        expect(ku1.defaultPrevented).toBe(true)
+
+        // Second press held immediately before the queued timeout runs.
+        const kd2 = new KeyboardEvent('keydown', {
+          key: ' ',
+          repeat: true,
+          bubbles: true,
+          cancelable: true,
+        })
+        Object.defineProperty(kd2, 'isTrusted', { value: true })
+        sendBtn.dispatchEvent(kd2)
+      })
+      // Running the queued clear while keyHeld is true MUST NOT clear blockedKey.
+      await act(async () => {
+        for (const fn of queued) fn()
+      })
+    } finally {
+      globalThis.setTimeout = origSetTimeout
+    }
+
+    const ku2 = new KeyboardEvent('keyup', {
+      key: ' ',
+      bubbles: true,
+      cancelable: true,
+    })
+    await act(async () => {
+      Object.defineProperty(ku2, 'isTrusted', { value: true })
+      sendBtn.dispatchEvent(ku2)
+    })
+    expect(ku2.defaultPrevented).toBe(true)
+    expect(sends).toBe(0)
+  } finally {
+    timers.restore()
+  }
+})

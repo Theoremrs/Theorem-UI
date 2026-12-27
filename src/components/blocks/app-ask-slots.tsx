@@ -134,7 +134,35 @@ function useOwnedAsks(slotId: symbol): ReadonlyArray<RegisteredAppAsk> {
   )
 }
 
-/** Width > 0 via ResizeObserver (covers dock display:none and [hidden]) and no inert ancestor. */
+const inertListeners = new Set<() => void>()
+let inertObserver: MutationObserver | undefined
+
+function subscribeInert(listener: () => void): () => void {
+  inertListeners.add(listener)
+  if (
+    !inertObserver &&
+    typeof MutationObserver !== 'undefined' &&
+    typeof document !== 'undefined'
+  ) {
+    inertObserver = new MutationObserver(() =>
+      inertListeners.forEach((fn) => fn()),
+    )
+    inertObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['inert'],
+      subtree: true,
+    })
+  }
+  return () => {
+    inertListeners.delete(listener)
+    if (!inertListeners.size) {
+      inertObserver?.disconnect()
+      inertObserver = undefined
+    }
+  }
+}
+
+/** Visible when connected, width > 0, no inert ancestor, and not visibility:hidden. */
 function useRegisterVisibleSlot(
   anchorRef: RefObject<HTMLDivElement | null>,
   slotId: symbol,
@@ -152,7 +180,11 @@ function useRegisterVisibleSlot(
       setHostSlot(
         slotId,
         true,
-        el.isConnected && width > 0 && !el.closest('[inert]'),
+        el.isConnected &&
+          width > 0 &&
+          !el.closest('[inert]') &&
+          (typeof getComputedStyle === 'undefined' ||
+            getComputedStyle(el).visibility !== 'hidden'),
         conversation,
       )
     sync()
@@ -167,17 +199,10 @@ function useRegisterVisibleSlot(
             sync()
           })
     resize?.observe(el)
-    const inert =
-      typeof MutationObserver === 'undefined'
-        ? undefined
-        : new MutationObserver(sync)
-    if (inert) {
-      for (let node: Element | null = el; node; node = node.parentElement)
-        inert.observe(node, { attributes: true, attributeFilter: ['inert'] })
-    }
+    const unsubInert = subscribeInert(sync)
     return () => {
       resize?.disconnect()
-      inert?.disconnect()
+      unsubInert()
       setHostSlot(slotId, false, false, conversation)
     }
   }, [anchorRef, slotId, mounted, conversation])
