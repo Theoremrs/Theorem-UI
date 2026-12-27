@@ -644,3 +644,61 @@ test('C: what is left out is said beside Connect', async () => {
   await waitFor(() => container.textContent.includes('1 item will be skipped'))
   expect(container.querySelector('[aria-label="Leave out taxes.jsonl"]')).not.toBeNull()
 })
+
+const readingPreview = (done: boolean, extra: object = {}) => ({
+  ...previewReply,
+  adapter: 'claude-code',
+  processingLocation: 'local',
+  approxCounts: { sessions: done ? 9 : 2 },
+  reading: { done, filesRead: done ? 9 : 2, filesTotal: 9, bytesRead: 1, bytesTotal: 2 },
+  ...extra,
+})
+
+test('a preview still reading says so, is followed to the end, and only then connects', async () => {
+  let done = false
+  const late = { itemRef: 'Tax questions', reason: 'Not coding work', suggestedExclusion: true }
+  const seen = stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/sources/adapters')) return adapters(true)
+    if (url.pathname.endsWith('/sources')) return { sources: [] }
+    if (url.pathname.endsWith('/sources/preview')) return readingPreview(false)
+    if (url.pathname.endsWith('/sources/preview/pv%3A1'))
+      return readingPreview(done, done ? { mixedContentWarnings: [late] } : {})
+    if (url.pathname.endsWith('/connect'))
+      return { connection: source(), initialRunId: 'run:1' }
+    return undefined
+  })
+  const { container } = await mountAdding()
+  await waitFor(() => radio(container, 'Claude Code sessions'))
+  await toRead(container)
+  await click(buttonNamed(container, 'Preview source')!)
+  await waitFor(() => container.textContent.includes('Still reading: 2 of 9 files'))
+  expect(buttonNamed(container, 'Connect source')!.disabled).toBe(true)
+  done = true
+  await waitFor(() => container.textContent.includes('9 sessions'))
+  expect(container.textContent).not.toContain('Still reading')
+  // What was only found later is left out already, as the first ones are.
+  await click(buttonNamed(container, 'Connect source')!)
+  await waitFor(() => pathIs(seen, '/connect').length === 1)
+  expect(pathIs(seen, '/connect')[0]!.body).toMatchObject({
+    excludedItems: ['Tax questions'],
+  })
+})
+
+test.each([
+  [{ looked: true, judged: 9, notJudged: 0 }, 'Nothing outside coding work was found.'],
+  [{ looked: true, judged: 7, notJudged: 2 }, '2 items were not checked for work that is not coding.'],
+  [{ looked: false, judged: 0, notJudged: 9 }, 'Not checked for work that is not coding.'],
+])('the preview claims no more than was checked: %o', async (checked, words) => {
+  stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/sources/adapters')) return adapters(true)
+    if (url.pathname.endsWith('/sources')) return { sources: [] }
+    if (url.pathname.endsWith('/sources/preview'))
+      return readingPreview(true, { mixedContentCheck: { ...checked, byLocalModel: true } })
+    return undefined
+  })
+  const { container } = await mountAdding()
+  await waitFor(() => radio(container, 'Claude Code sessions'))
+  await toRead(container)
+  await click(buttonNamed(container, 'Preview source')!)
+  await waitFor(() => container.textContent.includes(words))
+})

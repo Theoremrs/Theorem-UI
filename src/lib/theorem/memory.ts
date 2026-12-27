@@ -205,6 +205,23 @@ export interface SourcePreviewResponse {
   remoteProcessingDisclosed: boolean
   samples: SourceSample[]
   destinations: string[]
+  /** How far the reading has got; the rest covers only what has been read. */
+  reading?: PreviewReading
+  /** What of it was judged for work that is not coding. */
+  mixedContentCheck?: {
+    looked: boolean
+    judged: number
+    notJudged: number
+    byLocalModel: boolean
+  }
+}
+
+export interface PreviewReading {
+  done: boolean
+  filesRead: number
+  filesTotal: number
+  bytesRead: number
+  bytesTotal: number
 }
 
 export interface SourceGrants {
@@ -426,6 +443,16 @@ export const previewSource = (
   node
     ? onNode<SourcePreviewResponse>(node, PREVIEW, request)
     : previewHere(request)
+
+const previewById = getByIdRoute<SourcePreviewResponse>('sources/preview')
+/** The same preview again, as far as it has now been read. */
+export const getSourcePreview = (previewId: string, node?: PairedNode) =>
+  node
+    ? onNode<SourcePreviewResponse>(
+        node,
+        `${PREVIEW}/${encodeURIComponent(previewId)}`,
+      )
+    : previewById(previewId)
 
 const connectHere = postIdempotentRoute<
   SourceConnectRequest,

@@ -1,16 +1,20 @@
 // SOURCING: SPEC §1 & §2 source setup over lib/theorem/memory (adapter list, preview, connect), lib/theorem/imports uploadFile (the existing chat upload client), coss Input and Checkbox
 import type { ComponentProps } from 'react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Code2, MessagesSquare, Upload } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Input } from '@/components/coss/input'
 import { Button } from '@/components/ui/button'
 import { useMachinePairing } from '@/lib/machine/machine'
 import { describeError } from '@/lib/theorem/client'
 import { cn } from '@/lib/utils'
 import { uploadFile } from '@/lib/theorem/imports'
-import { connectSource, previewSource } from '@/lib/theorem/memory'
+import {
+  connectSource,
+  getSourcePreview,
+  previewSource,
+} from '@/lib/theorem/memory'
 import type { PairedNode } from '@/lib/theorem/memory'
 import { usePairedAdapters } from './source-actions'
 import type {
@@ -542,6 +546,25 @@ function useSetupRequests({
     },
   })
 
+  const reading = preview?.reading?.done === false
+  const followed = useQuery({
+    queryKey: ['theorem', 'memory', 'source-preview', preview?.previewId],
+    queryFn: () => getSourcePreview(preview!.previewId, transport.node),
+    enabled: reading,
+    refetchInterval: 1000,
+    retry: false,
+  })
+  useEffect(() => {
+    const next = followed.data
+    if (!preview || !reading || next?.previewId !== preview.previewId) return
+    // Suggestions found later are left out as the first were; what the person
+    // has already ticked or unticked stays as they left it.
+    const seen = new Set(preview.mixedContentWarnings.map((w) => w.itemRef))
+    const found = [...suggestedExclusions(next)].filter((ref) => !seen.has(ref))
+    if (found.length) setExcluded((prev) => new Set([...prev, ...found]))
+    setPreview(next)
+  }, [followed.data])
+
   const connectMut = useConnect({
     node: transport.node,
     preset,
@@ -567,6 +590,8 @@ function useSetupRequests({
     preview,
     setPreview,
     connectGuard,
+    reading,
+    readingError: reading ? followed.error : null,
     excluded,
     toggleExcluded: (itemRef: string) =>
       setExcluded((prev) => toggleItem(prev, itemRef)),
@@ -583,7 +608,8 @@ function PreviewedSource({
   adapters: readonly SourceAdapterView[]
 }) {
   const { preview, connectMut, connectGuard, previewMut } = requests
-  const error = previewMut.error ?? connectMut.error
+  const error =
+    previewMut.error ?? connectMut.error ?? requests.readingError
   return (
     <>
       {preview && (
@@ -596,7 +622,7 @@ function PreviewedSource({
           onKeepUpToDateChange={requests.setKeepUpToDate}
           onConnect={() => connectMut.mutate()}
           connecting={connectMut.isPending}
-          connectDisabled={connectGuard.blocked}
+          connectDisabled={connectGuard.blocked || requests.reading}
           connectBlockedReason={connectGuard.message}
           onCancel={() => requests.setPreview(null)}
         />

@@ -12,6 +12,20 @@ import type {
 } from '@/lib/theorem/memory'
 import { describeLocation } from './model'
 
+/** How far the look for work that is not coding got; it claims no more. */
+function CheckedLine({ preview }: { preview: SourcePreviewResponse }) {
+  const checked = preview.mixedContentCheck
+  if (!checked) return null
+  const words = !checked.looked
+    ? 'Not checked for work that is not coding.'
+    : checked.notJudged > 0
+      ? `${checked.notJudged} ${checked.notJudged === 1 ? 'item was' : 'items were'} not checked for work that is not coding.`
+      : preview.mixedContentWarnings.length === 0
+        ? 'Nothing outside coding work was found.'
+        : undefined
+  return words ? <p className="text-ink-muted">{words}</p> : null
+}
+
 function PreviewListCard({
   title,
   items,
@@ -175,11 +189,20 @@ export function SourcePreviewPanel({
       </div>
 
       <PreviewFigures preview={preview} />
+      {preview.reading?.done === false && (
+        <p role="status" className="text-ink-muted">
+          Still reading: {preview.reading.filesRead} of{' '}
+          {preview.reading.filesTotal} files. What is shown is only part of it,
+          and connecting waits until it is done.
+        </p>
+      )}
 
       <PreviewListCard
         title="Overlaps with existing sources"
         items={preview.overlaps}
       />
+      <CheckedLine preview={preview} />
+
       <PreviewListCard
         title="Sensitive material warnings"
         items={preview.sensitiveWarnings}
