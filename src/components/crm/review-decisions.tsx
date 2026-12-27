@@ -1,4 +1,4 @@
-// SOURCING: SPEC §6.1 & §6.2 answering a review question (confirm, edit, scope, forget, separate personalization) with a real Undo revert; the receipts are kept here so a decision made in the row, the field or the side panel is undone from one toast (./undo-toasts); @tanstack/react-query mutations over lib/theorem/memory
+// SOURCING: SPEC §6.1 & §6.2 answering a review question (confirm, edit, separate personalization; scope and forget are ./belief-menu's) with a real Undo revert; the receipts are kept here so a decision made in the row, the field or the side panel is undone from one toast (./undo-toasts); @tanstack/react-query mutations over lib/theorem/memory
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -10,7 +10,7 @@ import type {
   BeliefDecisionAction,
   ReviewQueueItem,
 } from '@/lib/theorem/memory'
-import { FORGET_EXPLANATION, describeDecisionError } from './belief-model'
+import { describeDecisionError } from './belief-model'
 import { reviewToasts } from './undo-toasts'
 
 export const REVIEWS_KEY = ['theorem', 'memory', 'reviews'] as const
@@ -22,6 +22,8 @@ interface Receipt {
   readonly summary: string
   /** The belief revision after the decision, which a revert is checked against. */
   readonly revision?: number
+  /** Whether it answered why a field was edited, which Undo does not edit back. */
+  readonly fromEdit?: boolean
 }
 
 let receipts: readonly Receipt[] = []
@@ -43,7 +45,11 @@ function offerUndo(queryClient: QueryClient, failure?: unknown) {
   reviewToasts.add({
     id: TOAST,
     title: words(receipts),
-    description: failure ? describeDecisionError(failure) : undefined,
+    description: failure
+      ? describeDecisionError(failure)
+      : receipts.some((receipt) => receipt.fromEdit)
+        ? 'Undo takes back this answer. The field you edited stays as it is.'
+        : undefined,
     type: failure ? 'error' : undefined,
     timeout: 20_000,
     actionProps: {
@@ -109,17 +115,23 @@ export function useDecide() {
         // question is the same claim.
         ...(action === 'edit' ? { effectiveMode: 'correction' } : {}),
       }),
-    onSuccess: (res) => {
-      receipts = [
-        ...receipts,
-        {
-          receiptId: res.receipt.receiptId,
-          issueKey: res.receipt.issueKey,
-          summary: res.receipt.summary,
-          revision: res.assessment?.revision,
-        },
-      ]
-      offerUndo(queryClient)
+    onSuccess: (res, { item, action }) => {
+      // What was erased cannot be brought back, so Forget offers no Undo.
+      if (action !== 'forget') {
+        receipts = [
+          ...receipts,
+          {
+            receiptId: res.receipt.receiptId,
+            issueKey: res.receipt.issueKey,
+            summary: res.receipt.summary,
+            revision: res.assessment?.revision,
+            fromEdit:
+              Boolean(item.currentAssessment.crmFieldRef) &&
+              (action === 'edit' || action === 'changed_on'),
+          },
+        ]
+        offerUndo(queryClient)
+      }
       void queryClient.invalidateQueries({ queryKey: ['theorem', 'memory'] })
     },
   })
@@ -140,14 +152,6 @@ const DIRECT: ReadonlyArray<[BeliefDecisionAction, string]> = [
   ['dislike', 'I dislike it'],
   ['it_depends', 'It depends'],
   ['skip', 'Skip'],
-]
-
-const SCOPE: ReadonlyArray<[BeliefDecisionAction, string]> = [
-  ['always_wrong', 'Always wrong'],
-  ['changed_on', 'Changed on…'],
-  ['only_here', 'Only here'],
-  ['stop_using', 'Stop using'],
-  ['forget', 'Forget'],
 ]
 
 type Answer = (
@@ -191,52 +195,11 @@ function EditAnswer({
   )
 }
 
-/** Answers that say how far the correction reaches. */
-function ScopeAnswers({ busy, answer }: { busy: boolean; answer: Answer }) {
-  const [effectiveFrom, setEffectiveFrom] = useState('')
-  const [forgot, setForgot] = useState(false)
-  const give = (action: BeliefDecisionAction) => {
-    if (action === 'forget') setForgot(true)
-    answer(action, action === 'changed_on' ? { effectiveFrom } : {})
-  }
-  return (
-    <div className="flex flex-col gap-2">
-      <Input
-        size="sm"
-        type="date"
-        aria-label="Changed on date"
-        className="w-44"
-        value={effectiveFrom}
-        onChange={(e) => setEffectiveFrom(e.target.value)}
-      />
-      <div className="flex flex-wrap gap-1.5">
-        {SCOPE.map(([action, label]) => (
-          <Button
-            key={action}
-            size="xs"
-            variant="outline"
-            disabled={busy || (action === 'changed_on' && !effectiveFrom)}
-            onClick={() => give(action)}
-          >
-            {label}
-          </Button>
-        ))}
-      </div>
-      {forgot && (
-        <p role="note" className="text-ink-muted">
-          {FORGET_EXPLANATION}
-        </p>
-      )}
-    </div>
-  )
-}
-
 /** Every way to answer one question. */
 export function ReviewAnswer({ item }: { item: ReviewQueueItem }) {
   const decide = useDecide()
   const [allowPersonalization, setAllowPersonalization] = useState(false)
   const [editing, setEditing] = useState(false)
-  const [showMore, setShowMore] = useState(false)
   const busy = decide.isPending
 
   const answer: Answer = (action, opts = {}) => {
@@ -258,21 +221,17 @@ export function ReviewAnswer({ item }: { item: ReviewQueueItem }) {
             {label}
           </Button>
         ))}
-        <Button
-          size="xs"
-          variant={editing ? 'default' : 'outline'}
-          disabled={busy}
-          onClick={() => setEditing((prev) => !prev)}
-        >
-          Edit
-        </Button>
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={() => setShowMore((prev) => !prev)}
-        >
-          {showMore ? 'Hide scope options' : 'Scope & forget…'}
-        </Button>
+        {/* A value a record holds is corrected in the record's field. */}
+        {!item.currentAssessment.crmFieldRef && (
+          <Button
+            size="xs"
+            variant={editing ? 'default' : 'outline'}
+            disabled={busy}
+            onClick={() => setEditing((prev) => !prev)}
+          >
+            Edit
+          </Button>
+        )}
       </div>
 
       {editing && (
@@ -295,7 +254,6 @@ export function ReviewAnswer({ item }: { item: ReviewQueueItem }) {
         Use my answer when suggesting in future turns
       </label>
 
-      {showMore && <ScopeAnswers busy={busy} answer={answer} />}
       <DecisionError error={decide.error} />
     </div>
   )

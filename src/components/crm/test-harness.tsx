@@ -1,4 +1,5 @@
 // SOURCING: @tanstack/react-router's memory history and @tanstack/react-query, to mount a CRM component for a test as the app mounts it: inside a router that knows the Index's place (/index and its search) and a query client that does not retry, with the record views drawn as Index mode draws them (the view the search names, and the record open beside it). window.fetch is the in-memory fixture (./fixture)
+import { UndoToasts } from './undo-toasts'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   RouterProvider,
@@ -94,6 +95,8 @@ export function IndexRecords({ panel = false }: { panel?: boolean }) {
             onClose={navigate.closeItem}
           />
         )}
+        {/* Index mode draws one Undo host above everything, as here. */}
+        <UndoToasts />
       </CrmScopeProvider>
     </IndexPlaceContext.Provider>
   )

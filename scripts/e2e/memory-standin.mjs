@@ -534,9 +534,9 @@ function restoreArchive({ stagingId, confirmPrincipalRemap }) {
 }
 
 // draft:standin-stale was written from the older value; the others may be marked.
-function dispatch(draftId) {
-  if (draftId === 'draft:standin-stale') refuse(409, 'draft_basis_stale', 'The draft used an older value')
-  if (draftId === 'draft:standin-revoked') refuse(403, 'draft_grant_revoked', 'Access was withdrawn')
+function dispatch(draftId, acknowledgeStale) {
+  if (draftId === 'draft:standin-stale' && !acknowledgeStale) refuse(409, 'draft_basis_stale', 'The draft used an older value')
+  if (draftId === 'draft:standin-revoked' && !acknowledgeStale) refuse(403, 'draft_grant_revoked', 'Access was withdrawn')
   if (!draftId.startsWith('draft:standin')) refuse(404, 'draft_not_found', 'No such draft')
   return { status: 'marked_sent' }
 }
@@ -566,7 +566,7 @@ const ROUTES = [
   ['POST', /^\/archive\/preview$/, ({ body }) => previewArchive(body)],
   ['POST', /^\/archive\/restore$/, ({ body }) => restoreArchive(body)],
   ['DELETE', /^\/incognito\/([^/]+)$/, ({ id }) => ({ purged: state.incognito.delete(id), postExitCatchupQueued: 0 })],
-  ['POST', /^\/drafts\/([^/]+)\/dispatch$/, ({ id }) => dispatch(id)],
+  ['POST', /^\/drafts\/([^/]+)\/dispatch$/, ({ id, body }) => dispatch(id, body?.acknowledgeStale === true)],
 ]
 
 /** An operation id repeated with the same request returns the first answer. */

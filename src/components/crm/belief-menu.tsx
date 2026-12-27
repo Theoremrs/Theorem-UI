@@ -1,6 +1,7 @@
 // SOURCING: the panel's menu (interaction model: Always wrong, Only here, Stop using, Forget, Try without), coss Menu and the app's Dialog; each says what it will do before it does it, then decides through ./review-decisions
 import { MoreHorizontal } from 'lucide-react'
 import { useState } from 'react'
+import { Input } from '@/components/coss/input'
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '@/components/coss/menu'
 import { Button } from '@/components/ui/button'
 import {
@@ -23,7 +24,15 @@ const ACTIONS: ReadonlyArray<{
   action: BeliefDecisionAction
   label: string
   will: (value: string, scope: string) => string
+  /** Asks for the day it changed before it can be said. */
+  needsDay?: true
 }> = [
+  {
+    action: 'changed_on',
+    label: 'Changed on',
+    needsDay: true,
+    will: (value) => `Theorem will treat “${value}” as true until that day, and not after.`,
+  },
   {
     action: 'always_wrong',
     label: 'Always wrong',
@@ -54,6 +63,7 @@ export function BeliefMenu({
   const { tryWithout } = useMemoryNavigate()
   const decide = useDecide()
   const [asking, setAsking] = useState<(typeof ACTIONS)[number]>()
+  const [day, setDay] = useState('')
   return (
     <>
       <Menu>
@@ -78,7 +88,13 @@ export function BeliefMenu({
           </MenuItem>
           <MenuSeparator />
           {ACTIONS.map((item) => (
-            <MenuItem key={item.action} onClick={() => setAsking(item)}>
+            <MenuItem
+              key={item.action}
+              onClick={() => {
+                setDay('')
+                setAsking(item)
+              }}
+            >
               {item.label}…
             </MenuItem>
           ))}
@@ -95,6 +111,16 @@ export function BeliefMenu({
               {asking?.will(assessment.displayValue, assessment.scope)}
             </DialogDescription>
           </DialogHeader>
+          {asking?.needsDay && (
+            <Input
+              size="sm"
+              type="date"
+              aria-label="Changed on date"
+              className="w-44"
+              value={day}
+              onChange={(event) => setDay(event.target.value)}
+            />
+          )}
           <DecisionError error={decide.error} />
           <DialogFooter>
             <Button variant="ghost" onClick={() => setAsking(undefined)}>
@@ -102,7 +128,7 @@ export function BeliefMenu({
             </Button>
             <Button
               variant="destructive"
-              disabled={decide.isPending}
+              disabled={decide.isPending || (asking?.needsDay && !day)}
               onClick={() => {
                 clearReceipts()
                 decide.mutate(
@@ -110,6 +136,7 @@ export function BeliefMenu({
                     item: { issueKey: assessment.issueKey, currentAssessment: assessment },
                     action: asking!.action,
                     allowPersonalization: false,
+                    ...(asking!.needsDay ? { effectiveFrom: day } : {}),
                   },
                   { onSuccess: () => setAsking(undefined) },
                 )

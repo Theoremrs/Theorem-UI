@@ -26,6 +26,7 @@ import { CrmScopeProvider, useCrmScopeValue } from './context'
 import { WithoutView } from './without'
 import { memoryPanel } from './memory-panel'
 import { ReviewView } from './review-view'
+import { UndoToasts } from './undo-toasts'
 import type { BeliefAssessmentView } from '@/lib/theorem/memory'
 
 export interface StubbedRequest {
@@ -123,6 +124,7 @@ export function MemoryIndex({
           ) : null}
         </main>
         {search.item && memoryPanel(search.item, navigate.closeItem)}
+        <UndoToasts />
       </CrmScopeProvider>
     </IndexPlaceContext.Provider>
   )

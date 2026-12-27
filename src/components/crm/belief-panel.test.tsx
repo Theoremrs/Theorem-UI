@@ -231,3 +231,4 @@ test('each thing in the menu says what it will do first, then sends it against t
     await waitFor(() => !dialog.isConnected)
   }
 })
+

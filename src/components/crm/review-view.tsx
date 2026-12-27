@@ -38,7 +38,6 @@ import { ListTable, PageHeader } from './table-frame'
 import type { ListColumn } from './table-frame'
 import { InlineBanner } from './twenty/inline-banner'
 import { SkeletonLine } from './twenty/skeleton-line'
-import { UndoToasts } from './undo-toasts'
 
 /** The most questions read at once; the server ranks them. */
 export const REVIEW_LIMIT = 50
@@ -180,7 +179,7 @@ export function ReviewView() {
               ))}
               <MenuSeparator />
               <MenuItem onClick={() => openBelief(item.issueKey)}>
-                Edit, scope or forget…
+                Open for more choices…
               </MenuItem>
             </MenuPopup>
           </Menu>
@@ -280,7 +279,6 @@ export function ReviewView() {
           }
         />
       )}
-      <UndoToasts />
     </section>
   )
 }

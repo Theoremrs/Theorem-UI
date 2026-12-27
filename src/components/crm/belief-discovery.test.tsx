@@ -5,7 +5,7 @@ import {
   expect,
   test,
 } from 'bun:test'
-import { buttonNamed, cleanup, click, waitFor } from '../../../test/blocks/render'
+import { cleanup, click, waitFor } from '../../../test/blocks/render'
 import type {
   BeliefActivityEntry,
   MemoryForkCompareResponse,
@@ -43,11 +43,11 @@ async function openAnswer(container: HTMLElement) {
   await click(
     await waitFor(() =>
       [...document.querySelectorAll('[role="menuitem"]')].find(
-        (item) => item.textContent === 'Edit, scope or forget…',
+        (item) => item.textContent === 'Open for more choices…',
       ),
     ),
   )
-  await waitFor(() => buttonNamed(container, 'Scope & forget…'))
+  await waitFor(() => container.textContent.includes('Use my answer'))
 }
 
 const page = (
@@ -497,6 +497,7 @@ test('M03 & M08: Review Edit opens editor first, Batch Undo submits revert, Disc
         issueKey: 'issue:cpp',
         displayValue: 'C++',
         epistemicBadge: 'tentative',
+        crmFieldRef: undefined,
       }),
     },
   ]

@@ -37,7 +37,6 @@ import { DateRows, HistoryPanel, UsesPanel, WhyPanel } from './belief-sections'
 import { EpistemicStatusBadge } from './belief-status'
 import { RecordLink } from './context-manifest-part'
 import { ReviewAnswer } from './review-decisions'
-import { UndoToasts } from './undo-toasts'
 import { useReviews } from './review-view'
 import { SidePanel } from './side-panel'
 import { DetailsRow } from './twenty/details-row'
@@ -365,7 +364,6 @@ export function BeliefPanel({
       <Shown belief={belief} day={day} />
       <AwaitingProcessor />
       <OpenQuestion item={present ? question : undefined} />
-      <UndoToasts />
       {now && (
         <Sections
           issueKey={issueKey}

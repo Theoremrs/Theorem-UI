@@ -194,3 +194,29 @@ test('the Timeline filter narrows to one kind of belief activity, asks the serve
   await pick(container, 'Record changes')
   await waitFor(() => !container.textContent.includes('Avery moved the due date.'))
 })
+
+test('A5: a draft already sent from an older value can be recorded as sent, once, everywhere it is listed', async () => {
+  const seen = stubTheorem(({ url, body }) =>
+    url.pathname === '/api/memory/v1/beliefs'
+      ? {
+          beliefs: [],
+          activity: [entry(), entry({ receiptId: 'rcpt:again' })],
+          queryMeta: { branch: 'main', policyEpoch: 1 },
+        }
+      : url.pathname.endsWith('/dispatch')
+        ? body?.acknowledgeStale === true
+          ? { status: 'marked_sent' }
+          : problem(409, 'basis superseded', 'draft_basis_stale')
+        : undefined,
+  )
+  const { container } = await mountTimeline()
+  await waitFor(() => buttonNamed(container, 'Mark as sent'))
+  expect(buttonNamed(container, 'I already sent it')).toBeUndefined()
+  await click(buttonNamed(container, 'Mark as sent')!)
+  await click(await waitFor(() => buttonNamed(container, 'I already sent it')))
+  await waitFor(() => !container.textContent.includes('unsent draft'))
+  expect(container.textContent).not.toContain('Mark as sent')
+  expect(seen.filter((r) => r.url.pathname.endsWith('/dispatch')).at(-1)!.body).toMatchObject({
+    acknowledgeStale: true,
+  })
+})

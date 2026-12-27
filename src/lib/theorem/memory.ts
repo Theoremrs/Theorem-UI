@@ -850,8 +850,11 @@ export interface DraftDispatchResponse {
 }
 
 /** Records that the person sent a draft; Theorem sends nothing itself. */
-export const markDraftSent = (draftId: string) =>
-  postIdempotent<{ operationId?: string }, DraftDispatchResponse>(
+export const markDraftSent = (draftId: string, acknowledgeStale = false) =>
+  postIdempotent<
+    { operationId?: string; acknowledgeStale?: true },
+    DraftDispatchResponse
+  >(
     `${MEMORY_API}/drafts/${encodeURIComponent(draftId)}/dispatch`,
-    {},
+    acknowledgeStale ? { acknowledgeStale: true } : {},
   )

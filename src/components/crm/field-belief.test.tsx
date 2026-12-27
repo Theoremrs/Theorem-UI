@@ -164,3 +164,12 @@ test('E-01: a refused answer says so in plain words and keeps the question', asy
   await waitFor(() => container.textContent.includes('changed since you opened it'))
   expect(buttonNamed(container, 'It was always this')).toBeDefined()
 })
+
+test('A3: a correction made in the field offers Undo with no panel open, and says what Undo leaves alone', async () => {
+  const { container } = await open(belief())
+  await waitFor(() => container.querySelector('[aria-label="Why Due"]'))
+  await correct(container)
+  await click(buttonNamed(container, 'It was always this')!)
+  await waitFor(() => buttonNamed(document.body, 'Undo'))
+  expect(document.body.textContent).toContain('The field you edited stays as it is')
+})

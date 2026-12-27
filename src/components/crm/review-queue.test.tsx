@@ -38,6 +38,8 @@ const item = (issueKey: string, prompt: string, revision = 4): ReviewQueueItem =
     revision,
     displayValue: 'C++',
     epistemicBadge: 'tentative',
+    // A preference no record field holds.
+    crmFieldRef: undefined,
   }),
 })
 
@@ -61,6 +63,27 @@ const askAt = (question: string) =>
   `/index?item=ask:${useExplorations.getState().start(question)}`
 const panel = (container: HTMLElement) =>
   container.querySelector('aside') as HTMLElement
+/** Chooses from the panel's own menu, the one place for these. */
+async function pickFromPanelMenu(container: HTMLElement, name: string) {
+  await click(
+    await waitFor(() => panel(container).querySelector('[aria-label="More"]')),
+  )
+  await click(
+    await waitFor(() =>
+      [...document.querySelectorAll('[role="menuitem"]')].find(
+        (item) => item.textContent === name,
+      ),
+    ),
+  )
+}
+
+const dialogSaying = (words: string) =>
+  waitFor(() =>
+    [...document.querySelectorAll('[role="dialog"]')].find((node) =>
+      node.textContent.includes(words),
+    ),
+  )
+
 /** Opens the question beside the table, where every way to answer it is. */
 async function openAnswer(container: HTMLElement) {
   const more = await waitFor(() =>
@@ -70,11 +93,11 @@ async function openAnswer(container: HTMLElement) {
   await click(
     await waitFor(() =>
       [...document.querySelectorAll('[role="menuitem"]')].find(
-        (item) => item.textContent === 'Edit, scope or forget…',
+        (item) => item.textContent === 'Open for more choices…',
       ),
     ),
   )
-  await waitFor(() => buttonNamed(container.querySelector('aside') ?? container, 'Scope & forget…'))
+  await waitFor(() => (container.querySelector('aside') ?? container).textContent.includes('Use my answer'))
 }
 
 const decisions = (seen: StubbedRequest[]) =>
@@ -156,10 +179,13 @@ test('E-01: "Changed on" needs a date and is sent as a change on that day', asyn
   )
   const { container } = await mountReview()
   await openAnswer(container)
-  await click(buttonNamed(container, 'Scope & forget…')!)
-  expect(buttonNamed(container, 'Changed on…')!.disabled).toBe(true)
-  await enter(byLabel(container, 'Changed on date')!, '2026-12-04')
-  await click(buttonNamed(container, 'Changed on…')!)
+  expect(buttonNamed(container, 'Scope & forget…')).toBeUndefined()
+  expect(buttonNamed(container, 'Forget')).toBeUndefined()
+  await pickFromPanelMenu(container, 'Changed on…')
+  const dialog = await dialogSaying('until that day')
+  expect(buttonNamed(dialog, 'Changed on')!.disabled).toBe(true)
+  await enter(byLabel(dialog, 'Changed on date')!, '2026-12-04')
+  await click(buttonNamed(dialog, 'Changed on')!)
   await waitFor(() => decisions(seen).length === 1)
   expect(decisions(seen)[0]!.body).toMatchObject({
     action: 'changed_on',
@@ -260,14 +286,14 @@ test('nothing is used for suggestions or kept unless the person says so, and For
   await waitFor(() => decisions(seen).length === 3)
   expect(lastBody().allowPersonalization).toBe(false)
 
-  expect(container.textContent).not.toContain('suppression marker')
-  await click(buttonNamed(container, 'Scope & forget…')!)
-  await click(buttonNamed(container, 'Always wrong')!)
+  // Forget says what it cannot promise before it is done, and offers no Undo.
+  expect(document.body.textContent).not.toContain('suppression marker')
+  await pickFromPanelMenu(container, 'Forget…')
+  const dialog = await dialogSaying('suppression marker')
+  expect(decisions(seen)).toHaveLength(3)
+  await click(buttonNamed(dialog, 'Forget')!)
   await waitFor(() => decisions(seen).length === 4)
-  expect(container.textContent).not.toContain('suppression marker')
-  await waitFor(() => !buttonNamed(container, 'Forget')!.disabled)
-  await click(buttonNamed(container, 'Forget')!)
-  await waitFor(() => container.textContent.includes('suppression marker'))
+  expect(lastBody().action).toBe('forget')
 
   // Asking is temporary unless the person says otherwise.
   await cleanup()
