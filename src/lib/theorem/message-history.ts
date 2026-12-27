@@ -3,8 +3,8 @@
 import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { describeRunFailure } from './client'
-import { ORIGIN_METADATA, readOrigin } from './message-origin'
-import type { MessageOrigin } from './message-origin'
+import { ORIGIN_METADATA, readDisplayOrigin } from './message-origin'
+import type { DisplayOrigin } from './message-origin'
 
 export function hasTheoremError(content: ThreadMessageLike['content'], message?: string): boolean {
   return Array.isArray(content) && content.some((part) => {
@@ -35,15 +35,20 @@ function sentReferences(messages: Parameters<typeof toAssistantMessages>[0]) {
   return sent
 }
 
-/** Where each stored user message an App or a card sent came from, by message id. */
+/** Where each stored user message not written by the person came from, by message id. */
 function sentOrigins(messages: Parameters<typeof toAssistantMessages>[0]) {
-  const sent = new Map<string, MessageOrigin>()
+  const sent = new Map<string, DisplayOrigin>()
   for (const message of messages) {
     if (message.role !== 'user') continue
     for (const part of message.parts) {
       // The stored payload keeps the mark; the SDK's mapping drops it.
-      const origin = readOrigin((part.payload as { origin?: unknown } | undefined)?.origin)
-      if (origin) sent.set(message.messageId, origin)
+      const payload = part.payload as { origin?: unknown } | undefined
+      if (!payload || !Object.hasOwn(payload, 'origin')) continue
+      const origin = readDisplayOrigin(payload.origin)
+      if (origin) {
+        sent.set(message.messageId, origin)
+        break
+      }
     }
   }
   return sent

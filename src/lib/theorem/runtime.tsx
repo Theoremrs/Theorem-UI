@@ -68,11 +68,18 @@ import {
   pendingSendHasOwner,
   pendingSendResponseStyle,
   recoverPendingSend,
+  subscribeSessionOwner,
   takeRefusedText,
   TERMINAL_RUN_EVENTS,
   theorem,
 } from './client'
 import type { Theorem } from './client'
+import {
+  ORIGIN_METADATA,
+  outgoingOrigin,
+  readDisplayOrigin,
+} from './message-origin'
+import type { DisplayOrigin, MessageOrigin } from './message-origin'
 import { chatAttachments, turnUploads } from './chat-attachments'
 import { isModelSetupFailure, RefusedSend } from './send-recovery'
 import { generationTurnOptions, requestedEffort, useGenerationOverrides } from './generation'
@@ -749,6 +756,49 @@ type SavedSendState =
 const useSavedSends = create<Partial<Record<string, SavedSendState>>>(() => ({}))
 const retryingSends = new Set<string>()
 
+/** A refused App/card send kept visible with its label, reason and Retry instead of entering the composer. */
+export interface RefusedOriginSend {
+  readonly text: string
+  readonly reason: string
+  readonly origin: DisplayOrigin
+  readonly outgoing?: MessageOrigin
+}
+
+const useRefusedOriginSends = create<
+  Partial<Record<string, RefusedOriginSend>>
+>(() => ({}))
+
+export function useRefusedOriginSend(): RefusedOriginSend | undefined {
+  const threadId = useAuiState((state) => state.threadListItem.remoteId)
+  return useRefusedOriginSends((state) =>
+    threadId ? state[threadId] : undefined,
+  )
+}
+
+export function dismissRefusedOriginSend(threadId: string) {
+  useRefusedOriginSends.setState({ [threadId]: undefined })
+}
+
+export function clearRefusedOriginSends() {
+  useRefusedOriginSends.setState({}, true)
+}
+
+let initializingOriginSendOwner = true
+let lastOriginSendOwnerKey: string | null | undefined
+subscribeSessionOwner((owner) => {
+  const next = owner
+    ? `${owner.tenantId}\u0000${owner.personKey ?? owner.principalId}`
+    : null
+  if (
+    !initializingOriginSendOwner &&
+    (next === null || lastOriginSendOwnerKey !== next)
+  ) {
+    clearRefusedOriginSends()
+  }
+  lastOriginSendOwnerKey = next
+})
+initializingOriginSendOwner = false
+
 function noteSavedSend(threadId: string, state: SavedSendState | undefined) {
   useSavedSends.setState({ [threadId]: state })
 }
@@ -801,12 +851,50 @@ export async function retrySavedSend(threadId: string, signal = new AbortControl
       runId: alreadySaved ? undefined : runId,
     }
   } catch (error) {
-    if (error instanceof RefusedSend) holdRefusedText(threadId, error.text, error.agent)
+    if (error instanceof RefusedSend) {
+      const displayOrigin = readDisplayOrigin(error.origin)
+      if (displayOrigin) {
+        // Words with an origin never go back into the person's composer: keep
+        // them visible with their label, reason and Retry carrying the origin.
+        useRefusedOriginSends.setState({
+          [threadId]: {
+            text: error.text,
+            reason: describeError(error),
+            origin: displayOrigin,
+            outgoing: outgoingOrigin(error.origin),
+          },
+        })
+      } else {
+        holdRefusedText(threadId, error.text, error.agent)
+      }
+    }
     throw error
   } finally {
     retryingSends.delete(threadId)
     if (accepted) noteSavedSend(threadId, undefined)
     else reportSavedSend(threadId, history)
+  }
+}
+
+export function useRetryRefusedOriginSend() {
+  const aui = useAui()
+  return () => {
+    const { remoteId, id } = aui.threadListItem.getState()
+    if (
+      !remoteId ||
+      aui.threads.getState().mainThreadId !== id ||
+      aui.thread().getState().isRunning
+    )
+      return
+    const refused = useRefusedOriginSends.getState()[remoteId]
+    if (!refused?.outgoing) return
+    dismissRefusedOriginSend(remoteId)
+    aui.thread().append({
+      role: 'user',
+      content: [{ type: 'text', text: refused.text }],
+      metadata: { custom: { [ORIGIN_METADATA]: refused.outgoing } },
+      runConfig: { custom: { theoremTurnOptions: { origin: refused.outgoing } } },
+    })
   }
 }
 
@@ -975,6 +1063,17 @@ function useThreadAdapters() {
   return useMemo(() => ({ history, attachments }), [history, attachments])
 }
 
+function messageOriginFrom(
+  messages: ChatModelRunOptions['messages'],
+): unknown {
+  const last = messages.at(-1)
+  if (last?.role !== 'user') return undefined
+  const custom = (
+    last as { metadata?: { custom?: Record<string, unknown> } }
+  ).metadata?.custom
+  return custom?.[ORIGIN_METADATA]
+}
+
 /**
  * Runs one assistant-ui turn on a durable thread through the SDK adapter.
  * Edits and regenerates align with the durable branch first.
@@ -1000,7 +1099,16 @@ export async function* runTurn(
   // The adapter retains SDK message identity across runs; model and surface
   // options belong to this invocation, even when another surface opened it.
   const custom = options.runConfig.custom ?? {}
-  const configured = custom.theoremTurnOptions
+  const configured =
+    custom.theoremTurnOptions && typeof custom.theoremTurnOptions === 'object'
+      ? (custom.theoremTurnOptions as Record<string, unknown>)
+      : undefined
+  const messageMarked = messageOriginFrom(messages)
+  const inheritedOrigin =
+    configured?.origin === undefined &&
+    (turnOptions as { origin?: unknown } | undefined)?.origin === undefined
+      ? outgoingOrigin(messageMarked)
+      : undefined
   const result = chatAdapterFor(threadId).run({
     ...options,
     messages,
@@ -1010,7 +1118,8 @@ export async function* runTurn(
         ...custom,
         theoremTurnOptions: {
           ...turnOptions,
-          ...(configured && typeof configured === 'object' ? configured : {}),
+          ...configured,
+          ...(inheritedOrigin ? { origin: inheritedOrigin } : {}),
           ...(uploadIds.length ? { uploadIds } : {}),
         },
       },
@@ -1154,10 +1263,20 @@ function useTheoremThreadRuntime() {
           // The composer's model pick; read at each send, so switching mid-thread takes effect.
           const custom = options.runConfig.custom ?? {}
           const configured = custom.theoremTurnOptions as Record<string,unknown> | undefined
+          const messageMarked = messageOriginFrom(options.messages)
+          const inheritedOrigin =
+            configured?.origin === undefined
+              ? outgoingOrigin(messageMarked)
+              : undefined
+          // Only messages written by the person carry skill directives from
+          // their text; App/card text must not trigger skill requests.
+          const originated =
+            readDisplayOrigin(configured?.origin) !== undefined ||
+            readDisplayOrigin(messageMarked) !== undefined
           // The composer's context, Web, Plan and Code mode toggles, client surface and connection choice, read at each send like the model pick.
           // The skills picked in the draft ride as structured ids, so the harness loads them.
           const draftText = options.messages.at(-1)?.content.map((part) => part.type === 'text' ? part.text : '').join('\n') ?? ''
-          const added = {...(references.length ? {contextReferences:references} : {}),...webTurnOptions(),...planningTurnOptions(localId,remoteId),...codingTurnOptions(localId,remoteId),...clientSurfaceTurnOptions(),...connectionTurnOptions(localId,remoteId),...skillTurnOptions(draftText),...generationTurnOptions(remoteId),...recipient,...style}
+          const added = {...(references.length ? {contextReferences:references} : {}),...webTurnOptions(),...planningTurnOptions(localId,remoteId),...codingTurnOptions(localId,remoteId),...clientSurfaceTurnOptions(),...connectionTurnOptions(localId,remoteId),...(originated ? {} : skillTurnOptions(draftText)),...(inheritedOrigin ? {origin:inheritedOrigin} : {}),...generationTurnOptions(remoteId),...recipient,...style}
           const composed = Object.keys(added).length ? {
             ...options,
             runConfig:{...options.runConfig,custom:{...custom,theoremTurnOptions:{...configured,...added}}},

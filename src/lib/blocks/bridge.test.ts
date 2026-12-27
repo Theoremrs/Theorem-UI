@@ -352,6 +352,27 @@ test('an App asks the page conversation through its dossier, waits for host conf
     const empty = await call<PageMethods, 'dossier.ask'>(frame, 'dossier.ask', { text: '   ', context: {} }).then(() => false, () => true)
     expect(empty).toBe(true)
 
+    // Disallowed controls, bidi overrides/isolates, tag characters and invisible-only text are refused plainly.
+    for (const bad of ['bad\u0007text', 'bidi\u202Etext', 'tag\u{E0001}text', '\u0085\u2800']) {
+      const err = await call<PageMethods, 'dossier.ask'>(frame, 'dossier.ask', {
+        text: bad,
+        context: {},
+      }).then(() => '', (error: Error) => error.message)
+      expect(err).toContain('cannot be sent')
+    }
+
+    // Valid text is passed through verbatim without trimming or rewriting.
+    const verbatim = '  Keep spaces\n\tand LRM \u200E  '
+    const keepPromise = call<PageMethods, 'dossier.ask'>(frame, 'dossier.ask', {
+      text: verbatim,
+      context: {},
+    })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(asked.at(-1)?.text).toBe(verbatim)
+    pending!.resolve()
+    pending = undefined
+    await keepPromise
+
     // A cancelled ask rejects plainly.
     const cancelled = call<PageMethods, 'dossier.ask'>(frame, 'dossier.ask', { text: 'Cancel me', context: {} })
     await new Promise((resolve) => setTimeout(resolve, 10))

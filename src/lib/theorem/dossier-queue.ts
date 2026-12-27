@@ -12,13 +12,14 @@
 import { create } from 'zustand'
 import { markUndelivered } from './app-dossier'
 import type { HeldQuestion, questionBinding } from './app-dossier'
+import { subscribeSessionOwner } from './client'
 import type { MessageOrigin } from './message-origin'
 
 /** A question held while the conversation's turn runs, and where it must go. */
 export interface Queued extends HeldQuestion {
   /** The revision and binding resolved when it was asked; sent unchanged. */
   asked: ReturnType<typeof questionBinding>
-  /** The conversation it was asked in; it is sent there or not at all. */
+  /** The conversation key it was asked in; it is sent there or not at all. */
   conversation: string | undefined
   /** The App it was asked from; its dossier is the only one it belongs to. */
   documentId: string
@@ -36,7 +37,7 @@ const NO_QUEUED: ReadonlyArray<Queued> = Object.freeze([])
 
 /** The one place a conversation's questions about one App are held. */
 const place = (conversation: string | undefined, documentId: string) =>
-  `${conversation ?? ''}\u0000${documentId}`
+  conversation ? `${conversation}\u0000${documentId}` : undefined
 
 export const useDossierQueue = create<DossierQueue>()(() => ({ buckets: {} }))
 
@@ -46,21 +47,28 @@ export const useDossierQueue = create<DossierQueue>()(() => ({ buckets: {} }))
 export const queued = (
   conversation: string | undefined,
   documentId: string,
-): ReadonlyArray<Queued> =>
-  useDossierQueue.getState().buckets[place(conversation, documentId)] ?? NO_QUEUED
+): ReadonlyArray<Queued> => {
+  const key = place(conversation, documentId)
+  return key
+    ? (useDossierQueue.getState().buckets[key] ?? NO_QUEUED)
+    : NO_QUEUED
+}
 
 /** The same, followed by a view: what the App is told it is holding. */
 export const useQueued = (
   conversation: string | undefined,
   documentId: string,
-): ReadonlyArray<Queued> =>
-  useDossierQueue(
-    (s) => s.buckets[place(conversation, documentId)] ?? NO_QUEUED,
+): ReadonlyArray<Queued> => {
+  const key = place(conversation, documentId)
+  return useDossierQueue((s) =>
+    key ? (s.buckets[key] ?? NO_QUEUED) : NO_QUEUED,
   )
+}
 
 /** Holds one, after whatever was asked before it. */
 export const hold = (question: Queued): void => {
   const key = place(question.conversation, question.documentId)
+  if (!key) return
   useDossierQueue.setState((s) => ({
     buckets: {
       ...s.buckets,
@@ -72,6 +80,7 @@ export const hold = (question: Queued): void => {
 /** Records that one has gone: the turn that held it ended and it was sent. */
 export const sent = (question: Queued): void => {
   const key = place(question.conversation, question.documentId)
+  if (!key) return
   const { buckets } = useDossierQueue.getState()
   const held = buckets[key]
   if (!held) return
@@ -82,9 +91,28 @@ export const sent = (question: Queued): void => {
   })
 }
 
+/** Drops every held question for one App in one conversation (e.g. when stopped). */
+export const dropQueued = (
+  conversation: string | undefined,
+  documentId: string,
+): void => {
+  const key = place(conversation, documentId)
+  if (!key) return
+  const { buckets } = useDossierQueue.getState()
+  if (!(key in buckets)) return
+  const { [key]: _, ...others } = buckets
+  useDossierQueue.setState({ buckets: others })
+}
+
+/** Empties every held question across all conversations (e.g. account change / sign-out). */
+export const clearDossierQueue = (): void => {
+  useDossierQueue.setState({ buckets: {} })
+}
+
 /** Records that one could not go, with why. It stays, where it was, to be seen. */
 export const undelivered = (question: Queued, reason: string): void => {
   const key = place(question.conversation, question.documentId)
+  if (!key) return
   const { buckets } = useDossierQueue.getState()
   const held = buckets[key]
   if (!held) return
@@ -92,3 +120,18 @@ export const undelivered = (question: Queued, reason: string): void => {
     buckets: { ...buckets, [key]: markUndelivered(held, question.id, reason) },
   })
 }
+
+// Clear held questions on sign-out or account change so another account never
+// inherits them.
+let initializingSessionOwner = true
+let lastOwnerKey: string | null | undefined
+subscribeSessionOwner((owner) => {
+  const next = owner
+    ? `${owner.tenantId}\u0000${owner.personKey ?? owner.principalId}`
+    : null
+  if (!initializingSessionOwner && (next === null || lastOwnerKey !== next)) {
+    clearDossierQueue()
+  }
+  lastOwnerKey = next
+})
+initializingSessionOwner = false

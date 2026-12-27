@@ -5,6 +5,7 @@ import {
   createSendRecovery,
   modelCannotStart,
 } from './send-recovery'
+import { readDisplayOrigin } from './message-origin'
 
 let client: TheoremClient | undefined
 let sendRecovery: ReturnType<typeof createSendRecovery> | undefined
@@ -395,9 +396,10 @@ export function describeError(
     if (error instanceof RefusedSend) {
       // The title, as the detail talks in revision numbers.
       const reason = text(body?.title) ?? detail
-      message = reason
-        ? `Your message was not sent. ${reason}`
+      const prefix = readDisplayOrigin(error.origin)
+        ? 'That message was not sent.'
         : 'Your message was not sent.'
+      message = reason ? `${prefix} ${reason}` : prefix
     } else if (body?.code === 'program_run_busy') {
       // The server's own words name a request header, which means nothing to a person.
       message =

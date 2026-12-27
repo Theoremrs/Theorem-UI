@@ -6,6 +6,7 @@ import { autoType, csvParse } from 'd3-dsv'
 import picomatch from 'picomatch'
 import { z } from 'zod'
 import type { AppCompute } from '@/lib/theorem/app-compute'
+import { validateOriginMessageText } from '@/lib/theorem/message-origin'
 import type { WorkspaceClient } from '@/lib/workspace/types'
 import type { Capabilities } from './declarations'
 import {
@@ -305,7 +306,7 @@ const params = {
       .optional(),
   }),
   ask: z.object({
-    text: z.string().trim().min(1).max(MAX_DOSSIER_QUESTION),
+    text: z.string().min(1).max(MAX_DOSSIER_QUESTION),
     context: z.record(z.string(), z.json()),
   }),
   source: z.object({ name: z.string().min(1).max(200) }),
@@ -656,6 +657,8 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
   let activeAsk: AbortController | undefined
   serve<PageMethods, 'dossier.ask'>(rpc, 'dossier.ask', async (raw) => {
     const { text, context } = params.ask.parse(raw)
+    const problem = validateOriginMessageText(text)
+    if (problem) throw new BridgeDenied(problem)
     const target = dossier()
     if (activeAsk)
       throw new BridgeDenied(

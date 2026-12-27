@@ -57,18 +57,59 @@ test('a stored user message brings back the references it was sent with, on its 
   expect(without?.metadata?.custom?.[CONTEXT_REFERENCES_METADATA]).toBeUndefined()
 })
 
-test('reload keeps where a message an App or a card sent came from', () => {
+test('reload keeps every non-person origin shape while leaving absent or null unlabelled', () => {
   const sent = (id: string, payload: Theorem.StoredPart['payload']): Theorem.Message => ({
     ...assistant(id, [{ partId: `text-${id}`, type: 'text', payload }]),
     role: 'user',
   })
-  const [fromApp, typed] = toHistoryMessages([
-    sent('app', {
-      text: 'Plan the second day.',
-      origin: { kind: 'app', name: 'Trip planner', from: 'the App "Trip planner"' },
-    }),
-    sent('typed', { text: 'Thanks.' }),
-  ])
-  expect(fromApp?.metadata?.custom?.theoremOrigin).toEqual({ kind: 'app', name: 'Trip planner' })
+  const [fromApp, unnamedApp, fromWorkflow, fromPlace, malformed, nullOrigin, typed] =
+    toHistoryMessages([
+      sent('app', {
+        text: 'Plan the second day.',
+        origin: {
+          kind: 'app',
+          name: 'Trip planner',
+          from: 'the App "Trip planner"',
+          place: 'app',
+          agentCarried: true,
+        },
+      }),
+      sent('unnamed-app', {
+        text: 'Nameless app message.',
+        origin: { kind: 'app', name: '\u2800' },
+      }),
+      sent('workflow', {
+        text: 'Automated check-in.',
+        origin: { from: 'Nightly workflow', place: 'workflow', agentCarried: true },
+      }),
+      sent('place', {
+        text: 'External note.',
+        origin: { from: 'Connector', place: 'webhook' },
+      }),
+      sent('malformed', {
+        text: 'Unexpected origin value.',
+        origin: { unexpected: true },
+      }),
+      sent('null-origin', {
+        text: 'Explicit null.',
+        origin: null,
+      }),
+      sent('typed', { text: 'Thanks.' }),
+    ])
+  expect(fromApp?.metadata?.custom?.theoremOrigin).toEqual({
+    kind: 'app',
+    name: 'Trip planner',
+  })
+  expect(unnamedApp?.metadata?.custom?.theoremOrigin).toEqual({ kind: 'app' })
+  expect(fromWorkflow?.metadata?.custom?.theoremOrigin).toEqual({
+    kind: 'other',
+    from: 'Nightly workflow',
+  })
+  expect(fromPlace?.metadata?.custom?.theoremOrigin).toEqual({
+    kind: 'other',
+    from: 'Connector',
+  })
+  expect(malformed?.metadata?.custom?.theoremOrigin).toEqual({ kind: 'other' })
+  expect(nullOrigin?.metadata?.custom?.theoremOrigin).toBeUndefined()
   expect(typed?.metadata?.custom?.theoremOrigin).toBeUndefined()
 })

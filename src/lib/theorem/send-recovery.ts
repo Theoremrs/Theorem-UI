@@ -193,6 +193,7 @@ export class RefusedSend extends TheoremError {
     statusCode: number,
     body: unknown,
     readonly agent?: string,
+    readonly origin?: unknown,
   ) {
     super({ statusCode, body })
   }
@@ -406,8 +407,16 @@ export function createSendRecovery(
       const body = await response.json().catch(() => undefined)
       if (!response.ok) {
         if (!read(threadId) && body?.code !== 'chat_run_start_pending') {
-          const { text: refused, agent } = JSON.parse(pending.body)
-          throw new RefusedSend(refused, response.status, body, agent)
+          const { text: refused, agent, origin: refusedOrigin } = JSON.parse(
+            pending.body,
+          )
+          throw new RefusedSend(
+            refused,
+            response.status,
+            body,
+            agent,
+            refusedOrigin,
+          )
         }
         throw new TheoremError({ statusCode: response.status, body })
       }

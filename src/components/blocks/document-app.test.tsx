@@ -20,8 +20,10 @@ import type { TheoremContextReference } from '@theoremharness/sdk'
 import { AppDocument } from '@/lib/theorem/apps'
 import { useComposerReferences } from '@/components/chat/composer-references'
 import { DOSSIER_METADATA } from '@/lib/theorem/app-dossier'
+import { bootstrap, theorem } from '@/lib/theorem/client'
+import { useDossierQueue } from '@/lib/theorem/dossier-queue'
 import { ORIGIN_METADATA } from '@/lib/theorem/message-origin'
-import { APP_ASK_COOLDOWN_MS } from './app-ask-confirm'
+import { APP_ASK_COOLDOWN_MS, AppAskConfirm } from './app-ask-confirm'
 import { connectAppFrame } from '../../../test/blocks/app-frame'
 import { appDocumentFixture } from '../../../test/blocks/app-documents'
 import {
@@ -228,7 +230,7 @@ function Conversation({
   sent,
   children,
 }: {
-  threadId: string
+  threadId?: string
   running: boolean
   sent: Array<AppendMessage>
   children: ReactNode
@@ -240,7 +242,9 @@ function Conversation({
       sent.push(message)
     },
     convertMessage: (item: ThreadMessageLike) => item,
-    adapters: { threadList: { threadId } },
+    ...(threadId !== undefined
+      ? { adapters: { threadList: { threadId } } }
+      : {}),
   })
   return (
     <AssistantRuntimeProvider runtime={runtime}>{children}</AssistantRuntimeProvider>
@@ -289,10 +293,27 @@ const askedReferences = (message: AppendMessage) =>
 const heldOf = (state: DossierState) =>
   state.messages.filter((message) => message.queued)
 
-/** A click as the browser reports it: the person's own, or a script's. */
-function press(element: Element, trusted: boolean) {
+/** A pointer click as the browser reports it: the person's own, or a script's. */
+function press(element: Element, trusted: boolean, detail = 1) {
   return act(async () => {
-    const event = new MouseEvent('click', { bubbles: true })
+    const event = new MouseEvent('click', { bubbles: true, detail })
+    Object.defineProperty(event, 'isTrusted', { value: trusted })
+    element.dispatchEvent(event)
+  })
+}
+
+function keyOn(
+  element: Element,
+  key: string,
+  { trusted = true, repeat = false } = {},
+) {
+  return act(async () => {
+    const event = new KeyboardEvent('keydown', {
+      key,
+      repeat,
+      bubbles: true,
+      cancelable: true,
+    })
     Object.defineProperty(event, 'isTrusted', { value: trusted })
     element.dispatchEvent(event)
   })
@@ -901,5 +922,394 @@ test('an agent pressing an App control through app.control can only open the sam
     for (const frame of frames) frame.close()
     clock.mockRestore()
     compile.mockRestore()
+  }
+}, 30_000)
+
+test('AppAskConfirm restarts its 500 ms wait on name change, focus, visibility, or movement; enforces keyboard rules; puts Send before Cancel; and shows overflow', async () => {
+  let now = 50_000
+  let sentCount = 0
+  let cancelCount = 0
+  const pending = {
+    id: 'ask-1',
+    origin: { kind: 'app' as const, name: 'LongUnbrokenAppNameWithoutSpaces'.repeat(3) },
+    text: 'Line 1\nLine 2\nLine 3',
+  }
+  const view = await render(
+    <AppAskConfirm
+      pending={pending}
+      onSend={() => {
+        sentCount += 1
+      }}
+      onCancel={() => {
+        cancelCount += 1
+      }}
+      now={() => now}
+    />,
+  )
+  const section = view.container.querySelector<HTMLElement>(
+    '[data-slot="app-ask-confirm"]',
+  )!
+  expect(section.querySelector('bdi')?.textContent).toBe(pending.origin.name)
+  // DOM order: Send comes before Cancel so Shift+Tab from the App lands on Cancel.
+  const buttons = [...section.querySelectorAll('button')]
+  expect(buttons.map((b) => b.textContent)).toEqual(['Send', 'Cancel'])
+  const sendBtn = buttons[0]!
+
+  // 1. Name change restarts the 500 ms wait.
+  now += 500
+  await view.rerender(
+    <AppAskConfirm
+      pending={{ ...pending, origin: { kind: 'app', name: 'Renamed App' } }}
+      onSend={() => {
+        sentCount += 1
+      }}
+      onCancel={() => {
+        cancelCount += 1
+      }}
+      now={() => now}
+    />,
+  )
+  now += 499
+  await press(sendBtn, true)
+  expect(sentCount).toBe(0)
+
+  // 2. Window focus restarts the 500 ms wait.
+  now += 500
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'))
+  })
+  now += 499
+  await press(sendBtn, true)
+  expect(sentCount).toBe(0)
+
+  // 3. Document visibilitychange to visible restarts the 500 ms wait.
+  now += 500
+  const savedVisibility = Object.getOwnPropertyDescriptor(
+    document,
+    'visibilityState',
+  )
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: 'visible',
+  })
+  try {
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+  } finally {
+    if (savedVisibility)
+      Object.defineProperty(document, 'visibilityState', savedVisibility)
+    else delete (document as { visibilityState?: unknown }).visibilityState
+  }
+  now += 499
+  await press(sendBtn, true)
+  expect(sentCount).toBe(0)
+
+  // 4. Send button moving on screen restarts the 500 ms wait.
+  now += 500
+  let rectTop = 100
+  const rectSpy = spyOn(sendBtn, 'getBoundingClientRect').mockImplementation(
+    () =>
+      ({
+        left: 20,
+        top: rectTop,
+        width: 60,
+        height: 24,
+        right: 80,
+        bottom: rectTop + 24,
+        x: 20,
+        y: rectTop,
+        toJSON: () => ({}),
+      }) as DOMRect,
+  )
+  try {
+    // Establish baseline rect, wait 500 ms, then shift button by 40 px.
+    await act(async () => {
+      window.dispatchEvent(new Event('resize'))
+    })
+    now += 500
+    rectTop = 140
+    await press(sendBtn, true)
+    expect(sentCount).toBe(0)
+    now += 499
+    await press(sendBtn, true)
+    expect(sentCount).toBe(0)
+
+    // 5. Keyboard rules on Send:
+    // - repeated keydown is ignored
+    now += 1
+    await keyOn(sendBtn, 'Enter', { trusted: true, repeat: true })
+    await press(sendBtn, true, 0)
+    expect(sentCount).toBe(0)
+
+    // - keydown before wait ends + click after wait ends is ignored
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    now += 200
+    await keyOn(sendBtn, ' ', { trusted: true, repeat: false })
+    now += 400
+    await press(sendBtn, true, 0)
+    expect(sentCount).toBe(0)
+
+    // - keydown after wait ends, cleared by blur before click, is ignored
+    sendBtn.focus()
+    await keyOn(sendBtn, 'Enter', { trusted: true, repeat: false })
+    await act(async () => {
+      sendBtn.blur()
+      sendBtn.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    await press(sendBtn, true, 0)
+    expect(sentCount).toBe(0)
+
+    // - non-repeated Enter after wait ends sends
+    await keyOn(sendBtn, 'Enter', { trusted: true, repeat: false })
+    await press(sendBtn, true, 0)
+    expect(sentCount).toBe(1)
+
+    // - non-repeated Space after wait ends sends
+    await keyOn(sendBtn, ' ', { trusted: true, repeat: false })
+    await press(sendBtn, true, 0)
+    expect(sentCount).toBe(2)
+
+    // 6. Scroll indicator shows when message overflows and hides once scrolled to bottom.
+    const textBox = section.querySelector<HTMLElement>(
+      '[data-slot="app-ask-text"]',
+    )!
+    let scrollTop = 0
+    Object.defineProperty(textBox, 'scrollHeight', {
+      configurable: true,
+      get: () => 400,
+    })
+    Object.defineProperty(textBox, 'clientHeight', {
+      configurable: true,
+      get: () => 120,
+    })
+    Object.defineProperty(textBox, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTop,
+    })
+    await act(async () => {
+      textBox.dispatchEvent(new Event('scroll'))
+    })
+    expect(
+      section.querySelector('[data-slot="app-ask-more"]')?.textContent,
+    ).toContain('More below')
+    scrollTop = 280
+    await act(async () => {
+      textBox.dispatchEvent(new Event('scroll'))
+    })
+    expect(section.querySelector('[data-slot="app-ask-more"]')).toBeNull()
+  } finally {
+    rectSpy.mockRestore()
+  }
+  expect(cancelCount).toBe(0)
+})
+
+test('AppAskConfirm renders above AppProblems so an App cannot push Send around', async () => {
+  const store = await appDocumentFixture()
+  await store.remote('<p>Shortlist</p>')
+  const app = new AppDocument('app-document', store.api, store.change)
+  const sent: Array<AppendMessage> = []
+  const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation((html) =>
+    originalHosted(html, esbuild),
+  )
+  const frames: Array<Frame> = []
+  try {
+    const mounted = await appInConversation(app, sent, {
+      threadId: 'thread-a',
+      running: false,
+    })
+    frames.push(mounted.frame)
+    // Emit a runtime error so AppProblems renders inside the view.
+    await call<PageMethods, 'frame.error'>(mounted.frame.rpc, 'frame.error', {
+      message: 'Synthetic frame problem',
+    })
+    const problemsNode = await waitFor(() =>
+      mounted.view.container.querySelector('[data-slot="app-problems"]'),
+    )
+    const ask = call<PageMethods, 'dossier.ask'>(
+      mounted.frame.rpc,
+      'dossier.ask',
+      { text: 'Check this', context: {} },
+    )
+    const settled = ask.then(
+      () => '',
+      (e: Error) => e.message,
+    )
+    const confirmNode = await waitFor(() =>
+      mounted.view.container.querySelector('[data-slot="app-ask-confirm"]'),
+    )
+    // confirmNode must precede problemsNode in document order.
+    expect(
+      confirmNode.compareDocumentPosition(problemsNode) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeGreaterThan(0)
+    await click(buttonNamed(confirmNode, 'Cancel')!)
+    await settled
+  } finally {
+    for (const frame of frames) frame.close()
+    compile.mockRestore()
+  }
+}, 30_000)
+
+test('stopping an App drops its held questions so they never send after the turn ends', async () => {
+  useDossierQueue.setState({ buckets: {} })
+  const store = await appDocumentFixture()
+  await store.remote('<p>Shortlist</p>')
+  const app = new AppDocument('app-document', store.api, store.change)
+  const sent: Array<AppendMessage> = []
+  const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation((html) =>
+    originalHosted(html, esbuild),
+  )
+  const frames: Array<Frame> = []
+  try {
+    const mounted = await appInConversation(app, sent, {
+      threadId: 'thread-a',
+      running: true,
+    })
+    frames.push(mounted.frame)
+    await askAndConfirm(
+      mounted.view.container,
+      mounted.frame,
+      'Held while running',
+    )
+    expect(sent).toHaveLength(0)
+
+    // Stop the App before the turn ends.
+    await click(buttonNamed(mounted.view.container, 'Stop App')!)
+
+    // Turn ends: nothing is sent even if the user later starts the App again.
+    await mounted.view.rerender(
+      <Conversation threadId="thread-a" running={false} sent={sent}>
+        <DocumentAppView app={app} initiallyRunning={false} />
+      </Conversation>,
+    )
+    await letRun()
+    expect(sent).toHaveLength(0)
+    await click(buttonNamed(mounted.view.container, 'Run App')!)
+    await letRun()
+    expect(sent).toHaveLength(0)
+  } finally {
+    for (const frame of frames) frame.close()
+    compile.mockRestore()
+    useDossierQueue.setState({ buckets: {} })
+  }
+}, 30_000)
+
+test('two mounted runtimes without a conversation id do not share a dossier queue bucket', async () => {
+  useDossierQueue.setState({ buckets: {} })
+  const store = await appDocumentFixture()
+  await store.remote('<p>Shortlist</p>')
+  const app = new AppDocument('app-document', store.api, store.change)
+  const sentA: Array<AppendMessage> = []
+  const sentB: Array<AppendMessage> = []
+  const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation((html) =>
+    originalHosted(html, esbuild),
+  )
+  const frames: Array<Frame> = []
+  try {
+    const view = await render(
+      <>
+        <div data-slot="runtime-a">
+          <Conversation running={true} sent={sentA}>
+            <DocumentAppView app={app} initiallyRunning />
+          </Conversation>
+        </div>
+        <div data-slot="runtime-b">
+          <Conversation running={false} sent={sentB}>
+            <DocumentAppView app={app} initiallyRunning />
+          </Conversation>
+        </div>
+      </>,
+    )
+    const boxA = view.container.querySelector('[data-slot="runtime-a"]') as HTMLElement
+    const boxB = view.container.querySelector('[data-slot="runtime-b"]') as HTMLElement
+    const frameA = await connectAppFrame(boxA)
+    const frameB = await connectAppFrame(boxB)
+    frames.push(frameA, frameB)
+
+    // Hold a question in runtime A while A's turn is running.
+    await askAndConfirm(boxA, frameA, 'Only for runtime A')
+    await letRun()
+    // Idle runtime B must NOT drain or send runtime A's held question.
+    expect(sentB).toHaveLength(0)
+    expect(sentA).toHaveLength(0)
+    expect(heldOf(await watch(frameB))).toEqual([])
+  } finally {
+    for (const frame of frames) frame.close()
+    compile.mockRestore()
+    useDossierQueue.setState({ buckets: {} })
+  }
+}, 30_000)
+
+test('account change or sign-out cancels waiting App questions and empties the held queue', async () => {
+  useDossierQueue.setState({ buckets: {} })
+  const store = await appDocumentFixture()
+  await store.remote('<p>Shortlist</p>')
+  const app = new AppDocument('app-document', store.api, store.change)
+  const sent: Array<AppendMessage> = []
+  const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation((html) =>
+    originalHosted(html, esbuild),
+  )
+  let currentPrincipal = 'person-a'
+  const bootSpy = spyOn(theorem().session, 'bootstrap').mockImplementation(
+    async () =>
+      ({
+        csrfToken: 'csrf',
+        tenantId: 'tenant-1',
+        principalId: currentPrincipal,
+      }) as never,
+  )
+  const frames: Array<Frame> = []
+  try {
+    await bootstrap(true)
+    const mounted = await appInConversation(app, sent, {
+      threadId: 'thread-a',
+      running: true,
+    })
+    frames.push(mounted.frame)
+
+    // Hold one confirmed question while the turn runs.
+    await askAndConfirm(mounted.view.container, mounted.frame, 'Held before switch')
+    expect(Object.keys(useDossierQueue.getState().buckets)).toHaveLength(1)
+
+    // Start a second waiting question.
+    const waitingError = call<PageMethods, 'dossier.ask'>(
+      mounted.frame.rpc,
+      'dossier.ask',
+      { text: 'Waiting before switch', context: {} },
+    ).then(
+      () => '',
+      (e: Error) => e.message,
+    )
+    await waitFor(() =>
+      mounted.view.container.querySelector('[data-slot="app-ask-confirm"]'),
+    )
+
+    // Switch account -> cancels waiting ask and clears held queue.
+    currentPrincipal = 'person-b'
+    await act(async () => {
+      await bootstrap(true)
+    })
+    expect(await waitingError).toContain('session changed')
+    expect(
+      mounted.view.container.querySelector('[data-slot="app-ask-confirm"]'),
+    ).toBeNull()
+    expect(useDossierQueue.getState().buckets).toEqual({})
+
+    // When the turn ends, nothing is sent.
+    await mounted.view.rerender(
+      <Conversation threadId="thread-a" running={false} sent={sent}>
+        <DocumentAppView app={app} initiallyRunning />
+      </Conversation>,
+    )
+    await letRun()
+    expect(sent).toHaveLength(0)
+  } finally {
+    for (const frame of frames) frame.close()
+    bootSpy.mockRestore()
+    compile.mockRestore()
+    useDossierQueue.setState({ buckets: {} })
   }
 }, 30_000)

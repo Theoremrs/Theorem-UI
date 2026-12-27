@@ -1,28 +1,97 @@
 import { useAuiState } from '@assistant-ui/react'
 import { Button } from '@/components/ui/button'
-import { useRetrySavedSend, useSavedSendStatus } from '@/lib/theorem/runtime'
+import { originLabelParts } from '@/lib/theorem/message-origin'
+import {
+  dismissRefusedOriginSend,
+  useRefusedOriginSend,
+  useRetryRefusedOriginSend,
+  useRetrySavedSend,
+  useSavedSendStatus,
+} from '@/lib/theorem/runtime'
 
-/** Shows an interrupted admission without automatically replaying it. */
+/** Shows an interrupted admission or a refused App/card send without pushing originated words into the composer. */
 export function ComposerSavedSend() {
   const recovery = useSavedSendStatus()
   const retry = useRetrySavedSend()
+  const refusedOrigin = useRefusedOriginSend()
+  const retryOrigin = useRetryRefusedOriginSend()
+  const threadId = useAuiState((s) => s.threadListItem.remoteId)
   const running = useAuiState((s) => s.thread.isRunning)
-  if (!recovery || running) return null
+  if ((!recovery && !refusedOrigin) || running) return null
   const saved = recovery === 'saved' || recovery === 'saved-readonly'
   const canRetry = recovery === 'saved' || recovery === 'unconfirmed'
+  const originParts = refusedOrigin
+    ? originLabelParts(refusedOrigin.origin)
+    : undefined
   return (
-    <div className="flex items-center justify-between gap-2 px-2 pb-2 text-xs">
-      <span role="status">
-        {saved
-          ? 'A message was saved and is waiting to start.'
-          : recovery === 'retrying' || recovery === 'checking'
-            ? 'Checking the saved send…'
-            : 'Theorem has not confirmed this send.'}
-      </span>
-      {canRetry && (
-        <Button type="button" variant="outline" size="sm" onClick={() => void retry()}>
-          Retry saved send
-        </Button>
+    <div className="flex flex-col gap-2 px-2 pb-2 text-xs">
+      {recovery && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span role="status">
+            {saved
+              ? 'A message was saved and is waiting to start.'
+              : recovery === 'retrying' || recovery === 'checking'
+                ? 'Checking the saved send…'
+                : 'Theorem has not confirmed this send.'}
+          </span>
+          {canRetry && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void retry()}
+            >
+              Retry saved send
+            </Button>
+          )}
+        </div>
+      )}
+      {refusedOrigin && originParts && (
+        <section
+          data-slot="refused-origin-send"
+          className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-separator bg-raised px-3 py-2 text-xs text-ink"
+        >
+          <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-2">
+            <span className="min-w-0 break-words font-medium text-ink">
+              {originParts.prefix}
+              {originParts.name && <bdi>{originParts.name}</bdi>}
+            </span>
+            <span role="alert" className="min-w-0 break-words text-error-ink">
+              {refusedOrigin.reason}
+            </span>
+          </div>
+          <div
+            data-slot="refused-origin-text"
+            className="max-h-36 overflow-y-auto rounded-md border border-separator bg-background px-2.5 py-1.5 whitespace-pre-wrap break-words text-ink"
+          >
+            {refusedOrigin.text}
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {refusedOrigin.outgoing && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={(event) => {
+                  if (!event.nativeEvent.isTrusted) return
+                  retryOrigin()
+                }}
+              >
+                Retry
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => {
+                if (threadId) dismissRefusedOriginSend(threadId)
+              }}
+            >
+              Dismiss
+            </Button>
+          </div>
+        </section>
       )}
     </div>
   )

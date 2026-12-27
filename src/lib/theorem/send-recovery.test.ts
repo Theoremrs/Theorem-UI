@@ -458,6 +458,43 @@ test.each([
   expect(recovery.has('thread-1')).toBe(false)
 })
 
+test('a refused replay preserves the saved request’s origin', async () => {
+  let attempt = 0
+  const origin = { kind: 'app', name: 'Trip planner' }
+  const recovery = createSendRecovery(
+    storageFixture(),
+    Object.assign(
+      async () => {
+        attempt += 1
+        if (attempt === 1)
+          return Response.json(
+            { code: 'chat_run_start_pending' },
+            { status: 503 },
+          )
+        return Response.json({ code: 'chat_revision_conflict' }, { status: 409 })
+      },
+      { preconnect: fetch.preconnect },
+    ),
+  )
+  await recovery.fetch(
+    'https://example.test/api/chat/v1/threads/thread-1/messages',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': 'key-origin-1',
+        'If-Match': '1',
+      },
+      body: JSON.stringify({ text: 'App prompt', origin }),
+    },
+  )
+
+  const error = await replayed(recovery)
+  expect(error).toBeInstanceOf(RefusedSend)
+  expect((error as RefusedSend).text).toBe('App prompt')
+  expect((error as RefusedSend).origin).toEqual(origin)
+})
+
 test.each([
   [401, 'authentication_required'],
   [403, 'csrf_token_refused'],

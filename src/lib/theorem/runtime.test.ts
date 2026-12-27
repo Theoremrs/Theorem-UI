@@ -32,6 +32,7 @@ import {
 import { useToolSelections } from './tool-selection'
 import {
   TheoremRuntimeProvider,
+  clearRefusedOriginSends,
   createHistoryAdapter,
   createThreadListAdapter,
   runTurn,
@@ -39,6 +40,7 @@ import {
   tailRun,
   draftedPlan,
 } from './runtime'
+import { ORIGIN_METADATA } from './message-origin'
 
 type Send = {
   key: string
@@ -57,6 +59,7 @@ type Send = {
   effort?: string
   maxOutputTokens?: number
   runBudget?: { maxOutputTokens?: number; maxSteps?: number }
+  origin?: unknown
 }
 
 let sends: Send[] = []
@@ -269,7 +272,7 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
       ...(model ? { model } : {}),
       ...(executionMode ? { executionMode } : {}),
       ...Object.fromEntries(
-        ['responseStyle', 'uploadIds', 'responseDetail', 'effort', 'maxOutputTokens', 'runBudget'].flatMap((field) =>
+        ['responseStyle', 'uploadIds', 'responseDetail', 'effort', 'maxOutputTokens', 'runBudget', 'origin'].flatMap((field) =>
           field in limits ? [[field, (limits as Record<string, unknown>)[field]]] : [],
         ),
       ),
@@ -1904,4 +1907,104 @@ test('a model setup error is definitive even when reported as 503', async () => 
   await expect(drain(runTurn('missing-model-credential', options('Explain this')))).rejects.toThrow()
   expect(sends).toHaveLength(1)
   expect(eventRequests).toEqual([])
+})
+
+test('retrying a user message inherits an app or card origin from its metadata and sends no origin for other stored origins', async () => {
+  // 1. App origin on message metadata with no theoremTurnOptions.origin (retry/reload).
+  const appOptions = options('Retry app prompt')
+  ;(appOptions.messages[0] as unknown as { metadata: { custom: Record<string, unknown> } }).metadata = {
+    custom: { [ORIGIN_METADATA]: { kind: 'app', name: 'Trip planner' } },
+  }
+  await drain(runTurn(`thread-retry-app-${crypto.randomUUID()}`, appOptions))
+  expect(sends.at(-1)?.origin).toEqual({ kind: 'app', name: 'Trip planner' })
+
+  // 2. Non-app/card stored origin sends no outgoing origin field.
+  const otherOptions = options('Retry workflow prompt')
+  ;(otherOptions.messages[0] as unknown as { metadata: { custom: Record<string, unknown> } }).metadata = {
+    custom: { [ORIGIN_METADATA]: { kind: 'other', from: 'Nightly workflow' } },
+  }
+  await drain(runTurn(`thread-retry-other-${crypto.randomUUID()}`, otherOptions))
+  expect(sends.at(-1)?.origin).toBeUndefined()
+})
+
+test('skill directives inside App or card message text are not sent as skill requests', async () => {
+  const threadId = `thread-app-skill-${crypto.randomUUID()}`
+  let aui: ReturnType<typeof useAui>
+  function Chat() {
+    aui = useAui()
+    const open = useAuiState((s) => s.threadListItem.remoteId)
+    return createElement('output', { 'data-open': open })
+  }
+  const { container } = await render(
+    createElement(TheoremRuntimeProvider, {
+      projectId: 'project',
+      threadId,
+      onThreadIdChange: () => {},
+      children: createElement(Chat),
+    }),
+  )
+  await waitFor(() => container.querySelector('output')?.getAttribute('data-open') === threadId)
+
+  const directiveText = `${defaultDirectiveFormatter.serialize({
+    type: 'skill',
+    id: 'deploy-prod',
+    label: 'Deploy Prod',
+  })} run now`
+  const origin = { kind: 'app', name: 'Helper' }
+  await act(async () => {
+    aui.thread.append({
+      role: 'user',
+      content: [{ type: 'text', text: directiveText }],
+      metadata: { custom: { [ORIGIN_METADATA]: origin } },
+      runConfig: { custom: { theoremTurnOptions: { origin } } },
+    })
+  })
+  await waitFor(() => sends.length === 1)
+  expect(sends[0]?.origin).toEqual(origin)
+  expect(sends[0]?.skills).toBeUndefined()
+})
+
+test('a refused send with an origin never enters the person’s composer and stays visible with Retry carrying its origin', async () => {
+  clearRefusedOriginSends()
+  const threadId = `thread-refused-origin-${crypto.randomUUID()}`
+  const origin = { kind: 'app', name: 'Budget App' }
+  const appOptions = options('Recalculate totals')
+  appOptions.runConfig = { custom: { theoremTurnOptions: { origin } } }
+  ;(appOptions.messages[0] as unknown as { metadata: { custom: Record<string, unknown> } }).metadata = {
+    custom: { [ORIGIN_METADATA]: origin },
+  }
+  lostReplies = 1
+  await expect(drain(runTurn(threadId, appOptions))).rejects.toThrow()
+  expect(pendingSendKey(threadId)).toBeDefined()
+
+  answers = [revisionConflict()]
+  const { composer, retry } = await openChat(threadId)
+  await retry()
+
+  // The refused App words never go into the person's composer.
+  const refusedCard = await waitFor(() =>
+    document.body.querySelector<HTMLElement>('[data-slot="refused-origin-send"]'),
+  )
+  expect(composer()?.textContent).toBe('')
+  expect(takeRefusedText(threadId)).toBeUndefined()
+  expect(refusedCard.textContent).toContain('From the App Budget App')
+  expect(refusedCard.querySelector('bdi')?.textContent).toBe('Budget App')
+  expect(refusedCard.querySelector('[role="alert"]')?.textContent).toContain('not sent')
+  expect(
+    refusedCard.querySelector('[data-slot="refused-origin-text"]')?.textContent,
+  ).toBe('Recalculate totals')
+
+  // Clicking Retry with a trusted press resends with the exact origin.
+  const retryButton = [...refusedCard.querySelectorAll('button')].find(
+    (b) => b.textContent === 'Retry',
+  )!
+  await act(async () => {
+    const clickEvent = new MouseEvent('click', { bubbles: true, detail: 1 })
+    Object.defineProperty(clickEvent, 'isTrusted', { value: true })
+    retryButton.dispatchEvent(clickEvent)
+  })
+  await waitFor(() => sends.length === 3)
+  expect(sends.at(-1)?.text).toBe('Recalculate totals')
+  expect(sends.at(-1)?.origin).toEqual(origin)
+  clearRefusedOriginSends()
 })

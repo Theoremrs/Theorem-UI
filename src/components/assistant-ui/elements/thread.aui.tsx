@@ -94,8 +94,8 @@ import { useStartThreadFrom } from '@/lib/theorem/thread-tree'
 import { hasTheoremError } from '@/lib/theorem/message-history'
 import {
   ORIGIN_METADATA,
-  originLabel,
-  readOrigin,
+  originLabelParts,
+  readDisplayOrigin,
 } from '@/lib/theorem/message-origin'
 
 import { ComposerToolTrigger } from '@/components/chat/composer-tools'
@@ -1236,15 +1236,20 @@ const UserImagePart: ImageMessagePartComponent = (part) => (
   </div>
 )
 
-/** Names the App or card a message came from, when the person did not write it. */
+/** Names who wrote a message when the person did not write it. */
 const SentBy: FC = () => {
   // Read outside the selector, which must return the same value on each call.
   const marked = useAuiState((s) => s.message.metadata.custom?.[ORIGIN_METADATA])
-  const origin = readOrigin(marked)
+  const origin = readDisplayOrigin(marked)
   if (!origin) return null
+  const { prefix, name } = originLabelParts(origin)
   return (
-    <span data-slot="aui_user-message-origin" className="max-w-full truncate pe-1 text-xs text-ink-muted">
-      {originLabel(origin)}
+    <span
+      data-slot="aui_user-message-origin"
+      className="max-w-full min-w-0 break-words pe-1 text-xs text-ink-muted"
+    >
+      {prefix}
+      {name && <bdi>{name}</bdi>}
     </span>
   )
 }
@@ -1337,6 +1342,10 @@ const UserTextPart: TextMessagePartComponent = (part) => {
 }
 
 const UserActionBar: FC = () => {
+  const marked = useAuiState((s) => s.message.metadata.custom?.[ORIGIN_METADATA])
+  // Assistant-ui's edit composer drops custom message metadata on the edited
+  // copy, so hide Edit on messages that did not come from the person.
+  if (readDisplayOrigin(marked)) return null
   return (
     <ActionBarPrimitive.Root
       hideWhenRunning
