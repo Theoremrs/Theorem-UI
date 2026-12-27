@@ -49,7 +49,11 @@ import type {
   MemoryForkPreview,
   MemoryForkView,
 } from '@/lib/theorem/memory'
-import { useActiveMemoryFork } from '@/lib/theorem/memory-session'
+import {
+  useActiveMemoryFork,
+  incognitoHolds,
+  useIncognitoMode,
+} from '@/lib/theorem/memory-session'
 import { useOnline } from './use-online'
 import { describeIsolationMode } from './belief-model'
 import { predicateWords } from './belief-panel'
@@ -795,6 +799,7 @@ function ForkOutcomeView({
     },
   })
 
+  const incognito = useIncognitoMode((s) => incognitoHolds(s, activeThreadKey))
   const navigate = useNavigate()
   const activateFork = () => {
     const active = buildActiveFork(fork, label, summary)
@@ -829,7 +834,7 @@ function ForkOutcomeView({
       <PageHeader icon={<GitBranch aria-hidden />} title={label}>
         <ForkActions
           gone={gone}
-          ready={Boolean(compare)}
+          ready={Boolean(compare) && !incognito}
           onLeave={onLeave}
           onChat={activateFork}
           onKeep={onKeep}
@@ -842,6 +847,9 @@ function ForkOutcomeView({
         busy={discardMut.isPending}
         onDiscard={() => discardMut.mutate()}
       />
+      {incognito && !gone && (
+        <p className="text-ink-muted">End Incognito to chat this way.</p>
+      )}
       {children}
       {compare && (
         <ComparisonResults

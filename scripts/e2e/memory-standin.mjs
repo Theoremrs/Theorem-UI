@@ -666,6 +666,11 @@ function turn(req, res, threadId, raw) {
   }
   const { incognito, memoryForkId, generativeModelsDisabled, ...rest } = body
   log.push({ at: now(), turn: threadId, incognito: incognito === true, memoryForkId, generativeModelsDisabled })
+  // Refused before anything is stored (contract, closing part).
+  if (state.modelsOff)
+    return send(res, 409, { code: 'generative_models_disabled', title: 'Generative models are off' })
+  if (incognito === true && memoryForkId)
+    return send(res, 422, { code: 'incognito_fork_conflict', title: 'Incognito and a comparison do not combine' })
   if (incognito === true) state.incognito.add(threadId)
   else if (state.incognito.has(threadId)) {
     return send(res, 409, { code: 'incognito_session_active', title: 'This conversation is still in Incognito' })

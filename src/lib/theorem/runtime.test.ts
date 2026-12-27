@@ -710,6 +710,57 @@ test('a send refused in the open chat goes back in its composer', async () => {
   expect(takeRefusedText(threadId)).toBeUndefined()
 })
 
+async function sendRefused(refusal: () => Promise<Response> | Response) {
+  const threadId = `thread-${crypto.randomUUID()}`
+  let aui: ReturnType<typeof useAui>
+  function ComposerBinding() {
+    aui = useAui()
+    const open = useAuiState((s) => s.threadListItem.remoteId)
+    const text = useAuiState((s) => s.composer.text)
+    return createElement('output', { 'data-open': open }, text)
+  }
+  const { container } = await render(
+    createElement(TheoremRuntimeProvider, {
+      projectId: 'project',
+      threadId,
+      onThreadIdChange: () => {},
+      children: createElement(ComposerBinding),
+    }),
+  )
+  const composer = () => container.querySelector('output')
+  await waitFor(() => composer()?.dataset.open === threadId)
+  answers = [refusal()]
+  await act(async () => aui.composer.setText('Keep these words'))
+  await act(async () => aui.composer.send())
+  await waitFor(() => sends.length === 1)
+  return {
+    composer,
+    type: (text: string) => act(async () => aui.composer.setText(text)),
+  }
+}
+
+const modelsOff = () =>
+  Response.json(
+    { code: 'generative_models_disabled', title: 'Generative models are off' },
+    { status: 409 },
+  )
+
+test('a turn refused because models are off keeps its words in the composer', async () => {
+  const { composer } = await sendRefused(modelsOff)
+  await waitFor(() => composer()?.textContent === 'Keep these words')
+})
+
+test('the refused words do not replace something newer', async () => {
+  let refuse = () => {}
+  const { composer, type } = await sendRefused(
+    () => new Promise<Response>((resolve) => (refuse = () => resolve(modelsOff()))),
+  )
+  await type('Newer words')
+  refuse()
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 100)))
+  expect(composer()?.textContent).toBe('Newer words')
+})
+
 test('a send refused after its chat was left waits for that chat', async () => {
   const left = await threadWithLostSend()
   const other = `thread-${crypto.randomUUID()}`

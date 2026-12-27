@@ -1,15 +1,21 @@
 // SOURCING: SPEC §9.1, §9.2, §10 Incognito toggle with external-action boundary disclosure, Active MemoryFork pill, and deterministic models-disabled indicator for Composer & ThreadHeader
-import { useAuiState } from '@assistant-ui/react'
+import { useAui, useAuiState } from '@assistant-ui/react'
 import { QueryClientContext } from '@tanstack/react-query'
+import { useRouter } from '@tanstack/react-router'
 import { Cpu, EyeOff, GitBranch, ShieldAlert, X } from 'lucide-react'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
 import { Switch } from '@/components/coss/switch'
 import { describeIsolationMode } from '@/components/crm/belief-model'
-import { describeError } from '@/lib/theorem/client'
+import { describeError, holdRefusedText } from '@/lib/theorem/client'
+import {
+  chosenAgentId,
+  useChosenAgent,
+} from '@/lib/theorem/organization-agents'
 import {
   activeForkFor,
   endIncognito,
+  isPrivateThread,
   useActiveMemoryFork,
   useIncognitoMode,
 } from '@/lib/theorem/memory-session'
@@ -38,6 +44,8 @@ function IncognitoDisclosure() {
 export function IncognitoToggle({ threadKey }: { threadKey: string }) {
   const active = useIncognitoMode((s) => s.byThread[threadKey] === true)
   const setIncognito = useIncognitoMode((s) => s.set)
+  const fork = useActiveMemoryFork((s) => activeForkFor(s, threadKey))
+  const blocked = !active && Boolean(fork)
   const [endError, setEndError] = useState<unknown>(null)
 
   const toggle = () => {
@@ -55,6 +63,7 @@ export function IncognitoToggle({ threadKey }: { threadKey: string }) {
         <Switch
           data-incognito={active ? 'on' : 'off'}
           checked={active}
+          disabled={blocked}
           onCheckedChange={toggle}
           className="[--thumb-size:--spacing(3.5)] sm:[--thumb-size:--spacing(3)]"
         />
@@ -64,6 +73,11 @@ export function IncognitoToggle({ threadKey }: { threadKey: string }) {
       {endError !== null && (
         <p role="alert" className="text-[11px] text-error-ink">
           Incognito is still on: {describeError(endError)}
+        </p>
+      )}
+      {blocked && (
+        <p className="text-[11px] text-ink-muted">
+          Leave “{fork!.label}” to use Incognito.
         </p>
       )}
       {active && <IncognitoDisclosure />}
@@ -91,7 +105,9 @@ export function IncognitoConflictNotice({ threadKey }: { threadKey: string }) {
         type="button"
         className="font-medium underline underline-offset-2"
         onClick={() => {
-          useIncognitoMode.setState(({ live }) => ({ live: { ...live, [threadKey]: true } }))
+          useIncognitoMode.setState(({ live }) => ({
+            live: { ...live, [threadKey]: true },
+          }))
           useIncognitoMode.getState().set(threadKey, true)
           resolve()
         }}
@@ -103,7 +119,9 @@ export function IncognitoConflictNotice({ threadKey }: { threadKey: string }) {
         className="font-medium underline underline-offset-2"
         onClick={() => {
           setEndError(null)
-          useIncognitoMode.setState(({ live }) => ({ live: { ...live, [threadKey]: true } }))
+          useIncognitoMode.setState(({ live }) => ({
+            live: { ...live, [threadKey]: true },
+          }))
           endIncognito(threadKey).then(resolve, setEndError)
         }}
       >
@@ -119,11 +137,15 @@ export function IncognitoConflictNotice({ threadKey }: { threadKey: string }) {
 export function ActiveForkPill({ threadKey }: { threadKey: string }) {
   const fork = useActiveMemoryFork((s) => activeForkFor(s, threadKey))
   const setFork = useActiveMemoryFork((s) => s.set)
-  const setNextNewThreadFork = useActiveMemoryFork((s) => s.setNextNewThreadFork)
+  const setNextNewThreadFork = useActiveMemoryFork(
+    (s) => s.setNextNewThreadFork,
+  )
   if (!fork) return null
   const clearFork = () => {
     setFork(threadKey, null)
-    if (useActiveMemoryFork.getState().nextNewThreadFork?.forkId === fork.forkId) {
+    if (
+      useActiveMemoryFork.getState().nextNewThreadFork?.forkId === fork.forkId
+    ) {
       setNextNewThreadFork(null)
     }
   }
@@ -153,18 +175,32 @@ export function ActiveForkPill({ threadKey }: { threadKey: string }) {
 }
 
 /** Drawn only where there is a query client to read the setting with. */
-export function ModelsDisabledPill() {
-  return useContext(QueryClientContext) ? <ModelsOff /> : null
+export function ModelsDisabledPill({ onLeave }: { onLeave?: () => void }) {
+  return useContext(QueryClientContext) ? <ModelsOff onLeave={onLeave} /> : null
 }
 
-function ModelsOff() {
+/** Links to the setting; `onLeave` sets aside what the composer holds first. */
+function ModelsOff({ onLeave }: { onLeave?: () => void }) {
   const disabled = useMemorySettings().data?.generativeModelsDisabled
+  const router = useRouter({ warn: false })
   if (!disabled) return null
   return (
-    <Badge variant="warning" size="sm">
-      <Cpu aria-hidden className="size-3" />
-      Models off
-    </Badge>
+    <a
+      href="/settings/import"
+      aria-label="Models off. Open the setting"
+      className="rounded-sm focus-visible:outline-2 focus-visible:outline-focus"
+      onClick={(event) => {
+        if (!router) return
+        event.preventDefault()
+        onLeave?.()
+        void router.navigate({ to: '/settings/import' })
+      }}
+    >
+      <Badge variant="warning" size="sm">
+        <Cpu aria-hidden className="size-3" />
+        Models off · Settings
+      </Badge>
+    </a>
   )
 }
 
@@ -173,11 +209,21 @@ export function ComposerMemoryControls() {
   const threadKey = useAuiState(
     (s) => s.threadListItem.remoteId ?? s.threadListItem.id,
   )
+  const aui = useAui()
+  // The settings page takes the chat's place, and its composer with it.
+  const setAside = () => {
+    const { remoteId } = aui.threadListItem.getState()
+    const { text } = aui.composer.getState()
+    if (!remoteId || !text.trim() || isPrivateThread(remoteId)) return
+    const chosen = chosenAgentId(useChosenAgent.getState(), remoteId)
+    holdRefusedText(remoteId, text, chosen ?? undefined)
+    aui.composer.setText('')
+  }
   return (
     <div className="flex flex-wrap items-start gap-2 px-1 pb-1 empty:hidden">
       <IncognitoConflictNotice threadKey={threadKey} />
       <ActiveForkPill threadKey={threadKey} />
-      <ModelsDisabledPill />
+      <ModelsDisabledPill onLeave={setAside} />
     </div>
   )
 }

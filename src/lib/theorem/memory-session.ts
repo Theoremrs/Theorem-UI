@@ -103,7 +103,8 @@ export const useActiveMemoryFork = create<ActiveForkState>()((set) => ({
     }),
 }))
 
-const isLocalThreadKey = (threadKey: string) => threadKey.startsWith('__LOCALID_')
+const isLocalThreadKey = (threadKey: string) =>
+  threadKey.startsWith('__LOCALID_')
 
 /** The fork a conversation runs under; a new conversation shows the one waiting for it. */
 export function activeForkFor(
@@ -160,13 +161,26 @@ export function privateSession(localId: string, remoteId?: string) {
   }
 }
 
+/**
+ * Incognito and a comparison exclude each other: whether the chat a comparison
+ * would join, this one or else a new one, is in Incognito.
+ */
+export const incognitoHolds = (
+  state: Pick<IncognitoState, 'byThread'>,
+  threadKey: string | undefined,
+) =>
+  threadKey
+    ? state.byThread[threadKey] === true
+    : Object.keys(state.byThread).some(isLocalThreadKey)
+
 /** What a chat's run-input queue needs to know about its session. */
 export const inputPrivacy = (
   localId: string,
   remoteId: () => string | undefined,
 ) => ({
   current: () => isPrivateThread(localId) || isPrivateThread(remoteId()),
-  ending: () => sessionKeys(localId, remoteId()).some((key) => closing.has(key)),
+  ending: () =>
+    sessionKeys(localId, remoteId()).some((key) => closing.has(key)),
 })
 
 /** Whether local durable draft or send-recovery storage must be suppressed for this thread. */
@@ -312,15 +326,22 @@ function watchIncognitoLifecycle(): void {
 
 function markIncognitoSessionLive(threadKey: string): void {
   heldCsrfToken = cachedCsrfToken() ?? heldCsrfToken
-  useIncognitoMode.setState(({ live }) => ({ live: { ...live, [threadKey]: true } }))
+  useIncognitoMode.setState(({ live }) => ({
+    live: { ...live, [threadKey]: true },
+  }))
   watchIncognitoLifecycle()
 }
 
 /** Records the refusal of a normal turn on a thread whose Incognito session is still live. */
-export function noteIncognitoConflict(error: unknown, threadKey: string): boolean {
+export function noteIncognitoConflict(
+  error: unknown,
+  threadKey: string,
+): boolean {
   const code =
-    error instanceof TheoremError && error.statusCode === 409 &&
-    error.body && typeof error.body === 'object'
+    error instanceof TheoremError &&
+    error.statusCode === 409 &&
+    error.body &&
+    typeof error.body === 'object'
       ? (error.body as { code?: unknown }).code
       : undefined
   if (code !== 'incognito_session_active') return false
@@ -365,7 +386,8 @@ function adoptLocalThread(localId: string, remoteId: string): void {
   forks.adopt(localId, remoteId)
   // The fork waiting for the next new conversation goes to this one, and only this one.
   const waiting = forks.nextNewThreadFork
-  if (!waiting) return
+  // A private chat takes no comparison; it stays for one that can.
+  if (!waiting || isPrivateThread(remoteId)) return
   forks.setNextNewThreadFork(null)
   if (!isExpired(waiting)) forks.set(remoteId, waiting)
 }
@@ -391,7 +413,10 @@ export function memoryTurnOptions(
   dropExpiredFork(key)
   const incognito = useIncognitoMode.getState().byThread[key] === true
   if (incognito) markIncognitoSessionLive(key)
-  const fork = activeForkFor(useActiveMemoryFork.getState(), key)
+  // Never both: the server refuses such a turn, and the private one wins.
+  const fork = incognito
+    ? null
+    : activeForkFor(useActiveMemoryFork.getState(), key)
   return {
     ...(incognito ? { incognito: true as const } : {}),
     ...(fork ? { memoryForkId: fork.forkId } : {}),

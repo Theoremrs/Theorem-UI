@@ -105,6 +105,7 @@ import {
   useActiveMemoryFork,
   useIncognitoMode,
 } from './memory-session'
+import { MEMORY_SETTINGS_KEY } from './memory-settings'
 import { agentTurnOptions, chosenAgentId, recipientDraftKey, useChosenAgent } from './organization-agents'
 
 type RemoteThreadMetadata = Awaited<
@@ -945,6 +946,28 @@ export function createHistoryAdapter(
   }
 }
 
+/** Refused before anything was stored, so the words are still only here. */
+const UNSTORED = new Set(['generative_models_disabled', 'incognito_fork_conflict'])
+
+const refusedUnstored = (error: unknown) =>
+  error instanceof TheoremError &&
+  UNSTORED.has(
+    String((error.body as { code?: unknown } | undefined)?.code ?? ''),
+  )
+
+/** Returns a refused turn's words to its composer, unless newer ones are there. */
+function giveBack(
+  composer: { getState: () => { text: string }; setText: (text: string) => void },
+  messages: ChatModelRunOptions['messages'],
+) {
+  if (composer.getState().text.trim()) return
+  const text = messages
+    .at(-1)
+    ?.content.flatMap((part) => (part.type === 'text' ? [part.text] : []))
+    .join('\n')
+  if (text) composer.setText(text)
+}
+
 /**
  * Puts a refused send's text in this thread's composer, if this is the open chat.
  * Only the open chat's composer is reachable, so the text waits until then.
@@ -1203,6 +1226,11 @@ function useTheoremThreadRuntime() {
           }
         } catch (error) {
           if (options.abortSignal.aborted) throw error
+          if (refusedUnstored(error)) {
+            // The setting may have changed under this page.
+            void queryClient?.invalidateQueries({ queryKey: MEMORY_SETTINGS_KEY })
+            giveBack(runtime.thread.composer, options.messages)
+          }
           const thread = aui.threadListItem.getState()
           noteIncognitoConflict(error, thread.remoteId ?? thread.id)
           // Keep SDK exceptions intact for recovery above; only format at

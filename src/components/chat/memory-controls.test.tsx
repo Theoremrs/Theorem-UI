@@ -1,10 +1,4 @@
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  expect,
-  test,
-} from 'bun:test'
+import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import {
   AssistantRuntimeProvider,
   useExternalStoreRuntime,
@@ -107,8 +101,41 @@ test('ActiveForkPill displays active fork and clears on dismiss, and ModelsDisab
   const exitForkBtn = [...container.querySelectorAll('button')].find((b) =>
     b.getAttribute('aria-label')?.includes('Leave comparison'),
   )!
+  expect(
+    container.querySelector('a[href="/settings/import"]')!.textContent,
+  ).toContain('Models off')
   await click(exitForkBtn)
   expect(useActiveMemoryFork.getState().byThread['t-fork']).toBeUndefined()
+})
+
+test('Incognito cannot be switched on beside a comparison, and says which to leave', async () => {
+  useActiveMemoryFork.getState().set('t-both', {
+    forkId: 'fork:noor',
+    label: 'Without Noor',
+    isolationMode: 'strict',
+    excludedSummary: '1 person excluded',
+    expiresAt: FUTURE,
+  })
+  const { container } = await render(<IncognitoToggle threadKey="t-both" />)
+  await flip(container)
+  expect(useIncognitoMode.getState().byThread['t-both']).toBeUndefined()
+  expect(container.textContent).toContain(
+    'Leave “Without Noor” to use Incognito.',
+  )
+})
+
+test('a new chat in Incognito does not take the comparison waiting for one', () => {
+  const waiting = {
+    forkId: 'fork:noor',
+    label: 'Without Noor',
+    isolationMode: 'strict' as const,
+    excludedSummary: '1 person excluded',
+    expiresAt: FUTURE,
+  }
+  useActiveMemoryFork.getState().setNextNewThreadFork(waiting)
+  useIncognitoMode.getState().set('__LOCALID_x', true)
+  expect(memoryTurnOptions('__LOCALID_x', 't-new')).toEqual({ incognito: true })
+  expect(useActiveMemoryFork.getState().nextNewThreadFork).toEqual(waiting)
 })
 
 test('createSendRecovery suppresses local sessionStorage persistence for Incognito turns', async () => {
@@ -121,20 +148,26 @@ test('createSendRecovery suppresses local sessionStorage persistence for Incogni
     removeItem: () => {},
   }
   const fakeFetch = (async () =>
-    Response.json({ run: { runId: 'run-incog' } }, { status: 200 })) as unknown as typeof fetch
+    Response.json(
+      { run: { runId: 'run-incog' } },
+      { status: 200 },
+    )) as unknown as typeof fetch
 
   const recovery = createSendRecovery(fakeStorage, fakeFetch)
-  await recovery.fetch('http://localhost:3000/api/chat/v1/threads/t-1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Idempotency-Key': 'key-incog-1',
+  await recovery.fetch(
+    'http://localhost:3000/api/chat/v1/threads/t-1/messages',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': 'key-incog-1',
+      },
+      body: JSON.stringify({
+        text: 'Private incognito message',
+        incognito: true,
+      }),
     },
-    body: JSON.stringify({
-      text: 'Private incognito message',
-      incognito: true,
-    }),
-  })
+  )
   expect(writes).toHaveLength(0)
 
   // Also suppresses holdRefused when thread is in Incognito mode.
@@ -154,7 +187,11 @@ test('M09: incognitoAwareStorage blocks run-input writes, and clearIncognitoSess
       store.delete(k)
     },
   }
-  const guarded = createIncognitoAwareStorage('t-incog', () => 't-incog', backing)
+  const guarded = createIncognitoAwareStorage(
+    't-incog',
+    () => 't-incog',
+    backing,
+  )
   useIncognitoMode.getState().set('t-incog', true)
   guarded.setItem('theorem.run-input.t-incog', 'secret follow-up')
   expect(store.size).toBe(0)
@@ -170,7 +207,9 @@ test('M09: incognitoAwareStorage blocks run-input writes, and clearIncognitoSess
   window.sessionStorage.setItem('theorem.run-input.t-incog', 'x')
   window.sessionStorage.setItem('theorem.run-input.pending:', 'x')
   clearIncognitoSession('t-incog')
-  expect(window.sessionStorage.getItem('theorem.pending-send:t-incog')).toBeNull()
+  expect(
+    window.sessionStorage.getItem('theorem.pending-send:t-incog'),
+  ).toBeNull()
   expect(
     window.sessionStorage.getItem('theorem.refused-send:t-incog:agent-1'),
   ).toBeNull()
@@ -187,7 +226,9 @@ const FUTURE = '2999-01-01T00:00:00Z'
 const PAST = '2020-01-01T00:00:00Z'
 
 const closes = (seen: Array<{ method: string; url: URL }>) =>
-  seen.filter((r) => r.method === 'DELETE' && r.url.pathname.includes('/incognito/'))
+  seen.filter(
+    (r) => r.method === 'DELETE' && r.url.pathname.includes('/incognito/'),
+  )
 
 /** A person turns Incognito on and sends a turn, so the server holds a session. */
 async function startIncognitoTurn(threadKey: string) {
@@ -212,7 +253,9 @@ test('E-02: turning Incognito off destroys the server session, and stays on when
 
   refuse = false
   await flip(container)
-  await waitFor(() => useIncognitoMode.getState().byThread['thread-1'] === undefined)
+  await waitFor(
+    () => useIncognitoMode.getState().byThread['thread-1'] === undefined,
+  )
   const deletes = closes(seen)
   expect(deletes.at(-1)!.url.pathname).toBe('/api/memory/v1/incognito/thread-1')
   // No session is left to destroy, so turning it on and off again sends nothing more.
@@ -220,7 +263,9 @@ test('E-02: turning Incognito off destroys the server session, and stays on when
   await flip(container)
   await waitFor(() => useIncognitoMode.getState().byThread['thread-1'] === true)
   await flip(container)
-  await waitFor(() => useIncognitoMode.getState().byThread['thread-1'] === undefined)
+  await waitFor(
+    () => useIncognitoMode.getState().byThread['thread-1'] === undefined,
+  )
   expect(closes(seen)).toHaveLength(before)
 })
 
@@ -242,20 +287,32 @@ test('E-02: changing thread ends the Incognito session of the thread left', asyn
   const view = await render(<ThreadHeaderMemoryControls threadKey="thread-a" />)
   await view.rerender(<ThreadHeaderMemoryControls threadKey="thread-b" />)
   await waitFor(() => closes(seen).length === 1)
-  expect(closes(seen)[0]!.url.pathname).toBe('/api/memory/v1/incognito/thread-a')
+  expect(closes(seen)[0]!.url.pathname).toBe(
+    '/api/memory/v1/incognito/thread-a',
+  )
 })
 
 test('E-02: a different account signing in ends the sessions held for the earlier one', async () => {
   let principal = 'p1'
   const seen = stubTheorem(({ method }) =>
-    method === 'DELETE' ? { purged: true, postExitCatchupQueued: 0 } : undefined,
+    method === 'DELETE'
+      ? { purged: true, postExitCatchupQueued: 0 }
+      : undefined,
   )
   const original = window.fetch
   window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost:3000')
+    const url = new URL(
+      input instanceof Request ? input.url : String(input),
+      'http://localhost:3000',
+    )
     if (url.pathname === '/api/chat/v1/bootstrap')
       return Promise.resolve(
-        Response.json({ schema: 'theorem.chat.bootstrap.v1', csrfToken: 'csrf-1', tenantId: 't1', principalId: principal }),
+        Response.json({
+          schema: 'theorem.chat.bootstrap.v1',
+          csrfToken: 'csrf-1',
+          tenantId: 't1',
+          principalId: principal,
+        }),
       )
     return original(input, init)
   }) as typeof fetch
@@ -272,15 +329,22 @@ test('E-02: a refused turn on a thread that is still Incognito lets the person c
   const refusal = new TheoremError({
     message: 'Theorem answered 409',
     statusCode: 409,
-    body: { code: 'incognito_session_active', title: 'incognito_session_active' },
+    body: {
+      code: 'incognito_session_active',
+      title: 'incognito_session_active',
+    },
   })
   expect(noteIncognitoConflict(refusal, 'thread-4')).toBe(true)
   expect(noteIncognitoConflict(new Error('other'), 'thread-5')).toBe(false)
 
-  const { container } = await render(<IncognitoConflictNotice threadKey="thread-4" />)
+  const { container } = await render(
+    <IncognitoConflictNotice threadKey="thread-4" />,
+  )
   expect(container.textContent).toContain('still in Incognito')
   await click(
-    [...container.querySelectorAll('button')].find((b) => b.textContent === 'Continue Incognito')!,
+    [...container.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Continue Incognito',
+    )!,
   )
   expect(useIncognitoMode.getState().byThread['thread-4']).toBe(true)
   expect(useIncognitoMode.getState().conflicts['thread-4']).toBeUndefined()
@@ -288,10 +352,14 @@ test('E-02: a refused turn on a thread that is still Incognito lets the person c
   noteIncognitoConflict(refusal, 'thread-4')
   await render(<IncognitoConflictNotice threadKey="thread-4" />)
   await click(
-    [...document.querySelectorAll('button')].find((b) => b.textContent === 'End Incognito')!,
+    [...document.querySelectorAll('button')].find(
+      (b) => b.textContent === 'End Incognito',
+    )!,
   )
   await waitFor(() => closes(seen).length === 1)
-  expect(closes(seen)[0]!.url.pathname).toBe('/api/memory/v1/incognito/thread-4')
+  expect(closes(seen)[0]!.url.pathname).toBe(
+    '/api/memory/v1/incognito/thread-4',
+  )
   expect(useIncognitoMode.getState().conflicts['thread-4']).toBeUndefined()
   expect(useIncognitoMode.getState().byThread['thread-4']).toBeUndefined()
 })
@@ -308,12 +376,20 @@ test('E-08: a fork opened from the CRM goes to the next new conversation only, n
   useActiveMemoryFork.getState().setNextNewThreadFork(fork('fork:crm'))
 
   // An existing conversation carries nothing.
-  expect(memoryTurnOptions('thread-old', 'thread-old').memoryForkId).toBeUndefined()
+  expect(
+    memoryTurnOptions('thread-old', 'thread-old').memoryForkId,
+  ).toBeUndefined()
   // The next new conversation takes it, and keeps it for its own turns.
-  expect(memoryTurnOptions('__LOCALID_a', 'thread-new').memoryForkId).toBe('fork:crm')
-  expect(memoryTurnOptions('thread-new', 'thread-new').memoryForkId).toBe('fork:crm')
+  expect(memoryTurnOptions('__LOCALID_a', 'thread-new').memoryForkId).toBe(
+    'fork:crm',
+  )
+  expect(memoryTurnOptions('thread-new', 'thread-new').memoryForkId).toBe(
+    'fork:crm',
+  )
   // The one after that does not.
-  expect(memoryTurnOptions('__LOCALID_b', 'thread-newer').memoryForkId).toBeUndefined()
+  expect(
+    memoryTurnOptions('__LOCALID_b', 'thread-newer').memoryForkId,
+  ).toBeUndefined()
   expect(useActiveMemoryFork.getState().nextNewThreadFork).toBeNull()
 })
 
@@ -322,7 +398,9 @@ test('E-08: a fork past its expiry is dropped and never sent', () => {
   expect(memoryTurnOptions('thread-x', 'thread-x').memoryForkId).toBeUndefined()
   expect(useActiveMemoryFork.getState().byThread['thread-x']).toBeUndefined()
   useActiveMemoryFork.getState().setNextNewThreadFork(fork('fork:older', PAST))
-  expect(memoryTurnOptions('__LOCALID_c', 'thread-y').memoryForkId).toBeUndefined()
+  expect(
+    memoryTurnOptions('__LOCALID_c', 'thread-y').memoryForkId,
+  ).toBeUndefined()
 })
 
 test('E-08: a fork discarded elsewhere leaves every thread that held it', () => {
@@ -350,10 +428,12 @@ function Composer() {
 test('E-15: the composer has one Incognito switch, and the disclosure stays in view', async () => {
   const { container } = await render(<Composer />)
   const toggles = () =>
-    [...container.querySelectorAll<HTMLElement>('[role="switch"]')].filter((node) =>
-      node.closest('label')?.textContent.includes('Incognito'),
+    [...container.querySelectorAll<HTMLElement>('[role="switch"]')].filter(
+      (node) => node.closest('label')?.textContent.includes('Incognito'),
     )
   await click(toggles()[0]!.closest('label')!)
-  await waitFor(() => container.textContent.includes(INCOGNITO_BOUNDARY_DISCLOSURE))
+  await waitFor(() =>
+    container.textContent.includes(INCOGNITO_BOUNDARY_DISCLOSURE),
+  )
   expect(toggles()).toHaveLength(1)
 })

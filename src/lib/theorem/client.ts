@@ -410,6 +410,12 @@ export function describeError(
       detail ?? text(body?.title) ?? text(body?.message) ?? text(body?.error)
     if (body?.code === 'incognito_session_active') {
       message = 'This conversation is still in Incognito, so your message was not sent.'
+    } else if (body?.code === 'generative_models_disabled') {
+      message =
+        'Generative models are off, so your message was not sent. Turn them on in Settings.'
+    } else if (body?.code === 'incognito_fork_conflict') {
+      message =
+        'Incognito and a comparison can’t be used together. End one of them and send again.'
     } else if (error instanceof RefusedSend) {
       // The title, as the detail talks in revision numbers.
       const reason = text(body?.title) ?? detail

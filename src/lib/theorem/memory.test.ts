@@ -371,6 +371,7 @@ test('memory-session tracks per-thread incognito, active fork, models-disabled, 
   // Without a remoteId yet, local-1 remains active and is not adopted onto undefined.
   expect(memoryTurnOptions('local-1', undefined)).toEqual({ incognito: true })
   expect(shouldSuppressLocalPersistence('local-1')).toBe(true)
+  // Never both on one turn: the server refuses it.
   expect(memoryTurnOptions('local-1', 'thread-99')).toEqual({ incognito: true })
   // Adopting local -> remote carries incognito forward without losing it.
   expect(shouldSuppressLocalPersistence('thread-99')).toBe(true)
@@ -382,10 +383,7 @@ test('memory-session tracks per-thread incognito, active fork, models-disabled, 
     excludedSummary: '1 person excluded',
     expiresAt: '2999-01-01T00:00:00Z',
   })
-  expect(memoryTurnOptions('local-1', 'thread-99')).toEqual({
-    incognito: true,
-    memoryForkId: 'fork:noor',
-  })
+  expect(memoryTurnOptions('local-1', 'thread-99')).toEqual({ incognito: true })
 
   window.sessionStorage.setItem('theorem.pending-send:thread-99', 'secret')
   window.sessionStorage.setItem('theorem.refused-send:thread-99', 'secret')

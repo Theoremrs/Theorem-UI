@@ -1,8 +1,23 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  test,
+} from 'bun:test'
 import { act } from 'react'
-import { buttonNamed, cleanup, click, waitFor } from '../../../test/blocks/render'
+import {
+  buttonNamed,
+  cleanup,
+  click,
+  waitFor,
+} from '../../../test/blocks/render'
 import type { MemoryForkCompareResponse } from '@/lib/theorem/memory'
-import { useActiveMemoryFork } from '@/lib/theorem/memory-session'
+import {
+  useActiveMemoryFork,
+  useIncognitoMode,
+} from '@/lib/theorem/memory-session'
 import { createFixtureServer, fixtureFetch } from './fixture'
 import { ForkCompare } from './fork-compare'
 import { WithoutView, subjectRef } from './without'
@@ -56,7 +71,9 @@ const created = {
   expiresAt: '2999-01-01T00:00:00Z',
 }
 
-const compare = (over: Partial<MemoryForkCompareResponse> = {}): MemoryForkCompareResponse => ({
+const compare = (
+  over: Partial<MemoryForkCompareResponse> = {},
+): MemoryForkCompareResponse => ({
   forkId: 'fork:noor',
   isolationMode: 'strict',
   lostAllSupport: [],
@@ -80,8 +97,17 @@ const mount = (activeThreadKey?: string) => {
     String(input instanceof Request ? input.url : input).includes('/graphql')
       ? records(input, init)
       : memory(input, init)) as typeof fetch
-  return mountWithRouter(() => <ForkCompare activeThreadKey={activeThreadKey} />)
+  return mountWithRouter(() => (
+    <ForkCompare activeThreadKey={activeThreadKey} />
+  ))
 }
+
+/** The preview is drawn a moment before its button can be pressed. */
+const creatable = (container: ParentNode) =>
+  waitFor(() => {
+    const button = buttonNamed(container, /^Compare without/)
+    return button && !button.disabled ? button : undefined
+  })
 
 /** A person types a name and picks the record it means. */
 async function pickPerson(container: ParentNode, name: string) {
@@ -93,7 +119,9 @@ async function pickPerson(container: ParentNode, name: string) {
 test('E-07: the fork is previewed before it exists, and ticking a match changes the request that is created', async () => {
   const seen = stubTheorem(({ url }) => {
     if (url.pathname === '/api/memory/v1/forks/preview')
-      return preview([{ id: 'person:noor-2', label: 'Noor Rahman (Kiln Street)' }])
+      return preview([
+        { id: 'person:noor-2', label: 'Noor Rahman (Kiln Street)' },
+      ])
     if (url.pathname === '/api/memory/v1/forks') return created
     if (url.pathname.endsWith('/compare')) return compare()
     return undefined
@@ -107,7 +135,9 @@ test('E-07: the fork is previewed before it exists, and ticking a match changes 
   await pickPerson(container, 'Noor')
   expect(container.textContent).not.toContain('person:noor')
   await click(buttonNamed(container, 'Preview')!)
-  await waitFor(() => container.textContent.includes('Noor Rahman (Kiln Street)'))
+  await waitFor(() =>
+    container.textContent.includes('Noor Rahman (Kiln Street)'),
+  )
   expect(named(seen, '/api/memory/v1/forks')).toHaveLength(0)
   expect(named(seen, '/api/memory/v1/forks/preview')[0]!.body).toMatchObject({
     excludePersonIds: ['person:noor'],
@@ -119,7 +149,7 @@ test('E-07: the fork is previewed before it exists, and ticking a match changes 
     excludePersonIds: ['person:noor', 'person:noor-2'],
   })
 
-  await click(buttonNamed(container, /^Compare without/)!)
+  await click(await creatable(container))
   await waitFor(() => named(seen, '/api/memory/v1/forks').length === 1)
   expect(named(seen, '/api/memory/v1/forks')[0]!.body).toMatchObject({
     label: 'Without Noor',
@@ -133,7 +163,9 @@ test('E-07: the fork is previewed before it exists, and ticking a match changes 
 
 test('E-07: a failed preview shows why', async () => {
   stubTheorem(({ url }) =>
-    url.pathname === '/api/memory/v1/forks/preview' ? problem(422, 'Nothing to leave out') : undefined,
+    url.pathname === '/api/memory/v1/forks/preview'
+      ? problem(422, 'Nothing to leave out')
+      : undefined,
   )
   const { container } = await mount()
   await click(buttonNamed(container, 'Preview')!)
@@ -141,7 +173,10 @@ test('E-07: a failed preview shows why', async () => {
   expect(container.textContent).toContain('Nothing to leave out')
 })
 
-const open = async (cmp: MemoryForkCompareResponse, applyReply?: object | Response) => {
+const open = async (
+  cmp: MemoryForkCompareResponse,
+  applyReply?: object | Response,
+) => {
   const seen = stubTheorem(({ url }) => {
     if (url.pathname === '/api/memory/v1/forks/preview') return preview()
     if (url.pathname === '/api/memory/v1/forks') return created
@@ -152,18 +187,36 @@ const open = async (cmp: MemoryForkCompareResponse, applyReply?: object | Respon
   const view = await mount()
   await pickPerson(view.container, 'Noor')
   await click(buttonNamed(view.container, 'Preview')!)
-  await waitFor(() => buttonNamed(view.container, /^Compare without/))
-  await click(buttonNamed(view.container, /^Compare without/)!)
-  await waitFor(() => view.container.textContent.includes('Evidence comparison only.'))
+  await click(await creatable(view.container))
+  await waitFor(() =>
+    view.container.textContent.includes('Evidence comparison only.'),
+  )
   return { ...view, seen }
 }
 
 test('E-09: only rows that can be edited can be applied, with the value the person typed, and conflicts are named', async () => {
-  const lost = sampleAssessment({ issueKey: 'issue:lost', predicate: 'mentor', displayValue: 'Noor', value: 'Noor' })
-  const retained = sampleAssessment({ issueKey: 'issue:kept', predicate: 'city', displayValue: 'Lyon' })
-  const appeared = sampleAssessment({ issueKey: 'issue:new', predicate: 'hobby', displayValue: 'Chess' })
+  const lost = sampleAssessment({
+    issueKey: 'issue:lost',
+    predicate: 'mentor',
+    displayValue: 'Noor',
+    value: 'Noor',
+  })
+  const retained = sampleAssessment({
+    issueKey: 'issue:kept',
+    predicate: 'city',
+    displayValue: 'Lyon',
+  })
+  const appeared = sampleAssessment({
+    issueKey: 'issue:new',
+    predicate: 'hobby',
+    displayValue: 'Chess',
+  })
   const { container, seen } = await open(
-    compare({ lostAllSupport: [lost], retainedIndependentSupport: [retained], newlyAppeared: [appeared] }),
+    compare({
+      lostAllSupport: [lost],
+      retainedIndependentSupport: [retained],
+      newlyAppeared: [appeared],
+    }),
     { appliedCount: 0, conflicts: ['issue:lost'], newGraphVersion: 5 },
   )
   // Rows that would merge nothing, or a guess, have no checkbox.
@@ -178,8 +231,12 @@ test('E-09: only rows that can be edited can be applied, with the value the pers
   expect(applyBtn().disabled).toBe(true)
   await enter(byLabel(container, 'New value for mentor')!, 'Sam')
   await click(applyBtn())
-  await waitFor(() => named(seen, '/api/memory/v1/forks/fork%3Anoor/apply').length === 1)
-  expect(named(seen, '/api/memory/v1/forks/fork%3Anoor/apply')[0]!.body).toMatchObject({
+  await waitFor(
+    () => named(seen, '/api/memory/v1/forks/fork%3Anoor/apply').length === 1,
+  )
+  expect(
+    named(seen, '/api/memory/v1/forks/fork%3Anoor/apply')[0]!.body,
+  ).toMatchObject({
     expectedParentVersion: 4,
     reviewedEdits: [{ issueKey: 'issue:lost', value: 'Sam' }],
   })
@@ -189,7 +246,11 @@ test('E-09: only rows that can be edited can be applied, with the value the pers
 })
 
 test('E-09: a successful apply reads the beliefs again', async () => {
-  const unresolved = sampleAssessment({ issueKey: 'issue:u', predicate: 'role', displayValue: 'Lead' })
+  const unresolved = sampleAssessment({
+    issueKey: 'issue:u',
+    predicate: 'role',
+    displayValue: 'Lead',
+  })
   const { container, seen } = await open(
     compare({ unresolved: [unresolved] }),
     { appliedCount: 1, conflicts: [], newGraphVersion: 5 },
@@ -198,44 +259,86 @@ test('E-09: a successful apply reads the beliefs again', async () => {
   await enter(byLabel(container, 'New value for role')!, 'Advisor')
   await click(buttonNamed(container, /Apply selected edits/)!)
   await waitFor(() => container.textContent.includes('Applied 1 reviewed edit'))
-  await waitFor(() => named(seen, '/api/memory/v1/forks/fork%3Anoor/compare').length === 2)
+  await waitFor(
+    () => named(seen, '/api/memory/v1/forks/fork%3Anoor/compare').length === 2,
+  )
 })
 
 test('E-08: Chat this way applies to that thread, or waits for the next new one, and a discarded fork is forgotten', async () => {
   const thread = await open(compare())
   await click(buttonNamed(thread.container, 'Chat this way')!)
-  expect(useActiveMemoryFork.getState().nextNewThreadFork?.forkId).toBe('fork:noor')
-  expect(useActiveMemoryFork.getState().nextNewThreadFork?.expiresAt).toBe('2999-01-01T00:00:00Z')
+  expect(useActiveMemoryFork.getState().nextNewThreadFork?.forkId).toBe(
+    'fork:noor',
+  )
+  expect(useActiveMemoryFork.getState().nextNewThreadFork?.expiresAt).toBe(
+    '2999-01-01T00:00:00Z',
+  )
   await discard(thread.container)
   await waitFor(() => useActiveMemoryFork.getState().nextNewThreadFork === null)
 
   await cleanup()
   releaseAll()
   stubTheorem(({ url }) =>
-    url.pathname === '/api/memory/v1/forks/preview' ? preview()
-    : url.pathname === '/api/memory/v1/forks' ? created
-    : url.pathname.endsWith('/compare') ? compare() : undefined,
+    url.pathname === '/api/memory/v1/forks/preview'
+      ? preview()
+      : url.pathname === '/api/memory/v1/forks'
+        ? created
+        : url.pathname.endsWith('/compare')
+          ? compare()
+          : undefined,
   )
   const view = await mount('thread-7')
   await pickPerson(view.container, 'Noor')
   await click(buttonNamed(view.container, 'Preview')!)
-  await waitFor(() => buttonNamed(view.container, /^Compare without/))
-  await click(buttonNamed(view.container, /^Compare without/)!)
+  await click(await creatable(view.container))
   await waitFor(
-    () => !buttonNamed(view.container, 'Chat this way')?.disabled &&
+    () =>
+      !buttonNamed(view.container, 'Chat this way')?.disabled &&
       buttonNamed(view.container, 'Chat this way'),
   )
   await click(buttonNamed(view.container, 'Chat this way')!)
-  expect(useActiveMemoryFork.getState().byThread['thread-7']?.forkId).toBe('fork:noor')
+  expect(useActiveMemoryFork.getState().byThread['thread-7']?.forkId).toBe(
+    'fork:noor',
+  )
   expect(useActiveMemoryFork.getState().nextNewThreadFork).toBeNull()
+})
+
+test('a comparison cannot be joined to an Incognito chat, and it says to end it', async () => {
+  useIncognitoMode.getState().set('__LOCALID_new', true)
+  try {
+    const { container } = await open(compare())
+    expect(buttonNamed(container, 'Chat this way')!.disabled).toBe(true)
+    expect(container.textContent).toContain('End Incognito to chat this way.')
+  } finally {
+    useIncognitoMode.setState({ byThread: {} })
+  }
 })
 
 test('E-07: a source to leave out is chosen from the connected ones, by name', async () => {
   const seen = stubTheorem(({ url }) => {
     if (url.pathname.endsWith('/sources/adapters'))
-      return { localProcessorAvailable: true, adapters: [{ id: 'chatgpt-export', label: 'ChatGPT export', kind: 'general', transport: 'file_only', available: true }] }
+      return {
+        localProcessorAvailable: true,
+        adapters: [
+          {
+            id: 'chatgpt-export',
+            label: 'ChatGPT export',
+            kind: 'general',
+            transport: 'file_only',
+            available: true,
+          },
+        ],
+      }
     if (url.pathname.endsWith('/sources'))
-      return { sources: [{ id: 'src:9', adapter: 'chatgpt-export', accountRef: 'avery@example.test' }] }
+      return {
+        sources: [
+          {
+            id: 'src:9',
+            adapter: 'chatgpt-export',
+            accountRef: 'avery@example.test',
+          },
+        ],
+      }
     if (url.pathname.endsWith('/forks/preview')) return preview()
     return undefined
   })
@@ -244,9 +347,15 @@ test('E-07: a source to leave out is chosen from the connected ones, by name', a
     container.querySelector<HTMLOptionElement>('option[value="src:9"]'),
   )
   expect(option.textContent).toBe('ChatGPT export · avery@example.test')
-  const select = byLabel(container, 'Source to leave out') as unknown as HTMLSelectElement
+  const select = byLabel(
+    container,
+    'Source to leave out',
+  ) as unknown as HTMLSelectElement
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, 'src:9')
+    Object.getOwnPropertyDescriptor(
+      HTMLSelectElement.prototype,
+      'value',
+    )!.set!.call(select, 'src:9')
     select.dispatchEvent(new Event('change', { bubbles: true }))
   })
   await click(buttonNamed(container, 'Preview')!)
@@ -268,21 +377,27 @@ test('E-08: a fork the server says has expired is forgotten in every chat', asyn
   stubTheorem(({ url }) => {
     if (url.pathname === '/api/memory/v1/forks/preview') return preview()
     if (url.pathname === '/api/memory/v1/forks') return created
-    if (url.pathname.endsWith('/compare')) return problem(410, 'This fork has expired')
+    if (url.pathname.endsWith('/compare'))
+      return problem(410, 'This fork has expired')
     return undefined
   })
   const { container } = await mount()
   await pickPerson(container, 'Noor')
   await click(buttonNamed(container, 'Preview')!)
-  await waitFor(() => buttonNamed(container, /^Compare without/))
-  await click(buttonNamed(container, /^Compare without/)!)
+  await click(await creatable(container))
   await waitFor(() => container.textContent.includes('This fork has expired'))
   expect(useActiveMemoryFork.getState().byThread['thread-9']).toBeUndefined()
 })
 
 test('a fork is strict and excludes connected evidence unless the person changes it, and a changed row can be applied', async () => {
-  const changed = sampleAssessment({ issueKey: 'issue:c', predicate: 'pace', displayValue: 'Slow' })
-  const { container, seen } = await open(compare({ changedScopeOrStrength: [changed] }))
+  const changed = sampleAssessment({
+    issueKey: 'issue:c',
+    predicate: 'pace',
+    displayValue: 'Slow',
+  })
+  const { container, seen } = await open(
+    compare({ changedScopeOrStrength: [changed] }),
+  )
   expect(named(seen, '/api/memory/v1/forks')[0]!.body).toMatchObject({
     strict: true,
     mode: 'exclude_connected_evidence',
@@ -301,7 +416,9 @@ test('a fork is strict and excludes connected evidence unless the person changes
   await click(radio)
   await click(buttonNamed(view.container, 'Preview')!)
   await waitFor(() => named(again, '/api/memory/v1/forks/preview').length === 1)
-  expect(named(again, '/api/memory/v1/forks/preview')[0]!.body!.mode).toBe('remove_mentions')
+  expect(named(again, '/api/memory/v1/forks/preview')[0]!.body!.mode).toBe(
+    'remove_mentions',
+  )
 })
 
 test('opened on a subject, the comparison is made at once when nothing needs deciding, and names what is left out', async () => {
@@ -312,9 +429,13 @@ test('opened on a subject, the comparison is made at once when nothing needs dec
     return undefined
   })
   const { container } = await mountWithRouter(() => (
-    <WithoutView subject={subjectRef({ kind: 'person', id: 'person:noor', name: 'Noor' })} />
+    <WithoutView
+      subject={subjectRef({ kind: 'person', id: 'person:noor', name: 'Noor' })}
+    />
   ))
-  await waitFor(() => container.textContent.includes('Evidence comparison only.'))
+  await waitFor(() =>
+    container.textContent.includes('Evidence comparison only.'),
+  )
   expect(container.querySelector('h1')!.textContent).toBe('Without Noor')
   expect(named(seen, '/api/memory/v1/forks/preview')).toHaveLength(1)
   expect(named(seen, '/api/memory/v1/forks')[0]!.body).toMatchObject({
@@ -330,7 +451,9 @@ test('opened on a subject with a doubtful match, it asks before making anything'
       : undefined,
   )
   const { container } = await mountWithRouter(() => (
-    <WithoutView subject={subjectRef({ kind: 'person', id: 'person:noor', name: 'Noor' })} />
+    <WithoutView
+      subject={subjectRef({ kind: 'person', id: 'person:noor', name: 'Noor' })}
+    />
   ))
   await waitFor(() => buttonNamed(container, /^Compare without/))
   expect(container.textContent).toContain('Noor Rahman')
@@ -361,12 +484,16 @@ const made = (rows: Partial<MemoryForkCompareResponse> = {}) =>
   })
 
 const deletes = (seen: StubbedRequest[]) =>
-  seen.filter((r) => r.method === 'DELETE' && r.url.pathname.includes('/forks/'))
+  seen.filter(
+    (r) => r.method === 'DELETE' && r.url.pathname.includes('/forks/'),
+  )
 
 const openWithout = async () => {
   const subject = noorSubject()
   const view = await mountWithRouter(() => <WithoutView subject={subject} />)
-  await waitFor(() => view.container.textContent.includes('Evidence comparison only.'))
+  await waitFor(() =>
+    view.container.textContent.includes('Evidence comparison only.'),
+  )
   return view
 }
 
@@ -387,11 +514,14 @@ test('A9: an expired comparison can always be left, without asking the server ag
   const seen = stubTheorem(({ url }) => {
     if (url.pathname === '/api/memory/v1/forks/preview') return preview()
     if (url.pathname === '/api/memory/v1/forks') return created
-    if (url.pathname.endsWith('/compare')) return problem(410, 'This fork has expired')
+    if (url.pathname.endsWith('/compare'))
+      return problem(410, 'This fork has expired')
     return undefined
   })
   const subject = noorSubject()
-  const { container } = await mountWithRouter(() => <WithoutView subject={subject} />)
+  const { container } = await mountWithRouter(() => (
+    <WithoutView subject={subject} />
+  ))
   await click(await waitFor(() => buttonNamed(container, 'Leave')))
   expect(deletes(seen)).toHaveLength(0)
   expect(buttonNamed(container, 'Keep for later')).toBeUndefined()
@@ -404,10 +534,16 @@ test('A9: every identity left out is named, and each extra one can be taken back
       : undefined,
   )
   const subject = noorSubject()
-  const { container } = await mountWithRouter(() => <WithoutView subject={subject} />)
-  await click(await waitFor(() => byLabel(container, 'Also leave out Noor Rahman')))
+  const { container } = await mountWithRouter(() => (
+    <WithoutView subject={subject} />
+  ))
+  await click(
+    await waitFor(() => byLabel(container, 'Also leave out Noor Rahman')),
+  )
   await waitFor(() => named(seen, '/api/memory/v1/forks/preview').length === 2)
-  const remove = await waitFor(() => byLabel(container, 'Stop leaving out Noor Rahman'))
+  const remove = await waitFor(() =>
+    byLabel(container, 'Stop leaving out Noor Rahman'),
+  )
   await click(remove)
   await waitFor(() => named(seen, '/api/memory/v1/forks/preview').length === 3)
   expect(named(seen, '/api/memory/v1/forks/preview')[2]!.body).toMatchObject({
@@ -416,7 +552,11 @@ test('A9: every identity left out is named, and each extra one can be taken back
 })
 
 test('A7: a change of width keeps the comparison and what was typed into it', async () => {
-  const role = sampleAssessment({ issueKey: 'issue:u', predicate: 'role', displayValue: 'Lead' })
+  const role = sampleAssessment({
+    issueKey: 'issue:u',
+    predicate: 'role',
+    displayValue: 'Lead',
+  })
   const seen = made({ unresolved: [role] })
   const first = await openWithout()
   await click(byLabel(first.container, 'Change role')!)
@@ -425,7 +565,9 @@ test('A7: a change of width keeps the comparison and what was typed into it', as
 
   const again = await openWithout()
   await waitFor(() => byLabel(again.container, 'New value for role'))
-  expect(byLabel(again.container, 'New value for role')!.value).toBe('Workshop lead')
+  expect(byLabel(again.container, 'New value for role')!.value).toBe(
+    'Workshop lead',
+  )
   expect(named(seen, '/api/memory/v1/forks/preview')).toHaveLength(1)
   expect(named(seen, '/api/memory/v1/forks')).toHaveLength(1)
 })
