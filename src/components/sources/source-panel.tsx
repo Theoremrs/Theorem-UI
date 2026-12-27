@@ -119,14 +119,17 @@ function RunEvents({ events }: { events: readonly SourceRunEvent[] }) {
         {events.slice(0, 5).map((event) => (
           <li key={event.seq} className="flex flex-wrap items-center gap-2">
             <span>
-              {predicateWords(event.stage)}: {predicateWords(event.disposition)}
+              {predicateWords(event.stage)}
+              {event.disposition === event.stage
+                ? ''
+                : `: ${predicateWords(event.disposition)}`}
               {event.detail ? ` — ${event.detail}` : ''}
             </span>
-            {event.itemRef && (
+            {event.explainId && (
               <Button
                 size="xs"
                 variant="ghost"
-                onClick={() => openBelief(event.itemRef!)}
+                onClick={() => openBelief(event.explainId!)}
               >
                 Explain
               </Button>

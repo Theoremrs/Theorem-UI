@@ -432,7 +432,11 @@ test('E-10: a run shows where each record went and explains one on request', asy
         runId: 'run:1',
         nextCursor: 1,
         completed: true,
-        events: [{ seq: 1, stage: 'filed', itemRef: 'item:7', disposition: 'held_for_review', detail: 'Looks personal', at: '2026-12-26T00:00:00Z' }],
+        events: [
+          { seq: 1, stage: 'filed', itemRef: 'item:7', explainId: 'explain:x7', disposition: 'held_for_review', detail: 'Looks personal', at: '2026-12-26T00:00:00Z' },
+          // Nothing to ask about: the server gave no id to explain it by.
+          { seq: 2, stage: 'searchable', itemRef: 'item:8', disposition: 'searchable', at: '2026-12-26T00:00:00Z' },
+        ],
       }
     if (url.pathname.includes('/explain/')) return problem(404, 'Nothing recorded about this item')
     return undefined
@@ -443,9 +447,13 @@ test('E-10: a run shows where each record went and explains one on request', asy
   await waitFor(() => container.textContent.includes('Held for review'))
   expect(container.textContent).toContain('Looks personal')
   expect(container.textContent).not.toContain('item:7')
+  expect(container.textContent).not.toContain('Searchable: Searchable')
+  expect(
+    [...container.querySelectorAll('button')].filter((b) => b.textContent === 'Explain'),
+  ).toHaveLength(1)
   await click(buttonNamed(container, 'Explain')!)
   await waitFor(() => container.textContent.includes('Nothing recorded about this item'))
-  expect(pathIs(seen, '/explain/item%3A7')).toHaveLength(1)
+  expect(pathIs(seen, '/explain/explain%3Ax7')).toHaveLength(1)
   await click(container.querySelector('[aria-label="Close preview"]')!)
   expect(container.textContent).not.toContain('Nothing recorded about this item')
 })

@@ -312,6 +312,8 @@ export interface SourceRunEvent {
   seq: number
   stage: string
   itemRef?: string
+  /** What `explain` takes for this item; an item reference is not explainable. */
+  explainId?: string
   disposition: string
   detail?: string
   at: string
