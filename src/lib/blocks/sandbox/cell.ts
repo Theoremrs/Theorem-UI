@@ -50,42 +50,21 @@ export class Collection {
   toJSON = () => this.value
 
   set = async (key: string, value: unknown): Promise<void> => {
-    const had = key in this.value
-    const prior = this.value[key]
     this.replace({ ...this.value, [key]: value })
-    try {
-      await call<PageMethods, 'state.set'>(this.rpc, 'state.set', {
-        name: this.name,
-        key,
-        value,
-      })
-    } catch (error) {
-      if (this.value[key] === value) {
-        if (had) this.replace({ ...this.value, [key]: prior })
-        else {
-          const { [key]: _dropped, ...rest } = this.value
-          this.replace(rest)
-        }
-      }
-      throw error
-    }
+    await call<PageMethods, 'state.set'>(this.rpc, 'state.set', {
+      name: this.name,
+      key,
+      value,
+    })
   }
 
   delete = async (key: string): Promise<void> => {
-    const had = key in this.value
-    const prior = this.value[key]
     const { [key]: _removed, ...rest } = this.value
     this.replace(rest)
-    try {
-      await call<PageMethods, 'state.delete'>(this.rpc, 'state.delete', {
-        name: this.name,
-        key,
-      })
-    } catch (error) {
-      if (had && !(key in this.value))
-        this.replace({ ...this.value, [key]: prior })
-      throw error
-    }
+    await call<PageMethods, 'state.delete'>(this.rpc, 'state.delete', {
+      name: this.name,
+      key,
+    })
   }
 
   subscribe = (listener: Listener): (() => void) => {
