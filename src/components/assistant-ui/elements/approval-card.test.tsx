@@ -1186,7 +1186,77 @@ test('the 600-character limit counts subtitle and only drawn answers, cuts a lon
     subCard.querySelector('[data-slot="approval-card-subtitle"]')!.textContent,
   ).toBe(longSub)
 
-  // Changing a long request while open mounts a new alert element so it is spoken again.
+  // A multi-line subtitle is cut at its first line with the full-text note, keeping both lines in the card.
+  const { container: multiSub } = await render(
+    <ApprovalCard
+      state="request"
+      title="Run script"
+      subtitle={'Run code\nextra line'}
+      command={'m'.repeat(700)}
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  expect(multiSub.querySelector('p[role="alert"]')!.textContent).toBe(
+    'A long request is waiting for your approval. Run code… The full text is in the card.',
+  )
+  expect(
+    multiSub.querySelector('[data-slot="approval-card-subtitle"]')!.textContent,
+  ).toBe('Run code\nextra line')
+
+  // A single giant grapheme cluster in the subtitle is still bounded in the brief alert.
+  const giantClusterSub = `a${'\uFE0F\uFE0E'.repeat(1_000)}`
+  const { container: giantSubCard } = await render(
+    <ApprovalCard
+      state="request"
+      title="Run script"
+      subtitle={giantClusterSub}
+      command={'g'.repeat(700)}
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  const giantAlertText =
+    giantSubCard.querySelector('p[role="alert"]')!.textContent
+  expect(giantAlertText.length).toBeLessThan(300)
+  expect(giantAlertText).toEndWith('… The full text is in the card.')
+
+  // The 600-character threshold counts drawn text: expanding hidden characters cross 600,
+  // while coalescing hidden-character runs stay under 600.
+  const { container: expandedCard } = await render(
+    <ApprovalCard
+      state="request"
+      title={'\u200B\u200C'.repeat(200)}
+      subtitle="Run code"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  expect(
+    expandedCard
+      .querySelector('[data-slot="approval-card"]')!
+      .getAttribute('role'),
+  ).toBe('group')
+  expect(expandedCard.querySelector('p[role="alert"]')).not.toBeNull()
+
+  const { container: coalescedCard } = await render(
+    <ApprovalCard
+      state="request"
+      title={'\u200B'.repeat(700)}
+      subtitle="Run code"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  expect(
+    coalescedCard
+      .querySelector('[data-slot="approval-card"]')!
+      .getAttribute('role'),
+  ).toBe('alert')
+  expect(coalescedCard.querySelector('p[role="alert"]')).toBeNull()
+
+  // Streaming chunks of one long request keep the same alert element (no repeated announcements),
+  // while a replacement after settling remounts the alert so it is spoken again.
   const { container: live, rerender } = await render(
     <ApprovalCard
       state="request"
@@ -1200,6 +1270,21 @@ test('the 600-character limit counts subtitle and only drawn answers, cuts a lon
   const firstAlert = live.querySelector('p[role="alert"]')!
   expect(firstAlert).not.toBeNull()
 
+  for (const extra of ['1', '12', '123']) {
+    await rerender(
+      <ApprovalCard
+        state="request"
+        title="First long request"
+        subtitle="Run code"
+        command={'a'.repeat(700) + extra}
+        onAllowOnce={() => {}}
+        onDeny={() => {}}
+      />,
+    )
+    expect(live.querySelector('p[role="alert"]') === firstAlert).toBe(true)
+  }
+
+  await wait(550)
   await rerender(
     <ApprovalCard
       state="request"
@@ -1212,7 +1297,7 @@ test('the 600-character limit counts subtitle and only drawn answers, cuts a lon
   )
   const secondAlert = live.querySelector('p[role="alert"]')!
   expect(secondAlert).not.toBeNull()
-  expect(secondAlert).not.toBe(firstAlert)
+  expect(secondAlert !== firstAlert).toBe(true)
 
   // Crossing the 600-character limit while open (long -> short -> long) keeps every part of the card on screen.
   await rerender(
