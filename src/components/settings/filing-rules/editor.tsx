@@ -227,7 +227,8 @@ export function RuleEditor({
                         </option>
                       ))}
                     </Pick>
-                  ) : predicate.kind in TEXT_CONDITIONS ? (
+                  ) : predicate.kind !== 'sender_entity' &&
+                    predicate.kind in TEXT_CONDITIONS ? (
                     <label className="flex flex-col gap-1">
                       {name}:{' '}
                       {TEXT_CONDITIONS[predicate.kind].label.toLowerCase()}

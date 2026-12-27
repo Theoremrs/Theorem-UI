@@ -63,7 +63,7 @@ let intercept: (request: Request) => Response | Promise<Response> | undefined
 let account: { principalId: string; personKey?: string }
 let signIn: boolean
 let folderReads: number
-let folders: [id: string, name: string][]
+let folderList: [id: string, name: string][]
 let foldersWait: Promise<void> | undefined
 
 const clients: QueryClient[] = []
@@ -80,7 +80,7 @@ beforeEach(() => {
   account = { principalId: 'p' }
   signIn = true
   folderReads = 0
-  folders = [
+  folderList = [
     ['c-receipts', 'Receipts'],
     ['c-travel', 'Travel'],
   ]
@@ -102,7 +102,7 @@ beforeEach(() => {
       folderReads += 1
       await foldersWait
       return Response.json({
-        collections: folders.map(([collectionId, name]) => ({
+        collections: folderList.map(([collectionId, name]) => ({
           collectionId,
           name,
           kind: 'manual',
@@ -1557,7 +1557,7 @@ describe('who a change is sent for, and what is read', () => {
     await editOn(container)
     await waitFor(() => has(container, 'option[value="c-travel"]'))
     account = { principalId: 'q', personKey: PERSON_B }
-    folders = [
+    folderList = [
       ['c-receipts', 'Receipts'],
       ['c-theirs', 'Their folder'],
     ]
@@ -1573,9 +1573,9 @@ describe('who a change is sent for, and what is read', () => {
     account = { principalId: 'p', personKey: PERSON_A }
     rules = [rule({ id: 'on', filedCount: 1 })]
     documents = [{ documentId: 'd1', receiptId: 'a', title: 'March invoice' }]
-    const show = 'Show filed documents: File into Receipts'
+    const opener = 'Show filed documents: File into Receipts'
     const container = await screen()
-    await press(await waitFor(() => labelled(show)))
+    await press(await waitFor(() => labelled(opener)))
     await waitFor(() => says(container, 'March invoice'))
     account = { principalId: 'q', personKey: PERSON_B }
     const theirs = held()
@@ -1585,7 +1585,7 @@ describe('who a change is sent for, and what is read', () => {
         : undefined
     await act(async () => void window.dispatchEvent(new Event('focus')))
     await waitFor(() => says(container, 'Your sign-in changed.'))
-    await press(await waitFor(() => labelled(show)))
+    await press(await waitFor(() => labelled(opener)))
     await settled()
     expect(says(container, 'March invoice')).toBe(false)
     await theirs.release()
