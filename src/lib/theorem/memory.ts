@@ -863,6 +863,9 @@ export const createMemoryFork = postIdempotentRoute<
   MemoryForkView
 >(`${MEMORY_API}/forks`)
 
+/** A kept comparison's scope and expiry; reads no beliefs. */
+export const getMemoryFork = getByIdRoute<MemoryForkView>('forks')
+
 export const compareMemoryFork = getByIdRoute<MemoryForkCompareResponse>(
   'forks',
   '/compare',

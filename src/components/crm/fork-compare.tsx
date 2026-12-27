@@ -35,6 +35,7 @@ import { describeError } from '@/lib/theorem/client'
 import {
   applyMemoryFork,
   compareMemoryFork,
+  getMemoryFork,
   createMemoryFork,
   discardMemoryFork,
   listSourceAdapters,
@@ -55,7 +56,11 @@ import {
   useIncognitoMode,
 } from '@/lib/theorem/memory-session'
 import { useOnline } from './use-online'
-import { describeIsolationMode, describeScope } from './belief-model'
+import {
+  describeIsolationMode,
+  describeScope,
+  formatDay,
+} from './belief-model'
 import { predicateWords } from './belief-panel'
 import { release, useHeld } from './held-state'
 import { builtInName } from './model'
@@ -1207,14 +1212,23 @@ function ForkSetup({
 }
 
 /**
- * A comparison kept from before, reopened from its id alone. What the server
- * does not give back with its results (its scope, its expiry) is left unsaid,
- * and the server refuses it once it is gone.
+ * A comparison kept from before, reopened from its id alone. Its scope and
+ * expiry are read from the server; until it answers, or where it cannot, they
+ * are left unsaid, and the server refuses it once it is gone.
  */
 function useResumed(heldKey: string, keptId: string | undefined) {
   const [forkId, setForkId] = useHeld<string>(`${heldKey}:resumed`, '')
   const [declined, setDeclined] = useHeld(`${heldKey}:declined`, false)
-  const fork: MemoryForkView | undefined = forkId
+  const read = useQuery({
+    queryKey: ['theorem', 'memory', 'fork', forkId],
+    queryFn: () =>
+      // Only the comparison forgets a fork: a server without this route also
+      // answers 404.
+      getMemoryFork(forkId),
+    enabled: Boolean(forkId),
+    retry: false,
+  })
+  const unread: MemoryForkView | undefined = forkId
     ? {
         forkId,
         baseGraphVersion: 0,
@@ -1232,8 +1246,12 @@ function useResumed(heldKey: string, keptId: string | undefined) {
         expiresAt: '9999-12-31T00:00:00Z',
       }
     : undefined
+  // An answer with no scope in it is not this route's.
+  const covers = forkId && read.data?.scopePreview ? read.data : undefined
   return {
-    fork,
+    fork: covers ?? unread,
+    /** What the server said about it, once it has. */
+    covers,
     offered: Boolean(keptId) && !declined,
     open: () => setForkId(keptId!),
     decline: () => {
@@ -1359,7 +1377,16 @@ export function ForkCompare({
             resumed.decline()
             leave('This comparison has expired.')
           }}
-        />
+        >
+          {resumed.covers && (
+            <div className="flex shrink-0 flex-col gap-2 px-3 py-2 [&>*]:border-t-0 [&>*]:pt-0">
+              <ScopePreviewBox fork={resumed.covers} />
+              <p className="text-ink-muted">
+                Available until {formatDay(resumed.covers.expiresAt)}
+              </p>
+            </div>
+          )}
+        </ForkOutcomeView>
       )}
       <div className="shrink-0 px-3 empty:hidden [&>*]:py-1.5">
         <NoticeLine text={setup.discardedNotice} />

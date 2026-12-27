@@ -650,3 +650,21 @@ test('keeping a comparison with unapplied edits says they are not kept', async (
   const stored = window.localStorage.getItem(KEPT_KEY)
   expect(stored ?? '').not.toContain('Lead')
 })
+
+test('a reopened comparison says what it covers and until when, read from the server', async () => {
+  window.localStorage.setItem(KEPT_KEY, JSON.stringify({ [HELD]: 'fork:noor' }))
+  const seen = stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/compare')) return compare()
+    if (url.pathname === '/api/memory/v1/forks/fork%3Anoor') return created
+    return undefined
+  })
+  const { container } = await mountWithRouter(() => (
+    <WithoutView subject="person:person:noor" />
+  ))
+  await click(
+    await waitFor(() => buttonNamed(container, 'Open the kept comparison')),
+  )
+  await waitFor(() => container.textContent.includes('Available until Jan 1, 2999'))
+  expect(container.textContent).toContain('written together')
+  expect(named(seen, '/api/memory/v1/forks/fork%3Anoor')).toHaveLength(1)
+})
