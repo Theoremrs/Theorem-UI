@@ -1,9 +1,10 @@
-import { afterAll, afterEach, beforeAll, expect, setSystemTime, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { AssistantRuntimeProvider, useExternalStoreRuntime, useLocalRuntime } from '@assistant-ui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
 import type { ChatModelAdapter, ThreadAssistantMessagePart, ThreadMessageLike, ThreadRuntime } from '@assistant-ui/react'
 import { act, useEffect } from 'react'
+import * as approvals from '@/lib/theorem/approval'
 import type { Theorem } from '@/lib/theorem/client'
 import { Thread } from '../assistant-ui/elements/thread.aui'
 import { timed } from '@/lib/theorem/runtime'
@@ -184,6 +185,42 @@ test('an approval and the answer stay in the reply while reasoning and tool call
   expect(approvalCards(container)).toHaveLength(1)
   expect(approvalCards(reply)).toHaveLength(1)
   expect(reply.textContent).toContain('Denver gets 300 days of sun.')
+})
+
+/** A second request for the call `awaitingApproval` made, in place of the first. */
+const askedAgain = (id: string, summary: string): StoredPart[] => [
+  ...awaitingApproval(id, 'The first request'),
+  { partId: `${id}-again`, type: 'tool_approval', payload: { approvalId: `again-${id}`, toolCallId: id, toolName: 'bash', summary, risk: 'medium', status: 'requires_action' } },
+]
+const asking = (parts: StoredPart[]) =>
+  withStatus(turn(parts, 'running'), { type: 'running' }).map((item) => ({ ...item, metadata: { custom: { theoremRunId: 'run-1' } } }))
+
+test('a request that replaces a denied one has its own buttons', async () => {
+  const sent = spyOn(approvals, 'sendApprovalDecision').mockResolvedValue(undefined as never)
+  try {
+    const { container, rerender } = await render(<Harness isRunning messages={asking(awaitingApproval('b1', 'The first request'))} />)
+    await waitFor(() => approvalCards(container).length === 1)
+    await click(buttonNamed(container, 'Deny')!)
+    await waitFor(() => !buttonNamed(container, 'Deny'))
+    expect(sent).toHaveBeenCalledTimes(1)
+
+    await rerender(<Harness isRunning messages={asking(askedAgain('b1', 'The second request'))} />)
+    await waitFor(() => container.textContent.includes('The second request'))
+    expect(buttonNamed(container, 'Deny')).toBeDefined()
+    expect(buttonNamed(container, 'Allow once')).toBeDefined()
+  } finally {
+    sent.mockRestore()
+  }
+})
+
+test('a request that changes while open does not keep the button under the pointer', async () => {
+  const { container, rerender } = await render(<Harness isRunning messages={asking(awaitingApproval('b1', 'The first request'))} />)
+  await waitFor(() => approvalCards(container).length === 1)
+  const before = buttonNamed(container, 'Allow once')!
+  await rerender(<Harness isRunning messages={asking(askedAgain('b1', 'The second request'))} />)
+  await waitFor(() => container.textContent.includes('The second request'))
+  expect(before.isConnected).toBe(false)
+  expect(buttonNamed(container, 'Allow once')).toBeDefined()
 })
 
 test('a live turn says how long the person waited once it settles', async () => {

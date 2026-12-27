@@ -11,6 +11,8 @@ export type Approval = {
   /** The server's status for this request. */
   status: string
   approved: boolean | undefined
+  /** The server's words for a request that failed, expired or was replaced. */
+  reason: string | undefined
   options: ApprovalOption[]
 }
 
@@ -48,6 +50,7 @@ export function readApproval(artifact: unknown): Approval | undefined {
     risk: str(part.risk) ?? 'unknown',
     status: str(part.status) ?? 'pending',
     approved: typeof part.approved === 'boolean' ? part.approved : undefined,
+    reason: str(part.reason),
     options,
   }
 }
@@ -57,9 +60,18 @@ export const awaitsDecision = (approval: Approval) =>
 
 /** The decision the run reported, in words. */
 export function outcomeOf(approval: Approval): string {
-  if (approval.approved === true) return 'Allowed'
   if (approval.approved === false) return 'Denied'
-  return approval.status.replace(/_/g, ' ')
+  // Before `approved`: an allowed action that was then refused did not succeed.
+  if (approval.status === 'failed') return approval.reason ?? 'Failed'
+  if (approval.approved === true) return 'Allowed'
+  return approval.reason ?? 'Not answered'
+}
+
+/** How [`outcomeOf`] is coloured: only an approval that stood reads as success. */
+export function toneOf(approval: Approval): 'neutral' | 'error' | 'success' {
+  if (approval.approved === false) return 'neutral'
+  if (approval.status === 'failed') return 'error'
+  return approval.approved === true ? 'success' : 'neutral'
 }
 
 export type Choice = { optionId: string } | { decision: 'allow' | 'deny' }
