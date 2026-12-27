@@ -34,6 +34,11 @@
 // for acceptance, the UI reaches Theorem through scripts/e2e/memory-standin.mjs,
 // which invents the /api/memory/v1 answers no server gives yet.
 //
+// With E2E_LOCAL_HOME set, for scripts/e2e/memory-discovery.mjs, the server runs
+// as a node on the person's own machine (`--local-node`) and may read session
+// folders. It is given that directory as HOME and THEOREM_HOME, so it finds only
+// what a scenario wrote there, never this machine's own histories.
+//
 // With E2E_IDE_HOST_BIN (a built theorem-ide-host) and E2E_HERDR_HC (a herdr-core binary) set,
 // for scripts/e2e/workbench.mjs, a real IDE host runs beside the server on E2E_IDE_HOST_PORT, with
 // Herdr terminals in a core session of its own (scripts/e2e/ide-host.mjs), and the server is bound
@@ -59,7 +64,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseEnv } from 'node:util'
 import {
@@ -126,6 +131,15 @@ if (worker && !existsSync(join(root, '.output/server/wrangler.json'))) {
 const builtEntry = '.output/server/index.mjs'
 if (built && !existsSync(join(root, builtEntry))) {
   console.error('Run `bun run build` before starting the stack with --built.')
+  process.exit(1)
+}
+
+const localHome = process.env.E2E_LOCAL_HOME
+  ? resolve(process.env.E2E_LOCAL_HOME)
+  : undefined
+// userInfo, not homedir(): HOME may already have been pointed somewhere else.
+if (localHome && (localHome === userInfo().homedir || !existsSync(localHome))) {
+  console.error('E2E_LOCAL_HOME names a made-up home directory that exists.')
   process.exit(1)
 }
 
@@ -412,12 +426,17 @@ if (ideHostEnabled) {
   ideHostEnv.THEOREM_ENVIRONMENT_HOSTS_FILE = HOSTS_FILE
 }
 
-start('server', server, [], {
+start('server', server, localHome ? ['--local-node'] : [], {
   ...ideHostEnv,
   RUSTYWEB_SEARCH_PROVIDERS: 'offline',
   RUSTYWEB_OFFLINE_SEARCH_MANIFEST: searchManifest,
   ...serverEnv,
   RUSTY_RED_PORT: String(API_PORT),
+  ...(localHome && {
+    HOME: localHome,
+    THEOREM_HOME: join(localHome, '.theorem'),
+    RUSTY_RED_HOST: '127.0.0.1',
+  }),
   RUSTY_RED_DATA_DIR: join(DATA_DIR, 'store'),
   RUSTY_RED_ALLOWED_ORIGINS: UI,
   RUSTY_RED_RECOVERY_TIMEOUT_SECS: '1800',
