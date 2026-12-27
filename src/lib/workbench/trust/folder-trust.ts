@@ -125,10 +125,20 @@ export interface FolderTrust {
   dispose: () => void
 }
 
-export function createFolderTrust(env: Source): FolderTrust {
+export interface FolderTrustOptions {
+  /** Maximum time to wait for capabilities to refresh after an answer (defaults to 5 s). */
+  capabilitiesTimeoutMs?: number
+}
+
+export function createFolderTrust(
+  env: Source,
+  options?: FolderTrustOptions,
+): FolderTrust {
   const route = `/api/environment/v1/workspaces/${encodeURIComponent(env.workspaceId)}/checkout/trust`
+  const capabilitiesTimeoutMs = options?.capabilitiesTimeoutMs ?? 5_000
   const listeners = new Set<() => void>()
   let state: FolderTrustState = { status: 'loading' }
+  let lastFolderPath: string | undefined
   let saving: string | undefined
   let raised: FolderTrustSnapshot['raised']
   let raisedCount = 0
@@ -139,6 +149,7 @@ export function createFolderTrust(env: Source): FolderTrust {
   let turn = 0
   let disposed = false
   const isDisposed = () => disposed
+  const disposeAbort = new AbortController()
 
   const snapshot = () => current
 
@@ -166,10 +177,14 @@ export function createFolderTrust(env: Source): FolderTrust {
   }
 
   async function syncCapabilities(): Promise<void> {
+    if (isDisposed()) return
     try {
-      await env.refreshCapabilities?.()
+      await env.refreshCapabilities?.({
+        timeoutMs: capabilitiesTimeoutMs,
+        signal: disposeAbort.signal,
+      })
     } catch {
-      // A failed capabilities read must not leave a saved answer looking unsaved.
+      // A failed or timed-out capabilities read is only a missed refresh.
     }
   }
 
@@ -196,9 +211,11 @@ export function createFolderTrust(env: Source): FolderTrust {
     }
     // Disposal moves the turn on too, so a late answer is dropped either way.
     if (mine !== turn) return
-    const previous = state
     state = next
     if (next.status === 'ready') {
+      const folderChanged =
+        lastFolderPath !== undefined && lastFolderPath !== next.folder.path
+      lastFolderPath = next.folder.path
       // One the record no longer holds restricted has nothing left to save.
       const held = [next.folder, ...next.asked]
       unsaved = unsaved.filter((path) =>
@@ -208,16 +225,17 @@ export function createFolderTrust(env: Source): FolderTrust {
       )
       if (
         raised &&
-        ((previous.status === 'ready' &&
-          previous.folder.path !== next.folder.path) ||
+        (folderChanged ||
           !held.some(
             (entry) => entry.path === raised!.path && entry.trust !== 'trusted',
           ))
       ) {
         raised = undefined
       }
-    } else {
+    } else if (next.status === 'none' || next.status === 'unsupported') {
+      lastFolderPath = undefined
       raised = undefined
+      unsaved = []
     }
     publish()
   }
@@ -225,6 +243,7 @@ export function createFolderTrust(env: Source): FolderTrust {
   /** The host restricted the folder and could not save that. It is restricted all the same. */
   async function restrictedUnsaved(path: string) {
     unsaved = [...unsaved.filter((other) => other !== path), path]
+    if (raised?.path === path) raised = undefined
     if (state.status === 'ready') {
       const marked = (entry: FolderEntry): FolderEntry =>
         entry.path === path ? { ...entry, trust: 'restricted' } : entry
@@ -234,9 +253,13 @@ export function createFolderTrust(env: Source): FolderTrust {
         asked: state.asked.map(marked),
       }
     }
+    // Publish "restricted, not saved" at once and unlock actions before any follow-up reads.
+    saving = undefined
+    publish()
     await syncCapabilities()
     if (isDisposed()) return
     revision += 1
+    publish()
     const told = state
     await refresh()
     // A read that fails takes nothing back from what the host has already said.
@@ -279,6 +302,7 @@ export function createFolderTrust(env: Source): FolderTrust {
     saving = path
     turn += 1
     publish()
+    let committed = false
     try {
       const headers = env.headers(crypto.randomUUID())
       const next = readyOf(
@@ -295,25 +319,35 @@ export function createFolderTrust(env: Source): FolderTrust {
       )
       if (isDisposed()) return { saved: false }
       if (!next) {
+        saving = undefined
+        publish()
         await refresh()
         return { saved: false, problem: PROBLEMS.uncertain }
       }
-      // Capabilities can change with folder trust; read them before panels refresh on `revision`.
-      await syncCapabilities()
-      if (isDisposed()) return { saved: false }
-      // A read started while the answer was on its way is older than the answer.
+      // Commit everything the POST decided at once so a slow capabilities read
+      // never hides the saved answer or overwrites a refusal arriving afterwards.
       turn += 1
       if (raised?.path === path) raised = undefined
       unsaved = unsaved.filter((other) => other !== path)
       state = next
+      if (next.status === 'ready') lastFolderPath = next.folder.path
+      saving = undefined
+      committed = true
+      publish()
+      // Capabilities can change with folder trust; read them with a time limit before refreshing panels.
+      await syncCapabilities()
+      if (isDisposed()) return { saved: true }
       revision += 1
+      publish()
       return { saved: true }
     } catch (error) {
       if (isDisposed()) return { saved: false }
       return { saved: false, problem: await refusal(path, error) }
     } finally {
-      saving = undefined
-      publish()
+      if (!committed) {
+        saving = undefined
+        publish()
+      }
     }
   }
 
@@ -375,6 +409,7 @@ export function createFolderTrust(env: Source): FolderTrust {
     dispose() {
       disposed = true
       turn += 1
+      disposeAbort.abort()
       stop()
       listeners.clear()
     },

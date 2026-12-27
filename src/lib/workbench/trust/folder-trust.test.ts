@@ -4,7 +4,7 @@ import { createDebugController } from '../debug/debug'
 import { HttpError, op } from '../environment/test-host'
 import { reason } from '../environment/workspace-recovery'
 import { createCallHierarchyPort } from '../language/call-hierarchy'
-import { PROBLEMS } from './folder-trust'
+import { createFolderTrust, PROBLEMS } from './folder-trust'
 import type { FolderTrustSnapshot } from './folder-trust'
 import { held, problem, trustHost } from './test-trust-host'
 import type { TrustRecord } from './test-trust-host'
@@ -418,6 +418,183 @@ describe('answering', () => {
     expect(made.host.count('capabilities')).toBe(beforeCaps)
   })
 
+  test('commits state and releases saving immediately after POST, even when capabilities never reply', async () => {
+    const made = host()
+    const trust = createFolderTrust(made.environment, {
+      capabilitiesTimeoutMs: 30,
+    })
+    await until({ ...made, trust }, (snapshot) => snapshot.status === 'ready')
+    let resolveCaps!: (value: unknown) => void
+    made.host.on(
+      'capabilities',
+      () =>
+        new Promise((resolve) => {
+          resolveCaps = resolve
+        }),
+    )
+
+    const snapshots: FolderTrustSnapshot[] = []
+    trust.subscribe(() => snapshots.push(trust.snapshot()))
+
+    const answering = trust.answer(DEMO, true)
+    // Right after POST settles (before the 30ms capabilities timeout), state is committed and saving is cleared.
+    await until(
+      { ...made, trust },
+      (s) =>
+        s.status === 'ready' &&
+        s.folder.trust === 'trusted' &&
+        s.saving === undefined,
+    )
+    expect(trust.snapshot().revision).toBe(0)
+
+    // Still resolves promptly at the timeout and bumps revision.
+    expect(await answering).toEqual({ saved: true })
+    expect(trust.snapshot()).toMatchObject({
+      status: 'ready',
+      folder: { trust: 'trusted' },
+      revision: 1,
+    })
+    expect(trust.snapshot().saving).toBeUndefined()
+    resolveCaps({})
+    trust.dispose()
+  })
+
+  test('publishes restricted-unsaved immediately and does not hang when capabilities never reply', async () => {
+    const made = host({ trust: 'trusted' })
+    const trust = createFolderTrust(made.environment, {
+      capabilitiesTimeoutMs: 30,
+    })
+    await until({ ...made, trust }, (snapshot) => snapshot.status === 'ready')
+    made.host.on('capabilities', () => new Promise(() => undefined))
+    made.on((call) => {
+      if (!call.body) return undefined
+      made.record.trust = 'restricted'
+      return problem(500, 'folder_restriction_unsaved')
+    })
+
+    const answering = trust.answer(DEMO, false)
+    // Published immediately before capabilities times out (revision has not bumped yet).
+    await until(
+      { ...made, trust },
+      (s) =>
+        s.status === 'ready' &&
+        s.folder.trust === 'restricted' &&
+        Boolean(s.unsaved?.includes(DEMO)) &&
+        s.saving === undefined,
+    )
+    expect(trust.snapshot().revision).toBe(0)
+    expect(await answering).toEqual({ saved: false, problem: undefined })
+    expect(trust.snapshot().revision).toBe(1)
+    trust.dispose()
+  })
+
+  test('keeps a refusal arriving during capabilities refresh, for another folder and for the same folder', async () => {
+    const made = host({ trust: 'unasked' })
+    await ready(made)
+    let releaseCaps!: () => void
+    made.host.on(
+      'capabilities',
+      () =>
+        new Promise((resolve) => {
+          releaseCaps = () =>
+            resolve({
+              schema: 'theorem-workspace-capabilities/1',
+              workspace_id: 'w1',
+              version: '1.2.3',
+              epoch: 'e2',
+              cursor: '1',
+              granted_by: 'test-host',
+              operations: [op('workspace.files.list')],
+            })
+        }),
+    )
+
+    // 1. Another folder refused while capabilities refresh is in flight.
+    const OTHER = '/home/ada/elsewhere/other'
+    const answering = made.trust.answer(DEMO, true)
+    await until(
+      made,
+      (s) =>
+        s.status === 'ready' &&
+        s.folder.trust === 'trusted' &&
+        s.saving === undefined,
+    )
+    made.on((call) => {
+      if (call.url !== '/api/start') return undefined
+      made.record.asked = [{ path: OTHER, trust: 'unasked' }]
+      return problem(409, 'folder_restricted', {
+        path: OTHER,
+        trust: 'unasked',
+      })
+    })
+    await made.sdkFetch()('/api/start', { method: 'POST' })
+    releaseCaps()
+    expect(await answering).toEqual({ saved: true })
+    await until(
+      made,
+      (s) =>
+        s.status === 'ready' && s.asked.some((entry) => entry.path === OTHER),
+    )
+    expect(made.trust.snapshot()).toMatchObject({
+      raised: { path: OTHER, trust: 'unasked' },
+      asked: [{ path: OTHER, trust: 'unasked' }],
+    })
+
+    // 2. Same folder refused right after restricting it while capabilities refresh is in flight.
+    const restricting = made.trust.answer(DEMO, false)
+    await until(
+      made,
+      (s) =>
+        s.status === 'ready' &&
+        s.folder.trust === 'restricted' &&
+        s.saving === undefined,
+    )
+    made.on((call) => {
+      if (call.url !== '/api/start') return undefined
+      return problem(409, 'folder_restricted', {
+        path: DEMO,
+        trust: 'restricted',
+      })
+    })
+    await made.sdkFetch()('/api/start', { method: 'POST' })
+    releaseCaps()
+    expect(await restricting).toEqual({ saved: true })
+    expect(made.trust.snapshot().raised).toMatchObject({
+      path: DEMO,
+      trust: 'restricted',
+    })
+  })
+
+  test('disposing during capabilities refresh cancels the wait and does not bump revision', async () => {
+    const made = host()
+    const trust = createFolderTrust(made.environment, {
+      capabilitiesTimeoutMs: 5_000,
+    })
+    await until({ ...made, trust }, (s) => s.status === 'ready')
+    made.host.on('capabilities', () => new Promise(() => undefined))
+
+    let revisionsAfterDispose = 0
+    let disposed = false
+    trust.subscribe(() => {
+      if (disposed) revisionsAfterDispose += 1
+    })
+
+    const answering = trust.answer(DEMO, true)
+    await until(
+      { ...made, trust },
+      (s) => s.status === 'ready' && s.folder.trust === 'trusted',
+    )
+    const revBefore = trust.snapshot().revision
+    disposed = true
+    trust.dispose()
+    // Resolves immediately rather than waiting 5s.
+    const start = Date.now()
+    await answering
+    expect(Date.now() - start).toBeLessThan(500)
+    expect(trust.snapshot().revision).toBe(revBefore)
+    expect(revisionsAfterDispose).toBe(0)
+  })
+
   test('refreshes capabilities before bumping revision so panels see updated readiness', async () => {
     const made = host()
     let scmReady = false
@@ -576,6 +753,73 @@ describe('a refused start', () => {
     made.record.asked = []
     await made.trust.refresh()
     expect(made.trust.snapshot().raised).toBeUndefined()
+  })
+
+  test('transient refresh failure preserves raised and recovers when the same folder comes back', async () => {
+    const made = host({ trust: 'trusted' })
+    await ready(made)
+    made.on((call) => {
+      if (call.url !== '/api/start') return undefined
+      made.record.asked = [{ path: AROUND, trust: 'unasked' }]
+      return refused()
+    })
+    await made.sdkFetch()('/api/start', { method: 'POST' })
+    await until(made, (s) => s.raised?.path === AROUND)
+
+    // Transient 503 on refresh must not drop raised.
+    made.on((call) =>
+      call.url.endsWith('/checkout/trust')
+        ? problem(503, 'folder_trust_unavailable')
+        : undefined,
+    )
+    await made.trust.refresh()
+    expect(made.trust.snapshot().status).toBe('failed')
+    expect(made.trust.snapshot().raised).toMatchObject({ path: AROUND })
+
+    // Recovering the same folder with AROUND still untrusted keeps raised.
+    made.on(() => undefined)
+    await made.trust.refresh()
+    expect(made.trust.snapshot().status).toBe('ready')
+    expect(made.trust.snapshot().raised).toMatchObject({ path: AROUND })
+
+    // Dipping through failed to a different folder DOES clear raised.
+    made.on((call) =>
+      call.url.endsWith('/checkout/trust')
+        ? problem(503, 'folder_trust_unavailable')
+        : undefined,
+    )
+    await made.trust.refresh()
+    expect(made.trust.snapshot().status).toBe('failed')
+    made.on(() => undefined)
+    made.record.path = '/home/ada/projects/other'
+    await made.trust.refresh()
+    expect(made.trust.snapshot().status).toBe('ready')
+    expect(made.trust.snapshot().raised).toBeUndefined()
+  })
+
+  test('restrictedUnsaved failed follow-up refresh preserves an unrelated raised refusal', async () => {
+    const made = host({ trust: 'trusted' })
+    await ready(made)
+    made.on((call) => {
+      if (call.url !== '/api/start') return undefined
+      made.record.asked = [{ path: AROUND, trust: 'unasked' }]
+      return refused()
+    })
+    await made.sdkFetch()('/api/start', { method: 'POST' })
+    await until(made, (s) => s.raised?.path === AROUND)
+
+    made.on((call) =>
+      problem(
+        500,
+        call.body ? 'folder_restriction_unsaved' : 'folder_trust_unavailable',
+      ),
+    )
+    await made.trust.answer(DEMO, false)
+    expect(made.trust.snapshot()).toMatchObject({
+      status: 'ready',
+      folder: { trust: 'restricted' },
+      raised: { path: AROUND },
+    })
   })
 
   test('refresh clears a refusal when the opened folder changes or is unbound', async () => {

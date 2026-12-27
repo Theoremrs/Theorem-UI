@@ -156,7 +156,10 @@ export interface Environment<TClient extends HostClient = HostClient> {
   retry: () => void
   reopen: () => Promise<void>
   /** Re-read the host's advertised capabilities now (for example, after folder trust changes). */
-  refreshCapabilities: () => Promise<void>
+  refreshCapabilities: (options?: {
+    timeoutMs?: number
+    signal?: AbortSignal
+  }) => Promise<void>
   seat: (resourceId: string) => Promise<unknown>
   dispose: () => void
 }
@@ -193,7 +196,10 @@ export function createEnvironment<TClient extends HostClient>(
   }
   let lastError: unknown
   let reopening: Promise<void> | undefined
+  let capabilitiesTurn = 0
   let disposed = false
+  const isDisposed = () => disposed
+  const disposeAbort = new AbortController()
   let liveState: WorkspaceLiveState = 'closed'
   let live: { channel: LiveLike; refs: number; stop: () => void } | undefined
   const reconnected = new Set<(event: Reconnected) => void>()
@@ -251,13 +257,91 @@ export function createEnvironment<TClient extends HostClient>(
   }
 
   /** Not fatal: an older host may not answer, and then no operation is listed. */
-  async function readCapabilities() {
+  async function readCapabilities(refreshOptions?: {
+    timeoutMs?: number
+    signal?: AbortSignal
+  }) {
+    if (isDisposed() || refreshOptions?.signal?.aborted) return
+    const mine = ++capabilitiesTurn
+    const timeoutMs = refreshOptions?.timeoutMs
+    const controller = new AbortController()
+    const onAbort = () => controller.abort()
+    disposeAbort.signal.addEventListener('abort', onAbort, { once: true })
+    refreshOptions?.signal?.addEventListener('abort', onAbort, { once: true })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let timedOut = false
+    const isTimedOut = () => timedOut
+    const requestOptions =
+      timeoutMs !== undefined
+        ? {
+            timeoutInSeconds: timeoutMs / 1000,
+            maxRetries: 0,
+            abortSignal: controller.signal,
+          }
+        : { abortSignal: controller.signal }
     try {
-      capabilities = await direct.remoteWorkspaces.capabilities({ workspaceId })
+      const request = direct.remoteWorkspaces.capabilities(
+        { workspaceId },
+        requestOptions,
+      )
+      const next =
+        timeoutMs !== undefined
+          ? await new Promise<Theorem.WorkspaceCapabilities>(
+              (resolve, reject) => {
+                const finishAbort = () => {
+                  clearTimeout(timer)
+                  reject(new Error('Capabilities read aborted'))
+                }
+                timer = setTimeout(() => {
+                  timedOut = true
+                  controller.abort()
+                  reject(new Error('Capabilities read timed out'))
+                }, timeoutMs)
+                if (controller.signal.aborted) {
+                  finishAbort()
+                  return
+                }
+                controller.signal.addEventListener('abort', finishAbort, {
+                  once: true,
+                })
+                void Promise.resolve(request).then(
+                  (value) => {
+                    clearTimeout(timer)
+                    controller.signal.removeEventListener('abort', finishAbort)
+                    resolve(value)
+                  },
+                  (error: unknown) => {
+                    clearTimeout(timer)
+                    controller.signal.removeEventListener('abort', finishAbort)
+                    reject(error)
+                  },
+                )
+              },
+            )
+          : await request
+      if (
+        isDisposed() ||
+        refreshOptions?.signal?.aborted ||
+        mine !== capabilitiesTurn
+      )
+        return
+      capabilities = next
+      emit({ type: 'capabilities' })
     } catch {
+      if (
+        isDisposed() ||
+        refreshOptions?.signal?.aborted ||
+        isTimedOut() ||
+        mine !== capabilitiesTurn
+      )
+        return
       capabilities = undefined
+      emit({ type: 'capabilities' })
+    } finally {
+      clearTimeout(timer)
+      disposeAbort.signal.removeEventListener('abort', onAbort)
+      refreshOptions?.signal?.removeEventListener('abort', onAbort)
     }
-    emit({ type: 'capabilities' })
   }
 
   let settle: (value: Availability) => void
@@ -291,7 +375,7 @@ export function createEnvironment<TClient extends HostClient>(
   /** One reopening for every request that found the workspace closed. */
   function reopen(): Promise<void> {
     return (reopening ??= attach(true)
-      .then(readCapabilities)
+      .then(() => readCapabilities())
       .then(() => {
         setAvailability({ status: 'available' })
         emit({ type: 'reopened' })
@@ -494,10 +578,13 @@ export function createEnvironment<TClient extends HostClient>(
       else opening.retryNow()
     },
     reopen,
-    refreshCapabilities: readCapabilities,
+    refreshCapabilities: (refreshOptions) =>
+      readCapabilities({ timeoutMs: 5_000, ...refreshOptions }),
     seat,
     dispose() {
       disposed = true
+      capabilitiesTurn += 1
+      disposeAbort.abort()
       live?.stop()
       live = undefined
       listeners.clear()

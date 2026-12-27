@@ -248,7 +248,7 @@ describe('other hosts and failures', () => {
     ).toBe(false)
   })
 
-  test('a repository inside the folder does not say everything is off', async () => {
+  test('a repository inside the folder does not say everything is off, and stays neutral without blocks_folder', async () => {
     const made = host({
       trust: 'trusted',
       asked: [{ path: `${DEMO}/vendor/lib`, trust: 'unasked' }],
@@ -256,9 +256,37 @@ describe('other hosts and failures', () => {
     const { container } = await show(made, 'terminal')
     expect(words(container)).toContain('Another folder needs your answer.')
     expect(words(container)).toContain(
-      'What would run from there stays off until it is trusted.',
+      'Some things may stay off until it is trusted.',
     )
+    expect(words(container)).not.toContain('still work')
     expect(words(container)).not.toContain('source control are off')
+  })
+
+  test('on an older host without blocks_folder, starts_here and missing reasons stay neutral and keep diagnostics caution', async () => {
+    for (const [path, reason] of [
+      [`${DEMO}/vendor/lib`, 'starts_here'],
+      [`${DEMO}/vendor/lib`, undefined],
+      ['/home/ada/elsewhere/other', 'starts_here'],
+      ['/home/ada/elsewhere/other', undefined],
+    ] as const) {
+      const made = host({
+        trust: 'trusted',
+        asked: [{ path, trust: 'unasked', ...(reason ? { reason } : {}) }],
+      })
+      const ws = await show(made, 'workspace')
+      expect(words(ws.container)).toContain(
+        'Some things may stay off until it is trusted.',
+      )
+      expect(words(ws.container)).not.toContain('still work')
+      await cleanup()
+
+      const diag = await show(made, 'diagnostics')
+      expect(words(diag.container)).toContain(
+        'Some things may stay off until it is trusted, so an empty list may not mean there are no problems.',
+      )
+      expect(words(diag.container)).not.toContain('still work')
+      await cleanup()
+    }
   })
 
   test('a restriction that could not be saved reads as restricted, warns, and saves again', async () => {
@@ -333,8 +361,7 @@ describe('other hosts and failures', () => {
       .split(' ')
       .map((part) => document.getElementById(part)!.textContent)
     expect(described).toEqual([OTHER, said])
-    // Only something known to run there lets the rest of the folder read as unaffected,
-    // and what the folder depends on holds all of it back.
+    // Without blocks_folder, only known dependencies block everything; starts_here and missing/unknown stay neutral.
     const needed = [
       'main_repository',
       'git_directory',
@@ -344,10 +371,9 @@ describe('other hosts and failures', () => {
     expect(words(container)).toContain(
       needed
         ? 'Language help, run, tests, debug and source control are off.'
-        : reason === 'starts_here'
-          ? 'What would run from there stays off'
-          : 'Some things may stay off until it is trusted.',
+        : 'Some things may stay off until it is trusted.',
     )
+    expect(words(container)).not.toContain('still work')
     expect(words(container).includes('Nothing starts until')).toBe(needed)
   })
 
@@ -560,13 +586,59 @@ describe('other hosts and failures', () => {
     expect(words(container)).toContain(
       'Language help, run, tests, debug and source control are off.',
     )
+    await cleanup()
+
+    const restricted = host({
+      trust: 'trusted',
+      asked: [{ path: AROUND, trust: 'restricted', reason: 'starts_here' }],
+    })
+    const view = await show(restricted)
+    expect(words(view.container)).toContain(
+      'A folder around this one is restricted.',
+    )
+    expect(words(view.container)).not.toContain(
+      'The repository around this folder',
+    )
+  })
+
+  test('a restricted opened folder stays blocked even when every asked entry has blocks_folder: false', async () => {
+    const made = host({
+      trust: 'restricted',
+      asked: [
+        {
+          path: `${DEMO}/vendor/super`,
+          trust: 'unasked',
+          reason: 'submodule_parent',
+          blocks_folder: false,
+        },
+      ],
+    })
+    const ws = await show(made, 'workspace')
+    expect(words(ws.container)).toContain(
+      'Language help, run, tests, debug and source control are off.',
+    )
+    expect(words(ws.container)).not.toContain('still work')
+    await cleanup()
+
+    const diag = await show(made, 'diagnostics')
+    expect(words(diag.container)).toContain(
+      'Language help is off, so an empty list does not mean there are no problems.',
+    )
+    expect(words(diag.container)).not.toContain('still work')
   })
 
   test('does not treat a sibling folder with a shared prefix as around or inside', async () => {
     const sibling = `${DEMO}-other`
     const made = host({
       trust: 'trusted',
-      asked: [{ path: sibling, trust: 'unasked', reason: 'starts_here' }],
+      asked: [
+        {
+          path: sibling,
+          trust: 'unasked',
+          reason: 'starts_here',
+          blocks_folder: false,
+        },
+      ],
     })
     const { container } = await show(made)
     const row = container.querySelector(`[data-folder-path="${sibling}"]`)!
@@ -582,8 +654,18 @@ describe('other hosts and failures', () => {
     const starts = host({
       trust: 'trusted',
       asked: [
-        { path: `${DEMO}/a`, trust: 'unasked', reason: 'starts_here' },
-        { path: `${DEMO}/b`, trust: 'unasked', reason: 'starts_here' },
+        {
+          path: `${DEMO}/a`,
+          trust: 'unasked',
+          reason: 'starts_here',
+          blocks_folder: false,
+        },
+        {
+          path: `${DEMO}/b`,
+          trust: 'unasked',
+          reason: 'starts_here',
+          blocks_folder: false,
+        },
       ],
     })
     const v1 = await show(starts)
@@ -1000,6 +1082,27 @@ describe('other hosts and failures', () => {
         document.querySelector('[data-folder-trust-announcer]')?.textContent ===
         `Not started. Answer for ${AROUND} to turn this on.`,
     )
+    await cleanup()
+
+    // StrictMode mount while another workspace keeps the shared announcer element in the DOM.
+    const other = host({ path: '/home/ada/other', trust: 'trusted' }, 'w2')
+    const { rerender } = await render(
+      <FolderTrustNotice trust={other.trust} surface="workspace" />,
+    )
+    await waitFor(() => document.querySelector('[data-folder-trust-announcer]'))
+    await rerender(
+      <>
+        <FolderTrustNotice trust={other.trust} surface="workspace" />
+        <StrictMode>
+          <FolderTrustNotice trust={made.trust} surface="editor" />
+        </StrictMode>
+      </>,
+    )
+    await waitFor(
+      () =>
+        document.querySelector('[data-folder-trust-announcer]')?.textContent ===
+        `Not started. Answer for ${AROUND} to turn this on.`,
+    )
   })
 
   test('unmounting a workspace clears its refusal text while another workspace stays mounted', async () => {
@@ -1112,17 +1215,94 @@ describe('other hosts and failures', () => {
         document.querySelector('[data-folder-trust-announcer]')?.textContent ===
         `Not started. Answer for ${AROUND} to turn this on.`,
     )
-    // Second refusal for the same path queues the next-tick timer; unmount immediately before it fires.
-    await act(async () => {
-      await first.sdkFetch()('/api/start', { method: 'POST' })
+
+    // Hold delay-0 timers so the second refusal's timer stays genuinely pending across unmount.
+    const realSetTimeout = globalThis.setTimeout
+    const realClearTimeout = globalThis.clearTimeout
+    let nextId = 900_000
+    const pending = new Map<number, () => void>()
+    const cleared: number[] = []
+    globalThis.setTimeout = ((
+      fn: (...args: unknown[]) => void,
+      ms?: number,
+      ...args: unknown[]
+    ) => {
+      if (ms === 0) {
+        const id = ++nextId
+        pending.set(id, () => fn(...args))
+        return id as unknown as ReturnType<typeof setTimeout>
+      }
+      return realSetTimeout(fn, ms, ...args)
+    }) as typeof setTimeout
+    globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+      const numeric = id as unknown as number
+      if (pending.has(numeric)) {
+        pending.delete(numeric)
+        cleared.push(numeric)
+        return
+      }
+      realClearTimeout(id)
+    }) as typeof clearTimeout
+
+    try {
+      await act(async () => {
+        await first.sdkFetch()('/api/start', { method: 'POST' })
+      })
+      // The timer must still be pending and the region cleared right now.
+      expect(pending.size).toBe(1)
+      expect(
+        document.querySelector('[data-folder-trust-announcer]')!.textContent,
+      ).toBe('')
+
+      // Unmount while the timer is genuinely pending.
+      await rerender(pair(false))
+      expect(cleared).toHaveLength(1)
+      expect(pending.size).toBe(0)
+
+      // Flush any timer that was NOT cancelled (catches removing both cancel + callback guard).
+      for (const callback of [...pending.values()]) callback()
+      expect(
+        document.querySelector('[data-folder-trust-announcer]')!.textContent,
+      ).toBe('')
+    } finally {
+      globalThis.setTimeout = realSetTimeout
+      globalThis.clearTimeout = realClearTimeout
+    }
+  })
+
+  test('keeps a panel refusal open across a transient failed refresh of the same folder', async () => {
+    const made = host({ trust: 'trusted' })
+    const { container } = await show(made, 'terminal')
+    made.on((call) => {
+      if (call.url === '/api/start') {
+        made.record.asked = [{ path: AROUND, trust: 'unasked' }]
+        return problem(409, 'folder_restricted', {
+          path: AROUND,
+          trust: 'unasked',
+        })
+      }
+      if (call.url.endsWith('/checkout/trust'))
+        return problem(503, 'folder_trust_unavailable')
+      return undefined
     })
-    await rerender(pair(false))
+
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 15))
+      await made.sdkFetch()('/api/start', { method: 'POST' })
     })
-    expect(
-      document.querySelector('[data-folder-trust-announcer]')!.textContent,
-    ).toBe('')
+    await waitFor(() =>
+      words(container).includes(
+        'could not check whether this folder is trusted.',
+      ),
+    )
+
+    // Recover the same folder via Try again: the panel refusal group must stay open.
+    made.on(() => undefined)
+    await click(buttonNamed(container, 'Try again')!)
+    await waitFor(() =>
+      container.querySelector('[data-folder-trust="trusted"]'),
+    )
+    expect(container.querySelector('[role="group"]')).not.toBeNull()
+    expect(paths(container)).toContain(AROUND)
   })
 
   test('switching the workspace to a different folder resets hide, errors, saved text, and prior refusals', async () => {

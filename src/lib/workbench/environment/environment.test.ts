@@ -202,6 +202,106 @@ describe('the live channel', () => {
     await tick()
     expect(host.count('capabilities')).toBe(before + 1)
   })
+
+  test('drops an overtaken capabilities reply without emitting, and skips reads after dispose', async () => {
+    const host = stubHost([op('scm.status', { ready: false })])
+    const { environment } = testEnvironment(host)
+    await environment.settled()
+
+    let resolveSlow!: (value: unknown) => void
+    let call = 0
+    host.on('capabilities', () => {
+      call += 1
+      if (call === 1) {
+        return new Promise((resolve) => {
+          resolveSlow = resolve
+        })
+      }
+      return {
+        schema: 'theorem-workspace-capabilities/1',
+        workspace_id: 'w1',
+        version: '1.2.3',
+        epoch: 'e2',
+        cursor: '1',
+        granted_by: 'test-host',
+        operations: [op('scm.status', { ready: true })],
+      }
+    })
+
+    const events: string[] = []
+    environment.subscribe((event) => {
+      if (event.type === 'capabilities') events.push(event.type)
+    })
+
+    const slow = environment.refreshCapabilities()
+    const fast = environment.refreshCapabilities()
+    await fast
+    expect(environment.availabilityFor('scm.status').status).toBe('available')
+    expect(events).toHaveLength(1)
+
+    // The earlier slower read returns stale ready: false after the newer one settled.
+    resolveSlow({
+      schema: 'theorem-workspace-capabilities/1',
+      workspace_id: 'w1',
+      version: '1.2.3',
+      epoch: 'e1',
+      cursor: '0',
+      granted_by: 'test-host',
+      operations: [
+        op('scm.status', { ready: false, reason: 'the folder is restricted' }),
+      ],
+    })
+    await slow
+    expect(environment.availabilityFor('scm.status').status).toBe('available')
+    expect(events).toHaveLength(1)
+
+    // After dispose, refreshCapabilities returns immediately without calling the host.
+    const callsBeforeDispose = host.count('capabilities')
+    environment.dispose()
+    await environment.refreshCapabilities()
+    expect(host.count('capabilities')).toBe(callsBeforeDispose)
+  })
+
+  test('bounds refreshCapabilities with a timeout, zero retries, and drops any late reply', async () => {
+    const host = stubHost([op('scm.status', { ready: false })])
+    const { environment } = testEnvironment(host)
+    await environment.settled()
+
+    let resolveLate!: (value: unknown) => void
+    host.on(
+      'capabilities',
+      () =>
+        new Promise((resolve) => {
+          resolveLate = resolve
+        }),
+    )
+    const events: string[] = []
+    environment.subscribe((event) => {
+      if (event.type === 'capabilities') events.push(event.type)
+    })
+
+    await environment.refreshCapabilities({ timeoutMs: 20 })
+    const lastCall = host.calls.filter((c) => c.name === 'capabilities').at(-1)
+    expect(lastCall?.options).toMatchObject({
+      maxRetries: 0,
+      timeoutInSeconds: 0.02,
+    })
+    expect(events).toEqual([])
+
+    // A reply arriving after the timeout is ignored and does not emit.
+    resolveLate({
+      schema: 'theorem-workspace-capabilities/1',
+      workspace_id: 'w1',
+      version: '1.2.3',
+      epoch: 'e9',
+      cursor: '9',
+      granted_by: 'test-host',
+      operations: [op('scm.status', { ready: true })],
+    })
+    await tick()
+    expect(events).toEqual([])
+    expect(environment.availabilityFor('scm.status').status).toBe('unavailable')
+  })
 })
 
 describe('recovery', () => {

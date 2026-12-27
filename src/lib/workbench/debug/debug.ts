@@ -37,7 +37,12 @@ export interface DebugControllerDeps {
    * before this controller existed: a remounted panel passes the one it kept.
    */
   session?: string
-  /** Told of a failed request, so a refusal that names a folder can raise its question. */
+  /**
+   * Told of a failed request, so a refusal that names a folder can raise its question.
+   * Use only with transports that bypass `Environment`'s fetch wrapper (such as the default
+   * `theoremJson`); combining `environment.request` with `folderTrust.noteRefusal` would report
+   * the same refusal twice.
+   */
   onRefusal?: (error: unknown) => void
 }
 

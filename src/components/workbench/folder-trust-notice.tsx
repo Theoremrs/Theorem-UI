@@ -226,12 +226,23 @@ function Notice({
   const question = useRef<HTMLDivElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
 
-  // Switching the opened folder on the same workspace resets strip-local UI state.
-  const folderPath = state.status === 'ready' ? state.folder.path : undefined
-  const [shownFolder, setShownFolder] = useState(folderPath)
-  if (folderPath !== shownFolder) {
-    setShownFolder(folderPath)
+  // Switching to a different folder (or unbinding/unsupported) resets strip-local UI state,
+  // while a transient failed read of the same folder preserves it.
+  const [shownFolder, setShownFolder] = useState<string | undefined>(
+    state.status === 'ready' ? state.folder.path : undefined,
+  )
+  if (state.status === 'ready') {
+    if (state.folder.path !== shownFolder) {
+      setShownFolder(state.folder.path)
+      if (shownFolder !== undefined) {
+        setChosen(undefined)
+        setProblem(undefined)
+        setSaid('')
+      }
+    }
+  } else if (state.status === 'none' || state.status === 'unsupported') {
     if (shownFolder !== undefined) {
+      setShownFolder(undefined)
       setChosen(undefined)
       setProblem(undefined)
       setSaid('')
@@ -360,7 +371,7 @@ function Notice({
   )
   // When the host reports `blocksFolder`, it decides whether an entry blocks starts in this folder.
   // On older hosts without it: keep cautious wording for around and elsewhere dependencies, and stay
-  // neutral (never claiming tools still work) for an inside entry with a dependency reason.
+  // neutral (never claiming tools still work) for everything else.
   const entryBlocks = (entry: FolderEntry): boolean => {
     if (typeof entry.blocksFolder === 'boolean') return entry.blocksFolder
     return (
@@ -369,12 +380,8 @@ function Notice({
         NEEDED.has(entry.reason ?? ''))
     )
   }
-  const entryOnlyThere = (entry: FolderEntry): boolean => {
-    if (typeof entry.blocksFolder === 'boolean') return !entry.blocksFolder
-    if (entry.reason === 'starts_here')
-      return !isAround(entry.path, state.folder.path)
-    return isInside(entry.path, state.folder.path) && !entry.reason
-  }
+  const entryOnlyThere = (entry: FolderEntry): boolean =>
+    entry.blocksFolder === false
   const needed = untrustedAsked.filter(entryBlocks)
   const blocked = state.folder.trust !== 'trusted' || needed.length > 0
   const nonAroundNeeded = needed.some(
