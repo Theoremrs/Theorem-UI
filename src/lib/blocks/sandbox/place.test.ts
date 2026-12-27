@@ -1080,7 +1080,7 @@ test('during the hold, deliberate App changes drop the mark, replaced elements a
   expect(midHoldPlace.fields[0]?.uncommitted).toBe(true)
   next3.release()
 
-  // 4. Typing during the hold after a re-render cleared DOM puts carried text back without a duplicate input.
+  // 4. Typing during the hold after a re-render cleared DOM replays carried text before keydown bubbles, and a direct input skips replay so typed text wins.
   const next4 = revision('<input id="q">')
   const events4: Array<string> = []
   field('#q').addEventListener('input', () => events4.push(field('#q').value))
@@ -1091,7 +1091,7 @@ test('during the hold, deliberate App changes drop the mark, replaced elements a
     new KeyboardEvent('keydown', { key: '8', bubbles: true }),
   )
   expect(field('#q').value).toBe('invoice 7')
-  expect(events4).toEqual([])
+  expect(events4).toEqual(['invoice 7'])
   type('#q', 'invoice 78')
-  expect(events4).toEqual(['invoice 78'])
+  expect(events4).toEqual(['invoice 7', 'invoice 78'])
 })

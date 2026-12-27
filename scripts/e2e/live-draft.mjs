@@ -1775,7 +1775,7 @@ const acceptInField = (threadId, documentId, handoff) => async (press) => {
 }
 
 /** What the new revision holds of the person's place, after `acceptInField`. */
-async function keptPlace(threadId) {
+async function keptPlace(threadId, { duringHold = false } = {}) {
   const { frame } = await usable('v2')
   const look = () =>
     frame.evaluate(() => {
@@ -1798,6 +1798,23 @@ async function keptPlace(threadId) {
     async () => (await look()).focused === 'note',
     10_000,
   ).catch(() => live())
+  if (!duringHold) {
+    // Unsaved fields show their carried text immediately and notify the App
+    // once the 1.5 s restore hold ends.
+    const immediate = await look()
+    check(
+      `${threadId}: carried text is visible immediately before the hold ends`,
+      immediate.note === 'dunes at dusk now' &&
+        immediate.focused === 'note' &&
+        immediate.selection.join() === '2,7',
+      JSON.stringify(immediate),
+    )
+    await until(
+      'the App to hear the carried text after the hold',
+      async () => (await look()).app[0] === 'dunes at dusk now',
+      5_000,
+    ).catch(() => live())
+  }
   const found = await look()
   check(
     `${threadId}: the focused field keeps its text, caret and the keyboard`,
@@ -1806,7 +1823,8 @@ async function keptPlace(threadId) {
   )
   check(
     `${threadId}: what was typed while the new revision was prepared is kept`,
-    found.note === 'dunes at dusk now' && found.app[0] === found.note,
+    found.note === 'dunes at dusk now' &&
+      (duringHold || found.app[0] === found.note),
     JSON.stringify([found.note, found.app[0]]),
   )
   check(
@@ -1822,8 +1840,8 @@ async function keptPlace(threadId) {
   const after = await look()
   check(
     `${threadId}: the next key goes where the caret was`,
-    after.note === 'duXt dusk now',
-    after.note,
+    after.note === 'duXt dusk now' && after.app[0] === 'duXt dusk now',
+    JSON.stringify([after.note, after.app[0]]),
   )
 }
 
@@ -1862,7 +1880,7 @@ scenarios.patchPlain = async () => {
     after.boot !== before.boot && after.clicks <= 1 && after.keys === 0,
     `${clicks} clicks before, ${after.clicks} after`,
   )
-  await keptPlace('patch-plain')
+  await keptPlace('patch-plain', { duringHold: true })
   await shot('patch-plain-2-new-revision')
 }
 

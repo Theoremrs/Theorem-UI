@@ -323,3 +323,58 @@ test('a controlled input re-rendered during the hold stays painted across frames
     window.cancelAnimationFrame = origCancel
   }
 })
+
+test('a keydown that re-renders a controlled input during the hold keeps carried text and selection intact', async () => {
+  const tracker = keepPlace(document, () => true)
+  let rerenderCount = 0
+  function Controlled() {
+    const [, setKeys] = useState(0)
+    const [note, setNote] = useState('')
+    rerenderCount++
+    return (
+      <input
+        id="note"
+        value={note}
+        onKeyDown={() => setKeys((n) => n + 1)}
+        onChange={(event) => setNote(event.target.value)}
+      />
+    )
+  }
+
+  const view = await render(<Controlled />)
+  const input = view.container.querySelector<HTMLInputElement>('#note')!
+  await act(async () =>
+    tracker.restore(
+      {
+        fields: [
+          {
+            keys: ['id:note'],
+            kind: 'input:text',
+            changed: true,
+            value: 'dunes at dusk now',
+            uncommitted: true,
+            unsaved: true,
+            focused: true,
+            selection: { start: 2, end: 7, direction: 'forward' },
+          },
+        ],
+      },
+      undefined,
+      undefined,
+      true,
+    ),
+  )
+  tracker.focus(true)
+  const rendersBefore = rerenderCount
+
+  await act(async () => {
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'X', bubbles: true }),
+    )
+  })
+
+  expect(rerenderCount).toBeGreaterThan(rendersBefore)
+  expect(input.value).toBe('dunes at dusk now')
+  expect(input.selectionStart).toBe(2)
+  expect(input.selectionEnd).toBe(7)
+})

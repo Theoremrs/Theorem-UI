@@ -460,7 +460,7 @@ export function keepPlace(
   // Limits: for up to ~1.5 s after an update, UI the App computes from an
   // `unsaved` field (a counter, a disabled button) can lag until the hold ends;
   // an App that debounces longer than 5 s is not marked `unsaved`.
-  const replayUnsaved = (skip: Element | null = null) => {
+  const replayUnsaved = () => {
     if (inStandby || toReplay.size === 0) return
     const view = document.defaultView
     const fields = [...toReplay]
@@ -471,10 +471,6 @@ export function keepPlace(
       const now = element.value
       if (now !== entry.value && now !== entry.first) {
         dropMarks(element)
-        continue
-      }
-      if (element === skip) {
-        if (now === entry.first) paintValue(element, entry.value)
         continue
       }
       lastInput.set(element, Date.now())
@@ -489,7 +485,7 @@ export function keepPlace(
     }
   }
 
-  const endHold = (skip: Element | null = null) => {
+  const endHold = () => {
     if (inStandby) return
     stopPaint()
     answering = false
@@ -497,7 +493,7 @@ export function keepPlace(
       clearTimeout(quietTimer)
       quietTimer = undefined
     }
-    replayUnsaved(skip)
+    replayUnsaved()
   }
 
   const armQuiet = () => {
@@ -579,28 +575,17 @@ export function keepPlace(
         pendingCommit.delete(element)
       }
     }
-    endHold(element)
+    endHold()
   }
   const engaged = (event: Event) => {
     if (own() || !byPerson(event)) return
     used = true
     const keyEvent = event.type === 'keydown' ? (event as KeyboardEvent) : null
-    const key = keyEvent?.key ?? ''
-    const isEditKey =
-      key.length === 1 ||
-      key === 'Backspace' ||
-      key === 'Delete' ||
-      key === 'Process'
-    const typingIn =
-      keyEvent &&
-      isEditKey &&
-      !keyEvent.ctrlKey &&
-      !keyEvent.metaKey &&
-      !keyEvent.altKey
-        ? asElement(event.target)
-        : null
-    endHold(typingIn)
-    if (!keyEvent || !NAV_KEYS.has(key)) commitUnfocusedPending(event.target)
+    // Replay before any App keydown/pointerdown listener can re-render a
+    // controlled field back to its initial value and wipe the carried text.
+    endHold()
+    if (!keyEvent || !NAV_KEYS.has(keyEvent.key))
+      commitUnfocusedPending(event.target)
   }
   const onComposition = (active: boolean) => (event: Event) => {
     if (byPerson(event)) composing = active

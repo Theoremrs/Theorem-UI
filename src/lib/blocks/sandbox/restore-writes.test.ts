@@ -458,23 +458,25 @@ test('a person button press replays unsaved state synchronously before click, wh
   document.querySelector<HTMLButtonElement>('#go')!.click()
   expect(order).toEqual(['replay:a', 'replay:b', 'click:go'])
 
-  // Case 2: typing in #a skips replaying #a (person's own input is coming) while still replaying #b.
+  // Case 2: direct input (e.g. paste/dictation) in #a skips replaying #a so the person's text wins, while still replaying #b.
   document.body.innerHTML =
     '<input id="a"><input id="b"><button id="go">Go</button>'
   const next2 = keepPlace(document, () => true)
   const replayed: Array<string> = []
-  document.querySelector('#a')!.addEventListener('input', () => {
-    if (!next2.restoring()) replayed.push('a')
+  document.querySelector('#a')!.addEventListener('input', (e) => {
+    if (!next2.restoring())
+      replayed.push(`a:${(e.target as HTMLInputElement).value}`)
   })
-  document.querySelector('#b')!.addEventListener('input', () => {
-    if (!next2.restoring()) replayed.push('b')
+  document.querySelector('#b')!.addEventListener('input', (e) => {
+    if (!next2.restoring())
+      replayed.push(`b:${(e.target as HTMLInputElement).value}`)
   })
   await next2.restore(place, undefined, undefined, true)
   next2.focus(true)
-  document
-    .querySelector('#a')!
-    .dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true }))
-  expect(replayed).toEqual(['b'])
+  const a2 = document.querySelector<HTMLInputElement>('#a')!
+  a2.value = 'pasted'
+  a2.dispatchEvent(new Event('input', { bubbles: true }))
+  expect(replayed).toEqual(['b:two', 'a:pasted'])
 })
 
 test('dirty-checked input handlers (Collection.get guard and local lastSaved cache) save unsaved text after hold', async () => {
