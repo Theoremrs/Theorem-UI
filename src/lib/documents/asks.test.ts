@@ -674,9 +674,9 @@ describe('a run read in steps that carry no content', () => {
       payload: { part: { partId: 'p0', type: 'text', text: 'First.' } },
     }
     eventAnswers = [streamOf(first), refusedRead]
-    const ask = await reopened('First.\n\nThe answer.', 2)
-    expect(ask.status).toBe('failed')
-    expect(ask.reply).toBe('First.\n\nThe answer.')
+    const resumed = await reopened('First.\n\nThe answer.', 2)
+    expect(resumed.status).toBe('failed')
+    expect(resumed.reply).toBe('First.\n\nThe answer.')
   })
 
   test('a reply records how far it reaches, and a full replay renews it', async () => {
