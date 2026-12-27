@@ -5,7 +5,7 @@ import type { ComponentProps, KeyboardEvent, ReactNode } from 'react'
 import { Icon } from '@/components/icons'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { VisibleText } from '@/components/ui/visible-text'
-import { visibleText } from '@/lib/theorem/visible-text'
+import { eachGraphemeCluster, visibleText } from '@/lib/theorem/visible-text'
 import { cn } from '@/lib/utils'
 import { useIsomorphicLayoutEffect } from '../utils/useIsomorphicLayoutEffect'
 import { field, ghostButton, inkButton, liveEnter, mono } from './surfaces'
@@ -25,23 +25,23 @@ const ALLOW_SETTLE_MS = 500
 const LONG_TITLE = 120
 /** Past this length, a screen reader hears that a request waits, not all of it. */
 const ANNOUNCED = 600
+/** Past this many characters a text counts as long however little it draws. */
+const MEASURED = 4096
 
-const graphemeSegmenter =
-  typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
-    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-    : undefined
+/** The length a text draws at, measured only while it is short. */
+function drawnLength(text: string | undefined): number {
+  if (!text) return 0
+  return text.length > MEASURED ? text.length : visibleText(text).length
+}
 
 function briefSubtitleOf(text: string): { cut: boolean; shown: string } {
   const nl = text.indexOf('\n')
   const firstLine = nl === -1 ? text : text.slice(0, nl)
-  const units = graphemeSegmenter
-    ? Array.from(graphemeSegmenter.segment(firstLine), (entry) => entry.segment)
-    : Array.from(firstLine)
   let shown = ''
   let drawn = 0
   let count = 0
   let over = false
-  for (const unit of units) {
+  for (const unit of eachGraphemeCluster(firstLine)) {
     const unitDrawn = visibleText(unit).length
     if (count >= LONG_TITLE || (drawn > 0 && drawn + unitDrawn > LONG_TITLE)) {
       over = true
@@ -50,12 +50,15 @@ function briefSubtitleOf(text: string): { cut: boolean; shown: string } {
     if (unitDrawn > LONG_TITLE) {
       let part = ''
       let partDrawn = 0
-      for (const cp of Array.from(unit).slice(0, LONG_TITLE)) {
+      let cpCount = 0
+      for (const cp of unit) {
+        if (cpCount >= LONG_TITLE) break
         const next = part + cp
         const nextDrawn = visibleText(next).length
         if (partDrawn > 0 && nextDrawn > LONG_TITLE) break
         part = next
         partDrawn = nextDrawn
+        cpCount += 1
       }
       shown = part
       over = true
@@ -232,7 +235,8 @@ export function ApprovalCard({
 }) {
   const titleId = useId()
   const descriptionId = useId()
-  const longTitle = title.length > LONG_TITLE || title.includes('\n')
+  const titleDrawnLength = drawnLength(title)
+  const longTitle = titleDrawnLength > LONG_TITLE || title.includes('\n')
   const named = longTitle
     ? {
         'aria-label':
@@ -307,8 +311,6 @@ export function ApprovalCard({
       option.label !== option.action,
   )
 
-  const drawnLength = (text: string | undefined) =>
-    text ? visibleText(text).length : 0
   const fixedButtonsLength =
     (onDeny ? FIXED_LABELS.deny.length : 0) +
     (onAlwaysAllow ? FIXED_LABELS.alwaysAllow.length : 0) +
@@ -317,8 +319,8 @@ export function ApprovalCard({
   const announcedBriefly =
     state === 'request' &&
     fixedButtonsLength +
+      titleDrawnLength +
       [
-        title,
         subtitle,
         description,
         command,
