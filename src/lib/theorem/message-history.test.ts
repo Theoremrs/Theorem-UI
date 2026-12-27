@@ -122,6 +122,7 @@ test('reload keeps every non-person origin shape while leaving absent or null un
     withTextAndUserInput,
     withEmptyUserInput,
     withNonStringUserInput,
+    withOnlyEmptyUserInput,
   ] = toHistoryMessages([
     {
       ...assistant('user-input-only', [
@@ -194,6 +195,20 @@ test('reload keeps every non-person origin shape while leaving absent or null un
       ]),
       role: 'user',
     },
+    {
+      ...assistant('user-only-empty-input', [
+        {
+          partId: 'ui-5',
+          type: 'user_input',
+          payload: {
+            text: '',
+            status: 'delivered',
+            origin: { kind: 'app', name: 'Board' },
+          },
+        },
+      ]),
+      role: 'user',
+    },
   ])
   expect(withUserInputOnly?.metadata?.custom?.theoremOrigin).toBeUndefined()
   expect(withTextAndUserInput?.metadata?.custom?.theoremOrigin).toEqual({
@@ -207,5 +222,9 @@ test('reload keeps every non-person origin shape while leaving absent or null un
   expect(withNonStringUserInput?.metadata?.custom?.theoremOrigin).toEqual({
     kind: 'other',
     from: 'hubot',
+  })
+  expect(withOnlyEmptyUserInput?.metadata?.custom?.theoremOrigin).toEqual({
+    kind: 'app',
+    name: 'Board',
   })
 })

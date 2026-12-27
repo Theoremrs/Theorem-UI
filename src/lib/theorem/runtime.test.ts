@@ -28,6 +28,7 @@ import {
   cachedCsrfToken,
   clearRefusedOriginSend,
   clearSessionOnSignOut,
+  confirmCurrentSession,
   holdRefusedOriginSend,
   matchesCurrentSession,
   mutateThread,
@@ -2766,6 +2767,317 @@ test('RefusedSend during an in-flight bootstrap(true) waits for refresh, keeps f
     ).toBeNull()
   } finally {
     globalThis.fetch = origFetch
+    clearRefusedOriginSends()
+  }
+})
+
+test('recoverPendingSend coalesces overlapping refreshes, aborts cleanly via signal, and confirmCurrentSession waits across chained and superseded-failing refreshes', async () => {
+  const stagePending = async (threadId: string, text: string) => {
+    bootstrapPrincipal = 'person'
+    bootstrapStatus = undefined
+    await bootstrap(true)
+    const opts: ChatModelRunOptions = {
+      ...options(text),
+      runConfig: {
+        custom: { theoremTurnOptions: { origin: { kind: 'app', name: 'Board' } } },
+      },
+    }
+    lostReplies = 1
+    await expect(drain(runTurn(threadId, opts))).rejects.toThrow()
+  }
+
+  // 1. Overlapping recoverPendingSend calls for the same account both succeed.
+  const thrA = `thread-overlap-a-${crypto.randomUUID()}`
+  const thrB = `thread-overlap-b-${crypto.randomUUID()}`
+  await stagePending(thrA, 'Overlap A')
+  await stagePending(thrB, 'Overlap B')
+
+  let releaseP1!: () => void
+  const gateP1 = new Promise<void>((r) => {
+    releaseP1 = r
+  })
+  let releaseP2!: () => void
+  const gateP2 = new Promise<void>((r) => {
+    releaseP2 = r
+  })
+  let bootIndex = 0
+  const savedFetch = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url
+    const method =
+      init?.method ?? (input instanceof Request ? input.method : 'GET')
+    if (url.endsWith('/bootstrap')) {
+      bootIndex += 1
+      const n = bootIndex
+      if (n === 1) {
+        await gateP1
+        return Response.json({
+          csrfToken: 'csrf-p1',
+          tenantId: 't',
+          principalId: 'person',
+        })
+      }
+      if (n === 2) {
+        await gateP2
+        return Response.json({
+          csrfToken: 'csrf-p2',
+          tenantId: 't',
+          principalId: 'person',
+        })
+      }
+    }
+    if (method === 'POST' && url.includes(`/threads/${thrA}/messages`)) {
+      return Response.json({ run: { runId: 'run-a' } })
+    }
+    if (method === 'POST' && url.includes(`/threads/${thrB}/messages`)) {
+      return Response.json({ run: { runId: 'run-b' } })
+    }
+    return savedFetch(input, init)
+  }) as unknown as typeof fetch
+  try {
+    const recA = recoverPendingSend(thrA, undefined, undefined, true)
+    await waitFor(() => (bootIndex >= 1 ? true : null))
+    const recB = recoverPendingSend(thrB, undefined, undefined, true)
+    await waitFor(() => (bootIndex >= 2 ? true : null))
+    // Resolve P1 first while P2 is still in flight; recA must wait on P2 and succeed.
+    releaseP1()
+    await new Promise((r) => setTimeout(r, 20))
+    releaseP2()
+    expect(await recA).toBe('run-a')
+    expect(await recB).toBe('run-b')
+    expect(pendingSendKey(thrA)).toBeUndefined()
+    expect(pendingSendKey(thrB)).toBeUndefined()
+  } finally {
+    globalThis.fetch = savedFetch
+  }
+
+  // 2. Overlapping refresh interrupted by sign-out still rejects and never resumes.
+  const thrSignOut = `thread-overlap-signout-${crypto.randomUUID()}`
+  await stagePending(thrSignOut, 'Sign out during overlap')
+  let releaseSO1!: () => void
+  const gateSO1 = new Promise<void>((r) => {
+    releaseSO1 = r
+  })
+  let releaseSO2!: () => void
+  const gateSO2 = new Promise<void>((r) => {
+    releaseSO2 = r
+  })
+  let soBoot = 0
+  let soPosted = 0
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url
+    const method =
+      init?.method ?? (input instanceof Request ? input.method : 'GET')
+    if (url.endsWith('/bootstrap')) {
+      soBoot += 1
+      const n = soBoot
+      if (n === 1) await gateSO1
+      if (n === 2) await gateSO2
+      return Response.json({
+        csrfToken: `csrf-so-${n}`,
+        tenantId: 't',
+        principalId: 'person',
+      })
+    }
+    if (method === 'POST' && url.includes(`/threads/${thrSignOut}/messages`)) {
+      soPosted += 1
+      return Response.json({ run: { runId: 'run-so' } })
+    }
+    return savedFetch(input, init)
+  }) as unknown as typeof fetch
+  try {
+    const pendingKey = pendingSendKey(thrSignOut)
+    const recSO = recoverPendingSend(thrSignOut, undefined, undefined, true)
+    await waitFor(() => (soBoot >= 1 ? true : null))
+    const secondBoot = bootstrap(true)
+    await waitFor(() => (soBoot >= 2 ? true : null))
+    releaseSO1()
+    await new Promise((r) => setTimeout(r, 15))
+    clearSessionOnSignOut()
+    releaseSO2()
+    await secondBoot
+    await expect(recSO).rejects.toThrow(/session changed/i)
+    expect(soPosted).toBe(0)
+    expect(pendingSendKey(thrSignOut)).toBe(pendingKey)
+  } finally {
+    globalThis.fetch = savedFetch
+  }
+
+  // 3. Aborting recoverPendingSend rejects that caller immediately while shared bootstrap(true) keeps running.
+  const thrAbort = `thread-signal-abort-${crypto.randomUUID()}`
+  await stagePending(thrAbort, 'Abort caller only')
+  let releaseAbortBoot!: () => void
+  const gateAbortBoot = new Promise<void>((r) => {
+    releaseAbortBoot = r
+  })
+  let abortBootStarted = false
+  let abortPosted = 0
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url
+    const method =
+      init?.method ?? (input instanceof Request ? input.method : 'GET')
+    if (url.endsWith('/bootstrap')) {
+      abortBootStarted = true
+      await gateAbortBoot
+      return Response.json({
+        csrfToken: 'csrf-after-abort',
+        tenantId: 't',
+        principalId: 'person',
+      })
+    }
+    if (method === 'POST' && url.includes(`/threads/${thrAbort}/messages`)) {
+      abortPosted += 1
+      return Response.json({ run: { runId: 'run-abort' } })
+    }
+    return savedFetch(input, init)
+  }) as unknown as typeof fetch
+  try {
+    const controller = new AbortController()
+    const recAborted = recoverPendingSend(
+      thrAbort,
+      undefined,
+      controller.signal,
+      true,
+    )
+    await waitFor(() => (abortBootStarted ? true : null))
+    controller.abort(new Error('caller-cancelled'))
+    // Rejects immediately while bootstrap(true) is still blocked on gateAbortBoot.
+    const abortOutcome = await Promise.race([
+      recAborted.then(
+        () => 'resolved',
+        (e: unknown) => (e instanceof Error ? e.message : String(e)),
+      ),
+      new Promise<string>((r) => setTimeout(() => r('hung'), 150)),
+    ])
+    expect(abortOutcome).toBe('caller-cancelled')
+    expect(abortPosted).toBe(0)
+    // Shared bootstrap(true) still finishes and installs the refreshed session.
+    releaseAbortBoot()
+    await bootstrap(false)
+    expect(cachedCsrfToken()).toBe('csrf-after-abort')
+    expect(matchesCurrentSession({ tenantId: 't', principalId: 'person' })).toBe(
+      true,
+    )
+  } finally {
+    releaseAbortBoot()
+    globalThis.fetch = savedFetch
+  }
+
+  // 4. confirmCurrentSession waits across chained refreshes and keeps true when a superseded refresh rejects after a newer refresh succeeds.
+  let releaseC1!: () => void
+  const gateC1 = new Promise<void>((r) => {
+    releaseC1 = r
+  })
+  let releaseC2!: () => void
+  const gateC2 = new Promise<void>((r) => {
+    releaseC2 = r
+  })
+  let releaseC3!: () => void
+  const gateC3 = new Promise<void>((r) => {
+    releaseC3 = r
+  })
+  let releaseC4!: () => void
+  const gateC4 = new Promise<void>((r) => {
+    releaseC4 = r
+  })
+  let cBoot = 0
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url
+    if (url.endsWith('/bootstrap')) {
+      cBoot += 1
+      const n = cBoot
+      if (n === 1) {
+        await gateC1
+        return Response.json({
+          csrfToken: 'csrf-c1',
+          tenantId: 't',
+          principalId: 'person',
+        })
+      }
+      if (n === 2) {
+        await gateC2
+        return Response.json({
+          csrfToken: 'csrf-c2',
+          tenantId: 't',
+          principalId: 'person',
+        })
+      }
+      if (n === 3) {
+        await gateC3
+        return Response.json({ detail: 'superseded failed' }, { status: 500 })
+      }
+      if (n === 4) {
+        await gateC4
+        return Response.json({
+          csrfToken: 'csrf-c4',
+          tenantId: 't',
+          principalId: 'person',
+        })
+      }
+    }
+    return savedFetch(input, init)
+  }) as unknown as typeof fetch
+  try {
+    // 4A: P1 replaced by P2 before P1 resolves -> confirmCurrentSession loops until P2 finishes.
+    const p1 = bootstrap(true)
+    await waitFor(() => (cBoot >= 1 ? true : null))
+    let chainedSettled = false
+    const chained = confirmCurrentSession({
+      tenantId: 't',
+      principalId: 'person',
+    }).then((ok) => {
+      chainedSettled = true
+      return ok
+    })
+    const p2 = bootstrap(true)
+    await waitFor(() => (cBoot >= 2 ? true : null))
+    releaseC1()
+    await p1
+    await new Promise((r) => setTimeout(r, 20))
+    expect(chainedSettled).toBe(false)
+    releaseC2()
+    await p2
+    expect(await chained).toBe(true)
+
+    // 4B: P3 is superseded by P4 which succeeds, then P3 rejects -> confirmCurrentSession still returns true.
+    const p3 = bootstrap(true).catch(() => undefined)
+    await waitFor(() => (cBoot >= 3 ? true : null))
+    const confirmDuringReject = confirmCurrentSession({
+      tenantId: 't',
+      principalId: 'person',
+    })
+    const p4 = bootstrap(true)
+    await waitFor(() => (cBoot >= 4 ? true : null))
+    releaseC4()
+    await p4
+    expect(matchesCurrentSession({ tenantId: 't', principalId: 'person' })).toBe(
+      true,
+    )
+    releaseC3()
+    await p3
+    expect(await confirmDuringReject).toBe(true)
+  } finally {
+    globalThis.fetch = savedFetch
     clearRefusedOriginSends()
   }
 })

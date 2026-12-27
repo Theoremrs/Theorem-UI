@@ -70,6 +70,7 @@ function briefSubtitleOf(text: string): { cut: boolean; shown: string } {
   const cut = over || nl !== -1
   return { cut, shown: cut ? `${shown}…` : text }
 }
+
 const FIXED_LABELS = {
   deny: 'Deny',
   alwaysAllow: 'Always allow',
@@ -288,11 +289,7 @@ export function ApprovalCard({
           ? asked.revision + 1
           : asked.revision,
       alertEpoch: bumpAlert ? asked.alertEpoch + 1 : asked.alertEpoch,
-      changed: contentChanged
-        ? true
-        : leavingRequest
-          ? false
-          : asked.changed,
+      changed: contentChanged ? true : leavingRequest ? false : asked.changed,
     })
   }
   const allowBlocked = state === 'request' && !allowReady

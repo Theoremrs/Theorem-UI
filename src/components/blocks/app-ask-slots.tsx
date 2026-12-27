@@ -176,6 +176,7 @@ function useRegisterVisibleSlot(
       return
     }
     let width = el.getBoundingClientRect().width
+    let cancelled = false
     const sync = () =>
       setHostSlot(
         slotId,
@@ -187,7 +188,30 @@ function useRegisterVisibleSlot(
             getComputedStyle(el).visibility !== 'hidden'),
         conversation,
       )
-    sync()
+    const styleObs =
+      typeof MutationObserver === 'undefined'
+        ? undefined
+        : new MutationObserver(sync)
+    const watchAncestors = () => {
+      if (!styleObs) return
+      styleObs.disconnect()
+      for (let node = el.parentElement; node; node = node.parentElement) {
+        styleObs.observe(node, {
+          attributes: true,
+          attributeFilter: ['style', 'class'],
+        })
+      }
+    }
+    const refresh = () => {
+      watchAncestors()
+      sync()
+    }
+    refresh()
+    queueMicrotask(() => {
+      if (cancelled) return
+      if (!width) width = el.getBoundingClientRect().width
+      refresh()
+    })
     const resize =
       typeof ResizeObserver === 'undefined'
         ? undefined
@@ -196,12 +220,14 @@ function useRegisterVisibleSlot(
             if (!entry) return
             width =
               entry.borderBoxSize[0]?.inlineSize ?? entry.contentRect.width
-            sync()
+            refresh()
           })
     resize?.observe(el)
-    const unsubInert = subscribeInert(sync)
+    const unsubInert = subscribeInert(refresh)
     return () => {
+      cancelled = true
       resize?.disconnect()
+      styleObs?.disconnect()
       unsubInert()
       setHostSlot(slotId, false, false, conversation)
     }

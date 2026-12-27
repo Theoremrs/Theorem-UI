@@ -33,6 +33,11 @@ export function theorem(): TheoremClient {
 function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise
   void promise.catch(() => undefined)
+  if (signal.aborted) {
+    return Promise.reject(
+      signal.reason instanceof Error ? signal.reason : new Error('Aborted'),
+    )
+  }
   let stop = () => {}
   const aborted = new Promise<never>((_, reject) => {
     const onAbort = () =>
@@ -57,7 +62,10 @@ export async function recoverPendingSend(
     throw new Error('The owner of this saved send could not be verified.')
   }
   abortSignal?.throwIfAborted()
-  const session = await raceAbort(bootstrap(true), abortSignal)
+  let session = await raceAbort(bootstrap(true), abortSignal)
+  while (!isCurrentBootstrap(session) && bootstrapPromise) {
+    session = await raceAbort(bootstrapPromise, abortSignal)
+  }
   if (!isCurrentBootstrap(session)) {
     throw new Error('The signed-in session changed before this saved send could resume.')
   }
@@ -133,7 +141,7 @@ export function matchesCurrentSession(owner?: SendOwner): boolean {
 export async function confirmCurrentSession(owner?: SendOwner): Promise<boolean> {
   while (!authoritativeBootstrap && bootstrapPromise) {
     const pending = bootstrapPromise
-    if (!(await pending.then(() => true, () => false))) return false
+    await pending.catch(() => undefined)
     if (bootstrapPromise === pending) break
   }
   return matchesCurrentSession(owner)

@@ -25,7 +25,11 @@ import { bootstrap, theorem } from '@/lib/theorem/client'
 import { useDossierQueue } from '@/lib/theorem/dossier-queue'
 import { ORIGIN_METADATA } from '@/lib/theorem/message-origin'
 import { AppAskConfirm } from './app-ask-confirm'
-import { ArtifactRuntimeHostAppAsk, ComposerAppAsk } from './app-ask-slots'
+import {
+  ArtifactRuntimeHostAppAsk,
+  ComposerAppAsk,
+  publishPendingAsk,
+} from './app-ask-slots'
 import { connectAppFrame } from '../../../test/blocks/app-frame'
 import { appDocumentFixture } from '../../../test/blocks/app-documents'
 import {
@@ -1900,22 +1904,44 @@ test('a composer slot first rendered in a detached portal, attached, moved, or h
       ),
     )
 
-    // 3. visibility: hidden on an ancestor hides the composer slot even without inert.
+    // 3. visibility: hidden on an ancestor hides the composer slot without touching inert or calling notifyLayout().
+    await act(async () => {
+      second.removeAttribute('inert')
+    })
+    await waitFor(() =>
+      view.container.querySelector(
+        '[data-slot="sheet-second"] [data-slot="app-ask-confirm"]',
+      ),
+    )
     await act(async () => {
       second.style.visibility = 'hidden'
-      second.removeAttribute('inert')
-      notifyLayout()
     })
-    expect(
+    await waitFor(() =>
       view.container.querySelector(
         '[data-slot="host-wrap"] [data-slot="app-ask-confirm"]',
       ),
-    ).not.toBeNull()
+    )
     expect(
       view.container.querySelector(
         '[data-slot="sheet-second"] [data-slot="app-ask-confirm"]',
       ),
     ).toBeNull()
+    await act(async () => {
+      second.style.visibility = ''
+    })
+    await waitFor(() =>
+      view.container.querySelector(
+        '[data-slot="sheet-second"] [data-slot="app-ask-confirm"]',
+      ),
+    )
+    await act(async () => {
+      second.style.visibility = 'hidden'
+    })
+    await waitFor(() =>
+      view.container.querySelector(
+        '[data-slot="host-wrap"] [data-slot="app-ask-confirm"]',
+      ),
+    )
 
     await click(
       buttonNamed(
@@ -2015,5 +2041,163 @@ test('AppAskConfirm keeps a fast second Space press blocked when held before the
     expect(sends).toBe(0)
   } finally {
     timers.restore()
+  }
+})
+
+test('ComposerAppAsk reacts to ancestor style.visibility on a detached portal without inert or resize, does not mutate ancestors in a loop, and disconnects the shared inert observer when the last slot unmounts', async () => {
+  const sent: Array<AppendMessage> = []
+  const origRect = HTMLElement.prototype.getBoundingClientRect
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    return new DOMRect(0, 0, this.isConnected ? 600 : 0, 0)
+  }
+
+  // Track shared documentElement inert MutationObserver connections/disconnections.
+  const origObserve = MutationObserver.prototype.observe
+  const origDisconnect = MutationObserver.prototype.disconnect
+  const inertObservers = new Set<MutationObserver>()
+  let inertDisconnects = 0
+  MutationObserver.prototype.observe = function (
+    target: Node,
+    options?: MutationObserverInit,
+  ) {
+    if (
+      target === document.documentElement &&
+      options?.attributeFilter?.includes('inert')
+    ) {
+      inertObservers.add(this)
+    }
+    return origObserve.call(this, target, options)
+  }
+  MutationObserver.prototype.disconnect = function () {
+    if (inertObservers.has(this)) inertDisconnects += 1
+    return origDisconnect.call(this)
+  }
+
+  function DetachedPortal({ showHost }: { showHost: boolean }) {
+    const [layer] = useState(() => {
+      const div = document.createElement('div')
+      div.style.display = 'contents'
+      return div
+    })
+    const sheetRef = useRef<HTMLDivElement | null>(null)
+    useLayoutEffect(() => {
+      if (sheetRef.current && layer.parentElement !== sheetRef.current) {
+        sheetRef.current.append(layer)
+      }
+    }, [layer])
+    return (
+      <Conversation threadId="thread-vis-only" running={false} sent={sent}>
+        <div data-slot="dock-overlay" ref={sheetRef} />
+        {createPortal(<ComposerAppAsk />, layer)}
+        {showHost ? (
+          <div data-slot="host-wrap">
+            <ArtifactRuntimeHostAppAsk />
+          </div>
+        ) : null}
+      </Conversation>
+    )
+  }
+
+  let unpub: (() => void) | undefined
+  let ancestorMutations = 0
+  let watchOverlay: MutationObserver | undefined
+  try {
+    const view = await render(<DetachedPortal showHost />)
+    // Wait a microtask (no ResizeObserver notification!) so post-mount refresh runs.
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(inertObservers.size).toBe(1)
+
+    unpub = publishPendingAsk({
+      id: 'ask-vis-only',
+      documentId: 'doc-1',
+      conversation: 'thread-vis-only',
+      origin: { kind: 'app', name: 'Dock App' },
+      text: 'Hide by visibility only',
+      onSend: () => {},
+      onCancel: () => {},
+    })
+    await waitFor(() =>
+      view.container.querySelector(
+        '[data-slot="dock-overlay"] [data-slot="app-ask-confirm"]',
+      ),
+    )
+
+    const overlay = view.container.querySelector<HTMLElement>(
+      '[data-slot="dock-overlay"]',
+    )!
+    watchOverlay = new MutationObserver((records) => {
+      ancestorMutations += records.length
+    })
+    watchOverlay.observe(overlay, {
+      attributes: true,
+      attributeFilter: ['style', 'class'],
+    })
+
+    // Toggle style.visibility = hidden and back WITHOUT inert and WITHOUT resize.
+    await act(async () => {
+      overlay.style.visibility = 'hidden'
+    })
+    await waitFor(() =>
+      view.container.querySelector(
+        '[data-slot="host-wrap"] [data-slot="app-ask-confirm"]',
+      ),
+    )
+    expect(
+      view.container.querySelector(
+        '[data-slot="dock-overlay"] [data-slot="app-ask-confirm"]',
+      ),
+    ).toBeNull()
+
+    await act(async () => {
+      overlay.style.visibility = ''
+    })
+    await waitFor(() =>
+      view.container.querySelector(
+        '[data-slot="dock-overlay"] [data-slot="app-ask-confirm"]',
+      ),
+    )
+    expect(
+      view.container.querySelector(
+        '[data-slot="host-wrap"] [data-slot="app-ask-confirm"]',
+      ),
+    ).toBeNull()
+    // Only the two intentional style.visibility changes happened on the ancestor (no loop).
+    expect(ancestorMutations).toBe(2)
+
+    // Unmounting one of two slots keeps the shared inert observer connected.
+    await view.rerender(<DetachedPortal showHost={false} />)
+    expect(inertDisconnects).toBe(0)
+
+    // Unmounting the last slot disconnects the shared inert observer.
+    await view.unmount()
+    expect(inertDisconnects).toBe(1)
+
+    // Mounting a fresh slot reconnects a new shared inert observer.
+    const view2 = await render(<DetachedPortal showHost />)
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(inertObservers.size).toBe(2)
+    const overlay2 = view2.container.querySelector<HTMLElement>(
+      '[data-slot="dock-overlay"]',
+    )!
+    await act(async () => {
+      overlay2.setAttribute('inert', '')
+    })
+    await waitFor(() =>
+      view2.container.querySelector(
+        '[data-slot="host-wrap"] [data-slot="app-ask-confirm"]',
+      ),
+    )
+    await view2.unmount()
+    expect(inertDisconnects).toBe(2)
+  } finally {
+    watchOverlay?.disconnect()
+    unpub?.()
+    MutationObserver.prototype.observe = origObserve
+    MutationObserver.prototype.disconnect = origDisconnect
+    HTMLElement.prototype.getBoundingClientRect = origRect
   }
 })

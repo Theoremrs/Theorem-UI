@@ -5,6 +5,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { VisibleText } from '@/components/ui/visible-text'
 import { LONG_LINE_LIMIT } from '@/lib/theorem/visible-text'
 import { ApprovalCard } from './approval-card'
+import { useVisibleSettle } from '../utils/use-visible-settle'
 import { cleanup, click, render } from '../../../../test/blocks/render'
 
 afterEach(async () => {
@@ -1534,4 +1535,40 @@ test('leaving request after a content change clears the changed notice when retu
     container.querySelector('[data-slot="approval-card-change-notice"]')
       ?.textContent,
   ).toBe('')
+})
+
+test('useVisibleSettle clears readiness on null so returning to the same key never renders ready before 500 ms', async () => {
+  const seen: Array<boolean> = []
+  function Probe({
+    settleKey,
+    onSample,
+  }: {
+    settleKey: string | null
+    onSample: (ready: boolean) => void
+  }) {
+    const ready = useVisibleSettle(settleKey)
+    onSample(ready)
+    return <span data-slot="ready">{String(ready)}</span>
+  }
+  const sample = (ready: boolean) => {
+    seen.push(ready)
+  }
+  const { container, rerender } = await render(
+    <Probe settleKey="k1" onSample={sample} />,
+  )
+  const read = () => container.querySelector('[data-slot="ready"]')!.textContent
+  expect(read()).toBe('false')
+  await wait(550)
+  expect(read()).toBe('true')
+
+  await rerender(<Probe settleKey={null} onSample={sample} />)
+  expect(read()).toBe('false')
+
+  // Returning to the exact same key ('k1') must not render ready even for a single frame.
+  seen.length = 0
+  await rerender(<Probe settleKey="k1" onSample={sample} />)
+  expect(seen).not.toContain(true)
+  expect(read()).toBe('false')
+  await wait(550)
+  expect(read()).toBe('true')
 })
