@@ -45,6 +45,7 @@ afterEach(async () => {
   await cleanup()
   window.fetch = realFetch
   useActiveMemoryFork.setState({ byThread: {}, nextNewThreadFork: null })
+  window.localStorage.clear()
   releaseAll()
 })
 
@@ -570,4 +571,82 @@ test('A7: a change of width keeps the comparison and what was typed into it', as
   )
   expect(named(seen, '/api/memory/v1/forks/preview')).toHaveLength(1)
   expect(named(seen, '/api/memory/v1/forks')).toHaveLength(1)
+})
+
+/* A kept comparison is found again: only its id is stored, per account. */
+
+const KEPT_KEY = 'theorem.kept-forks:t1:p1'
+const HELD = 'fork:person:person:noor'
+
+const reopen = async (compareReply: () => Response | object) => {
+  const seen = stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/compare')) return compareReply()
+    if (url.pathname === '/api/memory/v1/forks/preview') return preview()
+    if (url.pathname === '/api/memory/v1/forks') return created
+    return undefined
+  })
+  const records = window.fetch
+  const crm = fixtureFetch(createFixtureServer())
+  window.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+    String(input instanceof Request ? input.url : input).includes('/graphql')
+      ? crm(input, init)
+      : records(input, init)) as typeof fetch
+  const { container } = await mountWithRouter(() => (
+    <WithoutView subject="person:person:noor" />
+  ))
+  return { container, seen }
+}
+
+test('after a reload, Try without offers the comparison that was kept', async () => {
+  window.localStorage.setItem(KEPT_KEY, JSON.stringify({ [HELD]: 'fork:noor' }))
+  const { container, seen } = await reopen(() => compare())
+  const openKept = await waitFor(() =>
+    buttonNamed(container, 'Open the kept comparison'),
+  )
+  expect(named(seen, '/api/memory/v1/forks/preview')).toHaveLength(0)
+  await click(openKept)
+  await waitFor(() =>
+    container.textContent.includes('Evidence comparison only.'),
+  )
+  expect(named(seen, '/api/memory/v1/forks/fork%3Anoor/compare')).toHaveLength(
+    1,
+  )
+})
+
+test('a kept comparison the server dropped is forgotten and said so', async () => {
+  window.localStorage.setItem(KEPT_KEY, JSON.stringify({ [HELD]: 'fork:noor' }))
+  const { container } = await reopen(() =>
+    problem(410, 'This fork has expired'),
+  )
+  await click(
+    await waitFor(() => buttonNamed(container, 'Open the kept comparison')),
+  )
+  await waitFor(() => buttonNamed(container, 'Leave'))
+  expect(window.localStorage.getItem(KEPT_KEY)).toBe('{}')
+})
+
+test("another account's kept comparison is not offered", async () => {
+  window.localStorage.setItem(
+    'theorem.kept-forks:t2:p2',
+    JSON.stringify({ [HELD]: 'fork:other' }),
+  )
+  const { container, seen } = await reopen(() => compare())
+  await waitFor(() => named(seen, '/api/memory/v1/forks/preview').length === 1)
+  expect(buttonNamed(container, 'Open the kept comparison')).toBeUndefined()
+})
+
+test('keeping a comparison with unapplied edits says they are not kept', async () => {
+  const unresolved = sampleAssessment({
+    issueKey: 'issue:u',
+    predicate: 'role',
+    displayValue: 'Lead',
+  })
+  const { container } = await open(compare({ unresolved: [unresolved] }))
+  await click(byLabel(container, 'Change role')!)
+  await waitFor(() =>
+    container.textContent.includes('Edits you have not applied are not kept.'),
+  )
+  await click(buttonNamed(container, 'Keep for later')!)
+  const stored = window.localStorage.getItem(KEPT_KEY)
+  expect(stored ?? '').not.toContain('Lead')
 })

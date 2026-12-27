@@ -61,6 +61,7 @@ import { release, useHeld } from './held-state'
 import { builtInName } from './model'
 import { crmKeys } from './queries'
 import { useCrmRecordSearch } from './record-search'
+import { forgetKeptFork, keepFork, useKeptFork } from './kept-forks'
 import { ListTable, PageHeader } from './table-frame'
 import type { ListColumn } from './table-frame'
 import { Tag } from './twenty/tag'
@@ -597,6 +598,7 @@ const isGone = (error: unknown) =>
 function forgetIfGone(forkId: string, error: unknown) {
   if (isGone(error)) {
     useActiveMemoryFork.getState().forget(forkId)
+    forgetKeptFork(forkId)
   }
 }
 
@@ -795,6 +797,7 @@ function ForkOutcomeView({
     mutationFn: () => discardMemoryFork(fork.forkId),
     onSuccess: () => {
       useActiveMemoryFork.getState().forget(fork.forkId)
+      forgetKeptFork(fork.forkId)
       onDiscarded('Comparison discarded. Your memory is unchanged.')
     },
   })
@@ -802,7 +805,12 @@ function ForkOutcomeView({
   const incognito = useIncognitoMode((s) => incognitoHolds(s, activeThreadKey))
   const navigate = useNavigate()
   const activateFork = () => {
-    const active = buildActiveFork(fork, label, summary)
+    // A reopened comparison learns how complete it is from its results.
+    const active = buildActiveFork(
+      { ...fork, isolationMode: compare?.isolationMode ?? fork.isolationMode },
+      label,
+      summary,
+    )
     const store = useActiveMemoryFork.getState()
     if (activeThreadKey) {
       store.set(activeThreadKey, active)
@@ -837,7 +845,10 @@ function ForkOutcomeView({
           ready={Boolean(compare) && !incognito}
           onLeave={onLeave}
           onChat={activateFork}
-          onKeep={onKeep}
+          onKeep={() => {
+            setEdits({})
+            onKeep()
+          }}
           onDiscard={() => setConfirming(true)}
         />
       </PageHeader>
@@ -851,6 +862,11 @@ function ForkOutcomeView({
         <p className="text-ink-muted">End Incognito to chat this way.</p>
       )}
       {children}
+      {Object.keys(edits).length > 0 && (
+        <p className="px-3 text-ink-muted">
+          Edits you have not applied are not kept.
+        </p>
+      )}
       {compare && (
         <ComparisonResults
           compare={compare}
@@ -966,7 +982,10 @@ function useForkScope(
 
   const createMut = useMutation({
     mutationFn: (next: ForkScope) => createMemoryFork(buildForkRequest(next)),
-    onSuccess: (created) => hold({ fork: created, discardedNotice: null }),
+    onSuccess: (created) => {
+      keepFork(heldKey, created.forkId)
+      hold({ fork: created, discardedNotice: null })
+    },
   })
 
   const change = (next: Partial<ForkScope>) => {
@@ -1097,7 +1116,7 @@ function CreatedFork({
  * needs the person's say: every match certain and isolation complete.
  */
 function useStartOnSubject(
-  hasSubject: boolean,
+  ready: boolean,
   {
     scope,
     previewed,
@@ -1105,13 +1124,15 @@ function useStartOnSubject(
     previewMut,
     createMut,
   }: ReturnType<typeof useForkScope>,
+  /** One is already kept: the person says whether to make another. */
+  kept: boolean,
 ) {
   const started = useRef(false)
   useEffect(() => {
     // What is already held was started before the width changed.
-    if (!hasSubject || started.current) return
+    if (!ready || started.current) return
     started.current = true
-    if (previewed || fork) return
+    if (previewed || fork || kept) return
     previewMut.mutate(scope, {
       onSuccess: ({ preview }) => {
         if (
@@ -1123,7 +1144,7 @@ function useStartOnSubject(
     })
     // Once, for the subject the view was opened on; the view is keyed by it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasSubject])
+  }, [ready])
 }
 
 /** Choosing what to leave out, and seeing what that covers before it is made. */
@@ -1181,6 +1202,67 @@ function ForkSetup({
   )
 }
 
+/**
+ * A comparison kept from before, reopened from its id alone. What the server
+ * does not give back with its results (its scope, its expiry) is left unsaid,
+ * and the server refuses it once it is gone.
+ */
+function useResumed(heldKey: string, keptId: string | undefined) {
+  const [forkId, setForkId] = useHeld<string>(`${heldKey}:resumed`, '')
+  const [declined, setDeclined] = useHeld(`${heldKey}:declined`, false)
+  const fork: MemoryForkView | undefined = forkId
+    ? {
+        forkId,
+        baseGraphVersion: 0,
+        policyEpoch: 0,
+        strictIsolationVerified: false,
+        isolationMode: 'limited',
+        untraceableReasons: [],
+        scopePreview: {
+          resolvedAliases: [],
+          linkedAccounts: [],
+          coauthoredItems: 0,
+          indirectDependents: 0,
+          ambiguousMatches: [],
+        },
+        expiresAt: '9999-12-31T00:00:00Z',
+      }
+    : undefined
+  return {
+    fork,
+    offered: Boolean(keptId) && !declined,
+    open: () => setForkId(keptId!),
+    decline: () => {
+      setForkId('')
+      setDeclined(true)
+    },
+  }
+}
+
+function KeptOffer({
+  name,
+  onOpen,
+  onNew,
+}: {
+  name: string
+  onOpen: () => void
+  onNew: () => void
+}) {
+  return (
+    <div className="flex flex-col items-start gap-2 px-3 py-3">
+      <p className="text-ink">You kept a comparison without {name}.</p>
+      <span className="flex flex-wrap gap-1.5">
+        <Button size="sm" onClick={onOpen}>
+          Open the kept comparison
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onNew}>
+          Start a new one
+        </Button>
+      </span>
+    </div>
+  )
+}
+
 export function ForkCompare({
   heldKey = 'fork:chosen',
   defaultExcludePersonId = '',
@@ -1215,20 +1297,34 @@ export function ForkCompare({
     discard(message)
     if (hasSubject) back()
   }
-  useStartOnSubject(hasSubject, setup)
+  const kept = useKeptFork(heldKey)
+  const resumed = useResumed(heldKey, fork ? undefined : kept.forkId)
+  const offered = hasSubject && !fork && !resumed.fork && resumed.offered
+  useStartOnSubject(hasSubject && kept.known, setup, Boolean(kept.forkId))
 
   return (
     <section
       aria-label="Try without"
       className="flex h-full min-w-0 flex-col bg-background text-xs"
     >
-      {!fork && (
+      {!fork && !resumed.fork && (
         <>
           <PageHeader
             icon={<GitBranch aria-hidden />}
             title={subjectName ? `Try without ${subjectName}` : 'Try without'}
           />
-          <ForkSetup setup={setup} hasSubject={hasSubject} />
+          {offered ? (
+            <KeptOffer
+              name={subjectName}
+              onOpen={resumed.open}
+              onNew={() => {
+                resumed.decline()
+                previewMut.mutate(scope)
+              }}
+            />
+          ) : (
+            <ForkSetup setup={setup} hasSubject={hasSubject} />
+          )}
         </>
       )}
       {fork && request && (
@@ -1241,6 +1337,24 @@ export function ForkCompare({
           onDiscarded={leave}
           onKeep={back}
           onLeave={() => leave('This comparison has expired.')}
+        />
+      )}
+      {!fork && resumed.fork && (
+        <ForkOutcomeView
+          fork={resumed.fork}
+          label={`Without ${subjectName}`}
+          summary={subjectName}
+          heldKey={heldKey}
+          activeThreadKey={activeThreadKey}
+          onDiscarded={(message) => {
+            resumed.decline()
+            leave(message)
+          }}
+          onKeep={back}
+          onLeave={() => {
+            resumed.decline()
+            leave('This comparison has expired.')
+          }}
         />
       )}
       <div className="shrink-0 px-3 empty:hidden [&>*]:py-1.5">
