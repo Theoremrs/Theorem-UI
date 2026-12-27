@@ -6480,6 +6480,185 @@ mod tests {
                 "switch_account={switch_account}: no shell may auto-start after switch: {after_switch_fx:?}"
             );
         }
+
+        // 5. Account change before any workspace is named drops pending auto_start and
+        // pending_opener (both direct a1->a2 and signed-out in between a1->""->a2), while the
+        // first naming of an account from empty keeps them.
+        for sign_out_in_between in [false, true] {
+            let mut c = core();
+            granted(&mut c, &["terminal", "terminal.native", "environment"]);
+            c.update(Msg::Host(HostMessage::AccountChanged {
+                account: "a1".into(),
+            }));
+            let (said, sync_fx) = agent_json(&mut c, "shell.new", "run-pre-ws-acct", None);
+            assert_eq!(said["outcome"], "accepted", "{said}");
+            assert!(sync_fx.is_empty());
+            let mut after_fx = Vec::new();
+            if sign_out_in_between {
+                after_fx.extend(c.update(Msg::Host(HostMessage::AccountChanged {
+                    account: String::new(),
+                })));
+            }
+            after_fx.extend(c.update(Msg::Host(HostMessage::AccountChanged {
+                account: "a2".into(),
+            })));
+            after_fx.extend(c.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: "w2".into(),
+                environment: None,
+            })));
+            after_fx.extend(c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w2".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![],
+                adoption: None,
+            })));
+            after_fx.extend(c.update(Msg::Tick));
+            assert!(
+                !after_fx
+                    .iter()
+                    .any(|e| matches!(e.body, EffectBody::TerminalOpen(_))),
+                "sign_out={sign_out_in_between}: account change before workspace must drop pending start: {after_fx:?}"
+            );
+        }
+        {
+            let mut c = core();
+            granted(&mut c, &["terminal", "terminal.native", "environment"]);
+            let (said, sync_fx) = agent_json(&mut c, "shell.new", "run-first-acct", None);
+            assert_eq!(said["outcome"], "accepted", "{said}");
+            assert!(sync_fx.is_empty());
+            let mut fx = Vec::new();
+            fx.extend(c.update(Msg::Host(HostMessage::AccountChanged {
+                account: "a1".into(),
+            })));
+            fx.extend(c.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: "w1".into(),
+                environment: Some("e1".into()),
+            })));
+            fx.extend(c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w1".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![],
+                adoption: None,
+            })));
+            fx.extend(c.update(Msg::Tick));
+            let opens: Vec<_> = fx
+                .iter()
+                .filter(|e| matches!(e.body, EffectBody::TerminalOpen(_)))
+                .collect();
+            assert_eq!(
+                opens.len(),
+                1,
+                "first account naming from empty must keep pending start: {fx:?}"
+            );
+            assert_eq!(
+                opens[0].actor,
+                Actor::Agent {
+                    run_id: "run-first-acct".into()
+                }
+            );
+        }
+
+        // 6. Same account and workspace gaining its first environment (None -> Some) while
+        // Choosing preserves auto_start and pending_opener for both person and agent; other
+        // transitions (Some -> None, Some(e1) -> Some(e2), workspace change, account change)
+        // still drop it.
+        for by_agent in [false, true] {
+            let mut c = core();
+            granted(&mut c, &["terminal", "terminal.native", "environment"]);
+            c.update(Msg::Host(HostMessage::AccountChanged {
+                account: "a1".into(),
+            }));
+            c.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: "w".into(),
+                environment: None,
+            }));
+            if by_agent {
+                let (said, sync_fx) = agent_json(&mut c, "shell.new", "run-env-first", None);
+                assert_eq!(said["outcome"], "accepted", "{said}");
+                assert!(sync_fx.is_empty());
+                assert!(
+                    c.model.keys_held(),
+                    "agent shell.new holds keys when focusing the new shell"
+                );
+            } else {
+                let (_, sync_fx) = c.person_act("shell.new", None);
+                assert!(sync_fx.is_empty());
+                assert!(!c.model.keys_held());
+            }
+            let mut fx = Vec::new();
+            fx.extend(c.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: "w".into(),
+                environment: Some("e1".into()),
+            })));
+            fx.extend(c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![],
+                adoption: None,
+            })));
+            fx.extend(c.update(Msg::Tick));
+            let opens: Vec<_> = fx
+                .iter()
+                .filter(|e| matches!(e.body, EffectBody::TerminalOpen(_)))
+                .collect();
+            assert_eq!(
+                opens.len(),
+                1,
+                "by_agent={by_agent}: None -> Some on same workspace must keep pending start: {fx:?}"
+            );
+            assert_eq!(
+                opens[0].actor,
+                if by_agent {
+                    Actor::Agent {
+                        run_id: "run-env-first".into(),
+                    }
+                } else {
+                    Actor::Human
+                }
+            );
+            assert_eq!(c.model.keys_held(), by_agent);
+        }
+        for (label, start_env, next_acct, next_ws, next_env) in [
+            ("some_to_none", Some("e1"), "a1", "w", None),
+            ("e1_to_e2", Some("e1"), "a1", "w", Some("e2")),
+            ("ws_change", None, "a1", "w2", Some("e1")),
+            ("acct_change_same_ws", None, "a2", "w", Some("e1")),
+        ] {
+            let mut c = core();
+            granted(&mut c, &["terminal", "terminal.native", "environment"]);
+            c.update(Msg::Host(HostMessage::AccountChanged {
+                account: "a1".into(),
+            }));
+            c.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: "w".into(),
+                environment: start_env.map(str::to_owned),
+            }));
+            let (said, sync_fx) = agent_json(&mut c, "shell.new", "run-drop-env", None);
+            assert_eq!(said["outcome"], "accepted", "{label}: {said}");
+            assert!(sync_fx.is_empty());
+            let mut fx = Vec::new();
+            if next_acct != "a1" {
+                fx.extend(c.update(Msg::Host(HostMessage::AccountChanged {
+                    account: next_acct.into(),
+                })));
+            }
+            fx.extend(c.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: next_ws.into(),
+                environment: next_env.map(str::to_owned),
+            })));
+            fx.extend(c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: next_ws.into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![],
+                adoption: None,
+            })));
+            fx.extend(c.update(Msg::Tick));
+            assert!(
+                !fx.iter()
+                    .any(|e| matches!(e.body, EffectBody::TerminalOpen(_))),
+                "{label}: transition must still drop pending auto_start: {fx:?}"
+            );
+        }
     }
 
     #[test]
@@ -6894,6 +7073,43 @@ mod tests {
                 Actor::Agent {
                     run_id: "run-5e".into()
                 }
+            );
+        }
+
+        // 6F: When `try_send` returns false on `threads.admit` (e.g., in-flight table full),
+        // no admit claim is inserted and a later admitted session list does not auto-open it.
+        {
+            let mut c = setup_unadmitted("s-full");
+            let threads_id = panel_id_of(&c, "threads");
+            for _ in 0..theorem_workbench_core::model::IN_FLIGHT_LIMIT {
+                let _ = c.person_act("threads.new", Some(&threads_id));
+            }
+            let (_, admit_fx) = agent_json(&mut c, "threads.admit", "run-full", Some(&threads_id));
+            assert!(
+                !admit_fx
+                    .iter()
+                    .any(|e| matches!(e.body, EffectBody::TerminalAdmit(_))),
+                "full in-flight table must refuse emitting TerminalAdmit: {admit_fx:?}"
+            );
+            if c.model.keys_held() {
+                c.key(KeyInput::new(Key::Esc, Mods::empty()));
+            }
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![make_terminal_session("s-full", true)],
+                adoption: None,
+            }));
+            let tick_fx = c.update(Msg::Tick);
+            assert!(
+                !c.model.keys_held(),
+                "failed try_send must not leave a claim that holds keys"
+            );
+            assert!(
+                !tick_fx
+                    .iter()
+                    .any(|e| matches!(e.body, EffectBody::TerminalAttach(_))),
+                "failed try_send must not insert a claim that auto-opens later: {tick_fx:?}"
             );
         }
     }

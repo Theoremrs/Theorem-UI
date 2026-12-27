@@ -1208,4 +1208,119 @@ mod tests {
         assert!(Arrangements::from_text("{\"schema\": \"x\"}").is_err());
         assert!(Arrangements::from_text("").unwrap().0.is_empty());
     }
+
+    #[test]
+    fn closing_picker_clears_stale_before_picker_when_that_pane_was_closed() {
+        use crate::PanelFactories;
+        use crate::ids::{ActionId, Actor, PanelKind, ResourceKind};
+        use crate::keys::{KeyTable, Overrides, Platform};
+        use crate::msg::Msg;
+        use crate::registry::{
+            ActionDescriptor, ActionIntent, BodyKind, Capabilities, CellSize, PanelDescriptor,
+            Placement,
+        };
+        use crate::semantics::Role;
+        use keybinds::{Key, KeyInput, Mods};
+        use theorem_workbench_dock::{Dock, DockConfig, Preset};
+
+        let mut reg = crate::builtin::registry();
+        for (kind, title, placement) in [
+            ("alpha", "Alpha", Placement::Main),
+            ("beta", "Beta", Placement::Left),
+        ] {
+            reg.register(PanelDescriptor {
+                kind: PanelKind::new(kind),
+                version: 1,
+                title: title.into(),
+                icon: "x".into(),
+                body: BodyKind::Drawn,
+                binding: ResourceKind::None,
+                actions: vec![ActionDescriptor::new(
+                    &format!("{kind}.open"),
+                    title,
+                    ActionIntent::Open,
+                )],
+                requires: vec![],
+                min_size: CellSize { cols: 10, rows: 4 },
+                default_placement: placement,
+                theme_roles: vec![],
+                semantic_role: Role::Region,
+            })
+            .unwrap();
+        }
+        let (keys, issues) = KeyTable::build(&reg, Platform::Other, &Overrides::default());
+        assert!(issues.is_empty(), "{issues:?}");
+        let dock = Dock::from_preset(DockConfig::default(), Preset::Default).0;
+        let mut model = Model::new(
+            reg,
+            PanelFactories::new(),
+            keys,
+            Capabilities::default(),
+            dock,
+        );
+        let _ = crate::update::update(
+            &mut model,
+            Msg::Action {
+                id: ActionId::new("alpha.open"),
+                actor: Actor::Human,
+            },
+        );
+        let _ = crate::update::update(
+            &mut model,
+            Msg::Action {
+                id: ActionId::new("beta.open"),
+                actor: Actor::Human,
+            },
+        );
+        let beta_id = model
+            .panel_ids()
+            .find(|(_, k)| k.as_str() == "beta")
+            .map(|(id, _)| id.clone())
+            .expect("beta panel");
+        let _ = crate::update::update(
+            &mut model,
+            Msg::Action {
+                id: ActionId::new("picker.open"),
+                actor: Actor::Human,
+            },
+        );
+        assert_eq!(model.before_picker.as_ref(), Some(&beta_id));
+
+        // Close the pane `before_picker` points at while the Picker is open.
+        let _ = crate::update::update(
+            &mut model,
+            Msg::Action {
+                id: ActionId::new(format!("tab.close.{}", beta_id.as_str())),
+                actor: Actor::Human,
+            },
+        );
+        assert!(
+            model.panel_ids().all(|(id, _)| id != &beta_id),
+            "before_picker target must really be gone"
+        );
+
+        // Resting the picker while `before_picker` is gone invokes `refocus_before_picker`
+        // and clears the stale `before_picker` reference instead of keeping a dead id.
+        let _ = crate::update::update(&mut model, Msg::Picker(crate::picker::PickerMsg::Rest));
+        assert!(
+            model.before_picker.is_none(),
+            "stale before_picker must be cleared when its pane is gone"
+        );
+
+        // Take the picker back and press Esc to close it: focus lands on live `alpha`.
+        let _ = crate::update::update(&mut model, Msg::Picker(crate::picker::PickerMsg::Take));
+        let _ = crate::update::update(&mut model, Msg::Key(KeyInput::new(Key::Esc, Mods::empty())));
+        assert!(!model.picker().is_open());
+        let landed = model
+            .focus()
+            .panel
+            .expect("focus must land on a live panel after closing picker");
+        assert!(
+            model
+                .panel_ids()
+                .any(|(id, k)| id == &landed && k.as_str() == "alpha"),
+            "landed panel {landed:?} must be live panel alpha"
+        );
+        assert_eq!(model.before_picker.as_ref(), Some(&landed));
+    }
 }

@@ -495,8 +495,8 @@ pub struct Model {
     /// the person moved which pane or picker has the keyboard.
     pub(crate) keys_held: bool,
     /// Ignore IME composition updates and ends until the next `Composition::Start`,
-    /// set whenever a hold starts or sees a composition event so a half-finished
-    /// composition cannot commit or stick after focus moves.
+    /// set whenever a hold starts so a half-finished composition cannot commit or
+    /// stick after focus moves.
     pub(crate) ignore_composition: bool,
     /// Set during one `update` call when a deferred agent `Ctx::open_as` opened
     /// or focused a panel (for example after an admitted terminal appears).

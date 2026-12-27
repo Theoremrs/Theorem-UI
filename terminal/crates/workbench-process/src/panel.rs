@@ -282,7 +282,19 @@ impl ProcessPanel {
         let previous = std::mem::replace(&mut self.identity, now.clone());
         if !was_set {
             // The first name: a restored pane for a different workspace leaves
-            // on its first call that may start work.
+            // on its first call that may start work. An account change before
+            // a workspace is named drops any pending start from the old account.
+            if !previous.account.is_empty() && previous.account != self.identity.account {
+                self.auto_start = false;
+                self.pending_opener = None;
+            }
+            return;
+        }
+        if same_workspace
+            && previous.environment.is_none()
+            && self.identity.environment.is_some()
+            && matches!(self.stage, Stage::Choosing)
+        {
             return;
         }
         if let Some(saved) = reconnect {
