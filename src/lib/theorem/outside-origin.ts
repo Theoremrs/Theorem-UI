@@ -18,7 +18,9 @@ const KEEP_EMOJI_BEFORE_ZWJ =
   /\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?$/u
 const KEEP_EMOJI_AFTER_ZWJ = /^\p{Extended_Pictographic}/u
 const HAS_VISIBLE_BASE = /[^\s\p{Mn}\p{Me}\u2800]/u
-const LINE_BREAKS = /\r\n|\r|\n|\u000B|\u000C|\u0085|\u2028|\u2029/
+const LINE_BREAKS = new RegExp(
+  '\\r\\n|\\r|\\n|\\u000B|\\u000C|\\u0085|\\u2028|\\u2029',
+)
 
 const GITHUB_PREFIX = 'https://github.com/'
 const GITHUB_OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/

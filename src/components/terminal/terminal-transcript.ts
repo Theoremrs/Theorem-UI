@@ -183,15 +183,15 @@ export function snapshotOf(
           const header = note ? `${heading} · ${note}` : heading
           const bar: Token = { t: '│ ', c: 'comment' }
           const bodyLines = splitOutsideBodyLines(input.text)
-          const shown = bodyLines.slice(0, MAX_OUTSIDE_LINES)
-          const remaining = bodyLines.length - shown.length
+          const visible = bodyLines.slice(0, MAX_OUTSIDE_LINES)
+          const remaining = bodyLines.length - visible.length
           return [
             {
               type: 'code',
               lang: '',
               lines: [
                 [bar, { t: header, c: 'comment' }],
-                ...shown.map((line) => [bar, { t: line, c: 'comment' }]),
+                ...visible.map((line) => [bar, { t: line, c: 'comment' }]),
                 ...(remaining > 0
                   ? [
                       [
