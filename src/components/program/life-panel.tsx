@@ -9,7 +9,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Alert, AlertDescription } from '@/components/coss/alert'
 import { Badge } from '@/components/coss/badge'
 import { Checkbox } from '@/components/coss/checkbox'
@@ -19,6 +19,7 @@ import { Textarea } from '@/components/coss/textarea'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { bootstrap, mutate } from '@/lib/theorem/client'
+import { visibleText } from '@/lib/theorem/delegations'
 import { callTool, isMissingTool } from '@/lib/theorem/native'
 import { theoremJson } from '@/lib/theorem/passthrough'
 import { Choice, Section, ToolError } from './section'
@@ -29,8 +30,19 @@ const retry = (failures: number, error: Error) =>
   !isMissingTool(error) && failures < 3
 
 /** One connection per host: the server replaces one saved under the same name. */
-const connectionName = (hostBase: string) =>
-  URL.canParse(hostBase) ? new URL(hostBase).hostname.replaceAll('.', '-') : ''
+const connectionName = (hostBase: string) => {
+  if (!URL.canParse(hostBase)) return ''
+  const url = new URL(hostBase)
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return ''
+  return url.hostname ? url.hostname.replaceAll('.', '-') : ''
+}
+
+/** Only finite whole numbers of zero or more count; anything else is ignored. */
+const nonNegInt = (value: unknown): number =>
+  typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 0
+
+const nonEmptyText = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim().length > 0 ? value : null
 
 /** Clears what earlier calls answered. One still running keeps its outcome. */
 const clear = (...calls: Array<{ isPending: boolean; reset: () => void }>) => {
@@ -98,15 +110,18 @@ const MAIL_STATUS: Record<string, string> = {
 /** The server syncs nothing without this yes, so it starts unticked. */
 function ShareChoice({
   checked,
+  disabled,
   onChange,
 }: {
   checked: boolean
+  disabled?: boolean
   onChange: (checked: boolean) => void
 }) {
   return (
     <label className="flex items-start gap-1.5">
       <Checkbox
         checked={checked}
+        disabled={disabled}
         onCheckedChange={(value) => onChange(value === true)}
       />
       <span className="min-w-0 text-ink">
@@ -158,7 +173,8 @@ function Aliases({ userSlug }: { userSlug: string }) {
   )
   return (
     <Section title="Addresses">
-      <ToolError error={aliases.error ?? mint.error} />
+      <ToolError error={aliases.error} />
+      <ToolError error={mint.error} />
       <ul className="flex flex-col gap-1">
         {aliases.data?.aliases.map((alias) => (
           <AddressRow
@@ -268,7 +284,7 @@ function Arrivals() {
           <li key={entry.row_id}>
             <span className="flex items-baseline gap-2">
               <span className="min-w-0 flex-1 truncate text-ink">
-                {entry.title ?? entry.route.item_id}
+                {entry.title ? visibleText(entry.title) : entry.route.item_id}
               </span>
               <Badge size="sm" variant="outline">
                 {entry.route.class}
@@ -310,7 +326,8 @@ function Identity() {
     displayName !== (current?.user_display_name ?? '')
   return (
     <Section title="Identity" Mark={Icon.Agent}>
-      <ToolError error={identity.error ?? save.error} />
+      <ToolError error={identity.error} />
+      <ToolError error={save.error} />
       <form
         className="flex flex-col gap-1.5"
         onSubmit={(event) => {
@@ -382,10 +399,13 @@ function Outbound() {
   const template = draft.template || templates.data?.templates[0] || ''
   const send = useLifeMutation(
     () =>
-      callTool<{ transmitted?: boolean }>('life_outbound_send', {
-        ...draft,
-        template,
-      }),
+      callTool<{ transmitted?: boolean } | null | undefined>(
+        'life_outbound_send',
+        {
+          ...draft,
+          template,
+        },
+      ),
     [lifeKey('outbound')],
   )
   // What the last send answered is about the draft as it was then.
@@ -445,14 +465,18 @@ function Outbound() {
         </Button>
       </form>
       {/* Only an answer that says the message left counts as sent. */}
-      {send.data && send.data.transmitted !== true && (
+      {send.isSuccess && send.data?.transmitted !== true && (
         <Alert variant="warning" className="px-2.5 py-2">
-          <AlertDescription className="text-xs">
+          <AlertDescription className="min-w-0 text-xs break-words">
             Not sent. The server prepared this message but did not send it.
           </AlertDescription>
         </Alert>
       )}
       <ToolError error={send.error} />
+      <ToolError
+        error={templates.error}
+        missing="Message templates are not available on this server."
+      />
       {/* Only the list of what was sent. Sending answers for itself above. */}
       <ToolError
         error={log.error}
@@ -462,7 +486,9 @@ function Outbound() {
         {log.data?.entries.map((entry) => (
           <li key={entry.row_id}>
             <span className="block truncate text-ink">
-              {entry.receipt.subject}
+              {entry.receipt.subject
+                ? visibleText(entry.receipt.subject)
+                : entry.receipt.subject}
             </span>
             <span className="block truncate">
               {entry.receipt.to}, {entry.sent_at}
@@ -507,31 +533,34 @@ const NOTHING_UNSAVED: Unsaved = {
   maybeDeleted: false,
 }
 
-function withSkips(held: Unsaved, answer: SyncAnswer): Unsaved {
-  const tooLarge = Array.isArray(answer.item_errors) ? answer.item_errors : []
-  const malformed = answer.skipped_malformed ?? 0
-  const unread =
-    Math.max(0, (answer.skipped ?? 0) - tooLarge.length) + malformed
+function withSkips(
+  held: Unsaved,
+  answer: SyncAnswer | null | undefined,
+): Unsaved {
+  if (!answer || typeof answer !== 'object' || Array.isArray(answer))
+    return held
+  const tooLarge = Array.isArray(answer.item_errors)
+    ? answer.item_errors.filter(
+        (item): item is Record<string, unknown> =>
+          item !== null && typeof item === 'object' && !Array.isArray(item),
+      )
+    : []
+  const skipped = nonNegInt(answer.skipped)
+  const malformed = nonNegInt(answer.skipped_malformed)
+  const resync = nonNegInt(answer.resync_count)
+  const unread = Math.max(0, skipped - tooLarge.length) + malformed
   if (tooLarge.length === 0 && unread === 0) return held
   const named = new Map(held.named.map((item) => [item.id, item.title]))
   for (const item of tooLarge) {
-    const { item_id, title } = (item ?? {}) as {
-      item_id?: unknown
-      title?: unknown
-    }
-    named.set(
-      typeof item_id === 'string' ? item_id : crypto.randomUUID(),
-      typeof title === 'string' && title.trim() ? title : null,
-    )
+    const id = nonEmptyText(item.item_id) ?? crypto.randomUUID()
+    const title = nonEmptyText(item.title)
+    named.set(id, title)
   }
   return {
     generation: held.generation,
     named: [...named].map(([id, title]) => ({ id, title })),
     // A re-read counts the same ones again, so it does not add to them.
-    unread:
-      (answer.resync_count ?? 0) > 0
-        ? Math.max(held.unread, unread)
-        : held.unread + unread,
+    unread: resync > 0 ? Math.max(held.unread, unread) : held.unread + unread,
     maybeDeleted: held.maybeDeleted || malformed > 0,
   }
 }
@@ -592,6 +621,7 @@ function UnsavedNote({
   app: string
 }) {
   const [all, setAll] = useState(false)
+  const listId = useId()
   const { named, unread, maybeDeleted } = unsaved.held
   const total = named.length + unread
   if (total === 0) return null
@@ -607,10 +637,10 @@ function UnsavedNote({
               {count(named.length)} {named.length === 1 ? 'was' : 'were'} too
               large to save:
             </p>
-            <ul className="list-disc pl-4 text-ink">
+            <ul id={listId} className="list-disc pl-4 text-ink">
               {(all ? named : named.slice(0, LISTED)).map(({ id, title }) => (
                 <li key={id} className="break-words">
-                  {title ?? `Untitled ${noun}`}
+                  {title ? visibleText(title) : `Untitled ${noun}`}
                 </li>
               ))}
             </ul>
@@ -620,6 +650,7 @@ function UnsavedNote({
                 variant="ghost"
                 className="self-start"
                 aria-expanded={all}
+                aria-controls={listId}
                 onClick={() => setAll(!all)}
               >
                 {all ? 'Show fewer' : `Show all ${named.length}`}
@@ -664,12 +695,17 @@ function SyncNotes({
   answer,
   canSync,
 }: {
-  answer: SyncAnswer | undefined
+  answer: SyncAnswer | null | undefined
   canSync: boolean
 }) {
-  const cancelled = answer?.cancelled ?? 0
+  const cancelled = nonNegInt(answer?.cancelled)
+  const hasAuthError = nonEmptyText(answer?.auth_error) !== null
   return (
-    <>
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex w-full flex-col gap-1.5 empty:hidden"
+    >
       {cancelled > 0 && (
         <p className="w-full">
           {cancelled === 1
@@ -677,10 +713,10 @@ function SyncNotes({
             : `${cancelled} events were cancelled.`}
         </p>
       )}
-      {canSync && answer?.more && (
+      {canSync && !hasAuthError && answer?.more === true && (
         <p className="w-full">There is more to fetch. Sync again.</p>
       )}
-    </>
+    </div>
   )
 }
 
@@ -699,18 +735,21 @@ function Inboxes() {
     <Section title="Inboxes" Mark={Icon.Mail}>
       <ToolError error={grants.error} />
       <ToolError error={connectors.error} />
-      {INBOXES.map(({ source, provider }) => (
-        <InboxRow
-          key={source}
-          source={source}
-          provider={provider}
-          grant={grants.data?.grants.find((row) => row.source === source)}
-          granted={!!grants.data}
-          account={connectors.data?.providers.find(
-            (row) => row.provider === provider,
-          )}
-        />
-      ))}
+      {INBOXES.map(({ source, provider }) => {
+        const account = connectors.data?.providers.find(
+          (row) => row.provider === provider,
+        )
+        return (
+          <InboxRow
+            key={`${source}:${account?.account?.label ?? ''}`}
+            source={source}
+            provider={provider}
+            grant={grants.data?.grants.find((row) => row.source === source)}
+            granted={!!grants.data}
+            account={account}
+          />
+        )
+      })}
     </Section>
   )
 }
@@ -793,6 +832,7 @@ function InboxRow({
   const connected = account?.status === 'connected'
   // Offered only once the grants are known.
   const allowable = granted && connected && !syncs
+  const authError = nonEmptyText(sync.data?.auth_error)
   return (
     <div
       role="group"
@@ -862,17 +902,21 @@ function InboxRow({
         noun={source === 'calendar' ? 'event' : 'message'}
         app={source === 'calendar' ? 'your calendar app' : 'Gmail'}
       />
-      {syncs && connected && sync.data?.auth_error && (
+      {syncs && connected && authError && (
         <Alert variant="warning" className="w-full px-2.5 py-2">
-          <AlertDescription className="text-xs">
-            Not synced: {sync.data.auth_error}.
+          <AlertDescription className="min-w-0 text-xs break-words">
+            Not synced: {visibleText(authError)}.
           </AlertDescription>
         </Alert>
       )}
       {allowable && (
         <>
           <div className="w-full">
-            <ShareChoice checked={shared} onChange={setShared} />
+            <ShareChoice
+              checked={shared}
+              disabled={changing}
+              onChange={setShared}
+            />
           </div>
           <Button
             size="xs"
@@ -898,6 +942,7 @@ function InboxRow({
 type JmapMailbox = { id: string; name: string; role?: string | null }
 
 function JmapAccounts() {
+  const client = useQueryClient()
   const accounts = useQuery({
     queryKey: lifeKey('jmap'),
     retry,
@@ -927,17 +972,26 @@ function JmapAccounts() {
   // the old one was answering is not said of it.
   const [saved, setSaved] = useState<Record<string, number>>({})
   const connect = useLifeMutation(
-    () =>
+    (connectionId: string) =>
       callTool('jmap_connect', {
-        connection_id: name,
+        connection_id: connectionId,
         host_base: draft.host_base,
         bearer_token: draft.bearer_token,
         mailbox_ids: chosen,
         share_with_workspace: agreed,
       }),
     [lifeKey('jmap')],
-    () =>
-      setSaved((current) => ({ ...current, [name]: (current[name] ?? 0) + 1 })),
+    () => {
+      setSaved((current) => ({ ...current, [name]: (current[name] ?? 0) + 1 }))
+      // A sync that began on the old token must not write onto the new row.
+      client.setQueryData<Unsaved>(
+        unsavedKey('mail', name),
+        (current = NOTHING_UNSAVED) => ({
+          ...NOTHING_UNSAVED,
+          generation: current.generation + 1,
+        }),
+      )
+    },
   )
   const edit = (change: Partial<typeof draft>) => {
     setDraft((current) => ({ ...current, ...change }))
@@ -954,7 +1008,20 @@ function JmapAccounts() {
   }
   return (
     <Section title="Mail accounts">
-      <ToolError error={accounts.error ?? find.error ?? connect.error} />
+      <ToolError error={accounts.error} />
+      {accounts.isError && !isMissingTool(accounts.error) && (
+        <Button
+          size="xs"
+          variant="outline"
+          className="self-start"
+          disabled={accounts.isFetching}
+          onClick={() => void accounts.refetch()}
+        >
+          Try again
+        </Button>
+      )}
+      <ToolError error={find.error} />
+      <ToolError error={connect.error} />
       <ul className="flex flex-col gap-1.5">
         {accounts.data?.connections.map((account) => (
           <MailRow
@@ -981,7 +1048,7 @@ function JmapAccounts() {
               })
               return
             }
-            connect.mutate(undefined, {
+            connect.mutate(name, {
               onSuccess: () => edit({ host_base: '', bearer_token: '' }),
             })
           }}
@@ -1010,6 +1077,7 @@ function JmapAccounts() {
             <label key={mailbox.id} className="flex items-center gap-1.5">
               <Checkbox
                 checked={chosen.includes(mailbox.id)}
+                disabled={connect.isPending}
                 onCheckedChange={(checked) =>
                   setChosen((current) =>
                     checked
@@ -1021,11 +1089,18 @@ function JmapAccounts() {
               <span className="min-w-0 truncate text-ink">{mailbox.name}</span>
             </label>
           ))}
-          {find.data && <ShareChoice checked={agreed} onChange={setAgreed} />}
+          {find.data && (
+            <ShareChoice
+              checked={agreed}
+              disabled={connect.isPending}
+              onChange={setAgreed}
+            />
+          )}
           {find.data && replaced && (
             <label className="flex items-start gap-1.5">
               <Checkbox
                 checked={replacing}
+                disabled={connect.isPending}
                 onCheckedChange={(value) => setReplacing(value === true)}
               />
               <span className="min-w-0 text-ink">
@@ -1040,12 +1115,13 @@ function JmapAccounts() {
             type="submit"
             className="self-start"
             disabled={
-              !draft.host_base ||
+              !name ||
               !draft.bearer_token ||
               find.isPending ||
               connect.isPending ||
               (find.data &&
                 (accounts.isFetching ||
+                  accounts.isError ||
                   chosen.length === 0 ||
                   !agreed ||
                   (!!replaced && !replacing)))
@@ -1099,8 +1175,13 @@ function MailRow({
       : account.last_status === 'reconnect_required'
         ? 'The saved token can no longer be opened. Connect it again below to sync.'
         : null
+  const authError = nonEmptyText(sync.data?.auth_error)
   return (
-    <li tabIndex={-1} className="flex flex-wrap items-center gap-1.5">
+    <li
+      tabIndex={-1}
+      aria-label={id}
+      className="flex flex-wrap items-center gap-1.5"
+    >
       <span className="min-w-0 flex-1">
         <span className="block truncate text-ink">{id}</span>
         <span className="block truncate">
@@ -1147,10 +1228,10 @@ function MailRow({
       <ToolError error={disconnect.error} />
       <SyncNotes answer={sync.data} canSync={!why} />
       <UnsavedNote unsaved={unsaved} noun="message" app="your mail app" />
-      {!off && sync.data?.auth_error && (
+      {!why && authError && (
         <Alert variant="warning" className="w-full px-2.5 py-2">
-          <AlertDescription className="text-xs">
-            Not synced: {sync.data.auth_error}.
+          <AlertDescription className="min-w-0 text-xs break-words">
+            Not synced: {visibleText(authError)}.
           </AlertDescription>
         </Alert>
       )}

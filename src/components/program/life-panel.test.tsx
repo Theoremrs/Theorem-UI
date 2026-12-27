@@ -1,7 +1,11 @@
 // SOURCING: none — bun:test over the Life panel, with test/media-theorem's fake server.
 // It shows what the panel says for the answers given here, not what Theorem produces.
 import { afterEach, beforeAll, expect, test } from 'bun:test'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { act, Fragment, useState } from 'react'
 import type { ComponentType, ReactNode } from 'react'
 import { installMediaFake, problem } from '../../../test/media-theorem'
@@ -1059,7 +1063,7 @@ const synced = (source: string) => ({
 
 const unsavedNotice = (root: ParentNode) =>
   [...root.querySelectorAll('[role="alert"]')].find((alert) =>
-    alert.textContent.includes('too large to save'),
+    alert.textContent.includes('Syncing again will not save'),
   )
 
 /** The panel as a tab holds it: leaving the tab unmounts it. */
@@ -1630,4 +1634,443 @@ test('the unsaved notice outlasts another inbox and a closed tab', async () => {
   expect(container.textContent).not.toContain('Quarterly report')
   await click(buttonNamed(container, 'Other tab')!)
   await waitFor(() => unsavedNotice(container))
+})
+
+test('Connect stays disabled when jmap_connections refresh fails, shows separate errors, and Try again reloads', async () => {
+  let failList = false
+  let findCalls = 0
+  const container = await open({
+    jmap_connections: () =>
+      failList
+        ? refused(500, 'connections refresh failed')()
+        : { connections: [] },
+    jmap_mailboxes_discover: () => {
+      findCalls += 1
+      if (findCalls === 1) failList = true
+      if (findCalls === 2) return refused(422, 'mailbox search refused')()
+      return inbox()
+    },
+    jmap_connect: () => ({ connection: {} }),
+  })
+  const form = await findMailboxes(container)
+  await says(container, 'connections refresh failed')
+  await tick(shareChoice(form)!)
+  // Connect stays disabled while accounts list is in error.
+  expect(buttonNamed(form, 'Connect')!.disabled).toBe(true)
+
+  // A separate error from Find mailboxes is not hidden behind accounts.error.
+  await type(container, 'API token', 'other-token')
+  await click(buttonNamed(form, 'Find mailboxes')!)
+  await says(container, 'mailbox search refused')
+  expect(container.textContent).toContain('connections refresh failed')
+
+  // Clicking Try again reloads the list and clears the list error.
+  failList = false
+  await click(buttonNamed(container, 'Try again')!)
+  await waitFor(
+    () => !container.textContent.includes('connections refresh failed'),
+  )
+  await click(buttonNamed(form, 'Find mailboxes')!)
+  await waitFor(() => buttonNamed(form, 'Connect'))
+  await tick(shareChoice(form)!)
+  await waitFor(() => !buttonNamed(form, 'Connect')!.disabled)
+  expect(buttonNamed(form, 'Connect')!.disabled).toBe(false)
+})
+
+test('switching inbox accounts while mounted clears the previous account status, errors, and consent', async () => {
+  let label = 'one@example.com'
+  const sync = held()
+  function Refetch({ children }: { children: ReactNode }) {
+    const client = useQueryClient()
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            void client.invalidateQueries({ queryKey: ['life', 'connectors'] })
+          }}
+        >
+          Refresh connectors
+        </button>
+        {children}
+      </>
+    )
+  }
+  const container = await open(
+    {
+      life_grants: () => ({ grants: [synced('gmail')] }),
+      life_sync_inbox: sync.tool,
+      life_revoke_grant: refused(422, 'revoke one refused'),
+    },
+    {
+      Frame: Refetch,
+      routes: {
+        'GET /api/chat/v1/connectors': () => ({
+          providers: [
+            { provider: 'gmail', status: 'connected', account: { label } },
+            {
+              provider: 'google_calendar',
+              status: 'connected',
+              account: { label },
+            },
+          ],
+        }),
+      },
+    },
+  )
+  const inboxRow = (source: string) =>
+    container.querySelector<HTMLElement>(`[aria-label="${source}"]`)!
+
+  // Tick consent on calendar for account one, and create sync + revoke state on gmail.
+  await waitFor(() => shareChoice(inboxRow('calendar')))
+  await tick(shareChoice(inboxRow('calendar'))!)
+  await click(buttonNamed(inboxRow('gmail'), 'Sync')!)
+  await waitFor(() => sync.answers.length === 1)
+  await answerLast(sync, {
+    auth_error: 'one token expired',
+    cancelled: 2,
+    more: true,
+    item_errors: [tooLarge('Only on one')],
+  })
+  await says(container, 'Not synced: one token expired.')
+  await click(buttonNamed(inboxRow('gmail'), 'Revoke')!)
+  await says(container, 'revoke one refused')
+
+  // Start an in-flight sync for account one, then switch connectors while mounted.
+  await click(buttonNamed(inboxRow('gmail'), 'Sync')!)
+  await waitFor(() => sync.answers.length === 2)
+  label = 'two@example.com'
+  await click(buttonNamed(container, 'Refresh connectors')!)
+  await says(container, 'two@example.com')
+
+  expect(inboxRow('gmail').textContent).not.toContain('Not synced:')
+  expect(inboxRow('gmail').textContent).not.toContain('events were cancelled')
+  expect(inboxRow('gmail').textContent).not.toContain('more to fetch')
+  expect(inboxRow('gmail').textContent).not.toContain('revoke one refused')
+  expect(unsavedNotice(inboxRow('gmail'))?.textContent).toBeUndefined()
+  expect(ticked(shareChoice(inboxRow('calendar'))!)).toBe('false')
+
+  // The in-flight sync started for account one must not appear on account two.
+  await answerLast(sync, {
+    auth_error: 'late one error',
+    item_errors: [tooLarge('Late one item')],
+  })
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(inboxRow('gmail').textContent).not.toContain('late one error')
+  expect(inboxRow('gmail').textContent).not.toContain('Late one item')
+})
+
+test('malformed, null, and non-integer sync answers never throw, hide notices, or invent items', async () => {
+  const nullContainer = await open({
+    life_grants: () => ({ grants: [synced('gmail')] }),
+    life_sync_inbox: () => null,
+  })
+  await click(await waitFor(() => buttonNamed(nullContainer, 'Sync')))
+  await waitFor(() => !buttonNamed(nullContainer, 'Sync')!.disabled)
+  expect(nullContainer.querySelector('[role="alert"]')).toBeNull()
+  expect(unsavedNotice(nullContainer)?.textContent).toBeUndefined()
+  await cleanup()
+  fake?.restore()
+
+  const sync = held()
+  const container = await open({
+    jmap_connections: oneAccount,
+    jmap_sync: sync.tool,
+  })
+
+  // Non-integer / negative / string counts and non-object item_errors are ignored;
+  // real items with blank/missing ids are each counted separately.
+  await syncAccount(container, sync)
+  await answerLast(sync, {
+    skipped: 'bad',
+    skipped_malformed: -2,
+    cancelled: 1.5,
+    item_errors: [
+      null,
+      42,
+      'oops',
+      [],
+      { item_id: '', title: 'First blank id' },
+      { item_id: '   ', title: 'Second blank id' },
+      { item_id: '', title: 'Third blank id' },
+    ],
+  })
+  await says(container, '3 messages were too large to save:')
+  expect(listed(container)).toEqual([
+    'First blank id',
+    'Second blank id',
+    'Third blank id',
+  ])
+  expect(container.textContent).not.toContain('could not be read')
+  expect(container.textContent).not.toContain('NaN')
+  expect(container.textContent).not.toContain('cancelled')
+
+  // String skipped_malformed never string-concatenates into "002".
+  await syncAccount(container, sync)
+  await answerLast(sync, { skipped_malformed: '2' })
+  await waitFor(() => !buttonNamed(container, 'Sync')!.disabled)
+  expect(container.textContent).not.toContain('002')
+  expect(container.textContent).not.toContain('could not be read')
+})
+
+test('untrusted titles and server errors escape control and bidi characters and wrap inside alerts', async () => {
+  const container = await open({
+    life_gate_log: () => ({
+      entries: [
+        {
+          row_id: 'g1',
+          decided_at: '2026-12-27T00:00:00Z',
+          title: 'Invoice\u202Efdp.exe\nspoof',
+          route: { class: 'mail', kind: 'email', item_id: 'i1', evidence: {} },
+        },
+      ],
+    }),
+    life_grants: () => ({ grants: [synced('gmail')] }),
+    life_sync_inbox: () => ({
+      auth_error: 'inbox\u202Ebad\nline',
+    }),
+    jmap_connections: oneAccount,
+    jmap_sync: () => ({
+      auth_error: 'bad\u202Etoken\u001b[31m\nnext',
+      item_errors: [{ item_id: 'm1', title: 'Big\u2066subject\u2069\r\nend' }],
+    }),
+    jmap_disconnect: refused(422, 'refused\u202Emsg\u0007'),
+  })
+  await says(container, 'Invoice\\u202Efdp.exe\\u000Aspoof')
+  const gmailRow = container.querySelector<HTMLElement>('[aria-label="gmail"]')!
+  await click(await waitFor(() => buttonNamed(gmailRow, 'Sync')))
+  await says(container, 'Not synced: inbox\\u202Ebad\\u000Aline.')
+  await click(await waitFor(() => buttonNamed(row(container, 'a')!, 'Sync')))
+  await says(container, 'Not synced: bad\\u202Etoken\\u001B[31m\\u000Anext.')
+  expect(container.textContent).toContain(
+    'Big\\u2066subject\\u2069\\u000D\\u000Aend',
+  )
+  await click(buttonNamed(container, 'Disconnect')!)
+  await says(container, 'refused\\u202Emsg\\u0007')
+  expect(container.textContent).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+  const descriptions = [
+    ...container.querySelectorAll('[data-slot="alert-description"]'),
+  ]
+  expect(descriptions.length).toBeGreaterThan(0)
+  for (const desc of descriptions) {
+    expect(desc.className).toContain('min-w-0')
+  }
+})
+
+test('a Sync started before Connect writes no unsaved notice onto the new account row', async () => {
+  const connect = held()
+  const sync = held()
+  const container = await open({
+    jmap_connections: () => ({
+      connections: [mailAccount('mail-example', 'healthy')],
+    }),
+    jmap_mailboxes_discover: inbox,
+    jmap_connect: connect.tool,
+    jmap_sync: sync.tool,
+  })
+  await click(await waitFor(() => buttonNamed(container, 'Sync')))
+  await waitFor(() => sync.answers.length === 1)
+  await reconnect(container)
+  await waitFor(() => connect.answers.length === 1)
+  await act(async () => connect.answers[0]!({ connection: {} }))
+  await waitFor(
+    () =>
+      container.querySelector<HTMLInputElement>('[aria-label="API token"]')!
+        .value === '',
+  )
+  await answerLast(sync, {
+    skipped: 2,
+    item_errors: [tooLarge('From old token')],
+  })
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(unsavedNotice(container)?.textContent).toBeUndefined()
+  expect(container.textContent).not.toContain('From old token')
+})
+
+test('Outbound says Not sent on an empty answer and shows templates error', async () => {
+  const container = await open({
+    life_outbound_send: () => null,
+  })
+  await send(container)
+  await says(container, 'Not sent.')
+  await cleanup()
+  fake?.restore()
+
+  const missingTemplates = await open({
+    life_outbound_templates: missing('life_outbound_templates'),
+  })
+  await says(
+    missingTemplates,
+    'Message templates are not available on this server.',
+  )
+})
+
+test('checkboxes stay disabled while Allow or Connect is running', async () => {
+  const allow = held()
+  const connect = held()
+  const container = await open({
+    life_store_grant: allow.tool,
+    jmap_connections: () => ({
+      connections: [mailAccount('mail-example', 'healthy')],
+    }),
+    jmap_mailboxes_discover: inbox,
+    jmap_connect: connect.tool,
+  })
+  const gmailRow = container.querySelector<HTMLElement>('[aria-label="gmail"]')!
+  await waitFor(() => shareChoice(gmailRow))
+  await tick(shareChoice(gmailRow)!)
+  await click(buttonNamed(gmailRow, 'Allow')!)
+  await waitFor(
+    () =>
+      allow.answers.length === 1 && buttonNamed(gmailRow, 'Allow')!.disabled,
+  )
+  expect(
+    shareChoice(gmailRow)!
+      .querySelector('[role="checkbox"]')!
+      .getAttribute('aria-disabled'),
+  ).toBe('true')
+  await act(async () => allow.answers[0]!({ grant: synced('gmail') }))
+  await waitFor(
+    () =>
+      !buttonNamed(gmailRow, 'Allow')!.disabled ||
+      ticked(shareChoice(gmailRow)!) === 'false',
+  )
+
+  const form = await findMailboxes(container)
+  await tick(shareChoice(form)!)
+  await tick(await waitFor(() => replaceChoice(form)))
+  await click(buttonNamed(form, 'Connect')!)
+  await waitFor(
+    () =>
+      connect.answers.length === 1 &&
+      form.querySelector<HTMLInputElement>('[aria-label="API token"]')!
+        .disabled,
+  )
+  const boxes = [...form.querySelectorAll('[role="checkbox"]')]
+  expect(boxes.length).toBe(3)
+  for (const box of boxes) {
+    expect(box.getAttribute('aria-disabled')).toBe('true')
+  }
+  await act(async () => connect.answers[0]!({ connection: {} }))
+  await waitFor(
+    () =>
+      form.querySelector<HTMLInputElement>('[aria-label="API token"]')!
+        .value === '',
+  )
+})
+
+test('Arrivals explains when titles are hidden', async () => {
+  const container = await open({
+    life_gate_log: () => ({
+      titles_unavailable_reason: 'shared_workspace',
+      entries: [
+        {
+          row_id: 'g1',
+          decided_at: '2026-12-27T00:00:00Z',
+          title: null,
+          route: {
+            class: 'mail',
+            kind: 'email',
+            item_id: 'item-1',
+            evidence: {},
+          },
+        },
+      ],
+    }),
+  })
+  await says(
+    container,
+    'Titles are hidden because everyone in this workspace can read this list.',
+  )
+})
+
+test('MailRow has an accessible name, SyncNotes uses a polite live region, and Sync again stays hidden beside auth_error', async () => {
+  const container = await open({
+    jmap_connections: oneAccount,
+    jmap_sync: () => ({
+      auth_error: 'token refused',
+      more: true,
+      cancelled: 1,
+    }),
+  })
+  const mailRow = await waitFor(() => row(container, 'a'))
+  expect(mailRow.getAttribute('aria-label')).toBe('a')
+  const liveRegion = mailRow.querySelector(
+    '[role="status"][aria-live="polite"]',
+  )
+  expect(liveRegion).not.toBeNull()
+
+  await click(buttonNamed(mailRow, 'Sync')!)
+  await says(container, 'Not synced: token refused.')
+  expect(liveRegion!.textContent).toContain('1 event was cancelled.')
+  expect(mailRow.textContent).not.toContain(
+    'There is more to fetch. Sync again.',
+  )
+})
+
+test('an address without an http or https host keeps Find mailboxes disabled', async () => {
+  const container = await open({})
+  const form = await mailForm(container)
+  await type(container, 'API token', 'secret')
+  for (const bad of ['mailto:user@example.com', 'ftp://mail.example']) {
+    await type(container, 'JMAP host', bad)
+    expect(buttonNamed(form, 'Find mailboxes')!.disabled).toBe(true)
+  }
+})
+
+test('Aliases and Identity show query and mutation errors separately', async () => {
+  const container = await open({
+    life_aliases: refused(500, 'aliases list failed'),
+    life_mint_alias: refused(422, 'mint failed'),
+    life_agent_identity: refused(500, 'identity read failed'),
+    life_set_agent_identity: refused(422, 'save failed'),
+  })
+  await says(container, 'aliases list failed')
+  await says(container, 'identity read failed')
+
+  await type(container, 'Who this address is for', 'Vendor')
+  await click(buttonNamed(container, 'Mint')!)
+  await says(container, 'mint failed')
+  expect(container.textContent).toContain('aliases list failed')
+
+  await type(container, 'Agent name', 'Nova')
+  await type(container, 'Your name', 'Alex')
+  await click(buttonNamed(container, 'Save')!)
+  await says(container, 'save failed')
+  expect(container.textContent).toContain('identity read failed')
+})
+
+test('MailRow hides a late auth_error once the account requires reconnect', async () => {
+  let status = 'healthy'
+  const sync = held()
+  function Refetch({ children }: { children: ReactNode }) {
+    const client = useQueryClient()
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            void client.invalidateQueries({ queryKey: ['life', 'jmap'] })
+          }}
+        >
+          Refresh accounts
+        </button>
+        {children}
+      </>
+    )
+  }
+  const container = await open(
+    {
+      jmap_connections: () => ({ connections: [mailAccount('a', status)] }),
+      jmap_sync: sync.tool,
+    },
+    { Frame: Refetch },
+  )
+  await syncAccount(container, sync)
+  status = 'reconnect_required'
+  await click(buttonNamed(container, 'Refresh accounts')!)
+  await says(container, 'Needs connecting again')
+  await answerLast(sync, { auth_error: 'late auth error' })
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(container.textContent).not.toContain('Not synced: late auth error.')
 })

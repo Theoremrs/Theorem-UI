@@ -87,6 +87,21 @@ export function plainObjective(objective: string): string {
     .trim()
 }
 
+const UNSAFE_DISPLAY_CHARS = /[\p{Cc}\p{Cf}\u2028\u2029]/gu
+
+/**
+ * Escapes ASCII/C1 control characters and Unicode bidi/format characters as
+ * visible `\uXXXX` sequences so diagnostic text cannot hide or reorder content.
+ */
+export function visibleText(text: string): string {
+  return text.replace(UNSAFE_DISPLAY_CHARS, (char) => {
+    const code = char.codePointAt(0)
+    if (code === undefined) return ''
+    const hex = code.toString(16).toUpperCase()
+    return code <= 0xffff ? `\\u${hex.padStart(4, '0')}` : `\\u{${hex}}`
+  })
+}
+
 /** States in which the specialist has not settled yet. */
 export const LIVE_DELEGATION_STATES: ReadonlySet<DelegationState> = new Set([
   'proposed',

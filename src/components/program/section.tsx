@@ -27,6 +27,7 @@ import {
 import { Icon } from '@/components/icons'
 import type { IconName } from '@/components/icons'
 import { describeError } from '@/lib/theorem/client'
+import { visibleText } from '@/lib/theorem/delegations'
 import { useCodeMirrorTheme } from '@/lib/codemirror-theme'
 import { isMissingTool } from '@/lib/theorem/native'
 
@@ -152,13 +153,15 @@ export function ToolError({
   if (isMissingTool(error))
     return (
       <Alert variant="info" className="px-2.5 py-2">
-        <AlertDescription className="text-xs">{missing}</AlertDescription>
+        <AlertDescription className="min-w-0 text-xs break-words">
+          {missing}
+        </AlertDescription>
       </Alert>
     )
   return (
     <Alert variant="error" className="px-2.5 py-2">
-      <AlertDescription className="text-xs break-words">
-        {describeError(error)}
+      <AlertDescription className="min-w-0 text-xs break-words">
+        {visibleText(describeError(error))}
       </AlertDescription>
     </Alert>
   )
