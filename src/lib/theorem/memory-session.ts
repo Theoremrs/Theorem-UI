@@ -157,6 +157,10 @@ export function openSession(
   return key === undefined ? undefined : sessions[key]
 }
 
+/** Whether a chat, by either id it goes under, is in a private session now. */
+export const isPrivateChat = (chat: { id: string; remoteId?: string }) =>
+  openSession(chat.id, chat.remoteId) !== undefined
+
 /** A new chat's Incognito moves to its durable id before the chat's state has it. */
 export const isPrivateThread = (threadKey: string | undefined): boolean =>
   !!threadKey && openSession(threadKey) !== undefined

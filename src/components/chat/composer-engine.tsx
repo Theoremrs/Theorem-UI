@@ -65,6 +65,7 @@ import { capturedRegistration, markDefinitions } from './composer-registration'
 import type { BlockRegistration } from './composer-registration'
 import { installComposerSelection } from './composer-selection'
 import { isLongPaste, pastedTextFile, takesPastedText } from './pasted-text'
+import { isPrivateChat } from '@/lib/theorem/memory-session'
 
 /** The draft's registration: the roster as this build captured it. */
 const registration = (): BlockRegistration => capturedRegistration()
@@ -852,7 +853,9 @@ export function ComposerEngine({
     }
     // A long paste into the message goes in as an attachment.
     if (!takes || !takesPastedText(composer.attachmentAccept)) return
-    if (!isLongPaste(text)) {
+    // In a private chat a paste of any length stays text: an upload would
+    // outlive the session.
+    if (!isLongPaste(text) || isPrivateChat(aui.threadListItem.getState())) {
       // A short paste is the editor's own text edit, at the caret.
       event.preventDefault()
       event.stopPropagation()

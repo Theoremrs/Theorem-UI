@@ -83,6 +83,13 @@ const AttachmentRefusals: FC = () => {
   return <ToastProvider position="top-center" />
 }
 
+/** Theorem's limits on one message's text, and on input to a reply being written. */
+const MESSAGE_BYTES = 256 * 1024
+const RUN_INPUT_BYTES = 64 * 1024
+
+const tooLongToSend = (text: string, running: boolean) =>
+  new TextEncoder().encode(text).length > (running ? RUN_INPUT_BYTES : MESSAGE_BYTES)
+
 export type ComposerLayout = 'conversation' | 'sidecar'
 
 export type ComposerSlots = {
@@ -162,6 +169,17 @@ export const Composer: FC<{
           if (recipient && !recipient.available) {
             event.preventDefault()
             toastManager.add({ type: 'error', title: 'Choose a recipient before sending' })
+            return
+          }
+          // Theorem takes only so much in one message. It is said here, and the
+          // words stay; nothing turns them into a file to get them through.
+          if (tooLongToSend(aui.composer.getState().text, aui.thread().getState().isRunning)) {
+            event.preventDefault()
+            toastManager.add({
+              type: 'error',
+              title: 'Message kept in composer',
+              description: 'This is too long to send in one message. Send it in smaller parts.',
+            })
             return
           }
           if (busyInput.onSubmit(event)) return

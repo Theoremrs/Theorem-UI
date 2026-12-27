@@ -66,6 +66,7 @@ import { composerDirectivesPlugin } from './composer-directives'
 import { loadOnceUntilFailure } from './composer-engine-loader'
 import { composerSerializer, serializeComposerText } from './composer-markdown'
 import { isLongPaste, pastedTextFile, takesPastedText } from './pasted-text'
+import { isPrivateChat } from '@/lib/theorem/memory-session'
 import { useCrepeMarkdown } from '@/components/notes/crepe-markdown'
 import { cn } from '@/lib/utils'
 
@@ -567,7 +568,9 @@ function Editor({
     }
     // A long paste into the message goes in as an attachment. A field of its
     // own (a link's address, a code block's language) and a code block, which
-    // takes what is pasted into it as code, keep their paste.
+    // takes what is pasted into it as code, keep their paste. So does a private
+    // chat: an upload outlives the session, and a paste is not a file the
+    // person chose to attach.
     const view = viewRef.current
     const text = event.clipboardData.getData('text/plain')
     const composer = aui.composer.getState()
@@ -575,6 +578,7 @@ function Editor({
     if (
       !view ||
       isDisabled ||
+      isPrivateChat(aui.threadListItem.getState()) ||
       !isLongPaste(text) ||
       !view.dom.contains(target) ||
       target.closest('input, textarea, select, .cm-content') ||

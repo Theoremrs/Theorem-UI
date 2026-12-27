@@ -22,6 +22,7 @@ import {
   useExternalStoreRuntime,
 } from '@assistant-ui/react'
 import type { AppendMessage, ThreadMessageLike } from '@assistant-ui/react'
+import { useIncognitoMode } from '@/lib/theorem/memory-session'
 import { ComposerEngine } from './composer-engine'
 import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
 
@@ -475,4 +476,58 @@ test('a reopened draft is the composer’s text and the message it sends', async
     .map((part) => (part.type === 'text' ? part.text : ''))
     .join('\n')
   expect(payload).toBe('Some **bold** text')
+})
+
+test('a long paste in a private chat stays in the draft, where elsewhere it becomes a file', async () => {
+  const long = Array.from({ length: 80 }, (_, n) => `private line ${n + 1}`).join('\n')
+  const attached: string[] = []
+  let aui: ReturnType<typeof useAui>
+  function Probe() {
+    aui = useAui()
+    return null
+  }
+  function Chat() {
+    const runtime = useExternalStoreRuntime({
+      messages: [],
+      convertMessage: (message: ThreadMessageLike) => message,
+      onNew: async () => {},
+      adapters: {
+        attachments: {
+          accept: 'text/plain',
+          add: async ({ file }) => {
+            attached.push(file.name)
+            return { id: file.name, type: 'document', name: file.name, file, status: { type: 'requires-action', reason: 'composer-send' } }
+          },
+          remove: async () => {},
+          send: async (attachment) => ({ ...attachment, status: { type: 'complete' }, content: [] }),
+        },
+      },
+    })
+    return (
+      <AssistantRuntimeProvider runtime={runtime}>
+        <Probe />
+        <ComposerPrimitive.Root>
+          <ComposerEngine label="Message input" />
+        </ComposerPrimitive.Root>
+      </AssistantRuntimeProvider>
+    )
+  }
+  const { container } = await render(<Chat />)
+  const block = await waitFor(() => container.querySelector<HTMLElement>('[data-composer-ready="true"] [data-block-id][contenteditable="true"]'))
+  const paste = async () => {
+    const data = new DataTransfer()
+    data.setData('text/plain', long)
+    await act(async () => {
+      block.dispatchEvent(Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: data }))
+      await Bun.sleep(30)
+    })
+  }
+  const chat = aui!.threadListItem().getState().id
+  useIncognitoMode.getState().set(chat, true)
+  await paste()
+  await waitFor(() => aui.composer().getState().text.includes('private line 80'))
+  expect(attached).toEqual([])
+  useIncognitoMode.getState().set(chat, false)
+  await paste()
+  await waitFor(() => attached.length === 1)
 })
