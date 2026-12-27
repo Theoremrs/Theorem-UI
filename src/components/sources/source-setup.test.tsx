@@ -489,7 +489,7 @@ test('the first run is one card at a time: Start fresh reads nothing, and every 
 
 test('after connecting, the last card shows what has arrived', async () => {
   let connected = false
-  stubTheorem(({ url }) => {
+  const seen = stubTheorem(({ url }) => {
     if (url.pathname.endsWith('/sources/adapters')) return adapters(true)
     if (url.pathname.endsWith('/connect')) {
       connected = true
@@ -507,6 +507,11 @@ test('after connecting, the last card shows what has arrived', async () => {
   await toRead(container)
   await click(buttonNamed(container, 'Preview source')!)
   await click(await waitFor(() => buttonNamed(container, 'Connect source')))
+  // No preview offers parts to choose from, so none is named: the server takes
+  // that to mean what was previewed, and refuses any name it did not preview.
+  expect(pathIs(seen, '/connect')[0]!.body).toMatchObject({
+    grants: { partitions: [] },
+  })
   await waitFor(() => container.querySelector('[aria-label="Watch it arrive"]'))
   await waitFor(() =>
     container.textContent.includes('Everything read has been dealt with.'),
@@ -514,6 +519,23 @@ test('after connecting, the last card shows what has arrived', async () => {
   await waitFor(() => container.textContent.includes('Searchable'))
   await click(buttonNamed(container, 'See your sources')!)
   await waitFor(() => container.querySelector('table'))
+})
+
+test('where a preview says it is kept is said in words, not the server\'s code', async () => {
+  stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/sources/adapters')) return adapters(true)
+    if (url.pathname.endsWith('/sources')) return { sources: [] }
+    if (url.pathname.endsWith('/preview'))
+      return { ...previewReply, adapter: 'claude-code', processingLocation: 'local', storageLocation: 'local_embedded' }
+    return undefined
+  })
+  const { container } = await mountAdding()
+  await waitFor(() => radio(container, 'Claude Code sessions'))
+  await toRead(container)
+  await click(buttonNamed(container, 'Preview source')!)
+  await waitFor(() => buttonNamed(container, 'Connect source'))
+  expect(container.textContent).toContain('Kept: On this computer')
+  expect(container.textContent).not.toContain('local_embedded')
 })
 
 test('a file dropped on the drop area is the one previewed', async () => {

@@ -170,7 +170,7 @@ export function SourcePreviewPanel({
             {describeLocation(preview.processingLocation)}
           </Tag>
         </div>
-        <span className="text-ink-muted">Kept: {preview.storageLocation}</span>
+        <span className="text-ink-muted">Kept: {describeLocation(preview.storageLocation)}</span>
       </div>
 
       <PreviewFigures preview={preview} />

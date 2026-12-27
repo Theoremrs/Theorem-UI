@@ -265,7 +265,7 @@ function preview(body) {
     overlaps: adapter.kind === 'coding' ? ['Claude Code sessions already connected (18 sessions)'] : [],
     mixedContentWarnings: [{ itemRef: 'Tax questions, Oct 3', reason: 'Personal finance inside a work history', suggestedExclusion: true }],
     sensitiveWarnings: ['An API key was redacted in one excerpt'],
-    storageLocation: hosted ? 'Your hosted workspace' : 'This computer',
+    storageLocation: hosted ? 'hosted_encrypted' : 'local_embedded',
     processingLocation: hosted ? 'hosted' : body.processingMode === 'paired_device' ? 'paired_device' : 'local',
     remoteProcessingDisclosed: true,
     samples: [{ nativeId: 'sample:1', summary: 'Refactored the kiln controller build', redacted: false }, { nativeId: 'sample:2', summary: 'Deploy notes with a key removed', redacted: true }],

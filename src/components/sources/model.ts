@@ -69,6 +69,8 @@ const LOCATION_WORDS: Readonly<Record<string, string>> = {
   local: 'This computer',
   paired_device: 'Paired device',
   hosted: 'Hosted workspace',
+  local_embedded: 'On this computer',
+  hosted_encrypted: 'Encrypted in your workspace',
 }
 
 export const describeLocation = (location: string): string =>
@@ -79,7 +81,7 @@ export function parsePreset(value: unknown): StartingPreset | undefined {
 }
 
 export const DEFAULT_GRANTS: SourceGrants = {
-  partitions: ['default'],
+  partitions: [],
   purposes: ['coding_context'],
   allowRawStorage: false,
   allowServerStorage: false,
