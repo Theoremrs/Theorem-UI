@@ -4061,3 +4061,150 @@ test('settings changed before the first batch shows a short note and updates the
   await says(container, '4 messages saved.')
   expect(syncCalls).toBe(1)
 })
+
+test('same-row double click in one tick starts one sync walk, finishes cleanly, and Sync works again afterwards (#291 R1)', async () => {
+  const sync = held()
+  const syncedIds: Array<string> = []
+  const container = await open({
+    jmap_connections: oneAccount,
+    jmap_sync: (args) => {
+      syncedIds.push((args as { connection_id: string }).connection_id)
+      return sync.tool()
+    },
+  })
+  const btn = buttonNamed(await waitFor(() => row(container, 'a')), 'Sync')!
+
+  // Two clicks in the same synchronous tick before React re-renders disabled.
+  await act(async () => {
+    btn.click()
+    btn.click()
+  })
+  await waitFor(() => sync.answers.length === 1)
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(syncedIds).toEqual(['a'])
+
+  await answerLast(sync, { ingested: 4, more: true })
+  await waitFor(() => sync.answers.length === 2)
+  await answerLast(sync, { ingested: 3, more: false })
+  await waitFor(() => !buttonNamed(row(container, 'a')!, 'Sync')!.disabled)
+
+  const rowAfter = row(container, 'a')!
+  expect(syncedIds).toEqual(['a', 'a'])
+  expect(rowAfter.textContent).toContain('7 messages saved.')
+  expect(rowAfter.textContent).not.toContain('Stopped:')
+  expect(rowAfter.querySelector('[role="alert"]')).toBeNull()
+
+  // Sync works normally again on a subsequent press.
+  await click(buttonNamed(rowAfter, 'Sync')!)
+  await waitFor(() => sync.answers.length === 3)
+  await answerLast(sync, { ingested: 2, more: false })
+  await waitFor(() => !buttonNamed(row(container, 'a')!, 'Sync')!.disabled)
+  expect(syncedIds).toEqual(['a', 'a', 'a'])
+  expect(row(container, 'a')!.textContent).toContain('2 messages saved.')
+  expect(row(container, 'a')!.querySelector('[role="alert"]')).toBeNull()
+})
+
+test('same-tick Sync clicks across two rows start only one walk, show no error, and Sync works again afterwards (#291 R1)', async () => {
+  const sync = held()
+  const syncedIds: Array<string> = []
+  const container = await open({
+    jmap_connections: () => ({
+      connections: [mailAccount('a', 'healthy'), mailAccount('b', 'healthy')],
+    }),
+    jmap_sync: (args) => {
+      syncedIds.push((args as { connection_id: string }).connection_id)
+      return sync.tool()
+    },
+  })
+  const btnA = buttonNamed(await waitFor(() => row(container, 'a')), 'Sync')!
+  const btnB = buttonNamed(await waitFor(() => row(container, 'b')), 'Sync')!
+
+  // Click both rows in the same synchronous tick before React disables the other row.
+  await act(async () => {
+    btnA.click()
+    btnB.click()
+  })
+  await waitFor(() => sync.answers.length === 1)
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(syncedIds).toEqual(['a'])
+
+  await answerLast(sync, { ingested: 5, more: false })
+  await waitFor(() => !buttonNamed(row(container, 'a')!, 'Sync')!.disabled)
+  await waitFor(() => !buttonNamed(row(container, 'b')!, 'Sync')!.disabled)
+
+  expect(row(container, 'a')!.textContent).toContain('5 messages saved.')
+  expect(row(container, 'a')!.textContent).not.toContain('Stopped:')
+  expect(row(container, 'a')!.querySelector('[role="alert"]')).toBeNull()
+  expect(row(container, 'b')!.textContent).not.toContain('Stopped:')
+  expect(row(container, 'b')!.querySelector('[role="alert"]')).toBeNull()
+
+  // Row B can now start and complete its own sync cleanly.
+  await click(buttonNamed(row(container, 'b')!, 'Sync')!)
+  await waitFor(() => sync.answers.length === 2)
+  await answerLast(sync, { ingested: 3, more: false })
+  await waitFor(() => !buttonNamed(row(container, 'b')!, 'Sync')!.disabled)
+  expect(syncedIds).toEqual(['a', 'b'])
+  expect(row(container, 'b')!.textContent).toContain('3 messages saved.')
+  expect(row(container, 'b')!.querySelector('[role="alert"]')).toBeNull()
+})
+
+test('settings change before step 0 that also disconnects or requires reconnect shows no Press Sync again note (#291 O1)', async () => {
+  const runCase = async (
+    nextStatus: 'disconnected' | 'reconnect_required',
+    expectedWhy: string,
+  ) => {
+    let mailboxes = ['inbox']
+    let status = 'healthy'
+    let syncCalls = 0
+    const captured: { client?: QueryClient } = {}
+    function Capture({ children }: { children: ReactNode }) {
+      const client = useQueryClient()
+      useEffect(() => {
+        captured.client = client
+      }, [client])
+      return <>{children}</>
+    }
+    const container = await open(
+      {
+        jmap_connections: () => ({
+          connections: [
+            { ...mailAccount('a', status), mailbox_ids: mailboxes },
+          ],
+        }),
+        jmap_sync: () => {
+          syncCalls += 1
+          return { ingested: 1, more: false }
+        },
+      },
+      { Frame: Capture },
+    )
+    await waitFor(() => row(container, 'a'))
+
+    mailboxes = ['inbox', 'archive']
+    status = nextStatus
+    await click(buttonNamed(row(container, 'a')!, 'Sync')!)
+    await says(container, expectedWhy)
+    await act(() => new Promise((done) => setTimeout(done, 20)))
+
+    expect(syncCalls).toBe(0)
+    expect(buttonNamed(row(container, 'a')!, 'Sync')).toBeUndefined()
+    expect(row(container, 'a')!.textContent).not.toContain(
+      "This account's settings changed. Press Sync again.",
+    )
+    const cachedSyncNotes = captured
+      .client!.getQueryCache()
+      .findAll({ queryKey: ['life-mail-sync'] })
+      .map((q) => (q.state.data as { note?: string | null } | undefined)?.note)
+    expect(cachedSyncNotes).not.toContain(
+      "This account's settings changed. Press Sync again.",
+    )
+    await cleanup()
+    fake?.restore()
+  }
+
+  await runCase('disconnected', 'Connect it again below to sync.')
+  await runCase(
+    'reconnect_required',
+    'The saved token can no longer be opened. Connect it again below to sync.',
+  )
+})

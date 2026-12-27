@@ -1819,7 +1819,8 @@ function MailRow({
           variant="outline"
           disabled={syncing}
           onClick={() => {
-            if (syncing) return
+            if (client.isMutating({ mutationKey: mailSyncKeyPrefix }) > 0)
+              return
             onAct()
             clear(disconnect)
             sync.mutate(undefined)
