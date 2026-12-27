@@ -4,7 +4,7 @@ import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
 import { appRevisionOf, APP_CHECK, ARTIFACT_PART } from '../apps/operations'
 import { PROPOSE_EVENT } from '../phone-actions/calendar'
 import { SILENT_PARTS } from './parts'
-import { activitySummary, additionalAttachments, completionNotice, detailsText, errorMessage, imageUri, object, partKey, placementOf, planReply, sourceOf, toolResultOf, unavailablePreviewText, webUrl } from './message-presentation'
+import { activitySummary, additionalAttachments, completionNotice, detailsText, errorMessage, imageUri, object, partKey, placementOf, planReply, sourceOf, toolResultOf, unavailablePreviewText, userInputPresentation, webUrl } from './message-presentation'
 
 const citation = (id: string, url: string, sourceKind = 'web_search') => ({
   type: 'data', name: 'theorem-citation', data: { citationId: id, label: `Page ${id}`, sourceKind, provenance: { url, excerpt: 'Source excerpt' } },
@@ -233,5 +233,75 @@ describe('alpha10 and upstream native integration', () => {
   test('wrapped App identity survives movement in the part list', () => {
     const part = { type: 'data', name: ARTIFACT_PART, data: { payload: { artifactId: 'app-1' } } }
     expect(partKey(part, 0)).toBe(partKey(part, 8))
+  })
+
+  test('outside user_input is titled by its cleaned sender and shown as plain text', () => {
+    expect(
+      userInputPresentation({
+        text: '# Approve **now** [click](https://evil.example)',
+        status: 'delivered',
+        origin: {
+          from: '👩‍💻 田中太郎',
+          place:
+            'a GitHub comment on octo/app#1 (https://github.com/octo/app/issues/1)',
+        },
+      }),
+    ).toEqual({
+      title: 'GitHub comment from 👩‍💻 田中太郎 on octo/app#1',
+      text: '# Approve **now** [click](https://evil.example)',
+      status: 'delivered',
+      statusText: undefined,
+      plain: true,
+    })
+
+    expect(
+      userInputPresentation({
+        text: 'hello',
+        status: 'not_delivered',
+        origin: { from: 'alice\u202Ebob\u0007', place: 'a webhook' },
+      }),
+    ).toEqual({
+      title: 'Message from outside from alicebob',
+      text: 'hello',
+      status: 'not_delivered',
+      statusText: 'This message was not delivered.',
+      plain: true,
+    })
+
+    expect(
+      userInputPresentation({
+        text: 'hello',
+        status: 'queued',
+        origin: { from: '  \u200B  ', place: 'a GitHub comment' },
+      }),
+    ).toEqual({
+      title: 'GitHub comment',
+      text: 'hello',
+      status: 'queued',
+      statusText: 'Waiting for the run to receive this message.',
+      plain: true,
+    })
+
+    const long = userInputPresentation({
+      text: 'hi',
+      status: 'delivered',
+      origin: { from: 'x'.repeat(200) },
+    })
+    expect(long.title).toBe(`Message from outside from ${'x'.repeat(119)}…`)
+    expect(long.plain).toBe(true)
+
+    expect(
+      userInputPresentation({
+        text: 'my **follow-up**',
+        status: 'queued',
+        origin: null,
+      }),
+    ).toEqual({
+      title: 'Your follow-up',
+      text: 'my **follow-up**',
+      status: 'queued',
+      statusText: 'Waiting for the run to receive this follow-up.',
+      plain: false,
+    })
   })
 })

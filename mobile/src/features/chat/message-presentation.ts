@@ -177,6 +177,81 @@ export function completionNotice(data: unknown): string | undefined {
   return reason && labels[reason] ? string(value.detail) ?? labels[reason] : undefined
 }
 
+const OUTSIDE_CONTROL_OR_INVISIBLE =
+  /[\p{Cc}\p{Cs}]|\u034F|\u115F|\u1160|\u17B4|\u17B5|\u180E|\u3164|\uFFA0|(?!\u200D)\p{Cf}|(?<!\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)\u200D|\u200D(?!\p{Extended_Pictographic})/gu
+
+const OUTSIDE_GRAPHEMES =
+  typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : undefined
+
+function cleanOutsideLabel(value: unknown, max = 120): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const cleaned = value
+    .replace(/\s+/g, ' ')
+    .replace(OUTSIDE_CONTROL_OR_INVISIBLE, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!cleaned) return undefined
+  const graphemes = OUTSIDE_GRAPHEMES
+    ? [...OUTSIDE_GRAPHEMES.segment(cleaned)].map((entry) => entry.segment)
+    : Array.from(cleaned)
+  if (graphemes.length <= max) return cleaned
+  return `${graphemes.slice(0, max - 1).join('').trimEnd()}…`
+}
+
+function outsideTitle(origin: unknown): string {
+  const source = object(origin)
+  const where = typeof source.place === 'string' ? source.place : ''
+  const github = where === 'a GitHub comment' || where.startsWith('a GitHub comment on ')
+  const match = github
+    ? /^a GitHub comment on ([^();]+?)(?:\s+\(([^;]*)\))?(?:;|$)/.exec(where)
+    : null
+  const from = cleanOutsideLabel(source.from)
+  const item = match ? cleanOutsideLabel(match[1]) : undefined
+  let title = github ? 'GitHub comment' : 'Message from outside'
+  if (from) title += ` from ${from}`
+  if (item) title += ` on ${item}`
+  return title
+}
+
+export type UserInputPresentation = {
+  title: string
+  text?: string
+  status?: string
+  statusText?: string
+  plain: boolean
+}
+
+/**
+ * Presentation for a `theorem-user_input` part: messages carrying an origin
+ * came from someone outside the chat, so they are titled by sender and rendered
+ * as plain text rather than as the person's own markdown follow-up.
+ */
+export function userInputPresentation(data: unknown): UserInputPresentation {
+  const part = object(data)
+  const text = string(part.text)
+  const status = string(part.status)
+  const outside = part.origin !== undefined && part.origin !== null
+  const statusText =
+    status === 'delivered'
+      ? undefined
+      : outside
+        ? status === 'not_delivered'
+          ? 'This message was not delivered.'
+          : 'Waiting for the run to receive this message.'
+        : status === 'not_delivered'
+          ? 'This follow-up was not delivered.'
+          : 'Waiting for the run to receive this follow-up.'
+  return {
+    title: outside ? outsideTitle(part.origin) : 'Your follow-up',
+    text,
+    status,
+    statusText,
+    plain: outside,
+  }
+}
+
 /** The result survives approval history on the same tool-call part. False/null/empty are results too. */
 export function toolResultOf(value: unknown): { label: string; value: unknown } | undefined {
   const part = object(value)

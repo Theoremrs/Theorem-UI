@@ -14,6 +14,7 @@ import {
 import type { CodePart, Open, Output, ProsePart, Token } from './terminal-code'
 import { approvalOutcome, readApproval } from '@/components/chat/theorem-parts'
 import { describeError } from '@/lib/theorem/client'
+import { outsideHeading } from '@/lib/theorem/outside-origin'
 import { presentedViewSources } from '@/lib/generative/view-reference'
 
 export type Approval = {
@@ -70,6 +71,9 @@ export function readInput(data: unknown) {
         text,
         status: str(part.status) ?? 'queued',
         reason: str(part.reason),
+        ...(part.origin !== undefined && part.origin !== null
+          ? { origin: part.origin }
+          : {}),
       }
 }
 
@@ -110,7 +114,9 @@ const views = new WeakMap<object, Token[][][]>()
 function viewPrograms(part: { data: unknown }) {
   let found = views.get(part)
   if (!found) {
-    found = presentedViewSources(part.data).map((source) => highlightLines(source, 'javascript'))
+    found = presentedViewSources(part.data).map((source) =>
+      highlightLines(source, 'javascript'),
+    )
     views.set(part, found)
   }
   return found
@@ -161,6 +167,26 @@ export function snapshotOf(
       if (part.type === 'data' && part.name === 'theorem-user_input') {
         const input = readInput(part.data)
         if (!input) return []
+        if (input.origin !== undefined) {
+          const heading = outsideHeading(input.origin)
+          const note =
+            input.status === 'delivered'
+              ? undefined
+              : input.status === 'not_delivered'
+                ? 'not delivered'
+                : 'queued'
+          const header = note ? `${heading} · ${note}` : heading
+          return [
+            {
+              type: 'code',
+              lang: '',
+              lines: [
+                [{ t: header, c: 'comment' }],
+                ...input.text.split(/\r?\n/).map((line) => [{ t: line }]),
+              ],
+            },
+          ]
+        }
         if (input.inputId) shown.add(input.inputId)
         const outgoing = input.inputId ? ours.get(input.inputId) : undefined
         // This page sends what never arrived as the next turn.

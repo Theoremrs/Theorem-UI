@@ -104,6 +104,7 @@ import type {
 } from '@/lib/theorem/approval'
 import { StoredAttachment } from '@/components/chat/stored-attachment'
 import { RESPONSE_BLOCKS_PART } from '@/components/chat/response-blocks'
+import { outsideSource } from '@/lib/theorem/outside-origin'
 import { DRAFT_PLAN } from '@/lib/theorem/plans'
 import { cn, humanize } from '@/lib/utils'
 import { appearancePair } from '@/lib/appearance-policy'
@@ -363,8 +364,7 @@ const HostCallPart: DataMessagePartComponent = ({ data }) => {
   const running = useAuiState((s) => s.message.status?.type === 'running')
   const runId = useAuiState((s) => {
     const custom = s.message.metadata.custom as
-      | { theoremRunId?: unknown }
-      | undefined
+      { theoremRunId?: unknown } | undefined
     return str(custom?.theoremRunId)
   })
   const projectId = useShell((s) => s.projectId)
@@ -772,8 +772,7 @@ function BoundCommandToolCall({
 }) {
   const runId = useAuiState((s) => {
     const custom = s.message.metadata.custom as
-      | { theoremRunId?: unknown }
-      | undefined
+      { theoremRunId?: unknown } | undefined
     return str(custom?.theoremRunId)
   })
   const projectId = useShell((s) => s.projectId)
@@ -1239,27 +1238,6 @@ const INPUT_REFUSALS: Record<string, string> = {
   report_captured: 'its answer was already final',
 }
 
-/** A GitHub address safe to link to; anything else stays text. */
-const GITHUB_ADDRESS = /^https:\/\/github\.com\/[\w.~/#?=&%-]+$/
-
-/** Who wrote words the person did not, as far as their origin says. */
-function outsideSource(origin: unknown) {
-  const { from, place } = object(origin)
-  const where = str(place) ?? ''
-  const github =
-    where === 'a GitHub comment' || where.startsWith('a GitHub comment on ')
-  // "a GitHub comment on <item> (<address>)", then anything else.
-  const [, item, address] = github
-    ? (/^a GitHub comment on ([^()]+?) \((?:([^()\s]*)\))?/.exec(where) ?? [])
-    : []
-  return {
-    from: str(from),
-    github,
-    item,
-    url: address && GITHUB_ADDRESS.test(address) ? address : undefined,
-  }
-}
-
 /**
  * Words that reached the run from someone other than the person, such as a
  * GitHub comment. The box names the writer and shows their words as plain
@@ -1294,7 +1272,7 @@ const OutsideInput: FC<{
                 href={url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="underline underline-offset-2"
+                className="rounded-xs underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
               >
                 <bdi>{item}</bdi>
               </a>
@@ -1473,7 +1451,8 @@ function ToolProgressPart({ data }: { data: unknown }) {
   const streaming = payload.streaming === true
   const toolName = str(payload.toolName) ?? 'write_app'
   const title = str(payload.title)
-  const bytes = typeof payload.bytesStreamed === 'number' ? payload.bytesStreamed : 0
+  const bytes =
+    typeof payload.bytesStreamed === 'number' ? payload.bytesStreamed : 0
   const modules: Array<Record<string, unknown>> = Array.isArray(payload.modules)
     ? payload.modules
         .map((entry: unknown) => progressRecord(entry))

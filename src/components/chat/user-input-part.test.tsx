@@ -113,11 +113,21 @@ const github = (address: string) => ({
   place: `a GitHub comment on octo/app#1 (${address}); the author's relation to the repository: MEMBER`,
 })
 
-test('a GitHub comment names its author and item and links the item', async () => {
-  const url = 'https://github.com/octo/app/issues/1'
-  const { heading, links } = await outside(github(url))
-  expect(heading).toBe('GitHub comment from hubot on octo/app#1')
-  expect(links).toEqual([url])
+test('a GitHub comment names its author and item and links real GitHub item addresses', async () => {
+  for (const url of [
+    'https://github.com/octo/app/issues/1',
+    'https://github.com/octo/app/pull/42?w=1#discussion_r99',
+    'https://github.com/octo/app/discussions/7#discussioncomment-8',
+    'https://github.com/octo/app/commit/a1b2c3d#commitcomment-5',
+  ]) {
+    const { box, heading, links } = await outside(github(url))
+    expect(heading).toBe('GitHub comment from hubot on octo/app#1')
+    expect(links).toEqual([url])
+    expect(box.querySelector('a')?.className).toContain(
+      'focus-visible:outline-2',
+    )
+    await cleanup()
+  }
 })
 
 for (const address of [
@@ -128,6 +138,12 @@ for (const address of [
   'https://user@github.com/octo/app',
   'https://github.com\\@evil.example/x',
   'javascript:alert(1)',
+  'https://github.com/octo/app',
+  'https://github.com/..',
+  'https://github.com/octo/app/issues/1/../../logout',
+  'https://github.com//octo/app/issues/1',
+  'https://github.com/octo/app/%2f..%2fevil',
+  'https://github.com/octo/app/issues/1#foo%ZZ',
 ]) {
   test(`an item with the address "${address}" is named without a link`, async () => {
     const { heading, links } = await outside(github(address))
@@ -135,6 +151,49 @@ for (const address of [
     expect(links).toEqual([])
   })
 }
+
+test('a GitHub comment without a parenthesized address still names its item', async () => {
+  const { heading, links } = await outside({
+    from: 'hubot',
+    place: 'a GitHub comment on app#1',
+  })
+  expect(heading).toBe('GitHub comment from hubot on app#1')
+  expect(links).toEqual([])
+})
+
+test('sender and item labels are cleaned, bounded, and never leave dangling clauses or empty links', async () => {
+  const blank = await outside({
+    from: '   \u200B  ',
+    place: 'a GitHub comment on    (https://github.com/octo/app/issues/1)',
+  })
+  expect(blank.heading).toBe('GitHub comment')
+  expect(blank.links).toEqual([])
+  await cleanup()
+
+  const dirty = await outside({
+    from: 'alice\u202Ebob\u0007\nnext',
+    place:
+      'a GitHub comment on octo/app#1\u202E (https://github.com/octo/app/issues/1)',
+  })
+  expect(dirty.heading).toBe('GitHub comment from alicebob next on octo/app#1')
+  expect(dirty.links).toEqual(['https://github.com/octo/app/issues/1'])
+  await cleanup()
+
+  const long = await outside({
+    from: 'x'.repeat(5000),
+    place: 'a GitHub comment',
+  })
+  expect(long.heading).toBe(`GitHub comment from ${'x'.repeat(119)}…`)
+  await cleanup()
+
+  const intl = await outside({
+    from: '👩‍💻 田中太郎',
+    place:
+      'a GitHub comment on أحمد/app#1 (https://github.com/octo/app/issues/1)',
+  })
+  expect(intl.heading).toBe('GitHub comment from 👩‍💻 田中太郎 on أحمد/app#1')
+  expect(intl.links).toEqual(['https://github.com/octo/app/issues/1'])
+})
 
 test('a GitHub comment that names no item still names its author', async () => {
   const { heading, links } = await outside({
