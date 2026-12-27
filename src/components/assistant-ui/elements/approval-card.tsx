@@ -1,10 +1,10 @@
 'use client'
 
-import { useId, useMemo, useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
 import { Icon } from '@/components/icons'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { visibleTextSegments } from '@/lib/theorem/visible-text'
+import { VisibleText } from '@/components/ui/visible-text'
 import { cn } from '@/lib/utils'
 import { useIsomorphicLayoutEffect } from '../utils/useIsomorphicLayoutEffect'
 import { field, ghostButton, inkButton, liveEnter, mono } from './surfaces'
@@ -26,72 +26,6 @@ const FIXED_LABELS = {
   allowOnce: 'Allow once',
 } as const
 
-// Very large plain-text runs (for example megabyte-scale alternating unseen
-// characters after the styled-mark cap) are split into lazily laid-out blocks
-// so layout does not stall shaping a single multi-megabyte inline run.
-const PLAIN_CHUNK_SIZE = 4_096
-
-function splitPlainChunks(text: string): string[] {
-  const chunks: string[] = []
-  let start = 0
-  while (start < text.length) {
-    let end = Math.min(start + PLAIN_CHUNK_SIZE, text.length)
-    if (end < text.length) {
-      const code = text.charCodeAt(end - 1)
-      if (code >= 0xd800 && code <= 0xdbff) {
-        end += 1
-      }
-    }
-    chunks.push(text.slice(start, end))
-    start = end
-  }
-  return chunks
-}
-
-function renderPlainPart(text: string, partIndex: number): ReactNode {
-  if (text.length <= PLAIN_CHUNK_SIZE) return text
-  return splitPlainChunks(text).map((chunk, chunkIndex) => (
-    <span
-      key={`${partIndex}-${chunkIndex}`}
-      data-slot="visible-text-chunk"
-      className="block"
-      style={{
-        contentVisibility: 'auto',
-        containIntrinsicSize: 'auto 24rem',
-      }}
-    >
-      {chunk}
-    </span>
-  ))
-}
-
-// Spelled-out codes wear a distinct inline frame so literal `⟨U+202E⟩` text
-// cannot pass for an escaped hidden character.
-function VisibleText({ text }: { text: string }) {
-  const parts = useMemo(() => visibleTextSegments(text), [text])
-  if (parts.length === 0) return null
-  if (parts.length === 1 && parts[0]?.kind === 'text') {
-    return <>{renderPlainPart(parts[0].text, 0)}</>
-  }
-  return (
-    <>
-      {parts.map((part, index) =>
-        part.kind === 'code' ? (
-          <span
-            key={index}
-            data-slot="unseen-char"
-            className="mx-0.5 inline-block rounded-sm border border-current/35 bg-current/15 px-1 align-baseline font-mono text-[0.85em] leading-snug"
-          >
-            {part.text}
-          </span>
-        ) : (
-          renderPlainPart(part.text, index)
-        ),
-      )}
-    </>
-  )
-}
-
 // Text the person decides on keeps its lines and indentation as written.
 const written = 'whitespace-pre-wrap break-words'
 
@@ -100,7 +34,12 @@ type AskedSnapshot = {
   subtitle: string
   description: string | undefined
   command: string | undefined
+  // Details are compared in order: reordering changes what the person reads
+  // first and therefore counts as a change that re-arms the 500 ms guard.
   details: readonly { label: string; value: string }[] | undefined
+  hasAllowOnce: boolean
+  hasAlwaysAllow: boolean
+  hasDeny: boolean
   allowOnceLabel: string
   alwaysAllowLabel: string
   denyLabel: string
@@ -112,6 +51,9 @@ function sameAsked(a: AskedSnapshot, b: AskedSnapshot): boolean {
     a.subtitle !== b.subtitle ||
     a.description !== b.description ||
     a.command !== b.command ||
+    a.hasAllowOnce !== b.hasAllowOnce ||
+    a.hasAlwaysAllow !== b.hasAlwaysAllow ||
+    a.hasDeny !== b.hasDeny ||
     a.allowOnceLabel !== b.allowOnceLabel ||
     a.alwaysAllowLabel !== b.alwaysAllowLabel ||
     a.denyLabel !== b.denyLabel
@@ -244,15 +186,19 @@ export function ApprovalCard({
   const actionsRef = useRef<HTMLDivElement>(null)
 
   // One rule for Allow: it works only after what is asked (text, command,
-  // details, and options — not other props) has been on screen unchanged for
-  // 500 ms. That covers first appearance, a remounted request in the same
-  // place, and changes made while not in `request` state. Deny works at once.
+  // details in order, option existence, and option labels — not other props)
+  // has been visible on screen unchanged for 500 ms. That covers first
+  // appearance, a remounted request in the same place, and changes made while
+  // not in `request` state. Deny works at once.
   const currentAsked: AskedSnapshot = {
     title,
     subtitle,
     description,
     command,
     details,
+    hasAllowOnce: Boolean(onAllowOnce),
+    hasAlwaysAllow: Boolean(onAlwaysAllow),
+    hasDeny: Boolean(onDeny),
     allowOnceLabel,
     alwaysAllowLabel,
     denyLabel,
@@ -312,7 +258,10 @@ export function ApprovalCard({
   )
 
   // While Allow waits to settle: blur a focused approval button (on change)
-  // and settle only after 500 ms with what is asked unchanged.
+  // and count 500 ms only while the page is visible and the Allow row is on
+  // screen. If hidden or scrolled away before 500 ms elapse, restart from 0.
+  // Once settled, scrolling away does not lock Allow again; only a changed
+  // request re-arms the guard.
   useIsomorphicLayoutEffect(() => {
     if (!allowBlocked) return
     if (asked.changed) {
@@ -330,11 +279,58 @@ export function ApprovalCard({
         }
       }
     }
+
     const target = asked.revision
-    const timer = setTimeout(() => {
-      setSettledRevision(target)
-    }, ALLOW_SETTLE_MS)
-    return () => clearTimeout(timer)
+    const observerTarget =
+      typeof IntersectionObserver !== 'undefined' ? actionsRef.current : null
+    let pageVisible = document.visibilityState !== 'hidden'
+    let onScreen = !observerTarget
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    const stopTimer = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+    }
+
+    const syncTimer = () => {
+      if (pageVisible && onScreen) {
+        if (timer === undefined) {
+          timer = setTimeout(() => {
+            timer = undefined
+            setSettledRevision(target)
+          }, ALLOW_SETTLE_MS)
+        }
+      } else {
+        stopTimer()
+      }
+    }
+
+    const onVisibilityChange = () => {
+      pageVisible = document.visibilityState !== 'hidden'
+      syncTimer()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+
+    let observer: IntersectionObserver | undefined
+    if (observerTarget) {
+      observer = new IntersectionObserver((entries) => {
+        const latest = entries[entries.length - 1]
+        if (!latest) return
+        onScreen = latest.isIntersecting
+        syncTimer()
+      })
+      observer.observe(observerTarget)
+    }
+
+    syncTimer()
+
+    return () => {
+      stopTimer()
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      observer?.disconnect()
+    }
   }, [allowBlocked, asked.revision, asked.changed])
 
   const handleAllowOnce = () => {

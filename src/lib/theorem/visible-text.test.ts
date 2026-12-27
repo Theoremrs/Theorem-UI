@@ -1,10 +1,14 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'bun:test'
+import * as visibleTextModule from './visible-text'
 import {
+  LONG_LINE_LIMIT,
   MAX_STYLED_MARKS,
-  UNSEEN,
+  SHORT_TEXT_LIMIT,
+  UNSEEN_FLAGS,
   visibleText,
+  visibleTextBlocks,
   visibleTextSegments,
 } from './visible-text'
 
@@ -44,10 +48,20 @@ test.each([
   ['ZWJ emoji sequences', '👩🏽‍💻 👨‍👩‍👧 🏳️‍🌈 🏃‍♀️‍➡️ 🇺🇸', '👩🏽‍💻 👨‍👩‍👧 🏳️‍🌈 🏃‍♀️‍➡️ 🇺🇸'],
   ['U+FE0F after text-default emoji', '⚠️ ❤️ ☀️ ©️', '⚠️ ❤️ ☀️ ©️'],
 
-  // Redundant selectors, tag smuggling, and joiners beside ordinary letters spelled out
+  // Redundant selectors, unassigned pictographs, tag smuggling, and joiners spelled out
   ['redundant U+FE0F after default emoji', '😀\uFE0F', '😀⟨U+FE0F⟩'],
   ['extra U+FE0F after warning sign', '⚠️\uFE0F', '⚠️⟨U+FE0F⟩'],
   ['U+FE0F after ordinary letter', 'a\uFE0F', 'a⟨U+FE0F⟩'],
+  [
+    'U+FE0F after unassigned Extended_Pictographic code point',
+    '\u{1FAFF}\uFE0F',
+    '\u{1FAFF}⟨U+FE0F⟩',
+  ],
+  [
+    'ZWJ between unassigned Extended_Pictographic code points',
+    '\u{1FAFF}\u200D\u{1FAFF}',
+    '\u{1FAFF}⟨U+200D⟩\u{1FAFF}',
+  ],
   ['ZWJ between emoji and letter', '😀\u200Da', '😀⟨U+200D⟩a'],
   ['ZWJ between letter and emoji', 'a\u200D😀', 'a⟨U+200D⟩😀'],
   [
@@ -111,14 +125,132 @@ test('caps styled marks at 200 per field while keeping all later codes as plain 
   expect(full.split('⟨U+200C⟩')).toHaveLength(251)
 })
 
-test('uses only the u regex flag and never reintroduces the v flag', () => {
-  expect(UNSEEN.flags).toBe('gu')
-  expect(UNSEEN.flags.includes('v')).toBe(false)
+test('UNSEEN stays internal and uses only the u regex flag (never v)', () => {
+  expect('UNSEEN' in visibleTextModule).toBe(false)
+  expect(UNSEEN_FLAGS).toBe('gu')
+  expect(UNSEEN_FLAGS.includes('v')).toBe(false)
   const sourcePath = fileURLToPath(
     new URL('./visible-text.ts', import.meta.url),
   )
   const source = readFileSync(sourcePath, 'utf8')
+  expect(source).not.toMatch(/export\s+const\s+UNSEEN\b/)
   expect(source).not.toMatch(/new\s+RegExp\([\s\S]*?['"][a-z]*v[a-z]*['"]\s*\)/)
   expect(source).not.toMatch(/\/[^\n/]+\/[a-z]*v[a-z]*/)
   expect(source).not.toContain('\\p{RGI_Emoji}')
+})
+
+test('visibleTextBlocks keeps text up to 16 KB in a single uncut piece', () => {
+  const exact16k = 'x'.repeat(SHORT_TEXT_LIMIT)
+  const withCode = `prefix\u200B${'y'.repeat(4_100)}`
+  const withNewline = `${'a'.repeat(4_096)}\nb`
+
+  for (const sample of [exact16k, withCode, withNewline]) {
+    const blocks = visibleTextBlocks(sample)
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0]!.continuesToNext).toBe(false)
+  }
+})
+
+test('visibleTextBlocks cuts longer multi-line text only at existing newlines and replaces that one newline', () => {
+  const lines = Array.from({ length: 3_000 }, (_, i) => `line_${i}`)
+  const text = lines.join('\n')
+  const blocks = visibleTextBlocks(text)
+
+  expect(blocks.length).toBeGreaterThan(1)
+  for (const block of blocks) {
+    expect(block.continuesToNext).toBe(false)
+  }
+  const reconstructed = blocks
+    .map((block) => block.parts.map((part) => part.text).join(''))
+    .join('\n')
+  expect(reconstructed).toBe(text)
+
+  // Trailing newline right past 16 KB must not leave an empty trailing block.
+  const trailing = `${'a'.repeat(SHORT_TEXT_LIMIT + 10)}\n`
+  const trailingBlocks = visibleTextBlocks(trailing)
+  expect(trailingBlocks).toHaveLength(1)
+  expect(trailingBlocks[0]!.parts.map((p) => p.text).join('')).toBe(trailing)
+
+  // Blank line straddling 16 KB must never leave a trailing `\n` at a block seam
+  // (Blink collapses trailing `\n` at block end during copy).
+  const blankAt16k = `${'a'.repeat(SHORT_TEXT_LIMIT - 1)}\n\nb\nc`
+  const blankBlocks = visibleTextBlocks(blankAt16k)
+  for (let i = 0; i < blankBlocks.length - 1; i += 1) {
+    const t = blankBlocks[i]!.parts.map((p) => p.text).join('')
+    expect(t.endsWith('\n')).toBe(false)
+  }
+  expect(
+    blankBlocks.map((b) => b.parts.map((p) => p.text).join('')).join('\n'),
+  ).toBe(blankAt16k)
+})
+
+test('visibleTextBlocks keeps a single line up to 64 KB uncut even when over 16 KB', () => {
+  const single32k = `prefix\u200B${'y'.repeat(32_000)}`
+  const exact64k = 'z'.repeat(LONG_LINE_LIMIT)
+  for (const sample of [single32k, exact64k]) {
+    const blocks = visibleTextBlocks(sample)
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0]!.continuesToNext).toBe(false)
+    expect(blocks[0]!.parts.map((part) => part.text).join('')).toBe(
+      visibleText(sample),
+    )
+  }
+})
+
+test('visibleTextBlocks cuts a > 64 KB single line on grapheme boundaries, never inside ⟨U+…⟩, and keeps a leading styled mark inline', () => {
+  // ZWJ emoji straddling 64 KB cut boundary (4 × 16 KB)
+  const emojiText = `${'a'.repeat(LONG_LINE_LIMIT - 2)}👩🏽‍💻tail`
+  const emojiBlocks = visibleTextBlocks(emojiText)
+  expect(emojiBlocks.length).toBeGreaterThan(1)
+  for (let i = 0; i < emojiBlocks.length; i += 1) {
+    expect(emojiBlocks[i]!.continuesToNext).toBe(i < emojiBlocks.length - 1)
+  }
+  const emojiBeforeTail = emojiBlocks[emojiBlocks.length - 2]!.parts.map(
+    (p) => p.text,
+  ).join('')
+  const emojiLast = emojiBlocks[emojiBlocks.length - 1]!.parts.map(
+    (p) => p.text,
+  ).join('')
+  expect(emojiBeforeTail.endsWith('👩🏽‍💻')).toBe(true)
+  expect(emojiLast).toBe('tail')
+
+  // Combining mark straddling 64 KB cut boundary
+  const combiningText = `${'a'.repeat(LONG_LINE_LIMIT - 1)}e\u0301tail`
+  const combiningBlocks = visibleTextBlocks(combiningText)
+  expect(combiningBlocks.length).toBeGreaterThan(1)
+  expect(
+    combiningBlocks[combiningBlocks.length - 2]!.parts.map((p) => p.text)
+      .join('')
+      .endsWith('e\u0301'),
+  ).toBe(true)
+  expect(
+    combiningBlocks[combiningBlocks.length - 1]!.parts.map((p) => p.text).join(
+      '',
+    ),
+  ).toBe('tail')
+
+  // Styled mark before a > 64 KB piece stays inline in block 0
+  const ledByCode = `prefix\u200B${'y'.repeat(LONG_LINE_LIMIT + 500)}`
+  const ledBlocks = visibleTextBlocks(ledByCode)
+  expect(ledBlocks.length).toBeGreaterThan(1)
+  expect(ledBlocks[0]!.parts[0]).toEqual({ kind: 'text', text: 'prefix' })
+  expect(ledBlocks[0]!.parts[1]).toEqual({ kind: 'code', text: '⟨U+200B⟩' })
+  expect(ledBlocks[0]!.parts[2]?.kind).toBe('text')
+  expect(ledBlocks[0]!.parts[2]!.text.startsWith('yyy')).toBe(true)
+  expect(ledBlocks[0]!.continuesToNext).toBe(true)
+
+  // Post-200-mark alternating unseen chars follow the exact same path and never split ⟨U+…⟩
+  // Leading 3-char prefix ensures 16 KB falls strictly inside a ⟨U+…⟩ mark without the guard.
+  const alt = `Alt${'\u200B\u200C'.repeat(10_000)}` // 20,003 chars -> 160,003 rendered chars
+  const altBlocks = visibleTextBlocks(alt)
+  expect(altBlocks.length).toBeGreaterThan(2)
+  for (let i = 0; i < altBlocks.length; i += 1) {
+    const blockText = altBlocks[i]!.parts.map((p) => p.text).join('')
+    if (i > 0) expect(blockText.startsWith('⟨')).toBe(true)
+    expect(blockText.endsWith('⟩')).toBe(true)
+    expect(altBlocks[i]!.continuesToNext).toBe(i < altBlocks.length - 1)
+  }
+  expect(
+    altBlocks.map((b) => b.parts.map((p) => p.text).join('')).join(''),
+  ).toBe(visibleText(alt))
 })

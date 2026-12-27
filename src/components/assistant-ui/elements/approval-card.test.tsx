@@ -1,11 +1,74 @@
 // What the card draws for the text a person decides on. Layout (line breaks,
 // scrolling, the buttons staying on screen) is also verified in a real browser.
 import { act } from 'react'
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { VisibleText } from '@/components/ui/visible-text'
+import { LONG_LINE_LIMIT } from '@/lib/theorem/visible-text'
 import { ApprovalCard } from './approval-card'
 import { cleanup, click, render } from '../../../../test/blocks/render'
 
-afterEach(cleanup)
+type MockIO = {
+  callback: IntersectionObserverCallback
+  targets: Element[]
+}
+
+const RealIntersectionObserver = globalThis.IntersectionObserver
+let initialIntersecting = true
+let ioInstances: MockIO[] = []
+
+function emitIntersection(isIntersecting: boolean) {
+  for (const inst of ioInstances) {
+    if (inst.targets.length === 0) continue
+    inst.callback(
+      inst.targets.map(
+        (target) => ({ target, isIntersecting }) as IntersectionObserverEntry,
+      ),
+      {} as IntersectionObserver,
+    )
+  }
+}
+
+beforeEach(() => {
+  initialIntersecting = true
+  ioInstances = []
+  globalThis.IntersectionObserver = class {
+    private record: MockIO
+    constructor(callback: IntersectionObserverCallback) {
+      this.record = { callback, targets: [] }
+      ioInstances.push(this.record)
+    }
+    observe(target: Element) {
+      this.record.targets.push(target)
+      this.record.callback(
+        [
+          {
+            target,
+            isIntersecting: initialIntersecting,
+          } as IntersectionObserverEntry,
+        ],
+        this as unknown as IntersectionObserver,
+      )
+    }
+    unobserve(target: Element) {
+      this.record.targets = this.record.targets.filter((t) => t !== target)
+    }
+    disconnect() {
+      this.record.targets = []
+    }
+    takeRecords() {
+      return []
+    }
+  } as unknown as typeof IntersectionObserver
+})
+
+afterEach(async () => {
+  await cleanup()
+  globalThis.IntersectionObserver = RealIntersectionObserver
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: 'visible',
+  })
+})
 
 const HINT = 'Scroll to read all of it.'
 const OPTIONS_HINT = 'Scroll options to read all of them.'
@@ -535,28 +598,328 @@ test('re-measures overflow when inner content resizes inside a fixed-height body
   }
 })
 
-test('a question of thousands of lines keeps every line without truncation', async () => {
+test('a question of thousands of lines cuts only at existing newlines and keeps every line without truncation', async () => {
   const lines = Array.from({ length: 3000 }, (_, i) => `line_${i}`)
   const { question } = await card(lines.join('\n'))
-  expect(question.textContent.startsWith('line_0\n')).toBe(true)
-  expect(question.textContent.endsWith('\nline_2999')).toBe(true)
-  expect(question.textContent.split('\n')).toHaveLength(3000)
+  const blocks = question.querySelectorAll<HTMLElement>(
+    '[data-slot="visible-text-block"]',
+  )
+  expect(blocks.length).toBeGreaterThan(1)
+  expect(question.querySelector('[data-slot="line-continues"]')).toBeNull()
+  for (const block of blocks) {
+    expect(block.style.contentVisibility).toBe('auto')
+  }
+  const reconstructed = Array.from(blocks, (b) => b.textContent).join('\n')
+  expect(reconstructed.startsWith('line_0\n')).toBe(true)
+  expect(reconstructed.endsWith('\nline_2999')).toBe(true)
+  expect(reconstructed.split('\n')).toHaveLength(3000)
 })
 
-test('very long alternating unseen runs chunk fallback text with content-visibility: auto without dropping characters', async () => {
-  const pairs = 2_000 // 4,000 unseen chars -> 200 styled marks + ~30,400 chars of plain fallback text
-  const { question } = await card(`Alt ${'\u200B\u200C'.repeat(pairs)} end`)
+test('shared VisibleText keeps lines under 64 KB uncut and marks > 64 KB single-line cuts with a dim select-none indicator', async () => {
+  // 32 KB alternating unseen string (under 64 KB single-line limit) stays uncut
+  const pairs32k = 2_000
+  const { container: c32 } = await render(
+    <div data-slot="probe">
+      <VisibleText text={`Alt ${'\u200B\u200C'.repeat(pairs32k)} end`} />
+    </div>,
+  )
+  const p32 = c32.querySelector('[data-slot="probe"]')!
+  expect(p32.querySelectorAll('[data-slot="unseen-char"]')).toHaveLength(200)
+  expect(p32.querySelectorAll('[data-slot="visible-text-block"]')).toHaveLength(
+    0,
+  )
+  expect(p32.querySelector('[data-slot="line-continues"]')).toBeNull()
+  expect(p32.textContent).toBe(`Alt ${'⟨U+200B⟩⟨U+200C⟩'.repeat(pairs32k)} end`)
+
+  // > 64 KB alternating unseen string cuts between marks with ⟨line continues⟩
+  const pairs80k = 5_000
+  const { question } = await card(`Alt ${'\u200B\u200C'.repeat(pairs80k)} end`)
   expect(question.querySelectorAll('[data-slot="unseen-char"]')).toHaveLength(
     200,
   )
-  const chunks = question.querySelectorAll<HTMLElement>(
-    '[data-slot="visible-text-chunk"]',
+  const blocks = question.querySelectorAll<HTMLElement>(
+    '[data-slot="visible-text-block"]',
   )
-  expect(chunks.length).toBeGreaterThan(1)
-  for (const chunk of chunks) {
-    expect(chunk.style.contentVisibility).toBe('auto')
+  expect(blocks.length).toBeGreaterThan(1)
+  for (const block of blocks) {
+    expect(block.style.contentVisibility).toBe('auto')
   }
-  expect(question.textContent).toBe(
-    `Alt ${'⟨U+200B⟩⟨U+200C⟩'.repeat(pairs)} end`,
+  const marks = question.querySelectorAll<HTMLElement>(
+    '[data-slot="line-continues"]',
   )
+  expect(marks).toHaveLength(blocks.length - 1)
+  for (const mark of marks) {
+    expect(mark.textContent).toBe('⟨line continues⟩')
+    expect(mark.className).toContain('select-none')
+  }
+  const withoutMarks = Array.from(blocks, (b) =>
+    b.textContent.replace('⟨line continues⟩', ''),
+  ).join('')
+  expect(withoutMarks).toBe(`Alt ${'⟨U+200B⟩⟨U+200C⟩'.repeat(pairs80k)} end`)
+})
+
+test('Allow settle counts only while the page is visible and restarts if hidden before 500 ms', async () => {
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: 'hidden',
+  })
+  const { container } = await render(
+    <ApprovalCard
+      state="request"
+      title="Hidden tab request"
+      subtitle="Run code"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  const allow = container.querySelector<HTMLButtonElement>(
+    '[data-slot="approval-card-allow-once"]',
+  )!
+  await new Promise((r) => setTimeout(r, 600))
+  expect(allow.disabled).toBe(true)
+
+  // Become visible, wait 300 ms, hide again before 500 ms elapses -> restarts.
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: 'visible',
+  })
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await new Promise((r) => setTimeout(r, 300))
+  expect(allow.disabled).toBe(true)
+
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: 'hidden',
+  })
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await new Promise((r) => setTimeout(r, 300))
+  expect(allow.disabled).toBe(true)
+
+  // Become visible again: must wait a fresh 500 ms (still disabled at 300 ms).
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: 'visible',
+  })
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await new Promise((r) => setTimeout(r, 300))
+  expect(allow.disabled).toBe(true)
+  await new Promise((r) => setTimeout(r, 250))
+  expect(allow.disabled).toBe(false)
+})
+
+test('Allow settle counts only while the Allow row is on screen, restarts if scrolled away early, and stays settled once unlocked', async () => {
+  initialIntersecting = false
+  const { container, rerender } = await render(
+    <ApprovalCard
+      state="request"
+      title="Below the fold request"
+      subtitle="Run code"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  const allow = container.querySelector<HTMLButtonElement>(
+    '[data-slot="approval-card-allow-once"]',
+  )!
+  await new Promise((r) => setTimeout(r, 600))
+  expect(allow.disabled).toBe(true)
+
+  // Scroll into view for 300 ms, then scroll away -> timer restarts from 0.
+  await act(async () => {
+    emitIntersection(true)
+  })
+  await new Promise((r) => setTimeout(r, 300))
+  expect(allow.disabled).toBe(true)
+
+  await act(async () => {
+    emitIntersection(false)
+  })
+  await new Promise((r) => setTimeout(r, 300))
+  expect(allow.disabled).toBe(true)
+
+  // Scroll back into view -> needs a fresh 500 ms.
+  await act(async () => {
+    emitIntersection(true)
+  })
+  await new Promise((r) => setTimeout(r, 300))
+  expect(allow.disabled).toBe(true)
+  await new Promise((r) => setTimeout(r, 250))
+  expect(allow.disabled).toBe(false)
+
+  // Once settled, scrolling away does NOT lock Allow again.
+  await act(async () => {
+    emitIntersection(false)
+  })
+  expect(allow.disabled).toBe(false)
+
+  // A changed request DOES lock Allow again until visible on screen for 500 ms.
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Updated request after scroll"
+      subtitle="Run code"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  expect(allow.disabled).toBe(true)
+})
+
+test('without IntersectionObserver, Allow settle still gates on page visibility', async () => {
+  // @ts-expect-error simulating an environment without IntersectionObserver
+  globalThis.IntersectionObserver = undefined
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: 'hidden',
+  })
+  const { container } = await render(
+    <ApprovalCard
+      state="request"
+      title="No IO fallback"
+      subtitle="Run code"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  const allow = container.querySelector<HTMLButtonElement>(
+    '[data-slot="approval-card-allow-once"]',
+  )!
+  await new Promise((r) => setTimeout(r, 550))
+  expect(allow.disabled).toBe(true)
+
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: 'visible',
+  })
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await new Promise((r) => setTimeout(r, 550))
+  expect(allow.disabled).toBe(false)
+})
+
+test('adding a new option button or changing/reordering details re-arms the 500 ms guard, while equal details in order do not', async () => {
+  const detailsA = [
+    { label: 'Target', value: '/tmp/a' },
+    { label: 'Scope', value: 'workspace' },
+  ]
+  const { container, rerender } = await render(
+    <ApprovalCard
+      state="request"
+      title="Run tool"
+      subtitle="Check details"
+      details={detailsA}
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  const allowOnce = container.querySelector<HTMLButtonElement>(
+    '[data-slot="approval-card-allow-once"]',
+  )!
+  await new Promise((r) => setTimeout(r, 550))
+  expect(allowOnce.disabled).toBe(false)
+
+  // Re-rendering with fresh array / equal details in the same order keeps Allow unlocked.
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Run tool"
+      subtitle="Check details"
+      details={[
+        { label: 'Target', value: '/tmp/a' },
+        { label: 'Scope', value: 'workspace' },
+      ]}
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  expect(allowOnce.disabled).toBe(false)
+
+  // Changing a detail value re-arms the guard (catches dropping details comparison).
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Run tool"
+      subtitle="Check details"
+      details={[
+        { label: 'Target', value: '/etc/passwd' },
+        { label: 'Scope', value: 'workspace' },
+      ]}
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  expect(allowOnce.disabled).toBe(true)
+  expect(
+    container.querySelector('[data-slot="approval-card-change-notice"]')
+      ?.textContent,
+  ).toBe('This request just changed.')
+  await new Promise((r) => setTimeout(r, 550))
+  expect(allowOnce.disabled).toBe(false)
+
+  // Reordering details counts as a change and re-arms the guard.
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Run tool"
+      subtitle="Check details"
+      details={[
+        { label: 'Scope', value: 'workspace' },
+        { label: 'Target', value: '/etc/passwd' },
+      ]}
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  expect(allowOnce.disabled).toBe(true)
+  await new Promise((r) => setTimeout(r, 550))
+  expect(allowOnce.disabled).toBe(false)
+
+  // Adding onAlwaysAllow after settle (even with its default label) re-arms the guard.
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Run tool"
+      subtitle="Check details"
+      details={[
+        { label: 'Scope', value: 'workspace' },
+        { label: 'Target', value: '/etc/passwd' },
+      ]}
+      onAllowOnce={() => {}}
+      onAlwaysAllow={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  const alwaysAllow = container.querySelector<HTMLButtonElement>(
+    '[data-slot="approval-card-always-allow"]',
+  )!
+  expect(allowOnce.disabled).toBe(true)
+  expect(alwaysAllow.disabled).toBe(true)
+  expect(
+    container.querySelector('[data-slot="approval-card-change-notice"]')
+      ?.textContent,
+  ).toBe('This request just changed.')
+  await new Promise((r) => setTimeout(r, 550))
+  expect(alwaysAllow.disabled).toBe(false)
+})
+
+test('a styled mark before a > 64 KB piece stays inline in the first block without a false break', async () => {
+  const { question } = await card(
+    `prefix\u200B${'y'.repeat(LONG_LINE_LIMIT + 500)}`,
+  )
+  const blocks = question.querySelectorAll('[data-slot="visible-text-block"]')
+  expect(blocks.length).toBeGreaterThan(1)
+  expect(
+    blocks[0]!.querySelector('[data-slot="unseen-char"]')?.textContent,
+  ).toBe('⟨U+200B⟩')
+  expect(blocks[0]!.textContent.startsWith('prefix⟨U+200B⟩yyy')).toBe(true)
+  expect(
+    blocks[0]!.querySelector('[data-slot="line-continues"]')?.textContent,
+  ).toBe('⟨line continues⟩')
 })
