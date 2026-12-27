@@ -537,7 +537,7 @@ export function keepPlace(
         return
       // Ignore a startup script moving focus inside the frame before the person
       // has acted; the field stays pending for their next action instead.
-      if (!used && (event as FocusEvent).relatedTarget !== null) return
+      if (!used && event.relatedTarget !== null) return
       if (pendingCommit.has(element)) commitPending(element)
     },
     true,
