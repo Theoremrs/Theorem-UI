@@ -1090,17 +1090,21 @@ test('a long or multi-line question gives the card a short name, a settled recor
     expect(nameOf(container)).toBe('Review this request')
     expect(question.textContent).toBe(title)
   }
+  const drawnLong = await card('\u200B\u200C'.repeat(60))
+  expect(nameOf(drawnLong.container)).toBe('Review this request')
+  expect(drawnLong.question.textContent).toBe('⟨U+200B⟩⟨U+200C⟩'.repeat(60))
+  expect(nameOf((await card('\u200B'.repeat(200))).container)).toBe(
+    '⟨U+200B ×200⟩',
+  )
 
   // An answered/settled long card is named as a record, not "Review this request".
   for (const state of ['running', 'done', 'denied'] as const) {
-    const { container } = await render(
-      <ApprovalCard
-        state={state}
-        title={'x'.repeat(121)}
-        subtitle="Run code"
-      />,
-    )
-    expect(nameOf(container)).toBe('Approval record')
+    for (const title of ['x'.repeat(121), '\u200B\u200C'.repeat(60)]) {
+      const { container } = await render(
+        <ApprovalCard state={state} title={title} subtitle="Run code" />,
+      )
+      expect(nameOf(container)).toBe('Approval record')
+    }
   }
 
   // When the body scrolls, its region has its own name distinct from the card's name.
@@ -1345,4 +1349,47 @@ test('the 600-character limit counts subtitle and only drawn answers, cuts a lon
     live.querySelector('[data-slot="approval-card-allow-once"]'),
   ).not.toBeNull()
   expect(live.querySelector('[data-slot="approval-card-deny"]')).not.toBeNull()
+
+  // Brief subtitle cutting stops segmenting once it has the clusters it needs.
+  const origSegment = Intl.Segmenter.prototype.segment
+  let steps = 0
+  Intl.Segmenter.prototype.segment = function (input: string) {
+    const segments = origSegment.call(this, input)
+    return {
+      containing: (index?: number) => segments.containing(index),
+      [Symbol.iterator]() {
+        const inner = segments[Symbol.iterator]()
+        return {
+          [Symbol.iterator]() {
+            return this
+          },
+          next() {
+            steps += 1
+            return inner.next()
+          },
+          return: inner.return ? () => inner.return!() : undefined,
+        }
+      },
+    } as Intl.Segments
+  }
+  let lazySubtitleCard: HTMLElement
+  try {
+    const rendered = await render(
+      <ApprovalCard
+        state="request"
+        title="Run script"
+        subtitle={'s'.repeat(50_000)}
+        onAllowOnce={() => {}}
+        onDeny={() => {}}
+      />,
+    )
+    lazySubtitleCard = rendered.container
+  } finally {
+    Intl.Segmenter.prototype.segment = origSegment
+  }
+  expect(steps).toBeGreaterThan(0)
+  expect(steps).toBeLessThanOrEqual(125)
+  expect(lazySubtitleCard.querySelector('p[role="alert"]')!.textContent).toBe(
+    `A long request is waiting for your approval. ${'s'.repeat(120)}… The full text is in the card.`,
+  )
 })

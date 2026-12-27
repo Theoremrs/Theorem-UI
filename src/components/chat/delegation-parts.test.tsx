@@ -439,9 +439,19 @@ test('ReviewCard cuts long paths between drawn characters without splitting join
 test('ReviewCard bounds oversized single-cluster paths by drawn units while keeping ordinary emoji paths whole', async () => {
   const combining = `a${'\u0301'.repeat(5_000)}`
   const selectors = `a${'\uFE0F\uFE0E'.repeat(2_000)}`
+  const asymmetricShort = `a${'\u0301'.repeat(2_000)}\u0302\u0303`
+  const asymmetricLong = `a${'\u0301'.repeat(5_000)}\u0302\u0303`
   const ordinary = 'src/🔥/👨‍👩‍👧/file.ts'
-  const container = await renderKept([combining, selectors, ordinary])
-  const [cutCombining, cutSelectors, keptOrdinary] = files(container)
+  const container = await renderKept([
+    combining,
+    selectors,
+    asymmetricShort,
+    asymmetricLong,
+    ordinary,
+  ])
+  await click(button(container, /^Show 2 more files$/)!)
+  const [cutCombining, cutSelectors, cutAsymShort, cutAsymLong, keptOrdinary] =
+    files(container)
 
   expect(cutCombining).toContain('…')
   expect(cutCombining!.length).toBeLessThanOrEqual(2_001)
@@ -451,7 +461,112 @@ test('ReviewCard bounds oversized single-cluster paths by drawn units while keep
   expect(cutSelectors!.length).toBeLessThanOrEqual(2_001)
   expect(() => encodeURIComponent(cutSelectors!)).not.toThrow()
 
+  expect(cutAsymShort).toContain('…')
+  expect(cutAsymShort!.endsWith('\u0302\u0303')).toBe(true)
+  expect(cutAsymLong).toContain('…')
+  expect(cutAsymLong!.endsWith('\u0302\u0303')).toBe(true)
+
   expect(keptOrdinary).toBe(ordinary)
+})
+
+test('ReviewCard slices 1 MB paths before segmenting and guards slice boundaries', async () => {
+  const oneMbOrdinary = `${'a/'.repeat(500_000)}file.ts`
+  const oneMbSelectors = `a${'\uFE0F\uFE0E'.repeat(500_000)}`
+  const surrogateHead = `a${'\u{E0100}'.repeat(3_000)}`
+  const surrogateTail = `${'\u{E0100}'.repeat(3_000)}\u0301`
+
+  const origSegment = Intl.Segmenter.prototype.segment
+  const segmentedInputs: string[] = []
+  Intl.Segmenter.prototype.segment = function (input: string) {
+    segmentedInputs.push(input)
+    return origSegment.call(this, input)
+  }
+  let bigFiles: string[]
+  try {
+    const container = await renderKept([
+      oneMbOrdinary,
+      oneMbSelectors,
+      surrogateHead,
+      surrogateTail,
+    ])
+    await click(button(container, /^Show 1 more file$/)!)
+    bigFiles = files(container)
+  } finally {
+    Intl.Segmenter.prototype.segment = origSegment
+  }
+
+  expect(segmentedInputs.length).toBeGreaterThan(0)
+  for (const input of segmentedInputs) {
+    expect(input.length).toBeLessThanOrEqual(2_000)
+    expect(() => encodeURIComponent(input)).not.toThrow()
+  }
+  expect(
+    segmentedInputs.reduce((sum, input) => sum + input.length, 0),
+  ).toBeLessThanOrEqual(32_000)
+
+  const [cutOrdinary, cutOneMbSelectors, shownSurrHead, shownSurrTail] =
+    bigFiles
+  expect(cutOrdinary).toHaveLength(1_001)
+  expect(cutOrdinary!.startsWith('a/a/')).toBe(true)
+  expect(cutOrdinary!.endsWith('/file.ts')).toBe(true)
+  expect(cutOneMbSelectors).toContain('…')
+  expect(cutOneMbSelectors!.length).toBeLessThanOrEqual(2_001)
+  expect(() => encodeURIComponent(cutOneMbSelectors!)).not.toThrow()
+  for (const surr of [shownSurrHead!, shownSurrTail!]) {
+    expect(() => encodeURIComponent(surr)).not.toThrow()
+    expect(surr).not.toContain('⟨U+DB40⟩')
+    expect(surr).not.toContain('⟨U+DD00⟩')
+  }
+  await cleanup()
+
+  // Paths between 1,000 and the slice bound that draw short stay whole,
+  // slice boundaries never leave lone marks/joiners on the ellipsis, and cut
+  // hidden-character runs keep an ellipsis instead of reporting a slice count
+  // as the whole run.
+  const wholeEmoji = `${'🔥'.repeat(500)}${'a'.repeat(500)}`
+  const wholeCoalesced = `a${'\uFE0F'.repeat(3_000)}`
+  const tailCombiningCut = `${'x'.repeat(3_000)}e${'\u0301'.repeat(500)}a${'\uFE0F'.repeat(1_499)}`
+  const tailJoinerCut = `${'x'.repeat(3_000)}👨\u200D👩\u200D👧a${'\uFE0F'.repeat(1_993)}`
+  const headJoinerCut = `a${'\uFE0F'.repeat(1_996)}👨\u200D👩\u200D👧${'z'.repeat(3_000)}`
+  const giantZwsp = '\u200B'.repeat(10_000)
+  const giantSelector = `a${'\uFE0F'.repeat(10_000)}`
+  const middleSelector = `src/${'\uFE0F'.repeat(10_000)}/file.ts`
+
+  const boundary = await renderKept([
+    wholeEmoji,
+    wholeCoalesced,
+    tailCombiningCut,
+    tailJoinerCut,
+    headJoinerCut,
+    giantZwsp,
+    giantSelector,
+    middleSelector,
+  ])
+  await click(button(boundary, /^Show 5 more files$/)!)
+  const [
+    shownWholeEmoji,
+    shownWholeCoalesced,
+    shownTailComb,
+    shownTailJoiner,
+    shownHeadJoiner,
+    shownGiantZwsp,
+    shownGiantSelector,
+    shownMiddleSelector,
+  ] = files(boundary)
+
+  expect(shownWholeEmoji).toBe(wholeEmoji)
+  expect(shownWholeCoalesced).toBe('a⟨U+FE0F ×3000⟩')
+
+  expect(shownTailComb!.endsWith('…a⟨U+FE0F ×1499⟩')).toBe(true)
+  expect(shownTailComb).not.toContain('…\u0301')
+  expect(shownTailJoiner!.endsWith('…👩\u200D👧a⟨U+FE0F ×1993⟩')).toBe(true)
+  expect(shownTailJoiner).not.toContain('…⟨U+200D⟩')
+  expect(shownHeadJoiner!.startsWith('a⟨U+FE0F ×1996⟩…')).toBe(true)
+  expect(shownHeadJoiner).not.toContain('⟨U+200D⟩…')
+
+  expect(shownGiantZwsp).toBe('⟨U+200B ×125⟩…⟨U+200B ×125⟩')
+  expect(shownGiantSelector).toContain('…')
+  expect(shownMiddleSelector).toBe('src…/file.ts')
 })
 
 test('ReviewCard replaces a blank hook reason with plain text, spells out Unicode whitespace, and keeps files listed', async () => {

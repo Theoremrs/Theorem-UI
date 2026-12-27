@@ -61,11 +61,20 @@ const graphemeSegmenter =
     ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
     : undefined
 
+/** Yield drawn grapheme clusters lazily using the shared segmenter. */
+export function* eachGraphemeCluster(text: string): IterableIterator<string> {
+  if (graphemeSegmenter) {
+    for (const entry of graphemeSegmenter.segment(text)) {
+      yield entry.segment
+    }
+    return
+  }
+  for (const cp of text) yield cp
+}
+
 /** Split text into drawn grapheme clusters using the shared segmenter. */
 export function graphemeClusters(text: string): string[] {
-  return graphemeSegmenter
-    ? Array.from(graphemeSegmenter.segment(text), (entry) => entry.segment)
-    : Array.from(text)
+  return Array.from(eachGraphemeCluster(text))
 }
 
 export type VisibleTextPart = {

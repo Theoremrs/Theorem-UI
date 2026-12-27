@@ -745,6 +745,37 @@ const FILES_LISTED = 50
 /** Drawn characters and unit budget kept from each end of a path too long to draw. */
 const PATH_END = 500
 const PATH_END_UNITS = PATH_END * 2
+/** UTF-16 slice inspected at each end when a path exceeds twice this bound. */
+const PATH_SLICE = PATH_END_UNITS * 2
+
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff
+const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff
+
+const sliceHead = (text: string, maxUnits: number): string => {
+  let end = maxUnits
+  if (
+    end > 0 &&
+    end < text.length &&
+    isHighSurrogate(text.charCodeAt(end - 1)) &&
+    isLowSurrogate(text.charCodeAt(end))
+  ) {
+    end -= 1
+  }
+  return text.slice(0, end)
+}
+
+const sliceTail = (text: string, maxUnits: number): string => {
+  let start = text.length - maxUnits
+  if (
+    start > 0 &&
+    start < text.length &&
+    isHighSurrogate(text.charCodeAt(start - 1)) &&
+    isLowSurrogate(text.charCodeAt(start))
+  ) {
+    start += 1
+  }
+  return text.slice(start)
+}
 
 /** Text on one line: a line break or tab in it is spelled out as well. */
 const oneLine = (text: string) =>
@@ -795,12 +826,19 @@ const takePathEnd = (clusters: string[], fromEnd: boolean): string => {
 
 /** Cut in the middle between drawn characters within a per-end unit budget. */
 const readablePath = (path: string) => {
-  const clusters = graphemeClusters(path)
-  if (clusters.length <= PATH_END * 2) {
-    const whole = oneLine(path)
-    if (whole.length <= PATH_END_UNITS * 2) return whole
+  if (path.length <= PATH_SLICE * 2) {
+    const clusters = graphemeClusters(path)
+    if (clusters.length <= PATH_END * 2) {
+      const whole = oneLine(path)
+      if (whole.length <= PATH_END_UNITS * 2) return whole
+    }
+    return `${oneLine(takePathEnd(clusters, false))}…${oneLine(takePathEnd(clusters, true))}`
   }
-  return `${oneLine(takePathEnd(clusters, false))}…${oneLine(takePathEnd(clusters, true))}`
+  const head = graphemeClusters(sliceHead(path, PATH_SLICE))
+  if (head.length > 1) head.pop()
+  const tail = graphemeClusters(sliceTail(path, PATH_SLICE))
+  if (tail.length > 1) tail.shift()
+  return `${oneLine(takePathEnd(head, false))}…${oneLine(takePathEnd(tail, true))}`
 }
 
 /** The files kept without a commit, which tell like-named workers apart. */
