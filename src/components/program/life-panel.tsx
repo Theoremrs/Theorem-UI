@@ -19,7 +19,6 @@ import { Textarea } from '@/components/coss/textarea'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { bootstrap, mutate } from '@/lib/theorem/client'
-import { visibleText } from '@/lib/theorem/delegations'
 import { callTool, isMissingTool } from '@/lib/theorem/native'
 import { theoremJson } from '@/lib/theorem/passthrough'
 import { Choice, Section, ToolError } from './section'
@@ -119,7 +118,7 @@ function mailStatusLabel(status: string | null | undefined): string {
   if (!status) return ''
   const known = MAIL_STATUS[status]
   if (known) return known
-  const readable = visibleText(status.replaceAll('_', ' ').trim())
+  const readable = status.replaceAll('_', ' ').trim()
   return readable ? readable[0]!.toUpperCase() + readable.slice(1) : ''
 }
 
@@ -152,17 +151,21 @@ function useLifeMutation<TArgs, TData = unknown>(
   run: (args: TArgs) => Promise<TData>,
   keys: Array<ReadonlyArray<string>>,
   // Runs as of the latest render, where a mutate() callback keeps the one it saw.
-  done?: () => void,
+  done?: (args: TArgs) => void,
   // Names the call for `useIsMutating`, where rows each hold their own.
   mutationKey?: Array<string>,
 ) {
   const client = useQueryClient()
+  const doneRef = useRef(done)
+  useEffect(() => {
+    doneRef.current = done
+  }, [done])
   return useMutation({
     mutationKey,
     mutationFn: run,
-    onSuccess: () => {
+    onSuccess: (_data, args) => {
       for (const queryKey of keys) void client.invalidateQueries({ queryKey })
-      done?.()
+      doneRef.current?.(args)
     },
   })
 }
@@ -251,10 +254,10 @@ function AddressRow({
     <li className="flex flex-wrap items-center gap-2">
       <span className="min-w-0 flex-1">
         <span className="block truncate text-ink">
-          {alias.address ?? `${alias.alias}@${domain}`}
+          <bdi>{alias.address ?? `${alias.alias}@${domain}`}</bdi>
         </span>
         <span className="block truncate">
-          {alias.counterparty}, {alias.status}
+          <bdi>{alias.counterparty}</bdi>, {alias.status}
         </span>
       </span>
       {alias.status === 'active' && (
@@ -300,7 +303,7 @@ function Arrivals() {
           <li key={entry.row_id}>
             <span className="flex items-baseline gap-2">
               <span className="min-w-0 flex-1 truncate text-ink">
-                {entry.title ? visibleText(entry.title) : entry.route.item_id}
+                {entry.title ? <bdi>{entry.title}</bdi> : entry.route.item_id}
               </span>
               <Badge size="sm" variant="outline">
                 {entry.route.class}
@@ -502,12 +505,19 @@ function Outbound() {
         {log.data?.entries.map((entry) => (
           <li key={entry.row_id}>
             <span className="block truncate text-ink">
-              {entry.receipt.subject
-                ? visibleText(entry.receipt.subject)
-                : entry.receipt.subject}
+              {entry.receipt.subject ? (
+                <bdi>{entry.receipt.subject}</bdi>
+              ) : (
+                entry.receipt.subject
+              )}
             </span>
             <span className="block truncate">
-              {entry.receipt.to}, {entry.sent_at}
+              {entry.receipt.to ? (
+                <bdi>{entry.receipt.to}</bdi>
+              ) : (
+                entry.receipt.to
+              )}
+              , {entry.sent_at}
             </span>
           </li>
         ))}
@@ -712,7 +722,7 @@ function UnsavedNote({
             <ul id={listId} className="list-disc pl-4 text-ink">
               {(all ? named : named.slice(0, LISTED)).map(({ id, title }) => (
                 <li key={id} className="break-words">
-                  {title ? visibleText(title) : `Untitled ${noun}`}
+                  {title ? <bdi>{title}</bdi> : `Untitled ${noun}`}
                 </li>
               ))}
             </ul>
@@ -935,7 +945,7 @@ function InboxRow({
         {source}
         {connected && account.account?.label && (
           <span className="ml-1.5 text-ink-muted normal-case">
-            {account.account.label}
+            <bdi>{account.account.label}</bdi>
           </span>
         )}
       </span>
@@ -995,8 +1005,8 @@ function InboxRow({
       />
       {syncs && connected && authError && (
         <Alert variant="warning" className="w-full px-2.5 py-2">
-          <AlertDescription className="min-w-0 text-xs break-words">
-            Not synced: {visibleText(authError)}.
+          <AlertDescription className="min-w-0 text-xs break-words whitespace-pre-line">
+            Not synced: {authError}.
           </AlertDescription>
         </Alert>
       )}
@@ -1062,34 +1072,53 @@ function JmapAccounts({ tenantId }: { tenantId: string | undefined }) {
   // How often each account was saved here. A new token is a new row, so what
   // the old one was answering is not said of it.
   const [saved, setSaved] = useState<Record<string, number>>({})
-  const connect = useLifeMutation(
-    (connectionId: string) =>
-      callTool('jmap_connect', {
-        connection_id: connectionId,
-        host_base: draft.host_base,
-        bearer_token: draft.bearer_token,
-        mailbox_ids: chosen,
-        share_with_workspace: agreed,
-      }),
-    [lifeKey('jmap')],
-    () => {
-      setSaved((current) => ({ ...current, [name]: (current[name] ?? 0) + 1 }))
-      // A sync that began on the old token must not write onto the new row.
-      client.setQueryData<Unsaved>(
-        unsavedKey('mail', name),
-        (current = NOTHING_UNSAVED) => ({
-          ...NOTHING_UNSAVED,
-          generation: current.generation + 1,
-        }),
-      )
-    },
-  )
-  const edit = (change: Partial<typeof draft>) => {
+  const resetDraft = (change: Partial<typeof draft>) => {
     setDraft((current) => ({ ...current, ...change }))
     setChosen([])
     setAgreed(false)
     setReplacing(false)
     find.reset()
+  }
+  const connect = useLifeMutation(
+    (submitted: {
+      connectionId: string
+      host_base: string
+      bearer_token: string
+      mailbox_ids: Array<string>
+      share_with_workspace: boolean
+    }) =>
+      callTool('jmap_connect', {
+        connection_id: submitted.connectionId,
+        host_base: submitted.host_base,
+        bearer_token: submitted.bearer_token,
+        mailbox_ids: submitted.mailbox_ids,
+        share_with_workspace: submitted.share_with_workspace,
+      }),
+    [lifeKey('jmap')],
+    (submitted) => {
+      setSaved((current) => ({
+        ...current,
+        [submitted.connectionId]: (current[submitted.connectionId] ?? 0) + 1,
+      }))
+      // A sync that began on the old token must not write onto the new row.
+      client.setQueryData<Unsaved>(
+        unsavedKey('mail', submitted.connectionId),
+        (current = NOTHING_UNSAVED) => ({
+          ...NOTHING_UNSAVED,
+          generation: current.generation + 1,
+        }),
+      )
+      // Clear the draft only if it is still the one submitted.
+      if (
+        draft.host_base === submitted.host_base &&
+        draft.bearer_token === submitted.bearer_token
+      ) {
+        resetDraft({ host_base: '', bearer_token: '' })
+      }
+    },
+  )
+  const edit = (change: Partial<typeof draft>) => {
+    resetDraft(change)
     clear(connect)
   }
   // An earlier refusal left standing would be read as this action's answer.
@@ -1140,8 +1169,12 @@ function JmapAccounts({ tenantId }: { tenantId: string | undefined }) {
               })
               return
             }
-            connect.mutate(name, {
-              onSuccess: () => edit({ host_base: '', bearer_token: '' }),
+            connect.mutate({
+              connectionId: name,
+              host_base: draft.host_base,
+              bearer_token: draft.bearer_token,
+              mailbox_ids: chosen,
+              share_with_workspace: agreed,
             })
           }}
         >
@@ -1178,7 +1211,9 @@ function JmapAccounts({ tenantId }: { tenantId: string | undefined }) {
                   )
                 }
               />
-              <span className="min-w-0 truncate text-ink">{mailbox.name}</span>
+              <span className="min-w-0 truncate text-ink">
+                <bdi>{mailbox.name}</bdi>
+              </span>
             </label>
           ))}
           {find.data && (
@@ -1196,8 +1231,8 @@ function JmapAccounts({ tenantId }: { tenantId: string | undefined }) {
                 onCheckedChange={(value) => setReplacing(value === true)}
               />
               <span className="min-w-0 text-ink">
-                Replace the account already saved as {name}. There is one per
-                host, so its saved token and mailboxes are overwritten.
+                Replace the account already saved as <bdi>{name}</bdi>. There is
+                one per host, so its saved token and mailboxes are overwritten.
               </span>
             </label>
           )}
@@ -1387,7 +1422,9 @@ function MailRow({
       className="flex flex-wrap items-center gap-1.5"
     >
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-ink">{id}</span>
+        <span className="block truncate text-ink">
+          <bdi>{id}</bdi>
+        </span>
         <span className="block truncate">
           {mailStatusLabel(account.last_status)}
         </span>
@@ -1450,8 +1487,8 @@ function MailRow({
       <UnsavedNote unsaved={unsaved} noun="message" app="your mail app" />
       {!why && authError && (
         <Alert variant="warning" className="w-full px-2.5 py-2">
-          <AlertDescription className="min-w-0 text-xs break-words">
-            Not synced: {visibleText(authError)}.
+          <AlertDescription className="min-w-0 text-xs break-words whitespace-pre-line">
+            Not synced: {authError}.
           </AlertDescription>
         </Alert>
       )}
