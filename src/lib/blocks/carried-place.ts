@@ -59,29 +59,44 @@ async function ask<
   method: TMethod,
   params: SandboxMethods[TMethod]['params'],
   timeout = PLACE_TIMEOUT_MS,
+  stop?: () => boolean,
 ): Promise<SandboxMethods[TMethod]['result'] | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined
+  let expired = false
   try {
     return await Promise.race([
       connection.connected.then((rpc) =>
-        call<SandboxMethods, TMethod>(rpc, method, params),
+        expired || stop?.()
+          ? undefined
+          : call<SandboxMethods, TMethod>(rpc, method, params),
       ),
       new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), timeout)
+        timer = setTimeout(() => {
+          expired = true
+          resolve(undefined)
+        }, timeout)
       }),
     ])
   } catch {
     // A frame with an older bridge, or one that has gone, has no place to give.
     return undefined
   } finally {
+    expired = true
     clearTimeout(timer)
   }
 }
 
 export async function readPlace(
   connection: FrameConnection,
+  stop?: () => boolean,
 ): Promise<PlaceView | undefined> {
-  const reply = await ask(connection, 'frame.read_place', {})
+  const reply = await ask(
+    connection,
+    'frame.read_place',
+    {},
+    PLACE_TIMEOUT_MS,
+    stop,
+  )
   const place = placeSchema.safeParse(reply)
   return place.success && JSON.stringify(place.data).length <= MAX_PLACE
     ? place.data
@@ -103,7 +118,7 @@ export async function carryPlace(
   const deadline = Date.now() + RESTORE_MS
   for (let round = 0; round < 3; round++) {
     if (stop?.()) return
-    const place = await readPlace(from)
+    const place = await readPlace(from, stop)
     if (!place || stop?.()) return
     const next = JSON.stringify(place)
     if (next === given) return
@@ -114,6 +129,7 @@ export async function carryPlace(
       'frame.restore_place',
       { place, before, within },
       within + PLACE_TIMEOUT_MS,
+      stop,
     )
   }
 }

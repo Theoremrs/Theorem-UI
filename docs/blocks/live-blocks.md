@@ -369,8 +369,10 @@ An `.html` file, or a folder with `index.html`, opens as an app.
   person's last change in a form field, so the old revision's own save timers
   can finish first; a new revision therefore shows up to 3 seconds after the
   person stops typing, and an App that saves later than 3 seconds after the last
-  change can lose that one save (not the text on screen). The page relays the
-  person's place in form fields from the old frame to the new one (changed
+  change can lose that one save (not the text on screen). `contenteditable`
+  areas and fields in an open shadow root hold the swap while typed in but are
+  not carried over; a closed shadow root cannot be seen at all. The page relays
+  the person's place in form fields from the old frame to the new one (changed
   fields, focus, caret, scroll; never password, file or hidden inputs), reading
   only its shape and size. A new revision with no `theorem:readiness` tag takes
   over only once its document has loaded; it has about two seconds more to
@@ -383,9 +385,12 @@ An `.html` file, or a folder with `index.html`, opens as an app.
   not committed yet (firing that one `change` when the person leaves that field,
   presses Enter in it, or submits its form, unless the browser already sent one;
   if the keyboard could not be given back to the field, it stays uncommitted
-  until the person touches it). Host writes made in answer (`state`, `files`,
-  `db` changes, capability and compute actions) are not sent until 3 seconds
-  after the last field or until the person acts. Everything else the App holds,
+  until the person touches it, though an App that moves focus asynchronously
+  after startup can still blur and commit it). For 3 seconds after the last
+  restored field (or until the person acts), host writes (`state`, `files`,
+  `db` changes, capability and compute actions) are dropped or refused, not
+  delayed; this includes writes that have nothing to do with the restore, and
+  the App is not always told. Everything else the App holds,
   canvas and game state included, starts again unless it registers
   `theorem.handoff.registerExporter` and `registerAdopter`
   ([the contract agents read](../../src/lib/artifacts/capabilities/records.ts),

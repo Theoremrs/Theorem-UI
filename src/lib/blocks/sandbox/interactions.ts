@@ -67,22 +67,34 @@ export function watchFrameInteractions(
   }
 
   const onPointerDown = (event: PointerEvent) => {
+    if (!byPerson(event)) return
     if (event.pointerType === 'mouse' && event.button !== 0) return
     activePointers.add(event.pointerId)
     setPointerEngaged(true)
   }
-  const onPointerEnd = (event: PointerEvent) => releasePointer(event.pointerId)
-  const onCompositionStart = () => setCompositionEngaged(true)
-  const onCompositionEnd = () => setCompositionEngaged(false)
+  const onPointerEnd = (event: PointerEvent) => {
+    if (!byPerson(event)) return
+    releasePointer(event.pointerId)
+  }
+  const onCompositionStart = (event: Event) => {
+    if (!byPerson(event)) return
+    setCompositionEngaged(true)
+  }
+  const onCompositionEnd = (event: Event) => {
+    if (!byPerson(event)) return
+    setCompositionEngaged(false)
+  }
   const onVisibilityChange = () => {
     if (document.hidden) clearAllInteractions()
   }
   const onFieldEdit = (event: Event) => {
     if (!byPerson(event) || isWriting()) return
-    const target = event.target
+    const target = event.composedPath()[0] ?? event.target
+    const ElementCtor = document.defaultView?.Element ?? Element
     if (
-      !(target instanceof (document.defaultView?.Element ?? Element)) ||
-      !target.matches(EDITABLE_FIELDS)
+      !(target instanceof ElementCtor) ||
+      (!target.matches(EDITABLE_FIELDS) &&
+        !(target as HTMLElement).isContentEditable)
     )
       return
     setEditingEngaged(true)

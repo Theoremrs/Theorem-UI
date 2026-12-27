@@ -49,11 +49,6 @@ const isTextKind = (kind: string) =>
   (kind.startsWith('input:') &&
     kind !== 'input:checkbox' &&
     kind !== 'input:radio')
-const commitsOnEnter = (element: Element) =>
-  tag(element) === 'input' &&
-  !['checkbox', 'radio', 'range', 'color'].includes(
-    (element as HTMLInputElement).type,
-  )
 
 function kindOf(element: Field): string | null {
   if (PRIVATE_AUTOCOMPLETE.test(element.getAttribute('autocomplete') ?? ''))
@@ -320,6 +315,14 @@ function select(element: Element, selection: PlaceField['selection']): void {
   }
 }
 
+function applyView(element: Element, entry: PlaceField): void {
+  select(element, entry.selection)
+  if (entry.scroll) {
+    element.scrollTop = entry.scroll.top
+    element.scrollLeft = entry.scroll.left
+  }
+}
+
 /**
  * Watches one document from before its App's scripts run, so what the person
  * changed is known from what the App set itself.
@@ -341,6 +344,10 @@ export function keepPlace(
   // What a field was shown with before the person changed it: the App may
   // reword a row in answer to the change.
   const about = new WeakMap<Element, string>()
+  const edited = new Map<
+    string,
+    { el: Field; entry: PlaceField; val: string; text: string }
+  >()
   let focusing: { element: HTMLElement; entry?: PlaceField } | undefined
   let used = false
   let adopted = false
@@ -400,12 +407,27 @@ export function keepPlace(
     const target = event.target as Field
     changed.add(target)
     typed.add(target)
+    const kind = kindOf(target)
+    const isUncommitted =
+      event.type !== 'change' && Boolean(kind && isTextKind(kind))
     if (event.type === 'change') {
       uncommitted.delete(target)
       pendingCommit.delete(target)
-    } else {
-      const kind = kindOf(target)
-      if (kind && isTextKind(kind)) uncommitted.add(target)
+    } else if (isUncommitted) uncommitted.add(target)
+    if (kind && !secret.has(target)) {
+      const one = fieldsOf(document).find((f) => f.element === target)
+      if (one && one.keys.length > 0)
+        edited.set(one.keys[0]!, {
+          el: target,
+          entry: {
+            keys: one.keys,
+            kind,
+            changed: true,
+            uncommitted: isUncommitted,
+          },
+          val: holds(one),
+          text: about.get(target) ?? contextOf(one),
+        })
     }
   }
   const engaged = (event: Event) => {
@@ -416,6 +438,8 @@ export function keepPlace(
   const commit = (element: Element) => {
     if (!pendingCommit.delete(element)) return
     uncommitted.delete(element)
+    for (const e of edited.values())
+      if (e.el === element) e.entry.uncommitted = undefined
     clearQuiet()
     const view = element.ownerDocument.defaultView
     if (view) element.dispatchEvent(new view.Event('change', { bubbles: true }))
@@ -440,22 +464,20 @@ export function keepPlace(
   )
   document.addEventListener(
     'compositionend',
-    () => {
-      composing = false
+    (e) => {
+      if (byPerson(e)) composing = false
     },
     true,
   )
   document.defaultView?.addEventListener('blur', () => {
     composing = false
   })
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) composing = false
-  })
   document.addEventListener(
     'blur',
     (e) => {
-      if (!writing && !focusingNow && byPerson(e) && e.target)
-        commit(e.target as Element)
+      if (!byPerson(e)) return
+      composing = false
+      if (!writing && !focusingNow && e.target) commit(e.target as Element)
     },
     true,
   )
@@ -467,7 +489,9 @@ export function keepPlace(
     const target = e.target as HTMLInputElement | null
     if (
       target &&
-      commitsOnEnter(target) &&
+      tag(target) === 'input' &&
+      target.type !== 'range' &&
+      target.type !== 'color' &&
       pendingCommit.get(target) === target.value
     )
       commit(target)
@@ -504,12 +528,7 @@ export function keepPlace(
     } finally {
       focusingNow = false
     }
-    if (!next.entry) return
-    select(target, next.entry.selection)
-    if (next.entry.scroll) {
-      target.scrollTop = next.entry.scroll.top
-      target.scrollLeft = next.entry.scroll.left
-    }
+    if (next.entry) applyView(target, next.entry)
   }
 
   return {
@@ -521,6 +540,24 @@ export function keepPlace(
       const times = new Map<string, number>()
       for (const one of all)
         for (const key of one.keys) times.set(key, (times.get(key) ?? 0) + 1)
+      for (const [k, e] of edited) {
+        if (e.el.isConnected) continue
+        const live = secret.has(e.el) ? null : matching(e.entry, all)
+        if (
+          !live ||
+          secret.has(live.element) ||
+          changed.has(live.element) ||
+          holds(live) !== e.val
+        ) {
+          if (secret.has(e.el) || (live && !changed.has(live.element)))
+            edited.delete(k)
+          continue
+        }
+        changed.add(live.element)
+        if (e.entry.uncommitted) uncommitted.add(live.element)
+        if (e.text && !about.has(live.element)) about.set(live.element, e.text)
+        e.el = live.element
+      }
       const active = document.activeElement as HTMLElement | null
       const fields: Array<PlaceField> = []
       let size = 0
@@ -602,6 +639,14 @@ export function keepPlace(
       let focus = place.focus
       let scroll = place.scroll
       const taken = new Set<Element>()
+      const applied: Array<{
+        entry: PlaceField
+        one: Found
+        value?: string
+        holdCommit: boolean
+        text: string
+        bound: boolean
+      }> = []
 
       const attempt = (late: boolean) => {
         const fields = fieldsOf(document)
@@ -658,15 +703,16 @@ export function keepPlace(
             earlier.get(element)?.has(current) ||
             (late && blank(one, current)) ||
             (current === initial.get(element) && !(late && adopted))
+          let appliedValue: string | undefined
+          let holdCommit = false
+          const text = contextOf(one)
           if (
             value !== null &&
             !(element as HTMLInputElement).readOnly &&
             untouched
           ) {
-            const holdCommit = Boolean(
-              entry.uncommitted && isTextKind(one.kind),
-            )
-            about.set(element, contextOf(one))
+            appliedValue = value
+            holdCommit = Boolean(entry.uncommitted && isTextKind(one.kind))
             if (current !== value) {
               writing = true
               try {
@@ -677,30 +723,52 @@ export function keepPlace(
               }
               wrote = true
             }
-            const live = document.contains(element)
-              ? element
-              : (matching(entry, fieldsOf(document))?.element ?? element)
-            if (holdCommit) {
-              uncommitted.add(live)
-              pendingCommit.set(live, value)
-            }
-            // A radio's value is its group's, so each of them remembers it.
-            const now = holds({ element: live, kind: one.kind, keys: one.keys })
-            for (const member of group) written.set(member, now)
-            written.set(live, now)
-            changed.add(live)
           }
-          select(element, entry.selection)
-          if (entry.scroll) {
-            element.scrollTop = entry.scroll.top
-            element.scrollLeft = entry.scroll.left
-          }
-          if (entry.focused) focusing = { element, entry }
+          applied.push({
+            entry,
+            one,
+            value: appliedValue,
+            holdCommit,
+            text,
+            bound: false,
+          })
         }
         pending = waiting
         if (detached && wrote) {
           attempt(late)
           return
+        }
+        let liveFields: Array<Found> | undefined
+        for (const item of applied) {
+          if (item.bound && item.one.element.isConnected) continue
+          const live = item.one.element.isConnected
+            ? item.one
+            : matching(item.entry, (liveFields ??= fieldsOf(document)))
+          const keepHold =
+            item.holdCommit &&
+            (!item.bound || pendingCommit.has(item.one.element))
+          item.bound = true
+          if (!live) continue
+          item.one = live
+          taken.add(live.element)
+          const liveGroup =
+            live.kind === 'input:radio'
+              ? radiosWith(live.element as HTMLInputElement)
+              : [live.element]
+          if (liveGroup.some((member) => typed.has(member))) continue
+          if (item.value !== undefined) {
+            about.set(live.element, item.text)
+            if (keepHold) {
+              uncommitted.add(live.element)
+              pendingCommit.set(live.element, item.value)
+            }
+            const now = holds(live)
+            for (const member of liveGroup) written.set(member, now)
+            changed.add(live.element)
+          }
+          applyView(live.element, item.entry)
+          if (item.entry.focused)
+            focusing = { element: live.element, entry: item.entry }
         }
         const target = focus && document.getElementById(focus.id)
         if (focus && target && tag(target) === focus.tag) {

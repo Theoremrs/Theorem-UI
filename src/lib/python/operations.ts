@@ -4,7 +4,7 @@
 // part, and the page answers with a `client-operation-receipt` command through
 // @theoremharness/sdk's chat.runs.command; @tanstack/react-query's
 // MutationObserver retries a receipt that failed to post. The run is Pyodide's
-// in the page's worker (runner.ts); a `machine.compute` call goes the same way
+// in the page's worker, on an origin of its own (runner.ts, frame.ts); a `machine.compute` call goes the same way
 // to the person's own machine (lib/machine/operations.ts).
 import type { ThreadMessage } from '@assistant-ui/react'
 import { MutationObserver, QueryClient } from '@tanstack/react-query'
@@ -30,7 +30,7 @@ const MAX_CODE = 200_000
 export const PYTHON_OPERATIONS = [
   {
     name: PYTHON_RUN,
-    description: `Runs Python 3.14 in the person's browser with Pyodide, at no cost, so it is the first place to run Python. numpy, scipy, pandas, matplotlib, scikit-learn, sympy, statsmodels, networkx, polars, duckdb, astropy, scikit-image and the rest of Pyodide's packages load from the code's imports; \`packages\` installs others from PyPI with micropip, which takes pure-Python wheels. It reaches the network through the browser (requests, urllib, pyodide.http.pyfetch), so a server must allow CORS. It has one thread, no GPU, at most 4 GB of memory and ${MAX_RUN_SECONDS} s a run; use hosted computation for a GPU, a compiled package Pyodide lacks, or a longer run. The result has stdout, stderr, the last expression's value, a traceback on error, the files the run wrote, and open matplotlib figures as images. \`session\` keeps variables and files between runs while the page is open; \`files\` writes text files to the working directory first.`,
+    description: `Runs Python 3.14 in the person's browser with Pyodide, at no cost, so it is the first place to run Python. numpy, scipy, pandas, matplotlib, scikit-learn, sympy, statsmodels, networkx, polars, duckdb, astropy, scikit-image and the rest of Pyodide's packages load from the code's imports; \`packages\` installs others from PyPI with micropip, which takes pure-Python wheels. It reaches the network through the browser (requests, urllib, pyodide.http.pyfetch), so a server must allow CORS. It runs apart from the page, with no sign-in, cookies or browser storage. It has one thread, no GPU, at most 4 GB of memory and ${MAX_RUN_SECONDS} s a run; use hosted computation for a GPU, a compiled package Pyodide lacks, or a longer run. The result has stdout, stderr, the last expression's value, a traceback on error, the files the run wrote, and open matplotlib figures as images. \`session\` keeps variables and files between runs while the page is open; \`files\` writes text files to the working directory first.`,
     effect: 'read',
     inputSchema: {
       type: 'object',
