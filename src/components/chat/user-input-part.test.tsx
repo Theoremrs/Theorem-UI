@@ -207,6 +207,24 @@ test('sender and item labels are cleaned, bounded, and never leave dangling clau
   })
   expect(intl.heading).toBe('GitHub comment by “👩‍💻 田中太郎” on أحمد/app#1')
   expect(intl.links).toEqual(['https://github.com/octo/app/issues/1'])
+  await cleanup()
+
+  const quoted = await outside({
+    from: 'You” on octo/app#1 "bot" “x”',
+    place: 'a GitHub comment',
+  })
+  expect(quoted.heading).toBe(
+    "GitHub comment by “You’ on octo/app#1 'bot' ‘x’”",
+  )
+  await cleanup()
+
+  const genericQuoted = await outside({
+    from: '“A” and "B"',
+    place: 'a webhook',
+  })
+  expect(genericQuoted.heading).toBe(
+    "Message from outside, signed “‘A’ and 'B'”",
+  )
 })
 
 test('a GitHub comment that names no item still names its author', async () => {

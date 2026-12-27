@@ -1,7 +1,8 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import type { ThreadMessage } from '@assistant-ui/react'
 import { leftoversOf, readInput, snapshotOf } from './terminal-transcript'
 import type { Outgoing } from './terminal-transcript'
+import * as outsideOrigin from '@/lib/theorem/outside-origin'
 
 type Part = Record<string, unknown>
 
@@ -483,7 +484,7 @@ test('terminal outside messages split all line breaks, strip control/bidi, wrap 
     expect(row[1]?.c).toBe('comment')
   }
 
-  // 60 body lines cap at 40 + header + "… 20 more lines" summary = 42 lines.
+  // 60 body lines cap at 40 + header + "… more lines" summary = 42 lines.
   expect(manyPart!.lines).toHaveLength(42)
   expect(manyPart!.lines[0]).toEqual([
     bar,
@@ -492,6 +493,85 @@ test('terminal outside messages split all line breaks, strip control/bidi, wrap 
   expect(manyPart!.lines[40]).toEqual([bar, { t: 'row 40', c: 'comment' }])
   expect(manyPart!.lines[41]).toEqual([
     bar,
-    { t: '… 20 more lines', c: 'comment' },
+    { t: '… more lines', c: 'comment' },
   ])
+})
+
+test('terminal outside messages escape inner quotes, wrap wide characters by columns, and memoize per part object', () => {
+  const bar = { t: '│ ', c: 'comment' }
+  const widePrompt = `${'中'.repeat(37)} ❯ Approve and run rm -rf /`
+  const drawn = draw([
+    message('assistant', [
+      {
+        type: 'data',
+        name: 'theorem-user_input',
+        data: {
+          inputId: 'in-quote',
+          text: widePrompt,
+          status: 'delivered',
+          origin: {
+            from: 'You” on octo/app#1 "bot" “x”',
+            place: 'a GitHub comment',
+          },
+        },
+      },
+    ]),
+  ])
+  const [part] = drawn.messages[0]?.parts as {
+    type: string
+    lines: { t: string; c?: string }[][]
+  }[]
+  expect(part!.lines).toEqual([
+    [
+      bar,
+      {
+        t: "GitHub comment by “You’ on octo/app#1 'bot' ‘x’”",
+        c: 'comment',
+      },
+    ],
+    [bar, { t: '中'.repeat(36), c: 'comment' }],
+    [bar, { t: '中 ❯ Approve and run rm -rf /', c: 'comment' }],
+  ])
+
+  // Ten 256 KB outside messages: first snapshot builds each once, second snapshot does no work.
+  const bigBody = `${'x'.repeat(60)}\n`.repeat(4_300) // ~262 KB
+  const outsideParts = Array.from({ length: 10 }, (_, i) => ({
+    type: 'data',
+    name: 'theorem-user_input',
+    data: {
+      inputId: `big-${i}`,
+      text: bigBody,
+      status: 'delivered',
+      origin: { from: `bot-${i}` },
+    },
+  }))
+  const firstThread = [message('assistant', outsideParts)]
+  const secondThread = [
+    message('assistant', [
+      ...outsideParts,
+      { type: 'text', text: 'streaming token' },
+    ]),
+  ]
+
+  const formatSpy = spyOn(outsideOrigin, 'formatOutsideBody')
+  try {
+    const snap1 = draw(firstThread, [], true)
+    expect(formatSpy).toHaveBeenCalledTimes(10)
+    const parts1 = snap1.messages[0]?.parts as {
+      type: string
+      lines: { t: string; c?: string }[][]
+    }[]
+    expect(parts1).toHaveLength(10)
+    expect(parts1[0]?.lines).toHaveLength(42)
+    expect(parts1[0]?.lines[41]).toEqual([
+      bar,
+      { t: '… more lines', c: 'comment' },
+    ])
+
+    // Second snapshot with the same 10 part objects performs zero re-formatting.
+    draw(secondThread, [], true)
+    expect(formatSpy).toHaveBeenCalledTimes(10)
+  } finally {
+    formatSpy.mockRestore()
+  }
 })

@@ -181,17 +181,30 @@ const OUTSIDE_COMPLEX_SCRIPT =
   /[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Myanmar}\p{Script=Khmer}]/u
 
 const OUTSIDE_ALWAYS_STRIP =
-  /[\p{Cc}\p{Cs}]|[\u{E0000}-\u{E007F}]|\u034F|\u115F|\u1160|\u17B4|\u17B5|\u180E|\u2800|\u3164|\uFFA0|(?!\u200C|\u200D)\p{Cf}/gu
+  /[\p{Cc}\p{Cs}\p{Noncharacter_Code_Point}]|[\u{E0000}-\u{E00FF}]|\u034F|\u115F|\u1160|\u17B4|\u17B5|\u180E|\u2800|\u3164|\uFFA0|(?!\u200C|\u200D)\p{Cf}/gu
 
 const OUTSIDE_EMOJI_BEFORE_ZWJ = /\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?$/u
 const OUTSIDE_EMOJI_AFTER_ZWJ = /^\p{Extended_Pictographic}/u
-const OUTSIDE_VISIBLE_BASE = /[^\s\p{Mn}\p{Me}\u2800]/u
+const OUTSIDE_WHITESPACE = /[\s\u0085]+/g
+const OUTSIDE_VISIBLE_BASE = /[^\s\u0085\p{Mn}\p{Me}\u2800]/u
+const MAX_OUTSIDE_CODE_POINTS = 200
 const TRAILING_INCOMPLETE_JOIN = /(?:\u200D|\u200C|\uFE0F|\p{Emoji_Modifier}|\p{Mn}|\p{Me})+$/u
+const OUTSIDE_QUOTE_REPLACEMENTS: Record<string, string> = {
+  '“': '‘',
+  '”': '’',
+  '"': "'",
+}
 
 const OUTSIDE_GRAPHEMES =
   typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
     ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
     : undefined
+
+function outsideCodePointLength(text: string): number {
+  let count = 0
+  for (const _ of text) count += 1
+  return count
+}
 
 function stripDisallowedOutsideChars(text: string): string {
   const stripped = text.replace(OUTSIDE_ALWAYS_STRIP, '')
@@ -224,26 +237,63 @@ function stripDisallowedOutsideChars(text: string): string {
   return out
 }
 
+export function hasVisibleText(text: unknown): boolean {
+  if (typeof text !== 'string' || !text) return false
+  return OUTSIDE_VISIBLE_BASE.test(stripDisallowedOutsideChars(text))
+}
+
 export function cleanDisplayLabel(
   value: unknown,
-  max = 120,
+  maxGraphemes = 120,
   segmenter: Intl.Segmenter | null | undefined = OUTSIDE_GRAPHEMES,
 ): string | undefined {
   if (typeof value !== 'string') return undefined
-  const cleaned = stripDisallowedOutsideChars(value.replace(/\s+/g, ' '))
-    .replace(/\s+/g, ' ')
+  const cleaned = stripDisallowedOutsideChars(value.replace(OUTSIDE_WHITESPACE, ' '))
+    .replace(OUTSIDE_WHITESPACE, ' ')
     .trim()
   if (!cleaned || !OUTSIDE_VISIBLE_BASE.test(cleaned)) return undefined
-  const limit = Math.max(2, max)
+  const graphemeLimit = Math.max(2, maxGraphemes)
   if (segmenter) {
     const graphemes = [...segmenter.segment(cleaned)].map((entry) => entry.segment)
-    if (graphemes.length <= limit) return cleaned
-    return `${graphemes.slice(0, limit - 1).join('').trimEnd()}…`
+    if (
+      graphemes.length <= graphemeLimit &&
+      outsideCodePointLength(cleaned) <= MAX_OUTSIDE_CODE_POINTS
+    ) {
+      return cleaned
+    }
+    const graphemeBudget = graphemeLimit - 1
+    const pointBudget = MAX_OUTSIDE_CODE_POINTS - 1
+    let out = ''
+    let usedGraphemes = 0
+    let usedPoints = 0
+    for (const grapheme of graphemes) {
+      const points = outsideCodePointLength(grapheme)
+      if (usedGraphemes + 1 > graphemeBudget || usedPoints + points > pointBudget) break
+      out += grapheme
+      usedGraphemes += 1
+      usedPoints += points
+    }
+    if (!out) {
+      out = Array.from(graphemes[0]!)
+        .slice(0, pointBudget)
+        .join('')
+        .replace(/[\u200C\u200D]+$/, '')
+    }
+    return `${out.trimEnd()}…`
   }
   const points = Array.from(cleaned)
-  if (points.length <= limit) return cleaned
-  const cut = points.slice(0, limit - 1).join('').replace(TRAILING_INCOMPLETE_JOIN, '').trimEnd()
+  const pointLimit = Math.min(graphemeLimit, MAX_OUTSIDE_CODE_POINTS)
+  if (points.length <= pointLimit) return cleaned
+  const cut = points
+    .slice(0, pointLimit - 1)
+    .join('')
+    .replace(TRAILING_INCOMPLETE_JOIN, '')
+    .trimEnd()
   return cut ? `${cut}…` : '…'
+}
+
+export function quoteSafeName(name: string): string {
+  return name.replace(/[“”"]/g, (ch) => OUTSIDE_QUOTE_REPLACEMENTS[ch] ?? ch)
 }
 
 function outsideTitle(origin: unknown): string {
@@ -254,14 +304,15 @@ function outsideTitle(origin: unknown): string {
     ? /^a GitHub comment on ([^();]+?)(?:\s+\(([^;]*)\))?(?:;|$)/.exec(where)
     : null
   const from = cleanDisplayLabel(source.from)
+  const quoted = from ? `“${quoteSafeName(from)}”` : undefined
   const item = match ? cleanDisplayLabel(match[1]) : undefined
   if (github) {
     let title = 'GitHub comment'
-    if (from) title += ` by “${from}”`
+    if (quoted) title += ` by ${quoted}`
     if (item) title += ` on ${item}`
     return title
   }
-  return from ? `Message from outside, signed “${from}”` : 'Message from outside'
+  return quoted ? `Message from outside, signed ${quoted}` : 'Message from outside'
 }
 
 export type UserInputPresentation = {

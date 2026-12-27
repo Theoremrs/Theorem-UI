@@ -6,19 +6,30 @@ const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 const COMPLEX_SCRIPT =
   /[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Myanmar}\p{Script=Khmer}]/u
 
-// Union strip set: C0/C1 controls, lone surrogates, Unicode tag characters,
-// invisible blank/filler code points (including U+2800 Braille Pattern Blank),
-// and format/bidi characters (\p{Cf}) except ZWJ (U+200D) and ZWNJ (U+200C),
-// which are checked contextually so emoji sequences and complex scripts stay
-// intact while standalone or Latin joiners are stripped.
+// Union strip set: C0/C1 controls, lone surrogates, Unicode noncharacters,
+// tag-block code points (U+E0000-U+E00FF), invisible blank/filler code points
+// (including U+2800 Braille Pattern Blank), and format/bidi characters (\p{Cf})
+// except ZWJ (U+200D) and ZWNJ (U+200C), which are checked contextually so
+// emoji sequences and complex scripts stay intact while standalone or Latin
+// joiners are stripped.
 const ALWAYS_STRIP =
-  /[\p{Cc}\p{Cs}]|[\u{E0000}-\u{E007F}]|\u034F|\u115F|\u1160|\u17B4|\u17B5|\u180E|\u2800|\u3164|\uFFA0|(?!\u200C|\u200D)\p{Cf}/gu
+  /[\p{Cc}\p{Cs}\p{Noncharacter_Code_Point}]|[\u{E0000}-\u{E00FF}]|\u034F|\u115F|\u1160|\u17B4|\u17B5|\u180E|\u2800|\u3164|\uFFA0|(?!\u200C|\u200D)\p{Cf}/gu
 
 const KEEP_EMOJI_BEFORE_ZWJ =
   /\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?$/u
 const KEEP_EMOJI_AFTER_ZWJ = /^\p{Extended_Pictographic}/u
-const HAS_VISIBLE_BASE = /[^\s\p{Mn}\p{Me}\u2800]/u
-const LINE_BREAKS = /\r\n|\r|\n|\u0085|\u2028|\u2029/
+const WHITESPACE = /[\s\u0085]+/g
+const HAS_VISIBLE_BASE = /[^\s\u0085\p{Mn}\p{Me}\u2800]/u
+const WIDE_EMOJI = /[\p{Extended_Pictographic}\p{Regional_Indicator}]/u
+const CHUNK_CONTINUATION_CHAR = /^(?:\p{Mn}|\p{Me}|\p{Emoji_Modifier})$/u
+const MAX_DISPLAY_CODE_POINTS = 200
+const LINE_BREAK_CODES = new Set([0x0a, 0x0d, 0x0b, 0x0c, 0x85, 0x2028, 0x2029])
+
+const QUOTE_REPLACEMENTS: Record<string, string> = {
+  '“': '‘',
+  '”': '’',
+  '"': "'",
+}
 
 const GITHUB_PREFIX = 'https://github.com/'
 const GITHUB_OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/
@@ -33,6 +44,12 @@ function splitGraphemes(text: string): string[] {
   const out: string[] = []
   for (const { segment } of GRAPHEMES.segment(text)) out.push(segment)
   return out
+}
+
+function codePointLength(text: string): number {
+  let count = 0
+  for (const _ of text) count += 1
+  return count
 }
 
 function stripDisallowedChars(text: string): string {
@@ -69,78 +86,297 @@ function stripDisallowedChars(text: string): string {
 }
 
 /**
+ * Reports whether `text` contains at least one visible base character under
+ * the same strip set as `cleanDisplayLabel`, without altering the text.
+ */
+export function hasVisibleText(text: unknown): boolean {
+  if (typeof text !== 'string' || !text) return false
+  return HAS_VISIBLE_BASE.test(stripDisallowedChars(text))
+}
+
+/**
  * Cleans an untrusted display label (sender name, item title, etc.): collapses
- * whitespace, strips control/surrogate/tag/bidi/invisible characters while
- * preserving emoji and complex-script joiners, requires at least one visible
- * base character, and caps length by grapheme cluster with an ellipsis.
+ * whitespace (including U+0085), strips control/surrogate/noncharacter/tag/
+ * bidi/invisible characters while preserving emoji and complex-script joiners,
+ * requires at least one visible base character, and caps length to at most
+ * `maxGraphemes` graphemes and 200 Unicode code points (including `…`).
  */
 export function cleanDisplayLabel(
   value: unknown,
-  max = 120,
+  maxGraphemes = 120,
 ): string | undefined {
   if (typeof value !== 'string') return undefined
-  const collapsed = value.replace(/\s+/g, ' ')
-  const cleaned = stripDisallowedChars(collapsed).replace(/\s+/g, ' ').trim()
+  const collapsed = value.replace(WHITESPACE, ' ')
+  const cleaned = stripDisallowedChars(collapsed)
+    .replace(WHITESPACE, ' ')
+    .trim()
   if (!cleaned || !HAS_VISIBLE_BASE.test(cleaned)) return undefined
-  const limit = Math.max(2, max)
+  const graphemeLimit = Math.max(2, maxGraphemes)
   const graphemes = splitGraphemes(cleaned)
-  if (graphemes.length <= limit) return cleaned
-  return `${graphemes
-    .slice(0, limit - 1)
-    .join('')
-    .trimEnd()}…`
+  if (
+    graphemes.length <= graphemeLimit &&
+    codePointLength(cleaned) <= MAX_DISPLAY_CODE_POINTS
+  ) {
+    return cleaned
+  }
+  const graphemeBudget = graphemeLimit - 1
+  const pointBudget = MAX_DISPLAY_CODE_POINTS - 1
+  let out = ''
+  let usedGraphemes = 0
+  let usedPoints = 0
+  for (const grapheme of graphemes) {
+    const points = codePointLength(grapheme)
+    if (
+      usedGraphemes + 1 > graphemeBudget ||
+      usedPoints + points > pointBudget
+    ) {
+      break
+    }
+    out += grapheme
+    usedGraphemes += 1
+    usedPoints += points
+  }
+  if (!out) {
+    out = Array.from(graphemes[0]!)
+      .slice(0, pointBudget)
+      .join('')
+      .replace(/[\u200C\u200D]+$/, '')
+  }
+  return `${out.trimEnd()}…`
 }
 
 /** Alias retained for callers referencing the outside-message cleaner by name. */
 export const cleanOutsideLabel = cleanDisplayLabel
 
 /**
+ * Replaces double quotes inside a cleaned name with single quotes so the name
+ * cannot break out of a surrounding `“…”` attribution heading.
+ */
+export function quoteSafeName(name: string): string {
+  return name.replace(/[“”"]/g, (ch) => QUOTE_REPLACEMENTS[ch] ?? ch)
+}
+
+/**
  * Cleans one body line for plain terminal rendering: replaces tabs with spaces
- * and removes control, direction, surrogate, tag, and invisible characters
- * while preserving emoji/script joiners and ordinary spacing.
+ * and removes control, direction, surrogate, noncharacter, tag, and invisible
+ * characters while preserving emoji/script joiners and ordinary spacing.
  */
 export function cleanOutsideBodyLine(line: string): string {
   return stripDisallowedChars(line.replace(/\t/g, '  '))
 }
 
-function wrapGraphemes(line: string, maxColumns: number): string[] {
-  const graphemes = splitGraphemes(line)
-  if (graphemes.length <= maxColumns) return [line]
-  const out: string[] = []
-  let start = 0
-  while (start < graphemes.length) {
-    const remaining = graphemes.length - start
-    if (remaining <= maxColumns) {
-      out.push(graphemes.slice(start).join(''))
-      break
+function isWideCodePoint(cp: number): boolean {
+  return (
+    (cp >= 0x1100 && cp <= 0x115f) ||
+    cp === 0x2329 ||
+    cp === 0x232a ||
+    (cp >= 0x2e80 && cp <= 0x303e) ||
+    (cp >= 0x3041 && cp <= 0x4dbf) ||
+    (cp >= 0x4e00 && cp <= 0xa4cf) ||
+    (cp >= 0xa960 && cp <= 0xa97c) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe10 && cp <= 0xfe19) ||
+    (cp >= 0xfe30 && cp <= 0xfe6b) ||
+    (cp >= 0xff01 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x1b000 && cp <= 0x1b16f) ||
+    (cp >= 0x1f200 && cp <= 0x1f251) ||
+    (cp >= 0x20000 && cp <= 0x3fffd)
+  )
+}
+
+/** Terminal cell width for a single grapheme: 2 for wide/pictographic, else 1. */
+export function graphemeColumns(grapheme: string): number {
+  const cp = grapheme.codePointAt(0)
+  if (cp === undefined) return 0
+  if (cp < 0x0080 && grapheme.length === 1) return 1
+  return isWideCodePoint(cp) || WIDE_EMOJI.test(grapheme) ? 2 : 1
+}
+
+function nextLineBreak(text: string, from: number): number {
+  for (let i = from; i < text.length; i++) {
+    if (LINE_BREAK_CODES.has(text.charCodeAt(i))) return i
+  }
+  return -1
+}
+
+function advanceLineBreak(text: string, at: number): number {
+  return text.charCodeAt(at) === 0x0d && text.charCodeAt(at + 1) === 0x0a
+    ? at + 2
+    : at + 1
+}
+
+function safeChunkEnd(text: string, start: number, limit: number): number {
+  const maxStep = Math.min(limit, start + 512)
+  let end = maxStep
+  const hardStop = Math.min(limit, maxStep + 64)
+  while (end < hardStop) {
+    const prevCode = text.charCodeAt(end - 1)
+    if (prevCode >= 0xd800 && prevCode <= 0xdbff) {
+      end += 1
+      continue
     }
-    let splitAt = start + maxColumns
-    for (let i = splitAt; i > start; i--) {
-      if (graphemes[i - 1] === ' ') {
-        splitAt = i
-        break
+    const prevJoin = prevCode === 0x200c || prevCode === 0x200d
+    const nextCp = text.codePointAt(end)
+    if (nextCp === undefined) break
+    const nextStr = String.fromCodePoint(nextCp)
+    const nextIsContinuation =
+      nextCp === 0x200c ||
+      nextCp === 0x200d ||
+      (nextCp >= 0xfe00 && nextCp <= 0xfe0f) ||
+      CHUNK_CONTINUATION_CHAR.test(nextStr)
+    if (prevJoin || nextIsContinuation) {
+      end += nextStr.length
+      continue
+    }
+    break
+  }
+  return end
+}
+
+export type OutsideBodyPreview = {
+  lines: string[]
+  truncated: boolean
+}
+
+type MeasuredGrapheme = { g: string; cols: number }
+
+/**
+ * Splits an outside message body on every line break kind, cleans control and
+ * direction characters from each line, wraps by terminal display columns, and
+ * stops reading as soon as `maxLines` rows are full and any non-empty rest is
+ * known.
+ */
+export function formatOutsideBody(
+  text: string,
+  maxColumns = 72,
+  maxLines = 40,
+): OutsideBodyPreview {
+  const width = Math.max(8, maxColumns)
+  const rowCap = Math.max(1, maxLines)
+  const lines: string[] = []
+
+  for (let pos = 0; pos <= text.length;) {
+    const brk = nextLineBreak(text, pos)
+    const lineEnd = brk === -1 ? text.length : brk
+    let cursor = pos
+    const buf: MeasuredGrapheme[] = []
+    let bufCols = 0
+
+    const fillBuffer = () => {
+      while (cursor < lineEnd && bufCols <= width) {
+        const chunkEnd = safeChunkEnd(text, cursor, lineEnd)
+        const cleaned = cleanOutsideBodyLine(text.slice(cursor, chunkEnd))
+        cursor = chunkEnd
+        if (!cleaned) continue
+        for (const { segment } of GRAPHEMES.segment(cleaned)) {
+          const cols = graphemeColumns(segment)
+          buf.push({ g: segment, cols })
+          bufCols += cols
+        }
       }
     }
-    if (splitAt === start) splitAt = start + maxColumns
-    out.push(graphemes.slice(start, splitAt).join('').trimEnd())
-    start = splitAt
-    while (start < graphemes.length && graphemes[start] === ' ') start++
+
+    if (lines.length >= rowCap) {
+      while (cursor < lineEnd) {
+        const chunkEnd = safeChunkEnd(text, cursor, lineEnd)
+        const cleaned = cleanOutsideBodyLine(text.slice(cursor, chunkEnd))
+        cursor = chunkEnd
+        if (cleaned.trim().length > 0) {
+          return { lines, truncated: true }
+        }
+      }
+    } else {
+      fillBuffer()
+      if (buf.length === 0) {
+        lines.push('')
+      } else {
+        while (buf.length > 0) {
+          if (lines.length >= rowCap) {
+            if (buf.some((item) => item.g !== ' ')) {
+              return { lines, truncated: true }
+            }
+            buf.length = 0
+            bufCols = 0
+            while (cursor < lineEnd) {
+              const chunkEnd = safeChunkEnd(text, cursor, lineEnd)
+              const cleaned = cleanOutsideBodyLine(text.slice(cursor, chunkEnd))
+              cursor = chunkEnd
+              if (cleaned.trim().length > 0) {
+                return { lines, truncated: true }
+              }
+            }
+            break
+          }
+
+          if (bufCols <= width && cursor >= lineEnd) {
+            lines.push(buf.map((item) => item.g).join(''))
+            buf.length = 0
+            bufCols = 0
+            break
+          }
+
+          let fit = 0
+          let used = 0
+          while (fit < buf.length) {
+            const nextCols = buf[fit]!.cols
+            if (used + nextCols > width && fit > 0) break
+            used += nextCols
+            fit += 1
+          }
+
+          let splitAt = fit
+          for (let i = fit; i > 0; i--) {
+            if (buf[i - 1]!.g === ' ') {
+              splitAt = i
+              break
+            }
+          }
+          if (splitAt === 0) splitAt = fit
+
+          lines.push(
+            buf
+              .slice(0, splitAt)
+              .map((item) => item.g)
+              .join('')
+              .trimEnd(),
+          )
+
+          for (let i = 0; i < splitAt; i++) bufCols -= buf[i]!.cols
+          buf.splice(0, splitAt)
+
+          do {
+            let spaces = 0
+            while (spaces < buf.length && buf[spaces]!.g === ' ') {
+              bufCols -= buf[spaces]!.cols
+              spaces += 1
+            }
+            if (spaces > 0) buf.splice(0, spaces)
+            while (buf.length === 0 && cursor < lineEnd) fillBuffer()
+          } while (buf.length > 0 && buf[0]!.g === ' ')
+          if (buf.length > 0) fillBuffer()
+        }
+      }
+    }
+
+    if (brk === -1) break
+    pos = advanceLineBreak(text, brk)
+    if (pos === text.length) {
+      if (lines.length < rowCap) lines.push('')
+      break
+    }
   }
-  return out.length ? out : ['']
+
+  return { lines, truncated: false }
 }
 
 /**
  * Splits an outside message body on every line break kind, cleans control and
- * direction characters from each line, and wraps long lines so every emitted
- * terminal row keeps its quote bar.
+ * direction characters from each line, and wraps long lines by display columns.
  */
 export function splitOutsideBodyLines(text: string, maxColumns = 72): string[] {
-  const width = Math.max(8, maxColumns)
-  return text
-    .replaceAll('\u000B', '\n')
-    .replaceAll('\u000C', '\n')
-    .split(LINE_BREAKS)
-    .flatMap((raw) => wrapGraphemes(cleanOutsideBodyLine(raw), width))
+  return formatOutsideBody(text, maxColumns, Number.POSITIVE_INFINITY).lines
 }
 
 /**
@@ -222,13 +458,14 @@ export function outsideSource(origin: unknown): OutsideSource {
 /** Plain-text heading naming an outside message's quoted sender and item. */
 export function outsideHeading(origin: unknown): string {
   const { from, github, item } = outsideSource(origin)
+  const quoted = from ? `“${quoteSafeName(from)}”` : undefined
   if (github) {
     let heading = 'GitHub comment'
-    if (from) heading += ` by “${from}”`
+    if (quoted) heading += ` by ${quoted}`
     if (item) heading += ` on ${item}`
     return heading
   }
-  return from
-    ? `Message from outside, signed “${from}”`
+  return quoted
+    ? `Message from outside, signed ${quoted}`
     : 'Message from outside'
 }

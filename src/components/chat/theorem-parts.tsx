@@ -105,7 +105,7 @@ import type {
 } from '@/lib/theorem/approval'
 import { StoredAttachment } from '@/components/chat/stored-attachment'
 import { RESPONSE_BLOCKS_PART } from '@/components/chat/response-blocks'
-import { outsideSource } from '@/lib/theorem/outside-origin'
+import { outsideSource, quoteSafeName } from '@/lib/theorem/outside-origin'
 import { DRAFT_PLAN } from '@/lib/theorem/plans'
 import { cn, humanize } from '@/lib/utils'
 import { appearancePair } from '@/lib/appearance-policy'
@@ -1262,7 +1262,7 @@ const OutsideInput: FC<{
         {from && (
           <>
             {github ? ' by “' : ', signed “'}
-            <bdi className="font-medium text-ink">{from}</bdi>
+            <bdi className="font-medium text-ink">{quoteSafeName(from)}</bdi>
             {'”'}
           </>
         )}

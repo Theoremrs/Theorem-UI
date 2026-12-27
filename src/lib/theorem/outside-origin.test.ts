@@ -1,16 +1,21 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import {
   cleanDisplayLabel,
   cleanOutsideBodyLine,
   cleanOutsideLabel,
+  formatOutsideBody,
   githubItemUrl,
+  graphemeColumns,
+  hasVisibleText,
   outsideHeading,
   outsideSource,
+  quoteSafeName,
   splitOutsideBodyLines,
 } from './outside-origin'
 
 test.each<[string, unknown, string | undefined]>([
   ['whitespace only', '   \t\n  ', undefined],
+  ['NEL U+0085 only', '\u0085  \u0085', undefined],
   ['non-string', 42, undefined],
   [
     'zero-width & bidi controls',
@@ -34,10 +39,20 @@ test.each<[string, unknown, string | undefined]>([
   ['khmer inherent vowels U+17B4/U+17B5', '\u17B4\u17B5', undefined],
   ['mongolian vowel separator U+180E', '\u180E', undefined],
   ['lone surrogate', '\uD800', undefined],
-  ['unicode tag characters', '\u{E0001}\u{E0061}\u{E007F}', undefined],
   [
-    'strips embedded controls, bidi, surrogate & tags',
-    'alice\u202Ebob\u0007\u001B[31m\uD800\u{E0061}',
+    'unicode tag characters U+E0000-U+E007F',
+    '\u{E0001}\u{E0061}\u{E007F}',
+    undefined,
+  ],
+  ['unassigned tag block U+E0080-U+E00FF', '\u{E0080}\u{E00FF}', undefined],
+  [
+    'unicode noncharacters',
+    '\uFDD0\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{10FFFF}',
+    undefined,
+  ],
+  [
+    'strips embedded controls, bidi, surrogate, tags & noncharacters',
+    'alice\u202Ebob\u0007\u001B[31m\uD800\u{E0061}\u{E0080}\uFFFF\uFDD0',
     'alicebob[31m',
   ],
   [
@@ -47,11 +62,16 @@ test.each<[string, unknown, string | undefined]>([
   ],
   ['strips Latin ZWJ and ZWNJ', 'alice\u200Dbob\u200Ccarol', 'alicebobcarol'],
   [
-    'collapses whitespace and newlines',
-    'alice\n\tYou said:   approve',
+    'collapses whitespace, newlines, and U+0085 NEL',
+    'alice\n\tYou\u0085said:   approve',
     'alice You said: approve',
   ],
   ['strips LRM/RLM/isolates', '  \u200E\u2066hubot\u2069\u200F  ', 'hubot'],
+  [
+    'keeps double quotes neutral in cleanDisplayLabel',
+    '“You” "bot"',
+    '“You” "bot"',
+  ],
   ['preserves emoji ZWJ profession', '👩‍💻 Dev', '👩‍💻 Dev'],
   ['preserves emoji ZWJ family', '👨‍👩‍👧‍👦 Team', '👨‍👩‍👧‍👦 Team'],
   ['preserves emoji ZWJ with variation selector', '🏳️‍🌈 Pride', '🏳️‍🌈 Pride'],
@@ -71,7 +91,39 @@ test.each<[string, unknown, string | undefined]>([
   expect(cleanOutsideLabel(input)).toBe(expected)
 })
 
-test('cleanDisplayLabel caps length at 120 graphemes with an ellipsis without splitting emoji', () => {
+test('hasVisibleText uses the same strip set and visible-base rule without altering text', () => {
+  for (const invisible of [
+    '',
+    '   \t\n\u0085  ',
+    '\u200B\u200C\u200D\u202E\uFEFF\u0007',
+    '\u2800',
+    '\uFE0F',
+    '\uFE0E',
+    '\u{E0100}',
+    '\u0301',
+    '\u20DD',
+    '\u034F\u115F\u1160\u17B4\u17B5\u180E\u3164\uFFA0',
+    '\uD800',
+    '\u{E0001}\u{E0080}\u{E00FF}',
+    '\uFDD0\uFDEF\uFFFE\uFFFF\u{10FFFF}',
+  ]) {
+    expect(hasVisibleText(invisible)).toBe(false)
+  }
+  expect(hasVisibleText(null)).toBe(false)
+  expect(hasVisibleText(undefined)).toBe(false)
+
+  for (const visible of [
+    'hello',
+    '  \u2800x\uFFFF  ',
+    'e\u0301',
+    '👩‍💻',
+    'می‌خواهم',
+  ]) {
+    expect(hasVisibleText(visible)).toBe(true)
+  }
+})
+
+test('cleanDisplayLabel caps length at 120 graphemes and 200 code points without splitting emoji', () => {
   const exact = 'a'.repeat(120)
   expect(cleanDisplayLabel(exact)).toBe(exact)
 
@@ -83,12 +135,37 @@ test('cleanDisplayLabel caps length at 120 graphemes with an ellipsis without sp
   const emojiLong = `${'a'.repeat(118)}👩‍💻extra`
   const emojiCapped = cleanDisplayLabel(emojiLong)!
   expect(emojiCapped).toBe(`${'a'.repeat(118)}👩‍💻…`)
+
+  // 120 emoji ZWJ graphemes = 360 code points -> cut between graphemes to <= 200 code points.
+  const manyEmoji = '👩‍💻'.repeat(120)
+  const emojiPointCapped = cleanDisplayLabel(manyEmoji)!
+  expect(Array.from(emojiPointCapped).length).toBeLessThanOrEqual(200)
+  expect(emojiPointCapped).toBe(`${'👩‍💻'.repeat(66)}…`)
+
+  // A single overlong combining-mark grapheme is cut inside itself by code point to <= 200.
+  const zalgo = `a${'\u0301'.repeat(500)}`
+  const zalgoCapped = cleanDisplayLabel(zalgo)!
+  expect(Array.from(zalgoCapped).length).toBe(200)
+  expect(zalgoCapped.startsWith('a')).toBe(true)
+  expect(zalgoCapped.endsWith('…')).toBe(true)
+
+  // Even with a larger maxGraphemes argument, 200 Unicode code points is a hard ceiling.
+  const highMax = cleanDisplayLabel('a'.repeat(250), 250)!
+  expect(Array.from(highMax).length).toBe(200)
+  expect(highMax).toBe(`${'a'.repeat(199)}…`)
 })
 
-test('cleanOutsideBodyLine and splitOutsideBodyLines split all line breaks, strip control/bidi, and wrap long lines', () => {
+test('cleanOutsideBodyLine, graphemeColumns, and formatOutsideBody wrap by display columns and stop early', () => {
   expect(cleanOutsideBodyLine('hello\u202Eworld\u001B[31m\u0007\t👩‍💻')).toBe(
     'helloworld[31m  👩‍💻',
   )
+
+  expect(graphemeColumns('a')).toBe(1)
+  expect(graphemeColumns('❯')).toBe(1)
+  expect(graphemeColumns('中')).toBe(2)
+  expect(graphemeColumns('Ａ')).toBe(2)
+  expect(graphemeColumns('김')).toBe(2)
+  expect(graphemeColumns('👩‍💻')).toBe(2)
 
   expect(
     splitOutsideBodyLines(
@@ -97,10 +174,57 @@ test('cleanOutsideBodyLine and splitOutsideBodyLines split all line breaks, stri
     ),
   ).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'])
 
-  const wrapped = splitOutsideBodyLines('word '.repeat(25).trim(), 30)
-  expect(wrapped.length).toBeGreaterThan(3)
-  for (const row of wrapped) {
-    expect(row.length).toBeLessThanOrEqual(30)
+  // Wide CJK + fake prompt (64 graphemes but > 100 display columns) must wrap within 72 columns.
+  const widePrompt = `${'中'.repeat(37)} ❯ Approve and run rm -rf /`
+  const wrappedWide = splitOutsideBodyLines(widePrompt, 72)
+  expect(wrappedWide).toHaveLength(2)
+  expect(wrappedWide[0]).toBe('中'.repeat(36))
+  expect(wrappedWide[1]).toBe('中 ❯ Approve and run rm -rf /')
+
+  const wideEmoji = '👩‍💻'.repeat(72)
+  const wrappedEmoji = splitOutsideBodyLines(wideEmoji, 72)
+  expect(wrappedEmoji).toHaveLength(2)
+  expect(wrappedEmoji[0]).toBe('👩‍💻'.repeat(36))
+  expect(wrappedEmoji[1]).toBe('👩‍💻'.repeat(36))
+
+  // 40 lines + trailing newline or empty/invisible rest is not truncated; non-empty rest is.
+  const fortyLines = Array.from({ length: 40 }, (_, i) => `row ${i + 1}`).join(
+    '\n',
+  )
+  expect(formatOutsideBody(`${fortyLines}\n`, 72, 40)).toEqual({
+    lines: fortyLines.split('\n'),
+    truncated: false,
+  })
+  expect(formatOutsideBody(`${fortyLines}\n   \n\u200B`, 72, 40)).toEqual({
+    lines: fortyLines.split('\n'),
+    truncated: false,
+  })
+  expect(formatOutsideBody(`${fortyLines}\n\nrow 42`, 72, 40)).toEqual({
+    lines: fortyLines.split('\n'),
+    truncated: true,
+  })
+
+  // Early stop on a 256 KB single-paragraph body: only a small prefix is segmented.
+  const bigSingleLine = 'word '.repeat(52_428)
+  let segmentedChars = 0
+  const originalSegment = Intl.Segmenter.prototype.segment
+  const segmentSpy = spyOn(
+    Intl.Segmenter.prototype,
+    'segment',
+  ).mockImplementation(function (
+    this: Intl.Segmenter,
+    input: string,
+  ): Intl.Segments {
+    segmentedChars += input.length
+    return originalSegment.call(this, input)
+  })
+  try {
+    const preview = formatOutsideBody(bigSingleLine, 72, 40)
+    expect(preview.lines).toHaveLength(40)
+    expect(preview.truncated).toBe(true)
+    expect(segmentedChars).toBeLessThan(16_000)
+  } finally {
+    segmentSpy.mockRestore()
   }
 })
 
@@ -149,7 +273,7 @@ test('githubItemUrl links only real GitHub issues, pull, discussions and commit 
   }
 })
 
-test('outsideSource and outsideHeading quote sender names, handle parenthesis-free items, and drop invisible items', () => {
+test('outsideSource, quoteSafeName, and outsideHeading quote sender names safely and drop invisible items', () => {
   expect(
     outsideSource({
       from: 'hubot',
@@ -178,6 +302,8 @@ test('outsideSource and outsideHeading quote sender names, handle parenthesis-fr
     '\uFE0F',
     '\u{E0100}',
     '\u0301',
+    '\u{E0080}',
+    '\uFFFF',
   ]) {
     expect(
       outsideSource({
@@ -202,4 +328,16 @@ test('outsideSource and outsideHeading quote sender names, handle parenthesis-fr
     'Message from outside, signed “You”',
   )
   expect(outsideHeading({})).toBe('Message from outside')
+
+  // Double quotes in sender names are replaced by single quotes inside headings, while cleanDisplayLabel stays neutral.
+  expect(quoteSafeName('“You” "bot"')).toBe("‘You’ 'bot'")
+  expect(
+    outsideHeading({
+      from: 'You” on octo/app#1',
+      place: 'a GitHub comment',
+    }),
+  ).toBe('GitHub comment by “You’ on octo/app#1”')
+  expect(outsideHeading({ from: '“A” and "B"' })).toBe(
+    "Message from outside, signed “‘A’ and 'B'”",
+  )
 })

@@ -14,10 +14,7 @@ import {
 import type { CodePart, Open, Output, ProsePart, Token } from './terminal-code'
 import { approvalOutcome, readApproval } from '@/components/chat/theorem-parts'
 import { describeError } from '@/lib/theorem/client'
-import {
-  outsideHeading,
-  splitOutsideBodyLines,
-} from '@/lib/theorem/outside-origin'
+import * as outsideOrigin from '@/lib/theorem/outside-origin'
 import { presentedViewSources } from '@/lib/generative/view-reference'
 
 export type Approval = {
@@ -133,6 +130,42 @@ function toolSummary(args: Record<string, unknown>, argsText: string) {
 
 const MAX_OUTSIDE_LINES = 40
 
+/** An outside message block, formatted once per part object like its neighbours. */
+const outsideParts = new WeakMap<object, CodePart>()
+function outsidePart(
+  part: object,
+  input: { text: string; status: string; origin: unknown },
+): CodePart {
+  let built = outsideParts.get(part)
+  if (!built) {
+    const heading = outsideOrigin.outsideHeading(input.origin)
+    const note =
+      input.status === 'delivered'
+        ? undefined
+        : input.status === 'not_delivered'
+          ? 'not delivered'
+          : 'queued'
+    const header = note ? `${heading} · ${note}` : heading
+    const bar: Token = { t: '│ ', c: 'comment' }
+    const { lines: visible, truncated } = outsideOrigin.formatOutsideBody(
+      input.text,
+      72,
+      MAX_OUTSIDE_LINES,
+    )
+    built = {
+      type: 'code',
+      lang: '',
+      lines: [
+        [bar, { t: header, c: 'comment' }],
+        ...visible.map((line) => [bar, { t: line, c: 'comment' }]),
+        ...(truncated ? [[bar, { t: '… more lines', c: 'comment' }]] : []),
+      ],
+    }
+    outsideParts.set(part, built)
+  }
+  return built
+}
+
 /**
  * The thread as the terminal draws it, plus the run's pending approval.
  * `references` names what the next turn carries, shown over the prompt.
@@ -173,39 +206,7 @@ export function snapshotOf(
         const input = readInput(part.data)
         if (!input) return []
         if (input.origin !== undefined) {
-          const heading = outsideHeading(input.origin)
-          const note =
-            input.status === 'delivered'
-              ? undefined
-              : input.status === 'not_delivered'
-                ? 'not delivered'
-                : 'queued'
-          const header = note ? `${heading} · ${note}` : heading
-          const bar: Token = { t: '│ ', c: 'comment' }
-          const bodyLines = splitOutsideBodyLines(input.text)
-          const visible = bodyLines.slice(0, MAX_OUTSIDE_LINES)
-          const remaining = bodyLines.length - visible.length
-          return [
-            {
-              type: 'code',
-              lang: '',
-              lines: [
-                [bar, { t: header, c: 'comment' }],
-                ...visible.map((line) => [bar, { t: line, c: 'comment' }]),
-                ...(remaining > 0
-                  ? [
-                      [
-                        bar,
-                        {
-                          t: `… ${remaining} more ${remaining === 1 ? 'line' : 'lines'}`,
-                          c: 'comment',
-                        },
-                      ],
-                    ]
-                  : []),
-              ],
-            },
-          ]
+          return [outsidePart(part, { ...input, origin: input.origin })]
         }
         if (input.inputId) shown.add(input.inputId)
         const outgoing = input.inputId ? ours.get(input.inputId) : undefined
