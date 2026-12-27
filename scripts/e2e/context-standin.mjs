@@ -15,6 +15,9 @@
 // naming the planning call as support, and then says what became of the
 // proposal. It never says a change was saved: the person decides.
 //
+// Asked to "draft a message for <commitment id> to <person id>", it proposes
+// that draft through code mode, as the server's chat turns offer record tools.
+//
 // It keeps whole requests, so it is for synthetic data only. Nothing here
 // reaches a real provider and no real key is involved.
 import { createServer } from 'node:http'
@@ -107,10 +110,35 @@ const parsed = (message) => {
 const movedTo = (body) =>
   /move .*materials list.* to (\w+day)/i.exec(text(sinceAsked(body).asked?.content))?.[1]
 
+/** The draft the person asked for, as the program a model would run. */
+function draftCall(body) {
+  const [, about, to] =
+    /draft a message for (\S+) to (\S+?)\.?$/i.exec(
+      text(sinceAsked(body).asked?.content).trim(),
+    ) ?? []
+  if (!about || !offers(body, 'codemode')) return
+  const given = JSON.stringify({ record_ids: [about, to] })
+  const draft = JSON.stringify({
+    record: about,
+    to,
+    subject: 'Materials list',
+    body: 'Here is the materials list we talked about.',
+    reason: 'You asked for this message.',
+  })
+  return {
+    name: 'codemode',
+    arguments: {
+      language: 'javascript',
+      code: `await tool('saved_records_look_up', ${given});\nawait tool('saved_records_propose_message_draft', ${draft});\n`,
+    },
+  }
+}
+
 /** The tool call to make for this request, when it needs one it has not made. */
 function callFor(body) {
   const { asked, after } = sinceAsked(body)
   const results = after.filter((message) => message.role === 'tool').map(parsed)
+  if (results.length === 0 && draftCall(body)) return draftCall(body)
   const day = movedTo(body)
   if (day && offers(body, PROPOSE)) {
     if (results.length === 0)
@@ -220,6 +248,11 @@ const extracting = (body) =>
 function reply(body) {
   const outcome = proposed(body)
   if (outcome) return outcome
+  if (
+    /^draft a message for /i.test(text(sinceAsked(body).asked?.content)) &&
+    sinceAsked(body).after.some((message) => message.role === 'tool')
+  )
+    return 'I wrote a draft. Nothing is saved until you approve it.'
   const found = lookedUp(body)
   const given = found.length
     ? found
