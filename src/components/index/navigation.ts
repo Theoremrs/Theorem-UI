@@ -22,7 +22,7 @@ export interface IndexNavigator {
   openView: (
     view: string,
     scope: Scope,
-    options?: { closeItem?: boolean; replace?: boolean },
+    options?: { closeItem?: boolean; replace?: boolean; item?: string },
   ) => void
   openItem: (item: string) => void
   closeItem: () => void
@@ -57,7 +57,7 @@ function navigatorFor(
     openView: (view, scope, options) =>
       go((prev) => ({
         view,
-        item: options?.closeItem ? undefined : prev.item,
+        item: options?.item ?? (options?.closeItem ? undefined : prev.item),
         collection:
           scope.kind === 'collection' ? scope.collectionId : undefined,
       }), { replace: options?.replace }),

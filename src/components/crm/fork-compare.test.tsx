@@ -668,3 +668,43 @@ test('a reopened comparison says what it covers and until when, read from the se
   expect(container.textContent).toContain('written together')
   expect(named(seen, '/api/memory/v1/forks/fork%3Anoor')).toHaveLength(1)
 })
+
+const directly = async () => {
+  made()
+  const subject = noorSubject()
+  const view = await mountWithRouter(() => <WithoutView subject={subject} />)
+  await waitFor(() => view.container.textContent.includes('Evidence comparison only.'))
+  return view
+}
+
+test('a comparison opened by its address returns to its subject, never to whatever was before it', async () => {
+  const view = await directly()
+  await click(buttonNamed(view.container, 'Keep for later')!)
+  await waitFor(() =>
+    JSON.stringify(view.router.state.location.search).includes('person:noor'),
+  )
+  expect(JSON.stringify(view.router.state.location.search)).toContain('person')
+})
+
+test('the notice that one expired is gone once another is previewed', async () => {
+  let gone = true
+  stubTheorem(({ url }) => {
+    if (url.pathname === '/api/memory/v1/forks/preview') return preview([{ id: 'person:noor-2', label: 'Noor Rahman' }])
+    if (url.pathname === '/api/memory/v1/forks') return created
+    if (url.pathname.endsWith('/compare'))
+      return gone ? problem(410, 'This fork has expired') : compare()
+    return undefined
+  })
+  const subject = noorSubject()
+  const { container } = await mountWithRouter(() => <WithoutView subject={subject} />)
+  await click(await waitFor(() => buttonNamed(container, /^Compare without/)))
+  await click(await waitFor(() => buttonNamed(container, 'Leave')))
+  gone = false
+  await waitFor(() => container.textContent.includes('This comparison has expired'))
+  await cleanup()
+
+  // Coming back previews again, and the old notice is not said beside it.
+  const again = await mountWithRouter(() => <WithoutView subject={subject} />)
+  await waitFor(() => again.container.textContent.includes('Noor Rahman'))
+  expect(again.container.textContent).not.toContain('This comparison has expired')
+})

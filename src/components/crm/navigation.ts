@@ -114,6 +114,9 @@ export function useCrmNavigate() {
 /** The record preview a belief panel was opened over. */
 const PREVIEW_BEHIND = 'inspector:behind'
 
+/** Set where a comparison is opened from inside the app, so Back returns there. */
+export const withoutOriginKey = (heldKey: string) => `origin:${heldKey}`
+
 /** The preview a closing belief panel returns to, once. */
 export function takePreviewBehind() {
   const behind = peek<string>(PREVIEW_BEHIND)
@@ -152,10 +155,20 @@ export function useMemoryNavigate() {
           HOME,
           { closeItem: true },
         ),
-      tryWithout: (subject: WithoutSubject) =>
-        navigate.openView(withoutViewId(subjectRef(subject)), HOME, {
-          closeItem: true,
-        }),
+      tryWithout: (subject: WithoutSubject) => {
+        const ref = subjectRef(subject)
+        hold(withoutOriginKey(`fork:${ref}`), true)
+        navigate.openView(withoutViewId(ref), HOME, { closeItem: true })
+      },
+      /** The subject of a comparison that was not opened from somewhere in the app. */
+      openSubject: ({ kind, id }: Pick<WithoutSubject, 'kind' | 'id'>) => {
+        if (kind === 'person')
+          navigate.openView(recordPageViewId('person', id), HOME, { closeItem: true })
+        else if (kind === 'source')
+          navigate.openView(SOURCES_VIEW_ID, HOME, { item: `${SOURCE_ITEM_PREFIX}${id}` })
+        else
+          navigate.openView(REVIEW_VIEW_ID, HOME, { item: `${BELIEF_ITEM_PREFIX}${id}` })
+      },
       close: () => navigate.closeItem(),
     }),
     [navigate, item],

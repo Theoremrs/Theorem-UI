@@ -148,11 +148,12 @@ export async function mountWithRouter(
     history: createMemoryHistory({ initialEntries: [initialPath] }),
   })
   await router.load()
-  return render(
+  const view = await render(
     <QueryClientProvider client={client}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  return { ...view, router }
 }
 
 export const sampleAssessment = (

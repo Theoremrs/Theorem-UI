@@ -62,7 +62,8 @@ import {
   formatDay,
 } from './belief-model'
 import { predicateWords } from './belief-panel'
-import { release, useHeld } from './held-state'
+import { peek, release, useHeld } from './held-state'
+import { useMemoryNavigate, withoutOriginKey } from './navigation'
 import { builtInName } from './model'
 import { namedAccount } from '@/components/sources/model'
 import { crmKeys } from './queries'
@@ -981,6 +982,8 @@ function useForkScope(
     setState((current) => ({ ...current, ...next }))
 
   const previewMut = useMutation({
+    // A notice about the last comparison is not about this one.
+    onMutate: () => hold({ discardedNotice: null }),
     mutationFn: (next: ForkScope) =>
       previewMemoryFork(buildForkRequest(next)).then((preview) => ({
         scope: next,
@@ -1313,8 +1316,15 @@ export function ForkCompare({
     defaultExcludePersonId || defaultExcludeSourceId || defaultExcludeIssueKey,
   )
   const router = useRouter()
-  // Leaving a comparison opened on something goes back to where that was.
-  const back = () => router.history.back()
+  const { openSubject } = useMemoryNavigate()
+  // Leaving a comparison goes back to where it was opened from. One reached by
+  // its address alone has no such place, and goes to what it was about.
+  const back = () => {
+    if (!hasSubject || (heldKey && peek(withoutOriginKey(heldKey)))) router.history.back()
+    else if (defaultExcludePersonId) openSubject({ kind: 'person', id: defaultExcludePersonId })
+    else if (defaultExcludeSourceId) openSubject({ kind: 'source', id: defaultExcludeSourceId })
+    else openSubject({ kind: 'issue', id: defaultExcludeIssueKey })
+  }
   const leave = (message: string) => {
     discard(message)
     if (hasSubject) back()
