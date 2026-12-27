@@ -260,7 +260,8 @@ pub fn registry() -> Registry {
                 .key("Mod+Alt+L", KeyScope::Global)
                 .human_only(),
             ActionDescriptor::new("side-chat.create", "New side chat", Create)
-                .emits(EffectKind::ConversationCreate),
+                .emits(EffectKind::ConversationCreate)
+                .human_only(),
         ]),
         Spec {
             kind: "document",

@@ -989,6 +989,13 @@ pub(crate) struct TheoPanel {
     /// True when the conversation owner reported that an agent opened this side
     /// chat. Never read from or written to saved layout view state.
     coding_agent: bool,
+    /// True once a person opened or chose this side chat in the chooser; a
+    /// later snapshot may never raise `coding_agent` on a person-opened pane.
+    opened_by_person: bool,
+    /// `code.start` side-chat open requests cancelled before completion, keyed
+    /// by effect id to the requested project: if a late completion arrives,
+    /// emit `ConversationSideClose` so no orphaned side chat stays open.
+    cancelled_side_chats: BTreeMap<EffectId, String>,
     /// An existing thread to reattach on the first tick; pending while awaiting the owner.
     reopen_on_tick: Option<String>,
     opening_existing: bool,
@@ -1104,6 +1111,8 @@ impl TheoPanel {
             listed: false,
             first_task: None,
             coding_agent: false,
+            opened_by_person: false,
+            cancelled_side_chats: BTreeMap::new(),
             reopen_on_tick: state["reopen"].as_str().map(str::to_owned),
             opening_existing,
             awaiting_run: Vec::new(),
@@ -1198,7 +1207,11 @@ impl TheoPanel {
         if self.kind == Kind::Side
             && let Some(mark) = owner.coding_agent
         {
-            self.coding_agent = mark;
+            if !mark {
+                self.coding_agent = false;
+            } else if !self.opened_by_person {
+                self.coding_agent = true;
+            }
         }
         self.switch_draft(owner.recipient.as_ref());
         if let Some(recipient) = &owner.recipient {
@@ -1998,7 +2011,7 @@ impl TheoPanel {
             cx.refuse("The project is not known yet, so no side chat can be made.");
             return;
         }
-        match self.new_side_chat(SideChatScope::Fresh, cx) {
+        match self.new_side_chat(SideChatScope::Fresh, true, cx) {
             Ok(effect_id) => {
                 self.first_task = Some((effect_id, task, cx.actor().clone()));
             }
@@ -2775,13 +2788,20 @@ impl TheoPanel {
         }
     }
 
-    /// Ask the owner for a side chat of the scope the person chose. The effect
-    /// names the project and no thread: the owner makes the id.
-    fn new_side_chat(&mut self, scope: SideChatScope, cx: &mut Ctx) -> Result<EffectId, String> {
+    /// Ask the owner for a side chat of the scope the person chose (or
+    /// `code.start` when `coding_agent` is true). The effect names the project
+    /// and no thread: the owner makes the id.
+    fn new_side_chat(
+        &mut self,
+        scope: SideChatScope,
+        coding_agent: bool,
+        cx: &mut Ctx,
+    ) -> Result<EffectId, String> {
         self.open_side_chat(
             SideChatOpen {
                 scope: Some(scope),
                 reopen: None,
+                coding_agent,
             },
             cx,
         )
@@ -2797,6 +2817,7 @@ impl TheoPanel {
             SideChatOpen {
                 scope: Some(chat.scope),
                 reopen: Some(thread),
+                coding_agent: false,
             },
             cx,
         )
@@ -2851,23 +2872,28 @@ impl TheoPanel {
 
     /// Do what the chosen row says: ask for a new chat, or join one that exists.
     fn choose_row(&mut self, row: usize, cx: &mut Ctx) {
-        if self.first_task.is_some() && !cx.actor().is_human() {
-            cx.refuse("This side chat is already being started by code.start.");
+        if !cx.actor().is_human() {
+            cx.refuse(
+                "Only a person can choose a side chat; use code.start to start a coding side chat.",
+            );
             return;
         }
         let Some(choice) = self.rows().get(row).copied() else {
             return;
         };
         if let Some((cancelled, _, _)) = self.first_task.take() {
-            self.tracked.remove(&cancelled);
+            if let Some(Tracked::NewSideChat { project, .. }) = self.tracked.remove(&cancelled) {
+                self.cancelled_side_chats.insert(cancelled, project);
+            }
             self.session.borrow_mut().notify(
                 "the pending coding task was cancelled because you chose another side chat",
             );
         }
         self.coding_agent = false;
+        self.opened_by_person = true;
         match choice {
             ChooserRow::New(scope) => {
-                let _ = self.new_side_chat(scope, cx);
+                let _ = self.new_side_chat(scope, false, cx);
             }
             ChooserRow::Existing(at) => {
                 let Some(chat) = self.existing.get(at).cloned() else {
@@ -3086,7 +3112,11 @@ impl TheoPanel {
                         .is_some_and(|(id, _, _)| *id == c.effect);
                     self.project = project;
                     self.thread = opened.conversation_id;
-                    self.coding_agent = opened.coding_agent && (is_first || reopen);
+                    if !is_first && !reopen {
+                        self.opened_by_person = true;
+                    }
+                    self.coding_agent =
+                        opened.coding_agent && !self.opened_by_person && (is_first || reopen);
                     if self.opening_existing {
                         self.session.borrow_mut().notice = None;
                         self.opening_existing = false;
@@ -3618,6 +3648,20 @@ impl Panel for TheoPanel {
             PanelMsg::Focus(focused) => self.composer.borrow_mut().set_window_focused(focused),
             PanelMsg::Pointer(p) => self.on_pointer(p, cx),
             PanelMsg::Completion(c) => {
+                if let Some(project) = self.cancelled_side_chats.remove(&c.effect) {
+                    if matches!(c.outcome, Outcome::Accepted)
+                        && let Some(CompletionPayload::ConversationSideOpened(opened)) = c.payload
+                    {
+                        let resource = ResourceRef::Conversation {
+                            project,
+                            thread: opened.conversation_id,
+                        };
+                        let _ = cx.emit(|id| {
+                            Effect::new(id, resource, EffectBody::ConversationSideClose)
+                        });
+                    }
+                    return;
+                }
                 let effect_id = c.effect;
                 let accepted = matches!(c.outcome, Outcome::Accepted);
                 let is_first_task = self
@@ -3748,6 +3792,7 @@ impl Panel for TheoPanel {
                     let target = SideChatOpen {
                         scope: None,
                         reopen: Some(thread),
+                        coding_agent: false,
                     };
                     if self.open_side_chat(target, cx).is_err() {
                         self.opening_existing = false;
@@ -3792,6 +3837,7 @@ impl Panel for TheoPanel {
             // panel is bound to, so the core hands its answer over as cached;
             // it is the answer to the `@` popup all the same.
             PanelMsg::Cached(c) => {
+                self.cancelled_side_chats.remove(&c.effect);
                 if matches!(
                     self.tracked.get(&c.effect),
                     Some(Tracked::Files(_) | Tracked::RepoStatus(_) | Tracked::RepoDiff(..))
@@ -6708,10 +6754,22 @@ mod tests {
         let open1 = fx[0].clone();
         let (create_out, create_fx) = agent_act(&mut r, "side-chat.create", Some(&side), None);
         assert!(
-            refusal(&create_out).is_some_and(|why| why.contains("code.start")),
-            "{create_out:?}"
+            refusal(&create_out).is_some(),
+            "side-chat.create must be refused for an agent: {create_out:?}"
         );
         assert!(conversation_effects(&create_fx).is_empty());
+        assert!(
+            matches!(
+                &open1.body,
+                EffectBody::ConversationSideChat(SideChatOpen {
+                    coding_agent: true,
+                    reopen: None,
+                    ..
+                })
+            ),
+            "code.start must set coding_agent=true on SideChatOpen: {:?}",
+            open1.body
+        );
         let mut done1 = Completion::new(open1.id, open1.resource.clone(), Outcome::Accepted);
         done1.payload = Some(CompletionPayload::ConversationSideOpened(
             theorem_workbench_core::completion::ConversationOpened {
@@ -6731,7 +6789,8 @@ mod tests {
         assert_eq!(conversation_effects(&send_fx).len(), 1);
 
         // B. Person picks in the chooser while code.start is in flight; person's open
-        // completes first, agent's task is cancelled with a notice, and late E1 binds nothing.
+        // completes first or second, agent's task is cancelled with a notice, and late E1
+        // binds nothing and closes its orphaned side chat.
         for late_first in [false, true] {
             let mut r = rig();
             r.show(1, "t1", json!({}));
@@ -6759,6 +6818,17 @@ mod tests {
                 .cloned()
                 .expect("person's Enter starts their own side chat");
             assert!(
+                matches!(
+                    &open2.body,
+                    EffectBody::ConversationSideChat(SideChatOpen {
+                        coding_agent: false,
+                        ..
+                    })
+                ),
+                "person's open must not set coding_agent: {:?}",
+                open2.body
+            );
+            assert!(
                 r.drawn().contains("cancelled"),
                 "late_first={late_first}: person is told the pending task was cancelled: {}",
                 r.drawn()
@@ -6779,12 +6849,26 @@ mod tests {
                 },
             ));
 
+            let assert_closes_late = |fx: &[Effect]| {
+                let conv = conversation_effects(fx);
+                assert_eq!(
+                    conv.len(),
+                    1,
+                    "cancelled E1 must emit only ConversationSideClose: {conv:?}"
+                );
+                assert!(matches!(conv[0].body, EffectBody::ConversationSideClose));
+                assert_eq!(
+                    conv[0].resource,
+                    ResourceRef::Conversation {
+                        project: PROJECT.into(),
+                        thread: "side-late".into(),
+                    }
+                );
+            };
+
             if late_first {
                 let fx_a = r.send(Msg::Completion(done1));
-                assert!(
-                    conversation_effects(&fx_a).is_empty(),
-                    "cancelled E1 must not send first_task"
-                );
+                assert_closes_late(&fx_a);
                 assert_eq!(
                     r.m.panel(&PanelInstanceId::new(&side)).unwrap().serialize()["conversation"],
                     json!(""),
@@ -6799,7 +6883,7 @@ mod tests {
                     "person's E2 must not send agent's first_task"
                 );
                 let fx_a = r.send(Msg::Completion(done1));
-                assert!(conversation_effects(&fx_a).is_empty());
+                assert_closes_late(&fx_a);
             }
             assert_eq!(
                 r.m.panel(&PanelInstanceId::new(&side)).unwrap().serialize()["conversation"],
@@ -6820,21 +6904,124 @@ mod tests {
     }
 
     #[test]
+    fn agent_side_chat_create_cannot_open_or_mark_a_persons_side_chat_pane() {
+        let mut r = rig();
+        r.show(1, "t1", json!({}));
+        // The person opens a fresh side-chat chooser pane.
+        r.send(Msg::Action {
+            id: ActionId::new("side-chat.choose"),
+            actor: Actor::Human,
+        });
+        let side =
+            r.m.panel_ids()
+                .find(|(_, k)| k.as_str() == "side-chat")
+                .map(|(id, _)| id.as_str().to_owned())
+                .expect("side-chat chooser pane is open");
+
+        // 1. Registry refuses side-chat.create as human_only for an agent.
+        let (out, fx) = agent_act(&mut r, "side-chat.create", Some(&side), None);
+        assert!(
+            matches!(
+                out,
+                theorem_workbench_core::agent::AgentOutcome::Refused {
+                    code: theorem_workbench_core::agent::RefusalCode::HumanOnly,
+                    ..
+                }
+            ),
+            "side-chat.create must be refused human_only: {out:?}"
+        );
+        assert!(conversation_effects(&fx).is_empty());
+
+        // 2. Even if choose_row is reached directly with an agent actor (without the
+        // registry's human_only flag), choose_row itself refuses and emits nothing.
+        let mut reg = theorem_workbench_core::registry::Registry::new();
+        let mut side_desc = builtin::registry()
+            .get(&theorem_workbench_core::ids::PanelKind::new("side-chat"))
+            .unwrap()
+            .clone();
+        for a in &mut side_desc.actions {
+            if a.id.as_str() == "side-chat.create" {
+                a.human_only = false;
+                a.emits = vec![EffectKind::ConversationSideChat];
+            }
+        }
+        reg.register(side_desc).unwrap();
+        let dir2 = Directory::default();
+        let mut factories2 = PanelFactories::new();
+        register(&mut factories2, &dir2);
+        let (keys2, _) = KeyTable::build(&reg, Platform::Other, &Overrides::default());
+        let (dock2, _) = Dock::from_preset(DockConfig::default(), Preset::Default);
+        let m2 = Model::new(
+            reg,
+            factories2,
+            keys2,
+            Capabilities::of(["conversation", "conversation.side"]),
+            dock2,
+        );
+        let mut r2 = Rig {
+            m: m2,
+            directory: dir2,
+            seen: Vec::new(),
+        };
+        r2.show(1, "t1", json!({}));
+        r2.send(Msg::Action {
+            id: ActionId::new("side-chat.choose"),
+            actor: Actor::Human,
+        });
+        let side2 =
+            r2.m.panel_ids()
+                .find(|(_, k)| k.as_str() == "side-chat")
+                .map(|(id, _)| id.as_str().to_owned())
+                .expect("side-chat chooser pane is open");
+        let (direct_out, direct_fx) = agent_act(&mut r2, "side-chat.create", Some(&side2), None);
+        assert!(
+            refusal(&direct_out).is_some_and(|why| why.contains("code.start")),
+            "choose_row itself must refuse non-human actors: {direct_out:?}"
+        );
+        assert!(conversation_effects(&direct_fx).is_empty());
+
+        // 3. The person opens the side chat; a snapshot claiming codingAgent=true
+        // cannot raise coding_agent on a pane opened by the person.
+        let person_fx = r.enter();
+        let open = person_fx
+            .iter()
+            .find(|e| matches!(e.body, EffectBody::ConversationSideChat(_)))
+            .cloned()
+            .expect("person Enter opens their side chat");
+        let mut done = Completion::new(open.id, open.resource.clone(), Outcome::Accepted);
+        done.payload = Some(CompletionPayload::ConversationSideOpened(
+            theorem_workbench_core::completion::ConversationOpened {
+                conversation_id: "side-person-owned".into(),
+                coding_agent: false,
+            },
+        ));
+        r.send(Msg::Completion(done));
+        r.send(snapshot(
+            2,
+            "side-person-owned",
+            json!({"codingAgent": true}),
+        ));
+        let (send_out, send_fx) =
+            agent_act(&mut r, "code.send", Some(&side), Some(r#"{"input":"hi"}"#));
+        assert!(
+            refusal(&send_out).is_some_and(|why| why.contains("code.start")),
+            "snapshot must never raise coding_agent on a person-opened pane: {send_out:?}"
+        );
+        assert!(conversation_effects(&send_fx).is_empty());
+    }
+
+    #[test]
     fn code_start_keeps_the_requested_project_if_directory_changes_while_in_flight() {
         let mut r = rig();
         r.show(1, "t1", json!({}));
         let (_, fx) = agent_act(&mut r, "code.start", None, Some(r#"{"input":"task"}"#));
         let open = fx[0].clone();
-        // Another project's main conversation snapshot arrives while open is in flight.
-        r.send(Msg::Host(HostMessage::ConversationSnapshot {
-            resource: ResourceRef::Conversation {
-                project: "proj-other".into(),
-                thread: "t-other".into(),
-            },
-            revision: Revision::Seq(2),
-            conversation_id: "t-other".into(),
-            snapshot: json!({}).to_string(),
-        }));
+        // Actually switch the directory's active project while open is in flight.
+        *r.directory.0.borrow_mut() = Some(Latest {
+            project: "proj-other".into(),
+            thread: "t-other".into(),
+        });
+        assert_eq!(r.directory.project().as_deref(), Some("proj-other"));
         let mut done = Completion::new(open.id, open.resource.clone(), Outcome::Accepted);
         done.payload = Some(CompletionPayload::ConversationSideOpened(
             theorem_workbench_core::completion::ConversationOpened {
