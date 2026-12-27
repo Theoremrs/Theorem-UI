@@ -15,7 +15,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ConversationRecipientProvider, useConversationRecipient } from './conversation-recipient'
 import { organizationAgentsKey, reconcileChosenAgent, useChosenAgent } from './organization-agents'
 import { toastManager } from '@/components/coss/toast'
-import { useIncognitoMode } from './memory-session'
+import { keepPrivate, useIncognitoMode } from './memory-session'
 import { TheoremError } from '@theoremharness/sdk'
 import type { ChatModelRunOptions, ChatModelRunResult } from '@assistant-ui/react'
 import { act, createElement, useEffect, useState } from 'react'
@@ -2003,4 +2003,39 @@ test('a model setup error is definitive even when reported as 503', async () => 
   await expect(drain(runTurn('missing-model-credential', options('Explain this')))).rejects.toThrow()
   expect(sends).toHaveLength(1)
   expect(eventRequests).toEqual([])
+})
+
+// The two tests below mark a message private in a chat whose transcript nothing
+// holds to its sessions, so only the gate itself stands between it and a write.
+test('the send gate refuses a private message still in the transcript after its session', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  let aui: ReturnType<typeof useAui>
+  function Probe() {
+    aui = useAui()
+    return createElement('output', { 'data-open': useAuiState((s) => s.threadListItem.remoteId) })
+  }
+  const { container } = await render(createElement(TheoremRuntimeProvider, {
+    projectId: 'project', threadId, onThreadIdChange: () => {}, children: createElement(Probe),
+  }))
+  await waitFor(() => container.querySelector('output')?.dataset.open === threadId)
+  await act(async () =>
+    aui.thread.append({ role: 'user', content: [{ type: 'text', text: 'made in private' }], startRun: false }),
+  )
+  const held = aui!.thread.getState().messages.at(-1)!.id
+  keepPrivate([held], 1_000_000)
+  await act(async () => aui.thread.startRun({ parentId: held }))
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+  expect(sends).toEqual([])
+})
+
+test('a private message never names a thread', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  titleThreads.set(threadId, { title: 'New chat', revision: 1, text: '' })
+  keepPrivate(['made-private'], 1_000_001)
+  const stream = await createThreadListAdapter(() => 'project').generateTitle(threadId, [
+    { id: 'made-private', role: 'user', content: [{ type: 'text', text: 'private words' }] },
+  ] as never)
+  let title = ''
+  for await (const chunk of stream) if (chunk.type === 'text-delta') title += chunk.textDelta
+  expect(title).toBe('New chat')
 })

@@ -152,7 +152,11 @@ export function bindRunInput(
     changed: (items) => useRunInputs.setState({ [threadKey]: items }),
     describeError,
     attemptId: threadKey,
-    privacy: inputPrivacy(threadKey, threadId),
+    privacy: inputPrivacy(
+      threadKey,
+      threadId,
+      () => runtime.thread.getState().messages.at(-1)?.id,
+    ),
     savedSend: pendingSendText,
     storage: createIncognitoAwareStorage(
       threadKey,

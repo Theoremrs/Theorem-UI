@@ -16,6 +16,7 @@ import {
   useRemoteThreadListRuntime,
 } from '@assistant-ui/react'
 import type {
+  AssistantRuntime,
   ChatModelAdapter,
   ChatModelRunOptions,
   ChatModelRunResult,
@@ -98,6 +99,9 @@ import { clientSurfaceTurnOptions } from './client-surface'
 import {
   isIncognitoTurn,
   bindIncognitoExit,
+  keepPrivate,
+  mayLeave,
+  shareable,
   shouldSuppressLocalPersistence,
   memoryTurnOptions,
   noteIncognitoConflict,
@@ -105,6 +109,7 @@ import {
   useActiveMemoryFork,
   useIncognitoMode,
 } from './memory-session'
+import { dropSetAsideDrafts } from './conversation-recipient'
 import { MEMORY_SETTINGS_KEY } from './memory-settings'
 import { agentTurnOptions, chosenAgentId, recipientDraftKey, useChosenAgent } from './organization-agents'
 
@@ -754,6 +759,22 @@ async function durableHistory(threadId: string, signal?: AbortSignal) {
   }
 }
 
+/**
+ * Reads a chat again from what Theorem stored, once private messages have left
+ * it. If anything else happens to the transcript meanwhile, it stays as it is.
+ */
+async function rebuildFromStored(
+  thread: AssistantRuntime['thread'],
+  remoteId: string | undefined,
+) {
+  if (!remoteId) return
+  const before = thread.getState().messages
+  const history = await durableHistory(remoteId).catch(() => undefined)
+  const now = thread.getState()
+  if (!history || history.runId || now.isRunning || now.messages !== before) return
+  thread.import(history.repository)
+}
+
 type SavedSendState =
   | 'checking'
   | 'saved'
@@ -1038,7 +1059,7 @@ export async function* runTurn(
   const admitted = () => {
     accepted?.()
     if (!isPrivate)
-      titled = titleUntitledThread(threadId, options.messages).catch(() => undefined)
+      titled = titleUntitledThread(threadId, shareable(options.messages, threadId)).catch(() => undefined)
   }
   const { messages, uploadIds } = await recoverAdmission(
     () => alignWithDurableBranch(threadId, options.messages, signal),
@@ -1159,7 +1180,12 @@ function useTheoremThreadRuntime() {
           const given = options.runConfig.custom?.theoremContextReferences as TheoremContextReference[] | undefined
           const { id: localId, remoteId: existingId } = aui.threadListItem.getState()
           // Read now: the message belongs to the session it was submitted in.
+          // Every send, retry, regenerate, edit and queued message of this chat
+          // passes here, so this is where a private one is held to its session.
           const session = privateSession(localId, existingId)
+          const asked = options.messages.findLast((message) => message.role === 'user')?.id
+          if (session) keepPrivate([asked, options.unstable_assistantMessageId], session.session)
+          if (!mayLeave(asked, localId, existingId)) return
           const recipient = agentTurnOptions(existingId ?? localId, localId)
           const draft = recipientDraftKey(localId, recipient.agent ?? null)
           const composerRefs = given ?? (options.runConfig.custom?.theoremRunInput === true
@@ -1208,6 +1234,7 @@ function useTheoremThreadRuntime() {
           // The skills picked in the draft ride as structured ids, so the harness loads them.
           // Nothing typed in a session that has since ended goes out, as anything.
           if (session && ((await session.over()) || options.abortSignal.aborted)) return
+          if (!mayLeave(asked, localId, remoteId)) return
           const draftText = options.messages.at(-1)?.content.map((part) => part.type === 'text' ? part.text : '').join('\n') ?? ''
           const added = {...(references.length ? {contextReferences:references} : {}),...webTurnOptions(),...planningTurnOptions(localId,remoteId),...codingTurnOptions(localId,remoteId),...memoryTurnOptions(localId,remoteId),...clientSurfaceTurnOptions(),...connectionTurnOptions(localId,remoteId),...skillTurnOptions(draftText),...generationTurnOptions(remoteId),...recipient,...style}
           const composed = Object.keys(added).length ? {
@@ -1229,7 +1256,9 @@ function useTheoremThreadRuntime() {
           if (refusedUnstored(error)) {
             // The setting may have changed under this page.
             void queryClient?.invalidateQueries({ queryKey: MEMORY_SETTINGS_KEY })
-            giveBack(runtime.thread.composer, options.messages)
+            const { id, remoteId } = aui.threadListItem.getState()
+            const asked = options.messages.findLast((message) => message.role === 'user')?.id
+            if (mayLeave(asked, id, remoteId)) giveBack(runtime.thread.composer, options.messages)
           }
           const thread = aui.threadListItem.getState()
           noteIncognitoConflict(error, thread.remoteId ?? thread.id)
@@ -1256,13 +1285,16 @@ function useTheoremThreadRuntime() {
   // Ending Incognito takes its turns and its unsent draft out of the chat.
   useEffect(() => bindIncognitoExit(
     runtime,
-    () => aui.threadListItem.getState().remoteId ?? aui.threadListItem.getState().id,
     () => {
       const { id, remoteId } = aui.threadListItem.getState()
-      const draft = recipientDraftKey(id, agentTurnOptions(remoteId ?? id, id).agent ?? null)
-      const references = useComposerReferences.getState()
-      references.consumeForDraft(draft, references.forDraft(draft))
+      return { localId: id, remoteId }
     },
+    () => {
+      const { id } = aui.threadListItem.getState()
+      useComposerReferences.getState().dropConversation(id)
+      dropSetAsideDrafts(id)
+    },
+    () => void rebuildFromStored(runtime.thread, aui.threadListItem.getState().remoteId),
   ), [aui, runtime])
   // A new chat can get its durable id before any send (an attachment upload creates the thread); Plan and Code mode move with it then, so the chip shows what the next send asks for.
   useEffect(() => {
@@ -1445,7 +1477,7 @@ export function createThreadListAdapter(
       // Private words name nothing, here or in the sidebar.
       const title = shouldSuppressLocalPersistence(remoteId)
         ? isUntitledTitle(snapshot.thread.title) ? 'New chat' : snapshot.thread.title
-        : threadTitle(snapshot, messages)
+        : threadTitle(snapshot, shareable(messages, remoteId))
       return createAssistantStream((controller) => {
         controller.appendText(title)
       })

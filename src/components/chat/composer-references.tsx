@@ -68,6 +68,8 @@ type ComposerReferencesState = {
    */
   addForDraft: (draftKey: string, reference: ComposerReference) => void
   remove: (key: string) => void
+  /** Drops what every recipient of one conversation has attached. */
+  dropConversation: (conversation: string) => void
   /** The references for the turn being sent, leaving the composer empty. */
   take: () => readonly ComposerReference[]
 }
@@ -126,6 +128,12 @@ export const useComposerReferences = create<ComposerReferencesState>()(
           ? [...existing, reference]
           : existing.map((entry, i) => (i === index ? reference : entry))
       inactiveReferences.set(draftKey, next)
+    },
+    dropConversation: (conversation) => {
+      const of = (key: string) => key.startsWith(`[${JSON.stringify(conversation)},`)
+      for (const key of [...inactiveReferences.keys()])
+        if (of(key)) inactiveReferences.delete(key)
+      if (activeDraft !== undefined && of(activeDraft)) set({ references: [] })
     },
     remove: (key) =>
       set((s) => ({

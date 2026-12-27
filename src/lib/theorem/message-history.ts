@@ -3,6 +3,7 @@
 import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { describeRunFailure } from './client'
+import { keepStored } from './memory-session'
 
 export function hasTheoremError(content: ThreadMessageLike['content'], message?: string): boolean {
   return Array.isArray(content) && content.some((part) => {
@@ -37,7 +38,9 @@ export function toHistoryMessages(
   ...args: Parameters<typeof toAssistantMessages>
 ): ReturnType<typeof toAssistantMessages> {
   const sent = sentReferences(args[0])
-  return toAssistantMessages(...args).map((message) => {
+  const stored = toAssistantMessages(...args)
+  keepStored(stored.flatMap((message) => (message.id ? [message.id] : [])))
+  return stored.map((message) => {
     const references = message.role === 'user' && message.id ? sent.get(message.id) : undefined
     if (references)
       return {

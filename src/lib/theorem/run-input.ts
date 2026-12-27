@@ -48,8 +48,8 @@ export type PendingRunInput = {
   stopped?: boolean
   /** Appended into a new chat; kept until that send is saved or durable. */
   handoff?: boolean
-  /** Typed in an Incognito session: it leaves with it, and is never stored. */
-  private?: boolean
+  /** The Incognito session it was typed in: it leaves with it, and is never stored. */
+  session?: number
 }
 
 type RunInputSnapshot = {
@@ -64,8 +64,12 @@ type RunInputSnapshot = {
 
 export type RunInputHost = {
   recipient?: () => string | null
-  /** Whether this chat is in Incognito now, and whether that session is closing. */
-  privacy?: { current: () => boolean; ending: () => boolean }
+  /** The Incognito session open now, the one the running reply belongs to, and whether it is closing. */
+  privacy?: {
+    session: () => number | undefined
+    runSession: () => number | undefined
+    ending: () => boolean
+  }
   snapshot: () => RunInputSnapshot
   refresh: () => Promise<{
     active: boolean
@@ -172,8 +176,11 @@ export function createRunInputQueue(host: RunInputHost) {
    */
   const mayGo = (item: PendingRunInput) =>
     !host.privacy ||
-    (!host.privacy.ending() &&
-      Boolean(item.private) === host.privacy.current())
+    (!host.privacy.ending() && item.session === host.privacy.session())
+  /** Words for a running reply go only to a reply of the same session. */
+  const mayJoin = (item: PendingRunInput) =>
+    mayGo(item) &&
+    (item.session === undefined || item.session === host.privacy?.runSession())
   const recipientChanged = 'Choose the original recipient before retrying this message.'
   const attemptId = host.attemptId ?? crypto.randomUUID()
   const activeId = () => {
@@ -218,7 +225,7 @@ export function createRunInputQueue(host: RunInputHost) {
     const threadId = activeId()
     if (host.storage) {
       // A retried message stays here until send recovery or durable history has it.
-      const storable = next.filter((item) => !item.private)
+      const storable = next.filter((item) => item.session === undefined)
       const pending = storable.filter((item) => item.handoff || !threadId)
       const durable = threadId ? storable.filter((item) => !item.handoff) : []
       const ownedPending = restoredFor === TEMPORARY || items.some((item) => item.handoff)
@@ -362,7 +369,7 @@ export function createRunInputQueue(host: RunInputHost) {
       if (snapshot.active) {
         if (snapshot.runId) {
           for (const item of items) {
-            if (item.state === 'waiting' && matchesRecipient(item) && mayGo(item)) void send(item, snapshot.runId)
+            if (item.state === 'waiting' && matchesRecipient(item) && mayJoin(item)) void send(item, snapshot.runId)
           }
         }
         return
@@ -402,7 +409,7 @@ export function createRunInputQueue(host: RunInputHost) {
     const snapshot = host.snapshot()
     reconcile(snapshot.inputs, true)
     for (const item of items) {
-      if (item.state === 'waiting' && snapshot.runId && matchesRecipient(item) && mayGo(item)) void send(item, snapshot.runId)
+      if (item.state === 'waiting' && snapshot.runId && matchesRecipient(item) && mayJoin(item)) void send(item, snapshot.runId)
     }
     if (items.some((item) => item.state === 'next' || item.state === 'queued' || item.state === 'waiting'))
       void refresh()
@@ -444,7 +451,9 @@ export function createRunInputQueue(host: RunInputHost) {
       publish([...items, {
         id: id ?? crypto.randomUUID(), text, state: 'waiting',
         ...(recipient !== undefined ? { recipient } : {}),
-        ...(host.privacy?.current() ? { private: true } : {}),
+        ...(host.privacy?.session() !== undefined
+          ? { session: host.privacy.session() }
+          : {}),
       }])
       observe()
       return true
@@ -471,6 +480,7 @@ export function createRunInputQueue(host: RunInputHost) {
         update(id, { state: 'next', error: undefined, stopped: false })
         observe()
       } else if (item.runId) {
+        // Its own run: a private one was sent to a run of its own session.
         void send(item, item.runId)
       }
     },
@@ -481,9 +491,11 @@ export function createRunInputQueue(host: RunInputHost) {
     },
     /** Its session ended: whatever was typed in it is gone, however far it had got. */
     dropPrivate() {
-      if (disposed || host.privacy?.current()) return
-      if (items.some((item) => item.private))
-        publish(items.filter((item) => !item.private))
+      if (disposed) return
+      const open = host.privacy?.session()
+      const ended = (item: PendingRunInput) =>
+        item.session !== undefined && item.session !== open
+      if (items.some(ended)) publish(items.filter((item) => !ended(item)))
     },
     dispose() { disposed = true },
   }

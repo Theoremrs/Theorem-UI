@@ -1,10 +1,11 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
-import { AssistantRuntimeProvider, useLocalRuntime } from '@assistant-ui/react'
+import { AssistantRuntimeProvider, ExportedMessageRepository, useLocalRuntime } from '@assistant-ui/react'
 import type { AssistantRuntime, ChatModelAdapter } from '@assistant-ui/react'
 import { useEffect } from 'react'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 import { problem, stubTheorem } from '@/components/crm/memory-test-kit'
-import { bindIncognitoExit, endIncognito, memoryTurnOptions, useIncognitoMode } from './memory-session'
+import { bindIncognitoExit, endIncognito, mayLeave, memoryTurnOptions, sessionOfMessage, shareable, useIncognitoMode } from './memory-session'
+import { toHistoryMessages } from './message-history'
 
 const realFetch = window.fetch
 const page = (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM
@@ -15,7 +16,7 @@ afterAll(() => page.setURL('about:blank'))
 afterEach(async () => {
   await cleanup()
   window.fetch = realFetch
-  useIncognitoMode.setState({ byThread: {}, live: {}, conflicts: {} })
+  useIncognitoMode.setState({ byThread: {}, sessions: {}, live: {}, conflicts: {}, movedTo: {} })
 })
 
 const echo: ChatModelAdapter = {
@@ -31,7 +32,7 @@ async function chat(threadKey: string) {
     const runtime = useLocalRuntime(echo)
     held.runtime = runtime
     useEffect(
-      () => bindIncognitoExit(runtime, () => threadKey, () => { held.dropped += 1 }),
+      () => bindIncognitoExit(runtime, () => ({ localId: threadKey }), () => { held.dropped += 1 }),
       [runtime],
     )
     return <AssistantRuntimeProvider runtime={runtime}>chat</AssistantRuntimeProvider>
@@ -79,6 +80,78 @@ test('A1: a failed cleanup keeps Incognito and everything in it', async () => {
   expect(useIncognitoMode.getState().byThread['t-fail']).toBe(true)
   expect(texts()).toContain('private turn')
   expect(thread().composer.getState().text).toBe('private draft')
+})
+
+test('an edit box left open over an ordinary message loses what was typed in the session', async () => {
+  stubTheorem(() => ({ purged: true }))
+  const { thread, texts, say } = await chat('t-edit-open')
+  await say('normal before')
+  useIncognitoMode.getState().set('t-edit-open', true)
+  memoryTurnOptions('t-edit-open', 't-edit-open')
+  const edit = thread().getMessageByIndex(0).composer
+  edit.beginEdit()
+  edit.setText('private words in an edit box')
+
+  await endIncognito('t-edit-open')
+
+  expect(edit.getState().isEditing).toBe(false)
+  expect(JSON.stringify(thread().export())).not.toContain('private words')
+  expect(texts()).toEqual(['normal before', 'Re: normal before'])
+})
+
+test('a copy made by editing a private message is private to the same session, and goes with it', async () => {
+  stubTheorem(() => ({ purged: true }))
+  const { thread, texts, say } = await chat('t-copy')
+  await say('normal before')
+  useIncognitoMode.getState().set('t-copy', true)
+  memoryTurnOptions('t-copy', 't-copy')
+  await say('private turn')
+  const original = thread().getState().messages[2]!
+  const edit = thread().getMessageById(original.id).composer
+  edit.beginEdit()
+  edit.setText('private turn, reworded')
+  edit.send()
+  await waitFor(() => texts().includes('Re: private turn, reworded'))
+  const copy = thread().getState().messages[2]!
+  expect(copy.id).not.toBe(original.id)
+  expect(sessionOfMessage(copy.id)).toBe(sessionOfMessage(original.id))
+  expect(mayLeave(copy.id, 't-copy')).toBe(true)
+
+  await endIncognito('t-copy')
+
+  expect(mayLeave(copy.id, 't-copy')).toBe(false)
+  expect(JSON.stringify(thread().export())).not.toContain('private turn')
+  // Turning Incognito on again is another session, not the one it was made in.
+  useIncognitoMode.getState().set('t-copy', true)
+  expect(mayLeave(copy.id, 't-copy')).toBe(false)
+})
+
+test('a message nothing is known about may not leave a chat that has been private', () => {
+  expect(mayLeave('never-seen', 't-unknown')).toBe(true)
+  useIncognitoMode.getState().set('t-unknown', true)
+  expect(mayLeave('never-seen', 't-unknown')).toBe(false)
+  useIncognitoMode.getState().set('t-unknown', false)
+  expect(mayLeave('never-seen', 't-unknown')).toBe(false)
+  expect(mayLeave(undefined, 't-unknown')).toBe(false)
+  expect(shareable([{ id: 'never-seen' }], 't-unknown')).toEqual([])
+  expect(shareable([{ id: 'never-seen' }], 't-other')).toHaveLength(1)
+})
+
+test('stored messages that arrive during a session are not taken for private ones', async () => {
+  stubTheorem(() => ({ purged: true }))
+  const { thread, texts } = await chat('t-late')
+  useIncognitoMode.getState().set('t-late', true)
+  memoryTurnOptions('t-late', 't-late')
+  const stored = toHistoryMessages(
+    [{ messageId: 'stored-1', role: 'user', createdAtMs: 1, parts: [{ partId: 'p', type: 'text', payload: { text: 'from the server' } }] }] as never,
+    { threadId: 't-late', projectId: 'p', revision: 1 } as never,
+  )
+  thread().import(ExportedMessageRepository.fromArray(stored))
+  expect(sessionOfMessage('stored-1')).toBeUndefined()
+
+  await endIncognito('t-late')
+
+  expect(texts()).toEqual(['from the server'])
 })
 
 test('A1: a new chat getting its durable id is not the end of Incognito', async () => {
