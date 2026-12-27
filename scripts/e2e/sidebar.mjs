@@ -58,8 +58,10 @@ for (const title of PROJECTS) {
     .click()
   await page.getByRole('menuitem', { name: 'New project' }).click()
   // Typed key by key: this Firefox does not tell React about a filled value.
-  await page.getByLabel('Project name').pressSequentially(title)
-  await page.keyboard.press('Enter')
+  const name = page.getByRole('textbox', { name: 'Name', exact: true })
+  await name.press('ControlOrMeta+a')
+  await name.pressSequentially(title)
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
   await header(title).waitFor()
 }
 for (const title of PROJECTS) await opened(title)
@@ -106,11 +108,7 @@ await shot('thread-moved')
 
 // From the new chat page, so the click has somewhere to go. The button beside
 // Search: a chat being started has a "New thread" row of its own in the tree.
-await page
-  .getByRole('list')
-  .filter({ has: page.getByRole('button', { name: /^Search/ }) })
-  .getByRole('button', named('New thread'))
-  .click()
+await page.locator('[data-slot="sidebar-new-thread"]').click()
 await page.waitForURL((url) => url.pathname === '/')
 await place(to).locator(`a[href="${href}"]`).click()
 await page.waitForURL((url) => url.pathname !== '/').catch(() => {})

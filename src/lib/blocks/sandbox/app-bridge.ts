@@ -128,8 +128,9 @@ const place = keepPlace(document)
 const context = connectToPage().then((port) => {
   const rpc = rpcOver(port)
   // What the App writes in answer to a restored field was written when the
-  // person filled it in, by the revision this one replaces.
-  holdRestoreWrites(rpc, place.restoring)
+  // person filled it in, by the revision this one replaces, unless the old
+  // revision never stored a delayed write before the swap.
+  holdRestoreWrites(rpc, place)
   const cells = new CellContext(rpc, { show: () => {}, clear: () => {} })
   const databases = new Databases(rpc)
   serve<SandboxMethods, 'db.changed'>(rpc, 'db.changed', ({ id, outcome }) => {
@@ -185,11 +186,11 @@ const context = connectToPage().then((port) => {
   })
   serve<SandboxMethods, 'frame.read_place'>(rpc, 'frame.read_place', () => place.read())
   serve<SandboxMethods, 'frame.restore_place'>(rpc, 'frame.restore_place', async (params) => {
-    await place.restore(params.place, params.before, params.within)
+    await place.restore(params.place, params.before, params.within, params.standby)
     return null
   })
-  serve<SandboxMethods, 'frame.focus_place'>(rpc, 'frame.focus_place', () => {
-    place.focus()
+  serve<SandboxMethods, 'frame.focus_place'>(rpc, 'frame.focus_place', (params) => {
+    place.focus(params.focus)
     return null
   })
   serve<SandboxMethods, 'frame.export_state'>(rpc, 'frame.export_state', async () => {

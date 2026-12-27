@@ -33,6 +33,8 @@ const placeSchema = z.object({
         selected: z.array(text).max(1000).optional(),
         focused: z.boolean().optional(),
         text: z.string().max(1024).optional(),
+        uncommitted: z.boolean().optional(),
+        unsaved: z.boolean().optional(),
         selection: z
           .object({
             start: z.number(),
@@ -109,12 +111,12 @@ export async function carryPlace(
     await ask(
       to,
       'frame.restore_place',
-      { place, before, within },
+      { place, before, within, standby: true },
       within + PLACE_TIMEOUT_MS,
     )
   }
 }
 
-export function focusPlace(connection: FrameConnection): void {
-  void ask(connection, 'frame.focus_place', {})
+export function focusPlace(connection: FrameConnection, focus = true): void {
+  void ask(connection, 'frame.focus_place', { focus })
 }

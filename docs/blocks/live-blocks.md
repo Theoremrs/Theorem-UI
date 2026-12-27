@@ -368,11 +368,15 @@ An `.html` file, or a folder with `index.html`, opens as an app.
   rendered yet, and nothing is set after that. A field is matched by its id, its
   name or a label no other has, never by position alone; a checkbox, radio or
   field in a row whose words changed is left alone. Restoring fires the new
-  App's `input` and `change` handlers, and the revision it replaces already
-  saved what they save, so host writes made in answer (`state`, `files`, `db`
-  changes, capability and compute actions) are not sent, until 1.5 seconds
-  after the last field or until the person acts. A write the App makes of its
-  own in that moment cannot be told apart and is held too. Everything else the
+  App's `input` and `change` handlers for fields the old revision already
+  committed, and `input` only for text fields the person had not committed yet
+  (firing `change` once the person commits or acts elsewhere if the browser
+  would not fire one itself). Host writes made in answer to already-saved
+  fields (`state`, `files`, `db` changes, capability and compute actions) are
+  not sent until 1.5 seconds after the last field or until the person acts, and
+  a held write is never reported as saved. A delayed persistence write for text
+  the old revision had not stored yet is allowed once the new revision takes
+  over. Everything else the
   App holds, canvas and game state included, starts again unless it registers `theorem.handoff.registerExporter` and
   `registerAdopter` ([the contract agents read](../../src/lib/artifacts/capabilities/records.ts),
   `library:@theorem/ui`, section `revisions`).
