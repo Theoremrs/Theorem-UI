@@ -34,12 +34,14 @@ import {
 import type { MutationGuard } from '@/lib/theorem/client'
 import { callTool, isMissingTool } from '@/lib/theorem/native'
 import { theoremJson } from '@/lib/theorem/passthrough'
-import { useSessionOwner } from '@/lib/theorem/session-owner'
+import { readForOwner, useSessionOwner } from '@/lib/theorem/session-owner'
 import type { CurrentSessionOwner } from '@/lib/theorem/session-owner'
 import { Choice, Section, ToolError } from './section'
 
 const LIFE_CACHE_ROOTS = ['life', 'life-unsaved'] as const
 const LIFE_ACCOUNT_CHANGED = 'The signed-in account changed.'
+const LIFE_SESSION_REFRESHED =
+  'Your sign-in refreshed while this request was starting. Try again.'
 
 const LifeOwnerContext = createContext<CurrentSessionOwner | null>(null)
 
@@ -57,9 +59,9 @@ function useLifeGuard(): MutationGuard {
       principalId: session.principalId,
       personKey: session.personKey,
     },
-    isCurrent: () => currentSessionOwner() === session.owner,
+    isCurrent: () => true,
     accountChangedMessage: LIFE_ACCOUNT_CHANGED,
-    staleMessage: LIFE_ACCOUNT_CHANGED,
+    staleMessage: LIFE_SESSION_REFRESHED,
   }
 }
 
@@ -185,6 +187,7 @@ function useLifeMutation<TArgs, TData = unknown>(
   done?: (args: TArgs) => void,
   // Names the call for `useIsMutating`, where rows each hold their own.
   mutationKey?: Array<string>,
+  networkMode?: 'online' | 'always',
 ) {
   const client = useQueryClient()
   const { owner } = useLifeOwner()
@@ -195,6 +198,7 @@ function useLifeMutation<TArgs, TData = unknown>(
   return useMutation({
     mutationKey,
     mutationFn: run,
+    networkMode,
     onSuccess: (_data, args) => {
       if (currentSessionOwner() !== owner) return
       for (const queryKey of keys) void client.invalidateQueries({ queryKey })
@@ -826,8 +830,11 @@ function Inboxes() {
   })
   const connectors = useQuery({
     queryKey: lifeKey(owner, 'connectors'),
+    retry,
     queryFn: () =>
-      theoremJson<{ providers: Array<Connector> }>('/api/chat/v1/connectors'),
+      readForOwner(owner, () =>
+        theoremJson<{ providers: Array<Connector> }>('/api/chat/v1/connectors'),
+      ),
   })
   return (
     <Section title="Inboxes" Mark={Icon.Mail}>
@@ -1095,6 +1102,8 @@ function JmapAccounts() {
   const replaced = accounts.data?.connections.find(
     (row) => row.connection_id === name && row.last_status !== 'disconnected',
   )
+  const findKey = lifeKey(owner, 'jmap-find')
+  const connectKey = lifeKey(owner, 'jmap-connect')
   // Asking the host for its mailboxes is also what proves the host and token work.
   const find = useLifeMutation(
     () => {
@@ -1111,12 +1120,17 @@ function JmapAccounts() {
     },
     // Another window may have saved this host since the list was read.
     [lifeKey(owner, 'jmap')],
+    undefined,
+    findKey,
+    'always',
   )
   // How often each account was saved here. A new token is a new row, so what
   // the old one was answering is not said of it.
   const [saved, setSaved] = useState<Record<string, number>>({})
   const resetDraft = (change: Partial<typeof draft>) => {
     draftVersionRef.current += 1
+    pendingFindRef.current = null
+    pendingConnectRef.current = null
     setDraft((current) => ({ ...current, ...change }))
     setChosen([])
     setAgreed(false)
@@ -1134,7 +1148,6 @@ function JmapAccounts() {
     },
     [lifeKey(owner, 'jmap')],
     (submitted) => {
-      if (currentSessionOwner() !== owner) return
       setSaved((current) => ({
         ...current,
         [submitted.connectionId]: (current[submitted.connectionId] ?? 0) + 1,
@@ -1152,6 +1165,8 @@ function JmapAccounts() {
         resetDraft({ host_base: '', bearer_token: '' })
       }
     },
+    connectKey,
+    'always',
   )
   const edit = (change: Partial<typeof draft>) => {
     resetDraft(change)
@@ -1159,9 +1174,23 @@ function JmapAccounts() {
   }
   // An earlier refusal left standing would be read as this action's answer.
   const clearForm = () => {
+    pendingFindRef.current = null
+    pendingConnectRef.current = null
     clear(connect)
     if (find.isError) find.reset()
   }
+  const canSubmit = Boolean(
+    name &&
+    draft.bearer_token &&
+    !find.isPending &&
+    !connect.isPending &&
+    (!find.data ||
+      (!accounts.isFetching &&
+        !accounts.isError &&
+        chosen.length > 0 &&
+        agreed &&
+        (!replaced || replacing))),
+  )
   return (
     <Section title="Mail accounts">
       <ToolError error={accounts.error} />
@@ -1193,6 +1222,13 @@ function JmapAccounts() {
           className="flex flex-col gap-1.5"
           onSubmit={(event) => {
             event.preventDefault()
+            if (
+              !canSubmit ||
+              client.isMutating({ mutationKey: findKey }) > 0 ||
+              client.isMutating({ mutationKey: connectKey }) > 0
+            ) {
+              return
+            }
             if (!find.data) {
               pendingFindRef.current = {
                 host_base: draft.host_base,
@@ -1284,18 +1320,7 @@ function JmapAccounts() {
             variant="outline"
             type="submit"
             className="self-start"
-            disabled={
-              !name ||
-              !draft.bearer_token ||
-              find.isPending ||
-              connect.isPending ||
-              (find.data &&
-                (accounts.isFetching ||
-                  accounts.isError ||
-                  chosen.length === 0 ||
-                  !agreed ||
-                  (!!replaced && !replacing)))
-            }
+            disabled={!canSubmit}
           >
             {find.data ? 'Connect' : 'Find mailboxes'}
           </Button>
