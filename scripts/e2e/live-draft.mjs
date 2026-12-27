@@ -1126,12 +1126,13 @@ scenarios.patchUncommitted = async () => {
         beforeCommit.stored === '',
       JSON.stringify(beforeCommit),
     )
+    const expected = mode === 'typeMore' ? 'invoice 78' : 'invoice 7'
+    const settled = async () =>
+      (await stored(documentId)) === expected &&
+      (await app.frame.locator('#status').textContent()) === `Saved ${expected}`
     if (mode === 'enter') {
       await app.frame.locator('#query').press('Enter')
-      await until(
-        'Enter save',
-        async () => (await stored(documentId)) === 'invoice 7',
-      )
+      await until('Enter save', settled)
       // Leaving after Enter must not save a second time.
       await app.frame.locator('h1').click()
       await sleep(800)
@@ -1139,18 +1140,11 @@ scenarios.patchUncommitted = async () => {
       await app.frame.locator('#query').press('End')
       await app.frame.locator('#query').pressSequentially('8')
       await app.frame.locator('h1').click()
-      await until(
-        'typed-more save',
-        async () => (await stored(documentId)) === 'invoice 78',
-      )
+      await until('typed-more save', settled)
     } else {
       await app.frame.locator('h1').click()
-      await until(
-        'blur save',
-        async () => (await stored(documentId)) === 'invoice 7',
-      )
+      await until('blur save', settled)
     }
-    const expected = mode === 'typeMore' ? 'invoice 78' : 'invoice 7'
     const afterCommit = await inspect(app, documentId)
     check(
       `${threadId}: commits and stores exactly once`,
