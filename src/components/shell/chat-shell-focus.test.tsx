@@ -248,7 +248,7 @@ test('ShellWorkbench leaves browser focus alone and announces politely on agent 
     await act(async () => {
       useShell.getState().setWorkbench('closed')
     })
-    expect(status?.textContent?.trim()).toBe('')
+    expect(status?.textContent.trim()).toBe('')
     chatButton.focus()
     await act(async () => {
       useShell.getState().setWorkbench('side')
@@ -258,7 +258,7 @@ test('ShellWorkbench leaves browser focus alone and announces politely on agent 
     )!
     expect(seenFocus.at(-1)).toEqual({ shown: true, focusOnMount: true })
     expect(document.activeElement).toBe(wbInput)
-    expect(status?.textContent?.trim()).toBe('')
+    expect(status?.textContent.trim()).toBe('')
   } finally {
     useShell.setState(previous, true)
   }
