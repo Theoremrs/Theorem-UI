@@ -238,6 +238,32 @@ function archiveProblem(error: unknown): string {
     : describeError(error)
 }
 
+/** Refused as unreadable: the file, or the passphrase it was opened with. */
+const unreadable = (error: unknown) =>
+  error instanceof TheoremError &&
+  (error.body as { code?: unknown } | undefined)?.code === 'invalid_archive_preview'
+
+function ArchiveFailure({ error }: { error: unknown }) {
+  if (!unreadable(error))
+    return (
+      <p role="alert" className="text-error-ink">
+        {archiveProblem(error)}
+      </p>
+    )
+  return (
+    <div className="flex flex-col gap-1">
+      <p role="alert" className="text-error-ink">
+        This file could not be opened as a Theorem archive. Choose the file you
+        downloaded from Export, and check the passphrase if it has one.
+      </p>
+      <details className="text-ink-muted">
+        <summary className="cursor-pointer">Technical detail</summary>
+        <p className="wrap-anywhere">{describeError(error)}</p>
+      </details>
+    </div>
+  )
+}
+
 /** An answer, and the file and passphrase it was asked about. */
 interface Answered<T> {
   generation: number
@@ -447,11 +473,7 @@ export function RestoreArchiveSection() {
       )}
 
       <RestoredSummary restored={restore.restored} />
-      {Boolean(restore.error) && (
-        <p role="alert" className="text-error-ink">
-          {archiveProblem(restore.error)}
-        </p>
-      )}
+      {Boolean(restore.error) && <ArchiveFailure error={restore.error} />}
     </div>
   )
 }

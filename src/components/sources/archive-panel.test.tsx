@@ -435,3 +435,21 @@ test('a file that takes long to read does not replace the one chosen after it', 
     archiveBase64: BASE64,
   })
 })
+
+test('a file that is not an archive is said plainly, with the server\'s words kept aside', async () => {
+  stubTheorem(({ url }) =>
+    url.pathname.endsWith('/archive/preview')
+      ? Response.json(
+          { title: 'Invalid archive', code: 'invalid_archive_preview', detail: 'invalid Zip archive: Could not find EOCD' },
+          { status: 400 },
+        )
+      : undefined,
+  )
+  const { container } = await mountWithRouter(() => <ArchiveSections />)
+  await choose(container, new File([BYTES], 'notes.txt'))
+  await click(buttonNamed(container, 'Preview restore')!)
+  const alert = await waitFor(() => container.querySelector('[role="alert"]'))
+  expect(alert.textContent).toContain('could not be opened as a Theorem archive')
+  expect(alert.textContent).not.toContain('EOCD')
+  expect(container.querySelector('details')!.textContent).toContain('EOCD')
+})

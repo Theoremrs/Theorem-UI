@@ -102,12 +102,27 @@ function AdapterChoice({
           )
         })}
       </div>
-      {unavailableByReason(adapters).map(({ reason, labels }) => (
-        <p key={reason} className="text-ink-muted">
+      <Unavailable adapters={adapters} />
+    </div>
+  )
+}
+
+/** How many readers cannot be used; which, and why, when asked. */
+function Unavailable({ adapters }: { adapters: readonly SourceAdapterView[] }) {
+  const reasons = unavailableByReason(adapters)
+  if (!reasons.length) return null
+  const count = adapters.filter((a) => !a.available && a.unavailableReason).length
+  return (
+    <details className="text-ink-muted">
+      <summary className="cursor-pointer">
+        {count === 1 ? '1 reader is' : `${count} readers are`} not available here
+      </summary>
+      {reasons.map(({ reason, labels }) => (
+        <p key={reason} className="mt-1 wrap-anywhere">
           {labels}: {reason}
         </p>
       ))}
-    </div>
+    </details>
   )
 }
 

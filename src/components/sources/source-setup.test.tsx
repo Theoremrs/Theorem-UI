@@ -782,3 +782,25 @@ test('nothing is claimed absent from a list that is only partly read', async () 
   await waitFor(() => container.textContent.includes('Reading stopped'))
   expect(container.textContent).not.toContain('Nothing outside coding work was found.')
 })
+
+test('unavailable readers are counted, with why kept a click away', async () => {
+  stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/sources')) return { sources: [] }
+    if (!url.pathname.endsWith('/sources/adapters')) return undefined
+    return {
+      localProcessorAvailable: true,
+      adapters: [
+        { id: 'claude-code', label: 'Claude Code', kind: 'coding', transport: 'live', available: true },
+        ...['Codex', 'Cursor'].map((label) => ({
+          id: label, label, kind: 'coding', transport: 'live', available: false,
+          unavailableReason: `No sessions under /home/someone/.${label.toLowerCase()}/sessions`,
+        })),
+      ],
+    }
+  })
+  const { container } = await mountAdding()
+  const more = await waitFor(() => container.querySelector('details'))
+  expect(more.querySelector('summary')!.textContent).toBe('2 readers are not available here')
+  expect(more.hasAttribute('open')).toBe(false)
+  expect(more.textContent).toContain('/home/someone/.cursor/sessions')
+})
