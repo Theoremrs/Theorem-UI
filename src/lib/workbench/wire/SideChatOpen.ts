@@ -8,4 +8,8 @@ export type SideChatOpen = { scope?: SideChatScope,
 /**
  * A side chat's own stored thread to show again; never the main one.
  */
-reopen?: string, };
+reopen?: string, 
+/**
+ * True only when `code.start` asks to open a fresh coding side chat.
+ */
+codingAgent?: boolean, };

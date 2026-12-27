@@ -478,7 +478,7 @@ describe('side chats', () => {
     const agent = { type: 'agent', runId: 'front-run' } as const
     const done = await perform(
       'conversationSideChat',
-      {},
+      { codingAgent: true },
       thread('remote-1'),
       agent,
     )
@@ -488,6 +488,18 @@ describe('side chats', () => {
     )
       throw new Error('the side chat did not open')
     const id = done.value.conversationId
+    const sent = await perform(
+      'conversationSend',
+      {
+        clientMessageId: 'cm-start',
+        text: 'start',
+        attachments: [],
+        references: [],
+      },
+      thread(id),
+      agent,
+    )
+    expect(sent.outcome).toBe('accepted')
     const side = sides[0]!
     side.isRunning = true
     side.messages = [assistant('r1', 'working', { runId: 'side-run' })]
@@ -865,6 +877,7 @@ describe('agent-opened side chat marks', () => {
     threadIdFor?: (id: string) => string | undefined
   }) {
     const stub = new StubRuntime()
+    const sideRuntimes = new Map<string, StubRuntime>()
     let counter = 0
     const conversation = createConversation({
       runtime: stub.runtime,
@@ -879,6 +892,7 @@ describe('agent-opened side chat marks', () => {
           const next = reopen ?? options.nextId?.() ?? `side-${counter}`
           side.threadId = next
           side.remoteId = next
+          sideRuntimes.set(next, side)
           return {
             runtime: side.runtime,
             threadId: () => options.threadIdFor?.(next) ?? next,
@@ -893,17 +907,31 @@ describe('agent-opened side chat marks', () => {
         return () => {}
       },
     })
+    const acted: Array<{ id: string; runId: string }> = []
+    const sessions = {
+      acted: (id: string, runId: string) => {
+        acted.push({ id, runId })
+      },
+      observe: () => {},
+      forget: () => {},
+      take: () => [],
+    }
     const port = createConversationPort({
       conversation,
       project: 'p1',
       account: options.account,
       storage: options.storage,
+      sessions: sessions as never,
     })
     const heard: HostMessage[] = []
-    port.subscribe?.((msg) => heard.push(msg))
+    const stop = port.subscribe?.((msg) => heard.push(msg))
     let reqId = 0
     const openSide = (
-      payload: { scope?: 'fresh' | 'continued' | 'forked'; reopen?: string },
+      payload: {
+        scope?: 'fresh' | 'continued' | 'forked'
+        reopen?: string
+        codingAgent?: boolean
+      },
       actor?: { type: 'agent'; runId: string },
     ) =>
       port.perform(
@@ -912,6 +940,61 @@ describe('agent-opened side chat marks', () => {
           resource: thread('remote-1'),
           kind: 'conversationSideChat',
           payload,
+          ...(actor ? { actor } : {}),
+        } as never,
+        `req-${reqId}`,
+      )
+    const sendSide = (
+      id: string,
+      text: string,
+      actor?: { type: 'agent'; runId: string },
+    ) =>
+      port.perform(
+        {
+          id: (reqId += 1),
+          resource: thread(id),
+          kind: 'conversationSend',
+          payload: {
+            clientMessageId: `cm-${reqId}`,
+            text,
+            attachments: [],
+            references: [],
+          },
+          ...(actor ? { actor } : {}),
+        } as never,
+        `req-${reqId}`,
+      )
+    const inputSide = (
+      id: string,
+      runId: string,
+      text: string,
+      actor?: { type: 'agent'; runId: string },
+    ) =>
+      port.perform(
+        {
+          id: (reqId += 1),
+          resource: thread(id),
+          kind: 'conversationInput',
+          payload: {
+            clientMessageId: `cm-${reqId}`,
+            runId,
+            text,
+          },
+          ...(actor ? { actor } : {}),
+        } as never,
+        `req-${reqId}`,
+      )
+    const cancelSide = (
+      id: string,
+      runId: string,
+      actor?: { type: 'agent'; runId: string },
+    ) =>
+      port.perform(
+        {
+          id: (reqId += 1),
+          resource: thread(id),
+          kind: 'conversationCancel',
+          payload: { runId },
           ...(actor ? { actor } : {}),
         } as never,
         `req-${reqId}`,
@@ -934,13 +1017,26 @@ describe('agent-opened side chat marks', () => {
         ? (JSON.parse(snaps.at(-1)!.snapshot) as { codingAgent?: boolean })
         : undefined
     }
-    return { port, heard, openSide, closeSide, lastSnapshotFor }
+    return {
+      port,
+      heard,
+      acted,
+      sideRuntimes,
+      stop,
+      openSide,
+      sendSide,
+      inputSide,
+      cancelSide,
+      closeSide,
+      lastSnapshotFor,
+    }
   }
 
-  test('marks an agent-opened side chat, omits the mark for a person, and survives reload per account', async () => {
+  test('marks a code.start side chat on its first accepted send, ignores unmarked opens, and survives reload per account', async () => {
     const storage = makeStorage()
     const session = createMemoryStorage()
     const agent = { type: 'agent' as const, runId: 'r1' }
+    const keyA = `${AGENT_SIDE_CHATS_KEY_PREFIX}acct-a`
 
     const first = makePort({
       account: 'acct-a',
@@ -948,7 +1044,10 @@ describe('agent-opened side chat marks', () => {
       session,
       nextId: () => 'side-agent-1',
     })
-    const openedAgent = await first.openSide({ scope: 'fresh' }, agent)
+    const openedAgent = await first.openSide(
+      { scope: 'fresh', codingAgent: true },
+      agent,
+    )
     expect(openedAgent).toEqual({
       outcome: 'accepted',
       value: {
@@ -958,7 +1057,41 @@ describe('agent-opened side chat marks', () => {
       },
     })
     expect(first.lastSnapshotFor('side-agent-1')?.codingAgent).toBe(true)
+    // Not persisted to storage or registered in sessions until the first agent message is accepted.
+    expect(storage.getItem(keyA)).toBeNull()
+    expect(first.acted).toEqual([])
+
+    const firstSent = await first.sendSide('side-agent-1', 'first task', agent)
+    expect(firstSent.outcome).toBe('accepted')
+    expect(JSON.parse(storage.getItem(keyA)!)).toEqual(['side-agent-1'])
+    expect(first.acted).toEqual([{ id: 'side-agent-1', runId: 'r1' }])
     await first.closeSide('side-agent-1')
+    first.stop()
+
+    // An agent open without codingAgent=true is never marked or sendable by an agent.
+    const unmarked = makePort({
+      account: 'acct-a',
+      storage,
+      session,
+      nextId: () => 'side-no-flag',
+    })
+    const openedNoFlag = await unmarked.openSide({ scope: 'fresh' }, agent)
+    expect(openedNoFlag).toEqual({
+      outcome: 'accepted',
+      value: {
+        type: 'conversationSideOpened',
+        conversationId: 'side-no-flag',
+      },
+    })
+    expect(unmarked.lastSnapshotFor('side-no-flag')?.codingAgent).toBe(false)
+    const refusedNoFlag = await unmarked.sendSide('side-no-flag', 'nope', agent)
+    expect(refusedNoFlag).toMatchObject({
+      outcome: 'refused',
+      code: 'unavailable',
+    })
+    expect(unmarked.acted).toEqual([])
+    await unmarked.closeSide('side-no-flag')
+    unmarked.stop()
 
     const personSide = makePort({
       account: 'acct-a',
@@ -976,6 +1109,7 @@ describe('agent-opened side chat marks', () => {
     })
     expect(personSide.lastSnapshotFor('side-person-1')?.codingAgent).toBe(false)
     await personSide.closeSide('side-person-1')
+    personSide.stop()
 
     // Reload for the same account keeps the mark on reopen.
     const reloaded = makePort({ account: 'acct-a', storage, session })
@@ -991,9 +1125,9 @@ describe('agent-opened side chat marks', () => {
     expect(reloaded.lastSnapshotFor('side-agent-1')?.codingAgent).toBe(true)
     await reloaded.closeSide('side-agent-1')
 
-    // Reopening a person's side chat (even as an agent) never marks it.
+    // Reopening a person's side chat (even as an agent with codingAgent=true) never marks it.
     const reopenedPerson = await reloaded.openSide(
-      { reopen: 'side-person-1' },
+      { reopen: 'side-person-1', codingAgent: true },
       agent,
     )
     expect(reopenedPerson).toEqual({
@@ -1004,6 +1138,7 @@ describe('agent-opened side chat marks', () => {
       },
     })
     expect(reloaded.lastSnapshotFor('side-person-1')?.codingAgent).toBe(false)
+    reloaded.stop()
 
     // Another account does not inherit acct-a's marks.
     const otherAccount = makePort({ account: 'acct-b', storage, session })
@@ -1019,6 +1154,7 @@ describe('agent-opened side chat marks', () => {
       false,
     )
     await otherAccount.closeSide('side-agent-1')
+    otherAccount.stop()
 
     // Sign-out clears stored marks.
     clearAgentSideChats(undefined, storage)
@@ -1035,9 +1171,94 @@ describe('agent-opened side chat marks', () => {
     expect(afterSignOut.lastSnapshotFor('side-agent-1')?.codingAgent).toBe(
       false,
     )
+    afterSignOut.stop()
   })
 
-  test('bounds the stored list to the newest 200 entries and tolerates broken storage', async () => {
+  test('closing a code.start side chat before its first accepted send leaves no stored mark or session watch', async () => {
+    const storage = makeStorage()
+    const session = createMemoryStorage()
+    const agent = { type: 'agent' as const, runId: 'r-cancel' }
+    const key = `${AGENT_SIDE_CHATS_KEY_PREFIX}acct-cancel`
+
+    const p = makePort({
+      account: 'acct-cancel',
+      storage,
+      session,
+      nextId: () => 'side-cancelled',
+    })
+    const opened = await p.openSide({ scope: 'fresh', codingAgent: true }, agent)
+    expect(opened.outcome).toBe('accepted')
+    expect(storage.getItem(key)).toBeNull()
+    expect(p.acted).toEqual([])
+    await p.closeSide('side-cancelled')
+    expect(storage.getItem(key)).toBeNull()
+    expect(p.acted).toEqual([])
+
+    const reopened = await p.openSide({ reopen: 'side-cancelled' })
+    expect(reopened).toEqual({
+      outcome: 'accepted',
+      value: {
+        type: 'conversationSideOpened',
+        conversationId: 'side-cancelled',
+      },
+    })
+    expect(p.lastSnapshotFor('side-cancelled')?.codingAgent).toBe(false)
+    p.stop()
+  })
+
+  test('clearing storage mid-session refuses agent send, input and cancel and updates open snapshots on storage events', async () => {
+    const storage = makeStorage()
+    const session = createMemoryStorage()
+    const agent = { type: 'agent' as const, runId: 'r-live' }
+    const key = `${AGENT_SIDE_CHATS_KEY_PREFIX}acct-live`
+
+    const p = makePort({
+      account: 'acct-live',
+      storage,
+      session,
+      nextId: () => 'side-live',
+    })
+    await p.openSide({ scope: 'fresh', codingAgent: true }, agent)
+    expect((await p.sendSide('side-live', 'initial', agent)).outcome).toBe(
+      'accepted',
+    )
+    expect(p.lastSnapshotFor('side-live')?.codingAgent).toBe(true)
+
+    // Clear storage mid-session without reopening the side chat.
+    clearAgentSideChats(undefined, storage)
+    const countBefore = p.heard.length
+
+    const sendRes = await p.sendSide('side-live', 'after clear', agent)
+    expect(sendRes).toMatchObject({ outcome: 'refused', code: 'unavailable' })
+    expect(p.heard.length).toBeGreaterThan(countBefore)
+    expect(p.lastSnapshotFor('side-live')?.codingAgent).toBe(false)
+
+    // Refused send does not register another sessions.acted call.
+    const actedAfterFirst = p.acted.length
+    const inputRes = await p.inputSide('side-live', 'run-1', 'steer', agent)
+    expect(inputRes).toMatchObject({ outcome: 'refused', code: 'unavailable' })
+    const cancelRes = await p.cancelSide('side-live', 'run-1', agent)
+    expect(cancelRes).toMatchObject({ outcome: 'refused', code: 'unavailable' })
+    expect(p.acted.length).toBe(actedAfterFirst)
+
+    // Re-mark and verify another tab's storage clear updates the pane snapshot immediately.
+    storage.setItem(key, JSON.stringify(['side-live']))
+    if (typeof window !== 'undefined') {
+      const event = new Event('storage') as StorageEvent
+      Object.defineProperty(event, 'key', { value: key })
+      window.dispatchEvent(event)
+      expect(p.lastSnapshotFor('side-live')?.codingAgent).toBe(true)
+
+      storage.removeItem(key)
+      const cleared = new Event('storage') as StorageEvent
+      Object.defineProperty(cleared, 'key', { value: key })
+      window.dispatchEvent(cleared)
+      expect(p.lastSnapshotFor('side-live')?.codingAgent).toBe(false)
+    }
+    p.stop()
+  })
+
+  test('bounds the stored list to the newest 200 entries (one entry per chat) and tolerates broken storage', async () => {
     const storage = makeStorage()
     const key = `${AGENT_SIDE_CHATS_KEY_PREFIX}acct-c`
     storage.setItem(key, '{not valid json')
@@ -1053,6 +1274,7 @@ describe('agent-opened side chat marks', () => {
       account: 'acct-c',
       storage,
       nextId: () => `side-${(n += 1)}`,
+      threadIdFor: (id) => `durable-${id}`,
     })
     // Broken value does not throw and treats a person-opened chat as unmarked.
     const probe = await p.openSide({ scope: 'fresh' })
@@ -1061,13 +1283,21 @@ describe('agent-opened side chat marks', () => {
       value: { type: 'conversationSideOpened', conversationId: 'unknown' },
     })
     expect(p.lastSnapshotFor('unknown')?.codingAgent).toBe(false)
+    p.stop()
 
     for (let i = 0; i < MAX_AGENT_SIDE_CHATS + 15; i += 1) {
-      await bounded.openSide({ scope: 'fresh' }, agent)
+      const id = `side-${i + 1}`
+      await bounded.openSide({ scope: 'fresh', codingAgent: true }, agent)
+      const sent = await bounded.sendSide(id, `task ${i + 1}`, agent)
+      expect(sent.outcome).toBe('accepted')
+      await bounded.closeSide(id)
     }
     const stored = JSON.parse(storage.getItem(key)!) as string[]
+    // One entry per chat (using durable threadId, not both local id and threadId).
     expect(stored).toHaveLength(MAX_AGENT_SIDE_CHATS)
-    expect(stored[0]).toBe(`side-${MAX_AGENT_SIDE_CHATS + 15}`)
-    expect(stored).not.toContain('side-1')
+    expect(stored[0]).toBe(`durable-side-${MAX_AGENT_SIDE_CHATS + 15}`)
+    expect(stored).not.toContain('durable-side-1')
+    expect(stored).not.toContain(`side-${MAX_AGENT_SIDE_CHATS + 15}`)
+    bounded.stop()
   })
 })

@@ -250,7 +250,8 @@ pub fn registry() -> Registry {
                 .glyph("\u{2295}")
                 .key("Mod+Alt+L", KeyScope::Global),
             ActionDescriptor::new("side-chat.create", "New side chat", Create)
-                .emits(EffectKind::ConversationCreate),
+                .emits(EffectKind::ConversationCreate)
+                .human_only(),
         ]),
         Spec {
             kind: "document",
