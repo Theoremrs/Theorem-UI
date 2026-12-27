@@ -1,10 +1,11 @@
 'use client'
 
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
 import { Icon } from '@/components/icons'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { cn } from '@/lib/utils'
+import { useIsomorphicLayoutEffect } from '../utils/useIsomorphicLayoutEffect'
 import { field, ghostButton, inkButton, liveEnter, mono } from './surfaces'
 import { useReceiptFocus } from './receipt-focus'
 
@@ -17,9 +18,11 @@ const receiptText: Record<Exclude<ApprovalState, 'request'>, string> = {
 }
 
 // Characters that draw nothing, or reorder or break the text around them. The
-// joiners inside an emoji are part of its picture and are kept (group 1).
+// joiners inside an emoji are part of its picture and are kept (group 1), with
+// at most one modifier and presentation selector per emoji so extra invisible
+// selectors are still shown.
 const UNSEEN =
-  /(\p{Extended_Pictographic}[\p{Emoji_Modifier}\uFE0F]*(?:\u200D\p{Extended_Pictographic}[\p{Emoji_Modifier}\uFE0F]*)*)|(?![\n\t])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gu
+  /(\p{Extended_Pictographic}\p{Emoji_Modifier}?\uFE0F?(?:\u200D\p{Extended_Pictographic}\p{Emoji_Modifier}?\uFE0F?)*)|(?![\n\t])[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\p{Noncharacter_Code_Point}\p{Zl}\p{Zp}]/gu
 
 /** What is being approved, with every character in it on screen. */
 function visibly(text: string) {
@@ -33,31 +36,80 @@ function visibly(text: string) {
 }
 
 // Text the person decides on keeps its lines and indentation as written.
-const written = 'overflow-y-auto whitespace-pre-wrap break-words'
+const written =
+  'overflow-y-auto whitespace-pre-wrap break-words focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus'
 
 /**
  * Whether a box holds more than it shows. Phones hide scrollbars, so the card
  * has to say it, and a keyboard has to be able to reach the box.
  */
-function useScrolls<T extends HTMLElement>() {
+function useScrolls<T extends HTMLElement>(content: string | undefined) {
   const ref = useRef<T>(null)
   const [scrolls, setScrolls] = useState(false)
-  useLayoutEffect(() => {
+  const hintId = useId()
+  useIsomorphicLayoutEffect(() => {
     const box = ref.current
     if (!box) return
+    let cancelled = false
     const measure = () => setScrolls(box.scrollHeight > box.clientHeight + 1)
     measure()
-    if (typeof ResizeObserver === 'undefined') return
+    void document.fonts?.ready.then(() => {
+      if (!cancelled) measure()
+    })
+    if (typeof ResizeObserver === 'undefined')
+      return () => {
+        cancelled = true
+      }
     const resized = new ResizeObserver(measure)
     resized.observe(box)
-    return () => resized.disconnect()
-  })
-  return { ref, scrolls, tabIndex: scrolls ? 0 : undefined }
+    return () => {
+      cancelled = true
+      resized.disconnect()
+    }
+  }, [content])
+  const overflowing = Boolean(content) && scrolls
+  return {
+    ref,
+    scrolls: overflowing,
+    hintId,
+    tabIndex: overflowing ? 0 : undefined,
+    describedBy: overflowing ? hintId : undefined,
+  }
 }
 
-const scrollHint = (
-  <p className="text-ink-muted text-xs">Scroll to read all of it.</p>
-)
+function ScrollHint({ id }: { id: string }) {
+  return (
+    <p id={id} className="text-ink-muted text-xs">
+      Scroll to read all of it.
+    </p>
+  )
+}
+
+function DetailRow({ label, value }: { label: string; value: string }) {
+  const shownLabel = useMemo(() => visibly(label), [label])
+  const shownValue = useMemo(() => visibly(value), [value])
+  const box = useScrolls<HTMLDivElement>(shownValue)
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-4 text-xs">
+      <dt className={cn(mono, 'text-muted-foreground break-words')}>
+        {shownLabel}
+      </dt>
+      <dd className="text-foreground/80 flex min-w-0 flex-col gap-1">
+        <div
+          ref={box.ref}
+          tabIndex={box.tabIndex}
+          role={box.scrolls ? 'region' : undefined}
+          aria-label={box.scrolls ? shownLabel : undefined}
+          aria-describedby={box.describedBy}
+          className={cn(written, 'max-h-[20dvh]')}
+        >
+          {shownValue}
+        </div>
+        {box.scrolls && <ScrollHint id={box.hintId} />}
+      </dd>
+    </div>
+  )
+}
 
 export function ApprovalCard({
   state,
@@ -115,9 +167,19 @@ export function ApprovalCard({
   const titleId = useId()
   const descriptionId = useId()
   const { receiptRef, focusHandlers } = useReceiptFocus<HTMLDivElement>(props)
-  const question = useScrolls<HTMLHeadingElement>()
-  const explanation = useScrolls<HTMLParagraphElement>()
-  const request = useScrolls<HTMLDivElement>()
+  const shownTitle = useMemo(() => visibly(title), [title])
+  const shownSubtitle = useMemo(() => visibly(subtitle), [subtitle])
+  const shownDescription = useMemo(
+    () => (description ? visibly(description) : undefined),
+    [description],
+  )
+  const shownCommand = useMemo(
+    () => (command ? visibly(command) : undefined),
+    [command],
+  )
+  const question = useScrolls<HTMLHeadingElement>(shownTitle)
+  const explanation = useScrolls<HTMLParagraphElement>(shownDescription)
+  const request = useScrolls<HTMLDivElement>(shownCommand)
 
   return (
     <Alert
@@ -138,45 +200,50 @@ export function ApprovalCard({
         ref={question.ref}
         id={titleId}
         tabIndex={question.tabIndex}
+        aria-describedby={question.describedBy}
         className={cn(
           written,
           'max-h-[28dvh] text-sm leading-snug font-medium',
         )}
       >
-        {visibly(title)}
+        {shownTitle}
       </AlertTitle>
       <AlertDescription className="flex flex-col gap-3">
-        {question.scrolls && scrollHint}
-        <p className="text-ink-muted text-xs">{subtitle}</p>
+        {question.scrolls && <ScrollHint id={question.hintId} />}
+        <p className="text-ink-muted text-xs">{shownSubtitle}</p>
 
-        {description ? (
+        {shownDescription ? (
           <p
             ref={explanation.ref}
             id={descriptionId}
             tabIndex={explanation.tabIndex}
+            aria-describedby={explanation.describedBy}
             className={cn(written, 'text-foreground/60 max-h-[20dvh] text-sm')}
           >
-            {visibly(description)}
+            {shownDescription}
           </p>
         ) : null}
 
-        {explanation.scrolls && scrollHint}
+        {explanation.scrolls && <ScrollHint id={explanation.hintId} />}
 
-        {command ? (
+        {shownCommand ? (
           <div
             ref={request.ref}
             data-slot="approval-card-command"
             tabIndex={request.tabIndex}
+            role={request.scrolls ? 'region' : undefined}
+            aria-label={request.scrolls ? 'Arguments' : undefined}
+            aria-describedby={request.describedBy}
             className={cn(
               field,
               written,
               'text-foreground/70 max-h-[22dvh] rounded-xl px-3.5 py-2.5 font-mono text-xs',
             )}
           >
-            {visibly(command)}
+            {shownCommand}
           </div>
         ) : null}
-        {request.scrolls && scrollHint}
+        {request.scrolls && <ScrollHint id={request.hintId} />}
 
         {details?.length ? (
           <dl
@@ -186,17 +253,11 @@ export function ApprovalCard({
             )}
           >
             {details.map((detail, index) => (
-              <div
+              <DetailRow
                 key={`${detail.label}-${index}`}
-                className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-4 text-xs"
-              >
-                <dt className={cn(mono, 'text-muted-foreground')}>
-                  {detail.label}
-                </dt>
-                <dd className="text-foreground/80 max-h-[20dvh] overflow-y-auto break-words whitespace-pre-wrap">
-                  {visibly(detail.value)}
-                </dd>
-              </div>
+                label={detail.label}
+                value={detail.value}
+              />
             ))}
           </dl>
         ) : null}
