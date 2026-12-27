@@ -742,8 +742,9 @@ const DelegationCard: DataMessagePartComponent = ({ data }) => {
 /** Files named before the rest are asked for, and the most ever listed. */
 const FILES_SHOWN = 3
 const FILES_LISTED = 50
-/** Characters kept from each end of a path too long to draw. */
+/** Drawn characters and unit budget kept from each end of a path too long to draw. */
 const PATH_END = 500
+const PATH_END_UNITS = PATH_END * 2
 
 /** Text on one line: a line break or tab in it is spelled out as well. */
 const oneLine = (text: string) =>
@@ -751,14 +752,55 @@ const oneLine = (text: string) =>
     char === '\n' ? '⟨U+000A⟩' : '⟨U+0009⟩',
   )
 
-/** Cut in the middle between drawn characters, so both ends stay readable and valid. */
+const takePathEnd = (clusters: string[], fromEnd: boolean): string => {
+  const out: string[] = []
+  let count = 0
+  let units = 0
+  const step = fromEnd ? -1 : 1
+  for (
+    let i = fromEnd ? clusters.length - 1 : 0;
+    i >= 0 && i < clusters.length && count < PATH_END;
+    i += step
+  ) {
+    const cluster = clusters[i]!
+    const clusterUnits = oneLine(cluster).length
+    if (units + clusterUnits > PATH_END_UNITS) {
+      if (out.length === 0) {
+        const cps = Array.from(cluster)
+        const part: string[] = []
+        let partUnits = 0
+        for (
+          let j = fromEnd ? cps.length - 1 : 0;
+          j >= 0 && j < cps.length;
+          j += step
+        ) {
+          const cp = cps[j]!
+          const cpUnits = oneLine(cp).length
+          if (part.length > 0 && partUnits + cpUnits > PATH_END_UNITS) break
+          part.push(cp)
+          partUnits += cpUnits
+        }
+        if (fromEnd) part.reverse()
+        out.push(part.join(''))
+      }
+      break
+    }
+    out.push(cluster)
+    units += clusterUnits
+    count += 1
+  }
+  if (fromEnd) out.reverse()
+  return out.join('')
+}
+
+/** Cut in the middle between drawn characters within a per-end unit budget. */
 const readablePath = (path: string) => {
-  const chars = graphemeClusters(path)
-  return oneLine(
-    chars.length > PATH_END * 2
-      ? `${chars.slice(0, PATH_END).join('')}…${chars.slice(-PATH_END).join('')}`
-      : path,
-  )
+  const clusters = graphemeClusters(path)
+  if (clusters.length <= PATH_END * 2) {
+    const whole = oneLine(path)
+    if (whole.length <= PATH_END_UNITS * 2) return whole
+  }
+  return `${oneLine(takePathEnd(clusters, false))}…${oneLine(takePathEnd(clusters, true))}`
 }
 
 /** The files kept without a commit, which tell like-named workers apart. */
@@ -917,7 +959,7 @@ export const ReviewCard: DataMessagePartComponent = ({ data }) => {
                       <span className="font-medium">{roleLabel}: </span>
                     )}
                     <span className="whitespace-pre-wrap text-ink-muted">
-                      {entry.reason.trim() ? (
+                      {/[^\t\n\r ]/.test(entry.reason) ? (
                         <VisibleText text={entry.reason} />
                       ) : (
                         'No reason given.'

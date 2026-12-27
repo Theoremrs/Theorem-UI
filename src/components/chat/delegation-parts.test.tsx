@@ -436,7 +436,25 @@ test('ReviewCard cuts long paths between drawn characters without splitting join
   expect(cutKeycap!.startsWith(`${'a'.repeat(498)}1\uFE0F\u20E3b…`)).toBe(true)
 })
 
-test('ReviewCard replaces a blank hook reason with plain text and keeps its files listed', async () => {
+test('ReviewCard bounds oversized single-cluster paths by drawn units while keeping ordinary emoji paths whole', async () => {
+  const combining = `a${'\u0301'.repeat(5_000)}`
+  const selectors = `a${'\uFE0F\uFE0E'.repeat(2_000)}`
+  const ordinary = 'src/🔥/👨‍👩‍👧/file.ts'
+  const container = await renderKept([combining, selectors, ordinary])
+  const [cutCombining, cutSelectors, keptOrdinary] = files(container)
+
+  expect(cutCombining).toContain('…')
+  expect(cutCombining!.length).toBeLessThanOrEqual(2_001)
+  expect(() => encodeURIComponent(cutCombining!)).not.toThrow()
+
+  expect(cutSelectors).toContain('…')
+  expect(cutSelectors!.length).toBeLessThanOrEqual(2_001)
+  expect(() => encodeURIComponent(cutSelectors!)).not.toThrow()
+
+  expect(keptOrdinary).toBe(ordinary)
+})
+
+test('ReviewCard replaces a blank hook reason with plain text, spells out Unicode whitespace, and keeps files listed', async () => {
   const { container } = await renderReview({
     ...reviewPart(),
     verdicts: [
@@ -446,14 +464,18 @@ test('ReviewCard replaces a blank hook reason with plain text and keeps its file
     notCommitted: [
       { delegationId: oneId, reason: '\n\n\n', paths: ['src/one.ts'] },
       { delegationId: otherId, reason: '\t   \t', paths: ['src/two.ts'] },
+      { delegationId: oneId, reason: '\uFEFF', paths: ['src/three.ts'] },
+      { delegationId: otherId, reason: '\u00A0', paths: ['src/four.ts'] },
     ],
   })
   await click(container.querySelector('[data-slot="collapsible-trigger"]')!)
-  const entries = [...container.querySelectorAll('li')].filter((item) =>
+  const blankEntries = [...container.querySelectorAll('li')].filter((item) =>
     item.textContent.includes('No reason given.'),
   )
-  expect(entries).toHaveLength(2)
-  expect(entries.map(files)).toEqual([['src/one.ts'], ['src/two.ts']])
+  expect(blankEntries).toHaveLength(2)
+  expect(blankEntries.map(files)).toEqual([['src/one.ts'], ['src/two.ts']])
+  expect(container.textContent).toContain('⟨U+FEFF⟩')
+  expect(container.textContent).toContain('⟨U+00A0⟩')
 })
 
 test('ReviewCard spells out line breaks, tabs, and direction marks in a worker label and its button name', async () => {
