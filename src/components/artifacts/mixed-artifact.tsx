@@ -6,14 +6,17 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useContext, useState } from 'react'
+import { VideoPlayer } from '@/components/assistant-ui/elements/media-player'
 import { Input } from '@/components/coss/input'
 import { useOpenMode } from '@/components/shell/modes'
 import type { RendererProps } from './artifact-registry'
 import { CropEditor } from './crop-editor'
 import { ArtifactPlacement, useArtifactView } from './artifact-view'
 import { ImageFileButton, MediaImage } from '@/components/program/media-image'
+import { SourcesList } from '@/components/program/source-assets'
 import { Button } from '@/components/ui/button'
 import {
+  assetUrl,
   bindSlot,
   isRevisionConflict,
   mixedKey,
@@ -21,6 +24,11 @@ import {
   useMixedArtifact,
 } from '@/lib/program/media-api'
 import type { MixedSlot, SlotEdit } from '@/lib/program/media-api'
+import {
+  assetMediaKind,
+  downloadFilename,
+  readSources,
+} from '@/lib/program/media-contracts'
 import { useReuseImage } from '@/lib/program/reuse'
 import { describeError } from '@/lib/theorem/client'
 
@@ -81,6 +89,42 @@ function Slot({
     !edit.data.mediaSlots[edit.variables.target]?.crop,
   )
   const conflict = isRevisionConflict(edit.error)
+  const kind = assetMediaKind(slot.mediaType)
+  if (kind === 'video') {
+    const filename = downloadFilename(slot.slotId, slot.mediaType)
+    return (
+      <li className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs font-medium text-ink">{slot.slotId}</p>
+          <Button
+            size="xs"
+            variant="ghost"
+            nativeButton={false}
+            render={<a href={assetUrl(slot.assetId)} download={filename} />}
+          >
+            Download
+          </Button>
+        </div>
+        <VideoPlayer
+          src={assetUrl(slot.assetId)}
+          poster={
+            slot.posterAssetId ? assetUrl(slot.posterAssetId) : undefined
+          }
+          title={slot.prompt || slot.slotId}
+        />
+      </li>
+    )
+  }
+  if (kind === 'unsupported') {
+    return (
+      <li className="flex flex-col gap-1">
+        <p className="text-xs font-medium text-ink">{slot.slotId}</p>
+        <p role="alert" className="text-xs text-destructive">
+          Slot {slot.slotId} has unsupported media type {slot.mediaType}.
+        </p>
+      </li>
+    )
+  }
   const alt = slot.prompt || `Image in slot ${slot.slotId}`
   return (
     <li className="flex flex-col gap-2">
@@ -204,7 +248,7 @@ function Slot({
   )
 }
 
-/** The print's images as they are now, each slot drawn as cropped. */
+/** The print's slots as they are now, each image drawn as cropped and each video playable. */
 export function PrintImages({ artifactId }: { artifactId: string }) {
   const found = useMixedArtifact(artifactId)
   if (found.error)
@@ -219,14 +263,46 @@ export function PrintImages({ artifactId }: { artifactId: string }) {
         Opening the artifact
       </p>
     )
-  return Object.values(found.data.mediaSlots).map((slot) => (
-    <MediaImage
-      key={slot.slotId}
-      assetId={slot.assetId}
-      crop={slot.crop}
-      alt={slot.prompt || `Image in slot ${slot.slotId}`}
-    />
-  ))
+  const sources = readSources(found.data.sources)
+  return (
+    <>
+      {Object.values(found.data.mediaSlots).map((slot) => {
+        const kind = assetMediaKind(slot.mediaType)
+        if (kind === 'video') {
+          return (
+            <VideoPlayer
+              key={slot.slotId}
+              src={assetUrl(slot.assetId)}
+              poster={
+                slot.posterAssetId ? assetUrl(slot.posterAssetId) : undefined
+              }
+              title={slot.prompt || slot.slotId}
+            />
+          )
+        }
+        if (kind === 'unsupported') {
+          return (
+            <p
+              key={slot.slotId}
+              role="alert"
+              className="text-xs text-destructive"
+            >
+              Slot {slot.slotId} has unsupported media type {slot.mediaType}.
+            </p>
+          )
+        }
+        return (
+          <MediaImage
+            key={slot.slotId}
+            assetId={slot.assetId}
+            crop={slot.crop}
+            alt={slot.prompt || `Image in slot ${slot.slotId}`}
+          />
+        )
+      })}
+      {sources.length > 0 && <SourcesList sources={sources} />}
+    </>
+  )
 }
 
 /** The editable print: its current revision, read from Theorem, with its slots. */
@@ -258,6 +334,7 @@ export function MixedArtifactEditor({
       </p>
     )
   const slots = Object.values(found.mediaSlots)
+  const sources = readSources(found.sources)
   return (
     <div data-slot="mixed-artifact" className="flex flex-col gap-3">
       <header className="flex items-baseline justify-between gap-2">
@@ -281,6 +358,7 @@ export function MixedArtifactEditor({
           />
         ))}
       </ul>
+      {sources.length > 0 && <SourcesList sources={sources} />}
     </div>
   )
 }

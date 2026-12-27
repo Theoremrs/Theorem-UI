@@ -302,3 +302,77 @@ test('a print a graph made opens that graph; one without a graph offers none', a
   await waitFor(() => router.state.location.pathname === '/spaces')
   expect(router.state.location.search).toEqual({ mediaGraph: 'graph-1' })
 })
+
+test('video slot plays without image-only controls, shows sources, and refuses unknown media types by name', async () => {
+  const VIDEO =
+    'asset:sha256:9999999999999999999999999999999999999999999999999999999999999999'
+  const POSTER =
+    'asset:sha256:8888888888888888888888888888888888888888888888888888888888888888'
+  const artifactWithVideo = {
+    artifactId: 'mixed:video',
+    title: 'Turntable reel',
+    revision: 1,
+    parameters: {},
+    mediaSlots: {
+      turntable: {
+        slotId: 'turntable',
+        assetId: VIDEO,
+        mediaType: 'video/mp4',
+        posterAssetId: POSTER,
+        generationId: 'g-v',
+        prompt: 'Turntable animation',
+      },
+      mystery: {
+        slotId: 'mystery',
+        assetId: 'asset:sha256:7777',
+        mediaType: 'application/x-alien',
+        generationId: 'g-m',
+        prompt: '',
+      },
+    },
+    sources: [
+      {
+        label: 'Blender scene',
+        assetId: 'asset:sha256:blend2',
+        mediaType: 'application/x-blender',
+        byteLength: 2048,
+      },
+      {
+        label: 'Unlabeled source',
+        assetId: 'asset:sha256:notype2',
+      },
+    ],
+  }
+  fake = installMediaFake({
+    routes: {
+      [GET]: () => ({ artifact: artifactWithVideo }),
+      [ASSET_ROUTE]: png,
+    },
+  })
+
+  const { container } = await renderRouted(
+    <MixedArtifactEditor artifactId="mixed:video" />,
+  )
+  const video = await waitFor(() => container.querySelector('video'))
+  expect(video.getAttribute('src')).toBe(
+    `/api/media/v1/assets/${encodeURIComponent(VIDEO)}`,
+  )
+  expect(video.getAttribute('poster')).toBe(
+    `/api/media/v1/assets/${encodeURIComponent(POSTER)}`,
+  )
+  expect(video.hasAttribute('controls')).toBe(true)
+  // Neither video nor unknown slot is ever passed to <img>.
+  expect(container.querySelector('img')).toBeNull()
+  // Image-only controls are not offered for the video slot.
+  expect(buttonNamed(container, 'Crop')).toBeUndefined()
+  expect(buttonNamed(container, 'Replace image')).toBeUndefined()
+  expect(buttonNamed(container, 'Use as input')).toBeUndefined()
+  expect(buttonNamed(container, 'Place there too')).toBeUndefined()
+  // Unknown media type is refused by name.
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+    'application/x-alien',
+  )
+  // Artifact sources render with downloadable links (including no mediaType).
+  expect(container.querySelector('a[download="Blender-scene.blend"]')).toBeTruthy()
+  expect(container.querySelector('a[download="Unlabeled-source"]')).toBeTruthy()
+})

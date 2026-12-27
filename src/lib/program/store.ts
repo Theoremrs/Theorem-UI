@@ -12,6 +12,7 @@ import type {
   ProgramRunReceipt,
 } from './contracts'
 import type { LintDiagnostic } from './compute'
+import type { RunProgress } from './media-contracts'
 import type {
   CanvasGroup,
   CanvasNote,
@@ -77,6 +78,8 @@ type ProgramDoc = {
   activeRunBasis: RunBasis | undefined
   /** The run being followed: its events as they arrive, until a receipt replaces them. */
   run: LiveRun | undefined
+  /** Live progress reported by run_result while a long-running node executes. */
+  runProgress: RunProgress | null
   liveness: Record<string, ProcessLiveness>
   /** How each node ended in this run, from its events. */
   outcomes: Record<string, 'cached' | 'done'>
@@ -168,6 +171,7 @@ type ProgramDoc = {
   runDetached: () => void
   /** Contact was lost: the run keeps its pointer and can be followed again. */
   runLost: (failure: string) => void
+  setRunProgress: (progress: RunProgress | null) => void
   setRunFailure: (failure: string | undefined) => void
   forgetRun: () => void
   setLiveness: (nodeId: string, liveness: ProcessLiveness) => void
@@ -377,6 +381,7 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
   receiptBasis: undefined,
   activeRunBasis: undefined,
   run: undefined,
+  runProgress: null,
   liveness: {},
   outcomes: {},
   verdicts: {},
@@ -487,6 +492,7 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
       receiptBasis: undefined,
       activeRunBasis: undefined,
       run: undefined,
+      runProgress: null,
       liveness: {},
       outcomes: {},
       verdicts: {},
@@ -514,6 +520,7 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
       receiptBasis: undefined,
       activeRunBasis: undefined,
       run: undefined,
+      runProgress: null,
       past: [],
       future: [],
       historyGroupKey: undefined,
@@ -995,6 +1002,7 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
           ? { ...resolvedBasis, runId: receipt.run_id }
           : undefined,
         activeRunBasis: undefined,
+        runProgress: null,
         liveness: receipt.final_liveness,
       }
     }),
@@ -1003,6 +1011,7 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
   beginRun: (runId, basis) =>
     set((doc) => ({
       run: { runId, events: [], active: true },
+      runProgress: null,
       // Keep the last successful receipt visible while a rerun executes or if it fails (`MM-02`).
       activeRunBasis:
         basis ??
@@ -1044,10 +1053,12 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
   runSettled: (failure, failureNode) =>
     set((doc) => ({
       run: doc.run && { ...doc.run, active: false, failure, failureNode },
+      runProgress: null,
     })),
   runDetached: () =>
     set((doc) => ({
       run: doc.run && { ...doc.run, active: false, detached: true },
+      runProgress: null,
     })),
   runLost: (failure) =>
     set((doc) => ({
@@ -1057,7 +1068,9 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
         detached: true,
         failure,
       },
+      runProgress: null,
     })),
+  setRunProgress: (runProgress) => set({ runProgress }),
   setRunFailure: (failure) =>
     set((doc) => ({
       run: {
@@ -1067,11 +1080,12 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
         failure,
         failureNode: undefined,
       },
+      runProgress: null,
     })),
   forgetRun: () =>
     set((doc) => {
       const { last_run_id: _dropped, ...layout } = doc.layout
-      return { run: undefined, layout }
+      return { run: undefined, runProgress: null, layout }
     }),
 }))
 

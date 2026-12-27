@@ -18,6 +18,7 @@ import {
   CancelNotice,
   RunSettlement,
 } from '@/components/program/run-settlement'
+import { RunProgressBar } from '@/components/program/source-assets'
 import { Button } from '@/components/ui/button'
 import { materializeProgramRunOnCanvas } from '@/lib/patch/from-program-run'
 import {
@@ -43,7 +44,7 @@ import {
 import type { LiveRunEvent } from '@/lib/program/store'
 import { describeError } from '@/lib/theorem/client'
 
-const POLL_MS = 1500
+export const RUN_RESULT_POLL = { live: 3000 }
 const EVENTS_SHOWN = 4
 
 /** The run's node events while it is followed; node outputs come from run_result. */
@@ -108,7 +109,7 @@ export function ProgramRunCard({
     enabled: Boolean(runId) && !stopped,
     retry: false,
     refetchInterval: (query) =>
-      isLiveRun(query.state.data?.status) ? POLL_MS : false,
+      isLiveRun(query.state.data?.status) ? RUN_RESULT_POLL.live : false,
   })
   const status = result.data?.status
   const live =
@@ -249,6 +250,9 @@ export function ProgramRunCard({
               ? 'Stopped following. The run continues in Theorem.'
               : 'Running in Theorem. You can close this chat.'}
           </p>
+          {result.data?.progress && (
+            <RunProgressBar progress={result.data.progress} />
+          )}
           <ol aria-label="Run progress" className="flex flex-col gap-0.5">
             {events.slice(-EVENTS_SHOWN).map((event) => (
               <li key={event.sequence}>

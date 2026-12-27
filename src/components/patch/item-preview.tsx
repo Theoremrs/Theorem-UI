@@ -85,7 +85,21 @@ export function ItemPreview({
   const kind = previewKind(item)
   const url =
     item.body.at === 'ref'
-      ? assetUrl(item.body.uri, compact ? { preview: 256 } : {})
+      ? assetUrl(
+          item.body.uri,
+          compact && kind === 'image' ? { preview: 256 } : {},
+        )
+      : undefined
+  const posterUrl =
+    kind === 'video'
+      ? typeof item.meta?.posterAssetId === 'string'
+        ? assetUrl(
+            item.meta.posterAssetId,
+            compact ? { preview: 256 } : {},
+          )
+        : typeof item.meta?.posterUrl === 'string'
+          ? item.meta.posterUrl
+          : undefined
       : undefined
   switch (kind) {
     case 'image':
@@ -109,8 +123,12 @@ export function ItemPreview({
       return url ? (
         <video
           src={url}
+          poster={posterUrl}
           controls={!compact}
           muted={compact}
+          playsInline
+          preload="metadata"
+          aria-label={itemName(item)}
           className={cn(
             'nodrag rounded-sm',
             compact ? 'size-14 object-cover' : 'max-h-56 w-full',

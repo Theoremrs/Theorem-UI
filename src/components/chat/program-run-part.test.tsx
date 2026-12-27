@@ -38,7 +38,7 @@ import { MediaImage } from '@/components/program/media-image'
 import { SlotRunCard } from '@/components/artifacts/slot-run-card'
 import { setPatchTransport } from '@/lib/patch/api'
 import { createLocalHost } from '@/lib/patch/local-host'
-import { ProgramRunPart } from './program-run-part'
+import { ProgramRunPart, RUN_RESULT_POLL } from './program-run-part'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -840,5 +840,150 @@ test('U10: Open on canvas tells the person what could not be placed, and where a
   } finally {
     toastManager.add = realAdd
     restorePatch()
+  }
+})
+
+test('live run polls run_result for progress, shows accessible progress bar and note, then clears progress and renders playable video once settled', async () => {
+  expect(RUN_RESULT_POLL.live).toBe(3000)
+  const prevPoll = RUN_RESULT_POLL.live
+  RUN_RESULT_POLL.live = 25
+  const VIDEO =
+    'asset:sha256:4444444444444444444444444444444444444444444444444444444444444444'
+  const POSTER =
+    'asset:sha256:3333333333333333333333333333333333333333333333333333333333333333'
+  let reads = 0
+  let closeStream!: () => void
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      closeStream = () => controller.close()
+    },
+  })
+  fake = installMediaFake({
+    tools: {
+      load: () => ({
+        node_id: 'graph-1',
+        content_id: 'content-1',
+        program,
+        layout: null,
+      }),
+      run_result: () => {
+        reads += 1
+        if (reads === 1) {
+          return {
+            run_id: 'run-video',
+            program_id: 'content-1',
+            status: 'running',
+            outputs: [],
+            effects: [],
+            progress: {
+              nodeId: 'render',
+              done: 120,
+              total: 684,
+              note: 'frame 120 of 684',
+              atMs: 1767000000000,
+            },
+          }
+        }
+        if (reads === 2) {
+          return {
+            run_id: 'run-video',
+            program_id: 'content-1',
+            status: 'running',
+            outputs: [],
+            effects: [],
+            progress: {
+              nodeId: 'render',
+              done: 360,
+              total: 684,
+              note: 'frame 360 of 684',
+              atMs: 1767000003000,
+            },
+          }
+        }
+        return {
+          run_id: 'run-video',
+          program_id: 'content-1',
+          status: 'finished',
+          progress: null,
+          effects: [],
+          outputs: [
+            {
+              name: 'render',
+              nodeId: 'render',
+              port: 'video',
+              kind: 'media',
+              value: {
+                assetId: VIDEO,
+                mediaType: 'video/mp4',
+                width: 1920,
+                height: 1080,
+                durationS: 28.5,
+                fps: 24,
+                frameCount: 684,
+                codec: 'h264',
+                byteLength: 123456,
+                posterAssetId: POSTER,
+                sources: [
+                  {
+                    label: 'Blender scene',
+                    assetId: 'asset:sha256:blend-chat',
+                    mediaType: 'application/x-blender',
+                  },
+                ],
+              },
+            },
+          ],
+        }
+      },
+    },
+    routes: {
+      [EVENTS]: () =>
+        new Response(stream, {
+          headers: { 'content-type': 'text/event-stream' },
+        }),
+    },
+  })
+  try {
+    const { container } = await view(
+      <ProgramRunPart
+        type="data"
+        name="program_run"
+        status={{ type: 'complete' }}
+        data={{
+          ...part,
+          state: 'started',
+          runId: 'run-video',
+          effects: [],
+        }}
+      />,
+    )
+
+    // First poll renders real progress bar + accessible name + value + note.
+    const bar = await waitFor(() => container.querySelector('progress'))
+    expect(bar.getAttribute('aria-label')).toBe('render progress')
+    expect(bar.getAttribute('max')).toBe('684')
+    expect(container.textContent).toContain('of 684')
+
+    // Live polling advances through the run and settles on the playable video.
+    const video = await waitFor(() => container.querySelector('video'))
+    expect(video.getAttribute('src')).toBe(
+      `/api/media/v1/assets/${encodeURIComponent(VIDEO)}`,
+    )
+    expect(video.getAttribute('poster')).toBe(
+      `/api/media/v1/assets/${encodeURIComponent(POSTER)}`,
+    )
+    expect(video.hasAttribute('controls')).toBe(true)
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelector('a[download="Blender-scene.blend"]')).toBeTruthy()
+
+    // Progress disappears once settled, and polling stops.
+    expect(container.querySelector('progress')).toBeNull()
+    expect(container.textContent).not.toContain('frame 360 of 684')
+    const settledReads = reads
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    expect(reads).toBe(settledReads)
+  } finally {
+    closeStream()
+    RUN_RESULT_POLL.live = prevPoll
   }
 })

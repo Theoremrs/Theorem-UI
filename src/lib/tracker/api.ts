@@ -837,6 +837,13 @@ export type ArtifactRevisionWire = {
   recordedAtMs: number
 }
 
+export type MixedArtifactSourceWire = {
+  label: string
+  assetId: string
+  mediaType?: string
+  byteLength?: number
+}
+
 export type MixedArtifactWire = {
   artifactId: string
   tenantId: string
@@ -850,8 +857,12 @@ export type MixedArtifactWire = {
       assetId: string
       generationId: string
       prompt: string
+      mediaType?: string
+      posterAssetId?: string
+      contentUrl?: string
     }
   >
+  sources?: MixedArtifactSourceWire[]
   revision: number
   feedback?: ArtifactFeedbackWire[]
   revisionHistory?: ArtifactRevisionWire[]

@@ -148,12 +148,21 @@ export type ProgramEffect = {
   resolution: { resolution: string } | null
 }
 
+export type RunProgress = {
+  nodeId: string
+  done: number
+  total: number
+  note?: string
+  atMs?: number
+}
+
 export type RunResult = {
   run_id: string
   program_id: string
   status: RunStatus
   outputs: Array<ProgramOutput>
   effects: Array<ProgramEffect>
+  progress?: RunProgress | null
   settlement?: {
     status?: string
     code?: string | null
@@ -218,11 +227,36 @@ export type CropRect = {
   height: number
 }
 
+export type SourceAsset = {
+  label: string
+  assetId: string
+  mediaType?: string
+  byteLength?: number
+}
+
 export type MediaValue = {
   assetId: string
   mediaType?: string
   width?: number
   height?: number
+  modelId?: string
+  prompt?: string
+  originAssetId?: string
+}
+
+export type VideoValue = {
+  assetId: string
+  mediaType: string
+  width?: number
+  height?: number
+  durationS?: number
+  fps?: number
+  frameCount?: number
+  codec?: string
+  byteLength?: number
+  posterAssetId?: string
+  contactSheetAssetId?: string
+  sources?: Array<SourceAsset>
   modelId?: string
   prompt?: string
   originAssetId?: string
@@ -243,7 +277,80 @@ const text = (value: unknown) =>
   typeof value === 'string' && value ? value : undefined
 
 const number = (value: unknown) =>
-  typeof value === 'number' ? value : undefined
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined
+
+const MEDIA_EXTENSIONS: Record<string, string> = {
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/quicktime': 'mov',
+  'video/x-matroska': 'mkv',
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/svg+xml': 'svg',
+  'image/avif': 'avif',
+  'application/x-blender': 'blend',
+  'application/json': 'json',
+  'model/gltf-binary': 'glb',
+  'model/gltf+json': 'gltf',
+  'text/plain': 'txt',
+  'text/markdown': 'md',
+  'application/pdf': 'pdf',
+  'audio/mpeg': 'mp3',
+  'audio/wav': 'wav',
+  'audio/ogg': 'ogg',
+}
+
+export function extensionForMediaType(
+  mediaType?: string,
+): string | undefined {
+  if (!mediaType) return undefined
+  const base = mediaType.split(';')[0]?.trim().toLowerCase()
+  return base ? MEDIA_EXTENSIONS[base] : undefined
+}
+
+/** A safe download filename for a label and optional MIME type. */
+export function downloadFilename(label: string, mediaType?: string): string {
+  const cleaned = label
+    .trim()
+    .replace(/[\\/:*?"<>|]+/g, '-')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+  const stem = cleaned || 'download'
+  const ext = extensionForMediaType(mediaType)
+  if (!ext) return stem
+  return stem.toLowerCase().endsWith(`.${ext}`) ? stem : `${stem}.${ext}`
+}
+
+/** Absent mediaType means an image, per wire contract; video/* is video; anything else is unsupported. */
+export function assetMediaKind(
+  mediaType?: string,
+): 'image' | 'video' | 'unsupported' {
+  if (!mediaType) return 'image'
+  const normalized = mediaType.split(';')[0]?.trim().toLowerCase() ?? ''
+  if (!normalized || normalized.startsWith('image/')) return 'image'
+  if (normalized.startsWith('video/')) return 'video'
+  return 'unsupported'
+}
+
+export function readSources(value: unknown): Array<SourceAsset> {
+  if (!Array.isArray(value)) return []
+  const sources: Array<SourceAsset> = []
+  for (const entry of value) {
+    const found = record(entry)
+    const assetId = text(found.assetId)
+    if (!assetId) continue
+    sources.push({
+      label: text(found.label) ?? assetDigest(assetId),
+      assetId,
+      mediaType: text(found.mediaType),
+      byteLength: number(found.byteLength),
+    })
+  }
+  return sources
+}
 
 /** A node's output as a stored image, or nothing: an asset with a non-image type is not one. */
 export function mediaValue(value: unknown): MediaValue | undefined {
@@ -261,6 +368,42 @@ export function mediaValue(value: unknown): MediaValue | undefined {
     prompt: text(found.prompt),
     originAssetId: text(found.originAssetId),
   }
+}
+
+/** A node's output as a stored video (`video/*`), or nothing. */
+export function videoValue(value: unknown): VideoValue | undefined {
+  const found = record(value)
+  const assetId = text(found.assetId)
+  const mediaType = text(found.mediaType)
+  if (!assetId || !mediaType || !mediaType.toLowerCase().startsWith('video/'))
+    return undefined
+  const sources = readSources(found.sources)
+  return {
+    assetId,
+    mediaType,
+    width: number(found.width),
+    height: number(found.height),
+    durationS: number(found.durationS),
+    fps: number(found.fps),
+    frameCount: number(found.frameCount),
+    codec: text(found.codec),
+    byteLength: number(found.byteLength),
+    posterAssetId: text(found.posterAssetId),
+    contactSheetAssetId: text(found.contactSheetAssetId),
+    ...(sources.length > 0 ? { sources } : {}),
+    modelId: text(found.modelId),
+    prompt: text(found.prompt),
+    originAssetId: text(found.originAssetId),
+  }
+}
+
+/** When an asset carries a mediaType that is neither image/* nor video/*, returns that type name. */
+export function unsupportedMediaType(value: unknown): string | undefined {
+  const found = record(value)
+  const assetId = text(found.assetId)
+  const mediaType = text(found.mediaType)
+  if (!assetId || !mediaType) return undefined
+  return assetMediaKind(mediaType) === 'unsupported' ? mediaType : undefined
 }
 
 const artifactValue = (value: unknown): MixedValue | undefined => {

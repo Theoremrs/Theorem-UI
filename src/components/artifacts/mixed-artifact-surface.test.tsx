@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { act, useState } from 'react'
 import { buttonNamed, cleanup, click, render } from '../../../test/blocks/render'
-import {
-  MixedArtifactSurface,
-  type AppInstallationState,
-  type MixedEditableArtifactModel,
+import { MixedArtifactSurface } from './mixed-artifact-surface'
+import type {
+  AppInstallationState,
+  MixedEditableArtifactModel,
 } from './mixed-artifact-surface'
 
 afterEach(() => cleanup())
@@ -188,5 +188,81 @@ describe('MixedArtifactSurface (W-06..W-08, I-08, AC-14, AC-18)', () => {
     expect(container.textContent).toContain('asset:sha256:v3-edited')
     expect(container.textContent).toContain('edited from asset:sha256:v2')
     expect(sourceBox.value).toBe('(scene (title "Theorem v2") (columns 3))')
+  })
+
+  test('plays video slots without image-only controls, shows sources, and refuses unknown media types', async () => {
+    const VIDEO =
+      'asset:sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    const POSTER =
+      'asset:sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+    const model: MixedEditableArtifactModel = {
+      artifactId: 'art-video-1',
+      title: 'Turntable Study',
+      proceduralSource: '(scene (turntable true))',
+      parameters: { fps: 24 },
+      mediaSlots: [
+        {
+          slotId: 'turntable',
+          label: 'Turntable',
+          assetId: VIDEO,
+          contentUrl: `/api/media/v1/assets/${encodeURIComponent(VIDEO)}`,
+          mediaType: 'video/mp4',
+          posterAssetId: POSTER,
+          prompt: 'orbit shot',
+          modelId: 'blender',
+          generationId: 'gen-v1',
+        },
+        {
+          slotId: 'unknown-slot',
+          label: 'Unknown Slot',
+          assetId: 'asset:sha256:unknown1',
+          contentUrl: '/api/media/v1/assets/asset%3Asha256%3Aunknown1',
+          mediaType: 'application/x-unknown',
+          prompt: '',
+          modelId: 'unknown',
+          generationId: 'gen-u1',
+        },
+      ],
+      sources: [
+        {
+          label: 'Blender scene',
+          assetId: 'asset:sha256:blend-src',
+          mediaType: 'application/x-blender',
+          byteLength: 5120,
+        },
+        {
+          label: 'Metadata file',
+          assetId: 'asset:sha256:meta-src',
+        },
+      ],
+    }
+
+    const { container } = await render(
+      <MixedArtifactSurface
+        artifact={model}
+        onUpdateProceduralSource={() => {}}
+        onUpdateParameter={() => {}}
+        onRegenerateSlot={() => {}}
+        onEditSlot={() => {}}
+      />,
+    )
+
+    const video = container.querySelector('video')
+    expect(video).toBeTruthy()
+    expect(video?.getAttribute('src')).toBe(
+      `/api/media/v1/assets/${encodeURIComponent(VIDEO)}`,
+    )
+    expect(video?.getAttribute('poster')).toBe(
+      `/api/media/v1/assets/${encodeURIComponent(POSTER)}`,
+    )
+    expect(video?.hasAttribute('controls')).toBe(true)
+    expect(container.querySelector('img')).toBeNull()
+    expect(buttonNamed(container, 'Regenerate slot')).toBeUndefined()
+    expect(buttonNamed(container, 'Edit slot')).toBeUndefined()
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      'application/x-unknown',
+    )
+    expect(container.querySelector('a[download="Blender-scene.blend"]')).toBeTruthy()
+    expect(container.querySelector('a[download="Metadata-file"]')).toBeTruthy()
   })
 })

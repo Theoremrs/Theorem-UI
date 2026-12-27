@@ -2,6 +2,7 @@
 // Dialog) around components/artifacts/mixed-artifact for Edit, the platform's details element
 // for provenance, lib/program/reuse, and ui Button.
 import { useState } from 'react'
+import { VideoPlayer } from '@/components/assistant-ui/elements/media-player'
 import {
   MixedArtifactEditor,
   PrintImages,
@@ -17,17 +18,25 @@ import { Button } from '@/components/ui/button'
 import { assetUrl } from '@/lib/program/media-api'
 import {
   assetDigest,
+  downloadFilename,
   mediaValue,
   mixedValue,
   publishedValue,
+  unsupportedMediaType,
+  videoValue,
 } from '@/lib/program/media-contracts'
-import type { MediaValue, ProgramOutput } from '@/lib/program/media-contracts'
+import type {
+  MediaValue,
+  ProgramOutput,
+  VideoValue,
+} from '@/lib/program/media-contracts'
 import { useOperations } from '@/lib/program/operations'
 import { resultTitle } from '@/lib/program/outputs'
 import { useReuseImage } from '@/lib/program/reuse'
 import type { ProgramNode } from '@/lib/program/contracts'
 import { describeError } from '@/lib/theorem/client'
 import { MediaImage } from './media-image'
+import { SourcesList, formatBytes, videoRatio } from './source-assets'
 
 export type RunOrigin = {
   runId?: string
@@ -119,6 +128,86 @@ function ImageOutput({
   )
 }
 
+function VideoOutput({
+  output,
+  name,
+  video,
+  origin,
+}: {
+  output: ProgramOutput
+  name: string
+  video: VideoValue
+  origin: RunOrigin
+}) {
+  const filename = downloadFilename(name, video.mediaType)
+  const metaParts = [
+    video.width && video.height ? `${video.width} × ${video.height}` : undefined,
+    video.fps !== undefined ? `${video.fps} fps` : undefined,
+    video.codec,
+    video.byteLength !== undefined ? formatBytes(video.byteLength) : undefined,
+  ].filter(Boolean)
+
+  return (
+    <figure className="flex flex-col gap-1.5">
+      <VideoPlayer
+        src={assetUrl(video.assetId)}
+        poster={video.posterAssetId ? assetUrl(video.posterAssetId) : undefined}
+        title={name}
+        durationMs={
+          video.durationS !== undefined ? video.durationS * 1000 : undefined
+        }
+        ratio={videoRatio(video.width, video.height)}
+      />
+      <figcaption className="flex flex-wrap items-center gap-1 text-xs">
+        <span className="min-w-0 flex-1 truncate text-ink-muted tabular-nums">
+          {metaParts.length > 0 ? metaParts.join(' · ') : video.mediaType}
+        </span>
+        <Button
+          size="xs"
+          variant="ghost"
+          nativeButton={false}
+          render={<a href={assetUrl(video.assetId)} download={filename} />}
+        >
+          Download
+        </Button>
+      </figcaption>
+      {video.sources && video.sources.length > 0 && (
+        <SourcesList sources={video.sources} />
+      )}
+      <Provenance
+        rows={[
+          ...originRows(output, origin),
+          ['Digest', assetDigest(video.assetId)],
+          ['Type', video.mediaType],
+          [
+            'Dimensions',
+            video.width && video.height
+              ? `${video.width} × ${video.height}`
+              : undefined,
+          ],
+          [
+            'Duration',
+            video.durationS !== undefined ? `${video.durationS}s` : undefined,
+          ],
+          [
+            'Frame rate',
+            video.fps !== undefined ? `${video.fps} fps` : undefined,
+          ],
+          [
+            'Frames',
+            video.frameCount !== undefined
+              ? String(video.frameCount)
+              : undefined,
+          ],
+          ['Codec', video.codec],
+          ['Model', video.modelId],
+          ['Prompt', video.prompt],
+        ]}
+      />
+    </figure>
+  )
+}
+
 function ArtifactOutput({
   output,
   artifactId,
@@ -194,7 +283,12 @@ export function RunOutputs({
         const name = nameOf(title, output.nodeId)
         const mixed = mixedValue(output.value)
         const media = mixed ? undefined : mediaValue(output.value)
+        const video = mixed || media ? undefined : videoValue(output.value)
         const published = publishedValue(output.value)
+        const unknownType =
+          mixed || media || video || published
+            ? undefined
+            : unsupportedMediaType(output.value)
         return (
           <li key={`${output.nodeId}:${output.name}`}>
             {media ? (
@@ -202,6 +296,13 @@ export function RunOutputs({
                 output={output}
                 name={name}
                 media={media}
+                origin={origin}
+              />
+            ) : video ? (
+              <VideoOutput
+                output={output}
+                name={name}
+                video={video}
                 origin={origin}
               />
             ) : mixed ? (
@@ -224,6 +325,11 @@ export function RunOutputs({
                   ]}
                 />
               </div>
+            ) : unknownType ? (
+              <p role="alert" className="text-xs text-destructive">
+                {output.name} has unsupported media type {unknownType} and
+                cannot be opened.
+              </p>
             ) : (
               <p role="alert" className="text-xs text-destructive">
                 {output.name} has no result that can be opened.

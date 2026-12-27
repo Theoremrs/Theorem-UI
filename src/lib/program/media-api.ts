@@ -3,7 +3,7 @@
 // @tanstack/react-query for the reads. An asset's bytes never change under its id.
 import { TheoremError } from '@theoremharness/sdk'
 import { useQuery } from '@tanstack/react-query'
-import type { CropRect } from './media-contracts'
+import type { CropRect, SourceAsset } from './media-contracts'
 import {
   getRoute,
   ownOrigin,
@@ -57,6 +57,8 @@ export type MixedSlot = {
   generationId: string
   prompt: string
   crop?: CropRect | null
+  mediaType?: string
+  posterAssetId?: string
 }
 
 export type MixedArtifact = {
@@ -65,6 +67,7 @@ export type MixedArtifact = {
   revision: number
   parameters: Record<string, unknown>
   mediaSlots: Record<string, MixedSlot>
+  sources?: Array<SourceAsset>
 }
 
 export const mixedKey = (artifactId: string) =>

@@ -6,7 +6,12 @@ import type {
   ProgramNode,
   ProgramRunReceipt,
 } from './contracts'
-import { mediaValue, mixedValue, publishedValue } from './media-contracts'
+import {
+  mediaValue,
+  mixedValue,
+  publishedValue,
+  videoValue,
+} from './media-contracts'
 import type { OperationDescriptor, ProgramOutput } from './media-contracts'
 import { declaredParameters } from './parameters'
 
@@ -39,7 +44,7 @@ export function outputsOfReceipt(
     const value = valueOf(node.id)
     const kind = mixedValue(value)
       ? 'mixed_artifact'
-      : mediaValue(value)
+      : mediaValue(value) || videoValue(value)
         ? 'media'
         : publishedValue(value)
           ? 'published_artifact'

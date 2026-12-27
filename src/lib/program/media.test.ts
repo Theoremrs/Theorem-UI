@@ -19,13 +19,24 @@ import {
   runPointer,
 } from './api'
 import type { CatalogEntry, ProgramDefinition } from './contracts'
-import { blockedBy, mediaValue, mixedValue } from './media-contracts'
+import {
+  blockedBy,
+  downloadFilename,
+  mediaValue,
+  mixedValue,
+  unsupportedMediaType,
+  videoValue,
+} from './media-contracts'
 import type { OperationDescriptor } from './media-contracts'
 import { needsApproval, requiringApproval, sinkEffect } from './operations'
 import type { Operations } from './operations'
 import { outputsOfReceipt } from './outputs'
 import { declaredParameters } from './parameters'
-import { reattachProgramRun, startProgramRun } from './run'
+import {
+  RUN_PROGRESS_POLL,
+  reattachProgramRun,
+  startProgramRun,
+} from './run'
 import { useProgramDoc } from './store'
 
 const page = (
@@ -200,11 +211,191 @@ describe('results', () => {
 
   test('only an image asset is a media value', () => {
     expect(mediaValue({ assetId: ASSET })?.assetId).toBe(ASSET)
+    expect(mediaValue({ assetId: ASSET, mediaType: 'image/png' })?.assetId).toBe(
+      ASSET,
+    )
+    // A video is never returned by mediaValue (callers draw <img>).
+    expect(
+      mediaValue({ assetId: ASSET, mediaType: 'video/mp4' }),
+    ).toBeUndefined()
     expect(
       mediaValue({ assetId: ASSET, mediaType: 'text/html' }),
     ).toBeUndefined()
     expect(mediaValue({ artifactId: 'a' })).toBeUndefined()
     expect(mixedValue({ artifactId: 'a' })?.artifactId).toBe('a')
+  })
+
+  test('videoValue reads full and minimal video wire shapes and refuses images or unknown types', () => {
+    const full = videoValue({
+      assetId: ASSET,
+      mediaType: 'video/mp4',
+      width: 1920,
+      height: 1080,
+      durationS: 28.5,
+      fps: 24,
+      frameCount: 684,
+      codec: 'h264',
+      byteLength: 123456,
+      posterAssetId: 'asset:sha256:poster',
+      contactSheetAssetId: 'asset:sha256:sheet',
+      sources: [
+        {
+          label: 'Blender scene',
+          assetId: 'asset:sha256:blend',
+          mediaType: 'application/x-blender',
+          byteLength: 123,
+        },
+        { label: 'Raw notes', assetId: 'asset:sha256:raw' },
+      ],
+    })
+    expect(full).toMatchObject({
+      assetId: ASSET,
+      mediaType: 'video/mp4',
+      width: 1920,
+      height: 1080,
+      durationS: 28.5,
+      fps: 24,
+      frameCount: 684,
+      codec: 'h264',
+      byteLength: 123456,
+      posterAssetId: 'asset:sha256:poster',
+      contactSheetAssetId: 'asset:sha256:sheet',
+    })
+    expect(full?.sources).toHaveLength(2)
+
+    // Tolerates absent optional fields.
+    expect(
+      videoValue({ assetId: ASSET, mediaType: 'video/webm' }),
+    ).toEqual({
+      assetId: ASSET,
+      mediaType: 'video/webm',
+      width: undefined,
+      height: undefined,
+      durationS: undefined,
+      fps: undefined,
+      frameCount: undefined,
+      codec: undefined,
+      byteLength: undefined,
+      posterAssetId: undefined,
+      contactSheetAssetId: undefined,
+      modelId: undefined,
+      prompt: undefined,
+      originAssetId: undefined,
+    })
+
+    // Rejects images, absent mediaType, and unknown types.
+    expect(videoValue({ assetId: ASSET })).toBeUndefined()
+    expect(videoValue({ assetId: ASSET, mediaType: 'image/png' })).toBeUndefined()
+    expect(
+      videoValue({ assetId: ASSET, mediaType: 'application/x-unknown' }),
+    ).toBeUndefined()
+
+    // Unknown media type is surfaced by name.
+    expect(
+      unsupportedMediaType({ assetId: ASSET, mediaType: 'application/x-unknown' }),
+    ).toBe('application/x-unknown')
+    expect(unsupportedMediaType({ assetId: ASSET, mediaType: 'image/png' })).toBeUndefined()
+    expect(unsupportedMediaType({ assetId: ASSET, mediaType: 'video/mp4' })).toBeUndefined()
+    expect(unsupportedMediaType({ assetId: ASSET })).toBeUndefined()
+
+    // Download filenames cover expected extensions and absent mediaType.
+    expect(downloadFilename('Render', 'video/mp4')).toBe('Render.mp4')
+    expect(downloadFilename('Blender scene', 'application/x-blender')).toBe(
+      'Blender-scene.blend',
+    )
+    expect(downloadFilename('Camera rig', 'application/json')).toBe(
+      'Camera-rig.json',
+    )
+    expect(downloadFilename('Mesh', 'model/gltf-binary')).toBe('Mesh.glb')
+    expect(downloadFilename('Poster', 'image/png')).toBe('Poster.png')
+    expect(downloadFilename('scene.blend', 'application/x-blender')).toBe(
+      'scene.blend',
+    )
+    expect(downloadFilename('Raw export', undefined)).toBe('Raw-export')
+  })
+
+  test('outputsOfReceipt includes video outputs', () => {
+    const videoProgram = {
+      metadata: {},
+      nodes: [{ id: 'render', kind: 'rule' }],
+    } as unknown as ProgramDefinition
+    expect(
+      outputsOfReceipt(
+        receipt({ render: { assetId: ASSET, mediaType: 'video/mp4' } }),
+        videoProgram,
+      ).map((o) => [o.name, o.kind]),
+    ).toEqual([['render', 'media']])
+  })
+
+  test('polls run_result progress at ~3s while a run is live and clears it once settled', async () => {
+    expect(RUN_PROGRESS_POLL.live).toBe(3000)
+    const prevPoll = RUN_PROGRESS_POLL.live
+    RUN_PROGRESS_POLL.live = 20
+    let polls = 0
+    let releaseStream!: () => void
+    const encoder = new TextEncoder()
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        releaseStream = () => {
+          controller.enqueue(
+            encoder.encode(
+              `data: ${JSON.stringify({ settlement: { status: 'finished' } })}\n\n`,
+            ),
+          )
+          controller.close()
+        }
+      },
+    })
+    fake = installMediaFake({
+      tools: {
+        run_result: () => {
+          polls += 1
+          return {
+            run_id: 'run-prog',
+            program_id: 'content-1',
+            status: 'running',
+            outputs: [],
+            effects: [],
+            progress: {
+              nodeId: 'generate',
+              done: polls * 100,
+              total: 684,
+              note: `frame ${polls * 100} of 684`,
+              atMs: 1767000000000,
+            },
+          }
+        },
+        run_receipt: () => ({
+          run_id: 'run-prog',
+          program_id: 'content-1',
+          inspections: {},
+          events: [],
+          final_liveness: {},
+        }),
+      },
+      routes: {
+        [`GET ${EVENTS}`]: () =>
+          new Response(stream, {
+            headers: { 'content-type': 'text/event-stream' },
+          }),
+      },
+    })
+    try {
+      open({ last_run_id: 'run-prog' })
+      const running = reattachProgramRun('run-prog')
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      expect(polls).toBeGreaterThanOrEqual(1)
+      expect(useProgramDoc.getState().runProgress?.nodeId).toBe('generate')
+      expect(useProgramDoc.getState().runProgress?.note).toContain('of 684')
+      releaseStream()
+      await running
+      expect(useProgramDoc.getState().runProgress).toBeNull()
+      const pollsAfterSettle = polls
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(polls).toBe(pollsAfterSettle)
+    } finally {
+      RUN_PROGRESS_POLL.live = prevPoll
+    }
   })
 })
 

@@ -27,6 +27,7 @@ import {
   CancelNotice,
   RunSettlement,
 } from '@/components/program/run-settlement'
+import { RunProgressBar } from '@/components/program/source-assets'
 import { Button } from '@/components/ui/button'
 import { pictureItemsOf } from '@/lib/patch/from-program-run'
 import { itemsOf } from '@/lib/patch/kinds'
@@ -495,6 +496,9 @@ export function NodeProgramApproval({
               <p role="status">
                 Running in Theorem. Reloading will pick this run back up.
               </p>
+              {result.data?.progress && (
+                <RunProgressBar progress={result.data.progress} />
+              )}
               {events.length > 0 && (
                 <ol
                   aria-label="Run progress"

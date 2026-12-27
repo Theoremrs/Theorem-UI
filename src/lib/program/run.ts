@@ -22,6 +22,8 @@ const STREAM_TIMEOUT_SECONDS = 24 * 60 * 60
 /** How long to leave a server at its limit before asking it the same thing again. */
 const BUSY_WAITS_MS = [500, 1000, 2000, 4000]
 const RECONNECT_MS = 1000
+/** Modest interval for polling run_result progress while a long node runs. */
+export const RUN_PROGRESS_POLL = { live: 3000 }
 
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
@@ -95,10 +97,40 @@ export async function followRunEvents(
   }
 }
 
-const followToEnd = (runId: string, signal: AbortSignal) =>
-  followRunEvents(runId, signal, (event) =>
-    useProgramDoc.getState().runEvent(event),
-  )
+const followToEnd = async (runId: string, signal: AbortSignal) => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const poller = new AbortController()
+  const stopped = () => poller.signal.aborted || signal.aborted
+  const pollProgress = async () => {
+    if (stopped()) return
+    try {
+      const record = await runResult(runId)
+      if (stopped()) return
+      if (isLiveRun(record.status)) {
+        useProgramDoc.getState().setRunProgress(record.progress ?? null)
+      } else {
+        useProgramDoc.getState().setRunProgress(null)
+        poller.abort()
+        return
+      }
+    } catch {
+      // Transient read failures leave event streaming untouched.
+    }
+    if (!stopped()) {
+      timer = setTimeout(() => void pollProgress(), RUN_PROGRESS_POLL.live)
+    }
+  }
+  timer = setTimeout(() => void pollProgress(), RUN_PROGRESS_POLL.live)
+  try {
+    return await followRunEvents(runId, signal, (event) =>
+      useProgramDoc.getState().runEvent(event),
+    )
+  } finally {
+    poller.abort()
+    clearTimeout(timer)
+    useProgramDoc.getState().setRunProgress(null)
+  }
+}
 
 /** The open graph's own pins and tweaks, which a run of it takes. */
 export function openRunOptions() {

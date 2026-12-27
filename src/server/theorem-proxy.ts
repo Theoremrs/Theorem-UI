@@ -29,7 +29,6 @@ const RESPONSE_HEADERS_DROPPED = [
   'keep-alive',
   'transfer-encoding',
   'content-encoding',
-  'content-length',
   'set-cookie',
 ]
 
@@ -148,6 +147,14 @@ export async function proxyToTheorem(
 
   const headers = new Headers(request.headers)
   for (const name of REQUEST_HEADERS_DROPPED) headers.delete(name)
+  if (
+    request.headers.has('range') ||
+    incoming.pathname.startsWith('/api/media/')
+  ) {
+    // Keep byte-range and media responses uncompressed so upstream Content-Length
+    // and Content-Range offsets match the streamed bytes verbatim.
+    headers.set('accept-encoding', 'identity')
+  }
   headers.set('authorization', `Bearer ${token}`)
 
   // Bun.serve closes a connection that is silent for 10 seconds: a run's event
@@ -179,13 +186,38 @@ export async function proxyToTheorem(
     )
   }
 
+  const upstreamEncoding = upstream.headers
+    .get('content-encoding')
+    ?.trim()
+    .toLowerCase()
+  const decodedByFetch = Boolean(
+    upstreamEncoding && upstreamEncoding !== 'identity',
+  )
+  const hasTransferEncoding = upstream.headers.has('transfer-encoding')
+  const contentType = upstream.headers.get('content-type') ?? ''
+  const isEventStream = contentType.startsWith('text/event-stream')
+  const isMediaOrPartial =
+    upstream.status === 206 ||
+    incoming.pathname.startsWith('/api/media/') ||
+    /^(video|audio|image)\//i.test(contentType)
+
   const responseHeaders = new Headers(upstream.headers)
   for (const name of RESPONSE_HEADERS_DROPPED) responseHeaders.delete(name)
-  let body = upstream.body
+  // fetch() transparently decompresses gzip/br/deflate bodies while leaving the
+  // compressed Content-Length header on upstream.headers. Drop Content-Length
+  // whenever fetch may have decoded the body, when Transfer-Encoding was set,
+  // or for non-media / SSE streams; keep it for uncompressed media and 206
+  // partial responses so browsers can seek video reliably.
   if (
-    body &&
-    responseHeaders.get('content-type')?.startsWith('text/event-stream')
+    !isMediaOrPartial ||
+    decodedByFetch ||
+    hasTransferEncoding ||
+    isEventStream
   ) {
+    responseHeaders.delete('content-length')
+  }
+  let body = upstream.body
+  if (body && isEventStream) {
     body = endOnUpstreamError(body, incoming.pathname)
     responseHeaders.set('cache-control', 'no-cache, no-transform')
     responseHeaders.set('x-accel-buffering', 'no')

@@ -2,8 +2,18 @@
 // generated image slots) & progressive zero-program -> program-backed App
 // composer with isolated installations (SPEC-THEOREM-PROGRAMMABLE-CANVAS-1.0
 // W-06, W-07, W-08, I-08; CAN-030..032, AC-14, AC-18, AC-27).
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { ImageActions } from '@/components/assistant-ui/elements/image'
+import { VideoPlayer } from '@/components/assistant-ui/elements/media-player'
+import { SourcesList } from '@/components/program/source-assets'
+import { Button } from '@/components/ui/button'
+import { assetUrl } from '@/lib/program/media-api'
+import {
+  assetMediaKind,
+  downloadFilename,
+  readSources,
+} from '@/lib/program/media-contracts'
+import type { SourceAsset } from '@/lib/program/media-contracts'
 import { SpatialConditioningPanel } from './spatial-conditioning-panel'
 
 export type DurableMediaSlot = {
@@ -11,7 +21,8 @@ export type DurableMediaSlot = {
   label: string
   assetId: string
   contentUrl: string
-  mediaType: string
+  mediaType?: string
+  posterAssetId?: string
   prompt: string
   modelId: string
   generationId: string
@@ -38,8 +49,10 @@ export type MixedEditableArtifactModel = {
   proceduralSource: string
   /** Editable parameters preserved independently of generated images. */
   parameters: Record<string, string | number>
-  /** Durable generated image slots (regenerating updates only the slot ref). */
+  /** Durable generated media slots (regenerating updates only the slot ref). */
   mediaSlots: DurableMediaSlot[]
+  /** Downloadable source assets associated with this artifact. */
+  sources?: SourceAsset[]
   /** Structured review/visual feedback attached to specific revisions or slots. */
   feedback?: ArtifactFeedbackItem[]
 }
@@ -91,22 +104,15 @@ export function MixedArtifactSurface({
   const [feedbackDraft, setFeedbackDraft] = useState('')
   const [feedbackSlot, setFeedbackSlot] = useState('')
 
-  useEffect(() => {
-    setSlotPrompts((prev) => {
-      const next = { ...prev }
-      for (const slot of artifact.mediaSlots) {
-        if (!(slot.slotId in next)) {
-          next[slot.slotId] = slot.prompt
-        }
-      }
-      return next
-    })
-  }, [artifact.mediaSlots])
+  const promptFor = (slotId: string) =>
+    slotPrompts[slotId] ??
+    artifact.mediaSlots.find((slot) => slot.slotId === slotId)?.prompt ??
+    ''
 
   async function triggerRegenerate(slotId: string) {
     setRegeneratingSlotId(slotId)
     try {
-      await onRegenerateSlot(slotId, slotPrompts[slotId] ?? '')
+      await onRegenerateSlot(slotId, promptFor(slotId))
     } finally {
       setRegeneratingSlotId(null)
     }
@@ -116,7 +122,7 @@ export function MixedArtifactSurface({
     if (!onEditSlot) return
     setRegeneratingSlotId(slotId)
     try {
-      await onEditSlot(slotId, slotPrompts[slotId] ?? '')
+      await onEditSlot(slotId, promptFor(slotId))
     } finally {
       setRegeneratingSlotId(null)
     }
@@ -131,6 +137,11 @@ export function MixedArtifactSurface({
       setRegeneratingSlotId(null)
     }
   }
+
+  const imageSlots = artifact.mediaSlots.filter(
+    (slot) => assetMediaKind(slot.mediaType) === 'image',
+  )
+  const sources = readSources(artifact.sources)
 
   return (
     <section
@@ -203,7 +214,7 @@ export function MixedArtifactSurface({
                     event.target.value = ''
                     if (!file) return
                     const targetSlot =
-                      artifact.mediaSlots[0]?.slotId ??
+                      imageSlots[0]?.slotId ??
                       `upload-${artifact.mediaSlots.length + 1}`
                     void triggerUpload(targetSlot, file)
                   }}
@@ -237,7 +248,65 @@ export function MixedArtifactSurface({
             </div>
           ) : null}
           <div className="grid gap-3 @xl:grid-cols-2 @3xl:grid-cols-1">
-            {artifact.mediaSlots.map((slot) => (
+            {artifact.mediaSlots.map((slot) => {
+              const kind = assetMediaKind(slot.mediaType)
+              if (kind === 'video') {
+                const filename = downloadFilename(slot.label, slot.mediaType)
+                return (
+                  <article
+                    key={slot.slotId}
+                    data-media-slot-id={slot.slotId}
+                    data-asset-id={slot.assetId}
+                    className="min-w-0 space-y-2.5 overflow-hidden rounded-lg border border-border bg-raised/40 p-3"
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                      <span className="font-medium">{slot.label}</span>
+                      <span className="min-w-0 truncate font-mono text-[10px] opacity-70">
+                        {slot.assetId}
+                      </span>
+                    </div>
+                    <VideoPlayer
+                      src={slot.contentUrl}
+                      poster={
+                        slot.posterAssetId
+                          ? assetUrl(slot.posterAssetId)
+                          : undefined
+                      }
+                      title={slot.label}
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="min-w-0 truncate text-[10px] opacity-70">
+                        {slot.mediaType}
+                      </span>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        nativeButton={false}
+                        render={<a href={slot.contentUrl} download={filename} />}
+                      >
+                        Download
+                      </Button>
+                    </div>
+                  </article>
+                )
+              }
+              if (kind === 'unsupported') {
+                return (
+                  <article
+                    key={slot.slotId}
+                    data-media-slot-id={slot.slotId}
+                    data-asset-id={slot.assetId}
+                    className="min-w-0 space-y-1.5 overflow-hidden rounded-lg border border-border bg-raised/40 p-3"
+                  >
+                    <span className="font-medium">{slot.label}</span>
+                    <p role="alert" className="text-xs text-destructive">
+                      Slot {slot.label} has unsupported media type{' '}
+                      {slot.mediaType}.
+                    </p>
+                  </article>
+                )
+              }
+              return (
               <article
                 key={slot.slotId}
                 data-media-slot-id={slot.slotId}
@@ -328,7 +397,7 @@ export function MixedArtifactSurface({
                   <input
                     type="text"
                     aria-label={`Prompt for ${slot.label}`}
-                    value={slotPrompts[slot.slotId] ?? ''}
+                    value={slotPrompts[slot.slotId] ?? slot.prompt}
                     onChange={(event) =>
                       setSlotPrompts((prev) => ({
                         ...prev,
@@ -359,8 +428,10 @@ export function MixedArtifactSurface({
                   </div>
                 </div>
               </article>
-            ))}
+              )
+            })}
           </div>
+          {sources.length > 0 && <SourcesList sources={sources} />}
         </div>
       </div>
 
@@ -459,7 +530,7 @@ export function MixedArtifactSurface({
 
       <SpatialConditioningPanel
         artifactId={artifact.artifactId}
-        mediaSlots={artifact.mediaSlots}
+        mediaSlots={imageSlots}
         initialSceneId={
           typeof artifact.parameters.sceneId === 'string'
             ? artifact.parameters.sceneId

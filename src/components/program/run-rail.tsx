@@ -10,7 +10,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ProgramRunPark } from '@/lib/program/contracts'
 import { Badge } from '@/components/coss/badge'
 import { Input } from '@/components/coss/input'
@@ -45,6 +45,7 @@ import { sameDocument, useProgramDoc } from '@/lib/program/store'
 import { describeError } from '@/lib/theorem/client'
 import { RunOutputs } from './run-outputs'
 import { CancelNotice, RunSettlement } from './run-settlement'
+import { RunProgressBar } from './source-assets'
 import { Choice, Json, Labeled, Section, ToolError } from './section'
 import {
   ApprovalSection,
@@ -53,7 +54,7 @@ import {
   ScheduleStatus,
 } from './standing-sections'
 
-const RESULT_POLL_MS = 1500
+const RESULT_POLL_MS = 3000
 
 /**
  * Anything past advisory runs on a person's durable approval. With none to spend, the
@@ -163,6 +164,18 @@ export function RunRail() {
     refetchInterval: (query) =>
       isLiveRun(query.state.data?.status) ? RESULT_POLL_MS : false,
   })
+  useEffect(() => {
+    if (!record.data || record.data.run_id !== runId) return
+    useProgramDoc
+      .getState()
+      .setRunProgress(
+        isLiveRun(record.data.status) ? (record.data.progress ?? null) : null,
+      )
+  }, [record.data, runId])
+  const liveProgress =
+    record.data && isLiveRun(record.data.status)
+      ? (record.data.progress ?? null)
+      : null
   const outputs =
     receipt && program
       ? outputsOfReceipt(receipt, program)
@@ -238,6 +251,7 @@ export function RunRail() {
             </Button>
           </div>
         )}
+        {liveProgress && <RunProgressBar progress={liveProgress} />}
         {run?.detached && !run.failure && (
           <p role="status">Stopped following. The run continues in Theorem.</p>
         )}

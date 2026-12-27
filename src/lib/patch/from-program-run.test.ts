@@ -5,11 +5,17 @@ import { createLocalHost } from './local-host'
 import {
   buildPatchFromProgramRun,
   materializeProgramRunOnCanvas,
+  pictureItemsOf,
   producerKindForOperation,
+  videoItemsOf,
 } from './from-program-run'
 import type { OperatorSpec, PatchRequest, PatchResponse } from './types'
 import type { ProgramDefinition, ProgramNode } from '@/lib/program/contracts'
-import type { ProgramRunPart, RunResult } from '@/lib/program/media-contracts'
+import type {
+  ProgramOutput,
+  ProgramRunPart,
+  RunResult,
+} from '@/lib/program/media-contracts'
 
 const EDIT_IMAGE_SPEC: OperatorSpec = {
   id: 'edit.image',
@@ -1070,5 +1076,101 @@ describe('U10: Open on canvas says what happened and keeps following the run', (
       send: host.send,
     })
     expect(made.warnings.join(' ')).toMatch(/will not follow|not be followed/i)
+  })
+
+  test('video results land on the canvas as video items while pictureItemsOf stays images only', async () => {
+    const videoAsset =
+      'asset:sha256:5555555555555555555555555555555555555555555555555555555555555555'
+    const posterAsset =
+      'asset:sha256:6666666666666666666666666666666666666666666666666666666666666666'
+    const imageAsset =
+      'asset:sha256:7777777777777777777777777777777777777777777777777777777777777777'
+    const mixedOutputs: Array<ProgramOutput> = [
+      {
+        name: 'render',
+        nodeId: 'render',
+        port: 'video',
+        kind: 'media',
+        value: {
+          assetId: videoAsset,
+          mediaType: 'video/mp4',
+          width: 1920,
+          height: 1080,
+          durationS: 28.5,
+          posterAssetId: posterAsset,
+        },
+      },
+      {
+        name: 'still',
+        nodeId: 'still',
+        port: 'image',
+        kind: 'media',
+        value: {
+          assetId: imageAsset,
+          mediaType: 'image/png',
+        },
+      },
+      {
+        name: 'unknown',
+        nodeId: 'unknown',
+        port: 'out',
+        kind: 'media',
+        value: {
+          assetId: 'asset:sha256:8888',
+          mediaType: 'application/x-unknown',
+        },
+      },
+    ]
+
+    // pictureItemsOf MUST remain images only.
+    const pictures = pictureItemsOf(mixedOutputs)
+    expect(pictures).toHaveLength(1)
+    expect(pictures[0]?.kind).toBe('image/png')
+    expect(pictures[0]?.body).toEqual({ at: 'ref', uri: imageAsset })
+
+    // videoItemsOf MUST return video items only.
+    const videos = videoItemsOf(mixedOutputs)
+    expect(videos).toHaveLength(1)
+    expect(videos[0]?.kind).toBe('video/mp4')
+    expect(videos[0]?.body).toEqual({ at: 'ref', uri: videoAsset })
+    expect(videos[0]?.meta?.posterAssetId).toBe(posterAsset)
+
+    // Materializing a finished video program run lands a video item on the canvas.
+    const host = createLocalHost({ delayMs: 0 })
+    const videoPart: ProgramRunPart = {
+      ...EDIT_PART,
+      name: 'Blender turntable',
+      effects: [],
+      outputs: [],
+    }
+    const videoRun: RunResult = {
+      run_id: 'run-video-1',
+      program_id: 'content-1',
+      status: 'finished',
+      outputs: [mixedOutputs[0]!],
+      effects: [],
+    }
+    const built = buildPatchFromProgramRun({
+      part: videoPart,
+      program: makeProgram({ nodes: [] }),
+      runResult: videoRun,
+    })
+    expect(built.patch.nodes).toHaveLength(1)
+    expect(built.patch.nodes[0]?.op).toBe('input')
+    expect(built.patch.nodes[0]?.params?.items).toEqual([
+      expect.objectContaining({
+        kind: 'video/mp4',
+        body: { at: 'ref', uri: videoAsset },
+      }),
+    ])
+
+    const materialized = await materializeProgramRunOnCanvas({
+      part: videoPart,
+      program: makeProgram({ nodes: [] }),
+      runResult: videoRun,
+      send: host.send,
+    })
+    expect(materialized.patchId).toBeTruthy()
+    expect(materialized.failed).toEqual([])
   })
 })

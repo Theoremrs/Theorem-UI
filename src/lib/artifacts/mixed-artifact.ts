@@ -7,6 +7,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
 import { mixedKey } from '@/lib/program/media-api'
+import { readSources } from '@/lib/program/media-contracts'
 import type { ProgramRunPart } from '@/lib/program/media-contracts'
 import type {
   ArtifactFeedbackItem,
@@ -61,9 +62,10 @@ export function wireToMixedArtifactModel(
       label: titleCaseSlot(slot.slotId),
       assetId: slot.assetId,
       contentUrl:
-        (slot as { contentUrl?: string }).contentUrl ??
+        slot.contentUrl ??
         `/api/media/v1/assets/${encodeURIComponent(slot.assetId)}`,
-      mediaType: 'image/png',
+      mediaType: slot.mediaType ?? 'image/png',
+      posterAssetId: slot.posterAssetId,
       prompt: slot.prompt,
       modelId: DEFAULT_IMAGE_MODEL_ID,
       generationId: slot.generationId,
@@ -94,6 +96,8 @@ export function wireToMixedArtifactModel(
     }),
   )
 
+  const sources = readSources(wire.sources)
+
   return {
     artifactId: wire.artifactId,
     title: wire.title,
@@ -101,6 +105,7 @@ export function wireToMixedArtifactModel(
     proceduralSource: wire.proceduralSource,
     parameters,
     mediaSlots,
+    ...(sources.length > 0 ? { sources } : {}),
     feedback,
   }
 }

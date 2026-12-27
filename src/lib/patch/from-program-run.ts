@@ -5,12 +5,13 @@
 // heterogeneous/chained multi-effect graphs, and per-node output adoptions.
 import { loadProgram } from '@/lib/program/api'
 import type { ProgramDefinition, ProgramNode } from '@/lib/program/contracts'
-import { mediaValue } from '@/lib/program/media-contracts'
+import { mediaValue, videoValue } from '@/lib/program/media-contracts'
 import type {
   EffectQuote,
   ProgramOutput,
   ProgramRunPart,
   RunResult,
+  VideoValue,
 } from '@/lib/program/media-contracts'
 import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 import { adoptProgramRun, createPatch } from './api'
@@ -159,6 +160,55 @@ function assetItem(assetId: string, label: string): Item {
         `/api/media/v1/assets/${encodeURIComponent(assetId)}`,
     },
   }
+}
+
+/** Turn a video output value into a canvas video item playable by ItemPreview. */
+export function videoItem(video: VideoValue, label: string): Item {
+  const posterUrl = video.posterAssetId
+    ? (assetUrl(video.posterAssetId) ??
+      `/api/media/v1/assets/${encodeURIComponent(video.posterAssetId)}`)
+    : undefined
+  return {
+    kind: video.mediaType,
+    body: {
+      at: 'ref',
+      uri: video.assetId,
+      ...(video.byteLength !== undefined ? { bytes: video.byteLength } : {}),
+    },
+    meta: {
+      name: label,
+      mediaType: video.mediaType,
+      contentUrl:
+        assetUrl(video.assetId) ??
+        `/api/media/v1/assets/${encodeURIComponent(video.assetId)}`,
+      ...(video.posterAssetId
+        ? { posterAssetId: video.posterAssetId, posterUrl: posterUrl! }
+        : {}),
+      ...(video.width !== undefined ? { width: video.width } : {}),
+      ...(video.height !== undefined ? { height: video.height } : {}),
+      ...(video.durationS !== undefined ? { durationS: video.durationS } : {}),
+      ...(video.fps !== undefined ? { fps: video.fps } : {}),
+      ...(video.frameCount !== undefined
+        ? { frameCount: video.frameCount }
+        : {}),
+      ...(video.codec ? { codec: video.codec } : {}),
+    },
+  }
+}
+
+/** The video outputs a run made, as canvas video items. Never returns images. */
+export function videoItemsOf(
+  outputs: ReadonlyArray<ProgramOutput>,
+): Array<Item> {
+  const items: Array<Item> = []
+  for (const output of outputs) {
+    const value = videoValue(output.value)
+    if (!value) continue
+    items.push(
+      videoItem(value, output.name || `Video ${items.length + 1}`),
+    )
+  }
+  return items
 }
 
 function readParamString(
@@ -441,13 +491,17 @@ function resolveEffect(args: {
   }
 }
 
-/** Build an editable Patch representing a conversational image generation or edit run. */
+/** Build an editable Patch representing a conversational media or video run. */
 export function buildPatchFromProgramRun(args: {
   part: ProgramRunPart
   program?: ProgramDefinition
+  runResult?: RunResult
 }): BuiltPatchFromProgramRun {
-  const { part, program } = args
+  const { part, program, runResult } = args
   const nodeById = new Map((program?.nodes ?? []).map((n) => [n.id, n]))
+  const videoOutputs = videoItemsOf(
+    runResult?.outputs.length ? runResult.outputs : part.outputs,
+  )
 
   // Discover media effects from part.effects, or fall back to program.nodes in topological order.
   let rawEffects: Array<EffectQuote> = part.effects.filter((effect) => {
@@ -488,6 +542,28 @@ export function buildPatchFromProgramRun(args: {
   }
 
   if (rawEffects.length === 0) {
+    if (videoOutputs.length > 0) {
+      const primaryNodeId = 'video'
+      return {
+        patch: {
+          id: '',
+          title: part.name || 'Media canvas',
+          nodes: [
+            {
+              id: primaryNodeId,
+              op: 'input',
+              label: part.name || 'Video',
+              params: { items: videoOutputs },
+              ui: { x: 40, y: 40 },
+            },
+          ],
+          wires: [],
+        },
+        primaryNodeId,
+        adoptions: [],
+        warnings: [],
+      }
+    }
     throw new Error(
       'This program run has no image generation or editing blocks to open on the canvas.',
     )
@@ -507,6 +583,35 @@ export function buildPatchFromProgramRun(args: {
   const warnings: Array<string> = []
   const nodes: Array<Node> = []
   const wires: Array<Wire> = []
+
+  const withVideos = (
+    built: BuiltPatchFromProgramRun,
+  ): BuiltPatchFromProgramRun => {
+    if (videoOutputs.length === 0) return built
+    const maxX = Math.max(
+      40,
+      ...built.patch.nodes.map((n) => {
+        const ui = n.ui as { x?: unknown } | undefined
+        return typeof ui?.x === 'number' ? ui.x : 40
+      }),
+    )
+    return {
+      ...built,
+      patch: {
+        ...built.patch,
+        nodes: [
+          ...built.patch.nodes,
+          {
+            id: 'video-output',
+            op: 'input',
+            label: 'Video',
+            params: { items: videoOutputs },
+            ui: { x: maxX + 380, y: 80 },
+          },
+        ],
+      },
+    }
+  }
 
   // Case 1: Homogeneous independent batch (N >= 2 edits with identical params, 0 refs, no inter-effect links).
   const first = resolvedEffects[0]!
@@ -586,7 +691,7 @@ export function buildPatchFromProgramRun(args: {
       ui: { x: 400, y: 80 },
     })
 
-    return {
+    return withVideos({
       patch: {
         id: '',
         title: part.name || 'Media canvas',
@@ -597,7 +702,7 @@ export function buildPatchFromProgramRun(args: {
       // Omit programNodeId so adopt_program_run adopts all N batch outputs onto `gen`.
       adoptions: [{ patchNodeId: primaryNodeId }],
       warnings,
-    }
+    })
   }
 
   // Case 2: Single effect.
@@ -695,7 +800,7 @@ export function buildPatchFromProgramRun(args: {
       ui: { x: 400, y: 80 },
     })
 
-    return {
+    return withVideos({
       patch: {
         id: '',
         title: part.name || 'Media canvas',
@@ -705,7 +810,7 @@ export function buildPatchFromProgramRun(args: {
       primaryNodeId,
       adoptions: [{ patchNodeId: primaryNodeId, programNodeId: effect.nodeId }],
       warnings,
-    }
+    })
   }
 
   // Case 3: Heterogeneous or chained multi-effect topology.
@@ -862,7 +967,7 @@ export function buildPatchFromProgramRun(args: {
   })
 
   const primaryNodeId = adoptions.at(-1)!.patchNodeId
-  return {
+  return withVideos({
     patch: {
       id: '',
       title: part.name || 'Media canvas',
@@ -872,7 +977,7 @@ export function buildPatchFromProgramRun(args: {
     primaryNodeId,
     adoptions,
     warnings,
-  }
+  })
 }
 
 export type MaterializedProgramRun = {
@@ -955,6 +1060,7 @@ export async function materializeProgramRunOnCanvas(args: {
   const { patch, adoptions, warnings } = buildPatchFromProgramRun({
     part: args.part,
     program,
+    runResult: args.runResult,
   })
   const created = await createPatch(
     {

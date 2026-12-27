@@ -8,6 +8,7 @@ import {
   SCENE_PART,
 } from '@/components/chat/scene-model'
 import type { Scene } from '@/components/chat/scene-model'
+import { readSources } from '@/lib/program/media-contracts'
 import type { MixedArtifactWire } from '@/lib/tracker/api'
 import { parseNotebookForm } from '@/lib/notebooks/forms'
 import type { NotebookForm } from '@/lib/notebooks/forms'
@@ -227,6 +228,9 @@ export function readMixedArtifactPart(
     mediaSlots: object(
       rawArtifact.mediaSlots,
     ) as MixedArtifactWire['mediaSlots'],
+    ...(Array.isArray(rawArtifact.sources)
+      ? { sources: readSources(rawArtifact.sources) }
+      : {}),
     revision: revisionNum,
     feedback: Array.isArray(rawArtifact.feedback)
       ? (rawArtifact.feedback as MixedArtifactWire['feedback'])

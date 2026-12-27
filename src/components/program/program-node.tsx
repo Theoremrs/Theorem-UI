@@ -15,6 +15,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import type { NodeProps } from '@xyflow/react'
 import type { ReactNode } from 'react'
 import { BaseHandle } from '@/components/base-handle'
+import { VideoPlayer } from '@/components/assistant-ui/elements/media-player'
 import { Button } from '@/components/ui/button'
 import {
   BaseNode,
@@ -49,7 +50,15 @@ import type {
   ProgramNode,
   ProgramPort,
 } from '@/lib/program/contracts'
-import { blockedBy } from '@/lib/program/media-contracts'
+import { assetUrl } from '@/lib/program/media-api'
+import {
+  assetMediaKind,
+  blockedBy,
+  downloadFilename,
+  unsupportedMediaType,
+  videoValue,
+} from '@/lib/program/media-contracts'
+import { videoRatio } from './source-assets'
 import { useOperations } from '@/lib/program/operations'
 import {
   declaredParameters,
@@ -331,6 +340,9 @@ function NodeFrame({
   const openInspector = useWorkbenchUi((s) => s.openInspector)
   const setHoveredNodeId = useWorkbenchUi((s) => s.setHoveredNodeId)
   const outcome = useProgramDoc((doc) => doc.outcomes[id])
+  const nodeProgress = useProgramDoc((doc) =>
+    doc.runProgress?.nodeId === id ? doc.runProgress : null,
+  )
   const Mark = ProgramKindMark[node.kind]
   const family = operatorFamilyBadge(node)
   const state = liveness === 'dormant' ? undefined : LIVENESS[liveness]
@@ -410,7 +422,7 @@ function NodeFrame({
           <Mark className="size-3.5" />
         </span>
         <BaseNodeHeaderTitle className="min-w-0 truncate text-xs font-medium tracking-tight text-ink">
-          {node.contract?.name || id}
+          {node.contract.name || id}
         </BaseNodeHeaderTitle>
         {node.muted && (
           <span
@@ -482,7 +494,7 @@ function NodeFrame({
             type="button"
             size="icon-xs"
             variant="ghost"
-            aria-label={`Inspect ${node.contract?.name || id}`}
+            aria-label={`Inspect ${node.contract.name || id}`}
             title="Inspect operator"
             className="nodrag -mr-1 size-5 text-ink-muted hover:text-ink"
             onClick={(event) => {
@@ -494,16 +506,64 @@ function NodeFrame({
           </Button>
         )}
       </BaseNodeHeader>
-      {/* ComfyUI-inspired live execution progress strip directly under the header */}
-      {isExecuting && (
-        <div
-          data-slot="node-progress-bar"
-          aria-label="Executing operator"
-          className="relative h-1 w-full overflow-hidden bg-primary/15"
-        >
-          <span className="block h-full w-2/3 animate-pulse rounded-r-full bg-primary" />
-        </div>
-      )}
+      {/* Live execution progress strip directly under the header */}
+      {isExecuting &&
+        (() => {
+          const determinate = Boolean(
+            nodeProgress &&
+              Number.isFinite(nodeProgress.total) &&
+              nodeProgress.total > 0,
+          )
+          const done =
+            determinate && nodeProgress
+              ? Math.max(0, Math.min(nodeProgress.done, nodeProgress.total))
+              : undefined
+          const progressName = `${node.contract.name || id} progress`
+          if (nodeProgress) {
+            const valueText =
+              nodeProgress.note ??
+              (determinate && done !== undefined
+                ? `${done} of ${nodeProgress.total}`
+                : 'Running')
+            return (
+              <div
+                data-slot="node-progress-bar"
+                className="flex flex-col gap-1 border-t border-separator/60 bg-primary/5 px-2.5 py-1.5"
+              >
+                <progress
+                  aria-label={progressName}
+                  aria-valuetext={valueText}
+                  value={done}
+                  max={determinate ? nodeProgress.total : undefined}
+                  className="block h-1.5 w-full overflow-hidden rounded-full accent-primary motion-reduce:animate-none"
+                />
+                {(nodeProgress.note || (determinate && done !== undefined)) && (
+                  <p className="flex items-center justify-between gap-2 font-sans text-[11px] text-ink-muted tabular-nums">
+                    <span className="min-w-0 truncate text-ink">
+                      {nodeProgress.note ?? `${done} of ${nodeProgress.total}`}
+                    </span>
+                    {determinate && done !== undefined && (
+                      <span className="shrink-0">
+                        {Math.round((done / nodeProgress.total) * 100)}%
+                      </span>
+                    )}
+                  </p>
+                )}
+              </div>
+            )
+          }
+          return (
+            <div
+              data-slot="node-progress-bar"
+              className="relative h-1 w-full overflow-hidden bg-primary/15"
+            >
+              <progress
+                aria-label={`Executing ${node.contract.name || id}`}
+                className="block h-full w-full overflow-hidden accent-primary motion-reduce:animate-none"
+              />
+            </div>
+          )
+        })()}
       {state && (
         <p className="flex items-center gap-1.5 px-3 pb-1 text-[11px] text-ink-muted">
           <span className={cn('size-1.5 rounded-full', state.className)} />
@@ -595,7 +655,7 @@ export const ProgramNodeView = memo(function ProgramNodeView({
       zoomTier={zoomTier}
       onFocusCapture={() => setFocusedInside(true)}
       onBlurCapture={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
           setFocusedInside(false)
         }
       }}
@@ -738,7 +798,122 @@ function NodeOutputPreview({
     )
   }
 
-  // 1b. Direct durable media asset preview (image_transform / image_generate / image_edit / condition_image)
+  // 1b. Video asset preview (poster + play controls, matching download extension)
+  const video = videoValue(raw)
+  if (video) {
+    const videoSrc =
+      typeof raw.contentUrl === 'string'
+        ? raw.contentUrl
+        : assetUrl(video.assetId)
+    const posterSrc = video.posterAssetId
+      ? assetUrl(video.posterAssetId)
+      : undefined
+    const filename = downloadFilename(nodeId, video.mediaType)
+    return (
+      <div
+        data-slot="node-output-preview"
+        data-stale={stale ? 'true' : undefined}
+        className="border-t border-separator/80 px-2.5 py-2"
+      >
+        {stale && !compact && (
+          <div
+            data-slot="node-output-stale-banner"
+            className="mb-1.5 flex items-center justify-between gap-1.5 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1 font-sans text-[10px] font-medium text-amber-600 dark:text-amber-300"
+          >
+            <span>Previous result · Inputs changed</span>
+            {runId && (
+              <span className="shrink-0 opacity-80 tabular-nums">
+                #{runId.slice(-6)}
+              </span>
+            )}
+          </div>
+        )}
+        <div
+          className={cn(
+            'group/preview relative overflow-hidden rounded border bg-sheet',
+            stale ? 'border-amber-500/40' : 'border-separator/70',
+          )}
+        >
+          {compact ? (
+            <video
+              src={videoSrc}
+              poster={posterSrc}
+              muted
+              playsInline
+              preload="metadata"
+              aria-label={video.assetId}
+              className="max-h-24 w-full object-contain"
+            />
+          ) : (
+            <VideoPlayer
+              src={videoSrc}
+              poster={posterSrc}
+              title={nodeId}
+              durationMs={
+                video.durationS !== undefined ? video.durationS * 1000 : undefined
+              }
+              ratio={videoRatio(video.width, video.height)}
+              className="nodrag"
+            />
+          )}
+          {!compact && (
+            <div className="nodrag invisible absolute top-1.5 right-1.5 flex items-center gap-1 group-focus-within/preview:visible group-hover/preview:visible">
+              <a
+                href={videoSrc}
+                download={filename}
+                onClick={(event) => event.stopPropagation()}
+                aria-label={`Download ${nodeId} video`}
+                title="Download video"
+                className="inline-flex size-6 items-center justify-center rounded-md border border-separator bg-raised/92 text-ink shadow-sm backdrop-blur-xs transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+              >
+                <Download className="size-3" />
+              </a>
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  useWorkbenchUi.getState().requestSplitOutput(nodeId)
+                }}
+                aria-label={`View ${nodeId} in Split output`}
+                title="Open live output in Split view"
+                className="inline-flex size-6 items-center justify-center rounded-md border border-separator bg-raised/92 text-ink shadow-sm backdrop-blur-xs transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+              >
+                <SplitSquareHorizontal className="size-3" />
+              </button>
+            </div>
+          )}
+        </div>
+        {!compact && (
+          <div className="mt-1 flex items-center justify-between gap-1 font-sans text-[11px] text-ink-muted tabular-nums">
+            <span className="truncate" title={video.assetId}>
+              {video.width && video.height
+                ? `${video.width} × ${video.height}`
+                : video.mediaType}
+              {video.fps !== undefined ? ` · ${video.fps} fps` : ''}
+            </span>
+            <ViewOutputButton nodeId={nodeId} />
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  // 1c. Unsupported asset mediaType: refuse by name, never hand to <img>
+  const unknownMediaType = unsupportedMediaType(raw)
+  if (unknownMediaType) {
+    return (
+      <div
+        data-slot="node-output-preview"
+        className="border-t border-separator/80 px-2.5 py-2"
+      >
+        <p role="alert" className="font-sans text-[11px] text-destructive">
+          Unsupported media type: {unknownMediaType}
+        </p>
+      </div>
+    )
+  }
+
+  // 1d. Direct durable image asset preview (image_transform / image_generate / image_edit / condition_image)
   const directContentUrl =
     typeof raw.contentUrl === 'string'
       ? raw.contentUrl
@@ -818,15 +993,12 @@ function NodeOutputPreview({
             <div className="nodrag invisible absolute top-1.5 right-1.5 flex items-center gap-1 group-focus-within/preview:visible group-hover/preview:visible">
               <a
                 href={directContentUrl}
-                download={`${nodeId}.${
-                  raw.mediaType === 'image/jpeg'
-                    ? 'jpg'
-                    : raw.mediaType === 'image/webp'
-                      ? 'webp'
-                      : raw.mediaType === 'image/gif'
-                        ? 'gif'
-                        : 'png'
-                }`}
+                download={downloadFilename(
+                  nodeId,
+                  typeof raw.mediaType === 'string'
+                    ? raw.mediaType
+                    : 'image/png',
+                )}
                 onClick={(event) => event.stopPropagation()}
                 aria-label={`Download ${nodeId} original image`}
                 title="Download original image"
@@ -902,6 +1074,13 @@ function NodeOutputPreview({
     const firstSlot = slots[0]
     const slotAssetId =
       typeof firstSlot?.assetId === 'string' ? firstSlot.assetId : undefined
+    const slotMediaType =
+      typeof firstSlot?.mediaType === 'string' ? firstSlot.mediaType : undefined
+    const slotKind = assetMediaKind(slotMediaType)
+    const slotPosterId =
+      typeof firstSlot?.posterAssetId === 'string'
+        ? firstSlot.posterAssetId
+        : undefined
     const slotSrc =
       typeof firstSlot?.contentUrl === 'string'
         ? firstSlot.contentUrl
@@ -920,11 +1099,39 @@ function NodeOutputPreview({
       >
         {slotSrc ? (
           <div className="mb-1.5 overflow-hidden rounded border border-separator/70 bg-sheet">
-            <img
-              src={slotSrc}
-              alt={String(mixedArt.title ?? mixedArt.artifactId)}
-              className={compact ? 'max-h-20 w-full object-cover' : 'max-h-32 w-full object-cover'}
-            />
+            {slotKind === 'video' ? (
+              <video
+                src={slotSrc}
+                poster={slotPosterId ? assetUrl(slotPosterId) : undefined}
+                controls={!compact}
+                muted={compact}
+                playsInline
+                preload="metadata"
+                aria-label={String(mixedArt.title ?? mixedArt.artifactId)}
+                className={
+                  compact
+                    ? 'max-h-20 w-full object-cover'
+                    : 'nodrag max-h-32 w-full object-contain'
+                }
+              />
+            ) : slotKind === 'unsupported' ? (
+              <p
+                role="alert"
+                className="p-2 font-sans text-[11px] text-destructive"
+              >
+                Unsupported media type: {slotMediaType}
+              </p>
+            ) : (
+              <img
+                src={slotSrc}
+                alt={String(mixedArt.title ?? mixedArt.artifactId)}
+                className={
+                  compact
+                    ? 'max-h-20 w-full object-cover'
+                    : 'max-h-32 w-full object-cover'
+                }
+              />
+            )}
           </div>
         ) : null}
         {!compact && (
@@ -1336,7 +1543,7 @@ export const SchemaNodeView = memo(function SchemaNodeView({
       zoomTier={zoomTier}
       onFocusCapture={() => setFocusedInside(true)}
       onBlurCapture={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
           setFocusedInside(false)
         }
       }}

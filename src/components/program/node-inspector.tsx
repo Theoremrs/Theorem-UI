@@ -52,6 +52,7 @@ import {
   blockedBy,
   mediaValue,
   mixedValue,
+  videoValue,
 } from '@/lib/program/media-contracts'
 import { useOperations } from '@/lib/program/operations'
 import { affectedNeighborhood } from '@/lib/program/compute'
@@ -473,7 +474,7 @@ function Output({ inspection }: { inspection: ProgramNodeInspection }) {
   const value = output?.storage === 'inline' ? output.value : undefined
   const kind = mixedValue(value)
     ? 'mixed_artifact'
-    : mediaValue(value)
+    : mediaValue(value) || videoValue(value)
       ? 'media'
       : undefined
   return (
@@ -874,10 +875,12 @@ export function NodeInspector() {
     doc.selected ? doc.receipt?.inspections[doc.selected] : undefined,
   )
   const runtimeReceipt = useProgramDoc((doc) =>
-    doc.selected ? doc.receipt?.runtime_receipts?.[doc.selected] : undefined,
+    doc.selected ? doc.receipt?.runtime_receipts[doc.selected] : undefined,
   )
   const refusal = useProgramDoc((doc) =>
-    doc.run?.failureNode === doc.selected ? doc.run?.failure : undefined,
+    doc.run && doc.run.failureNode === doc.selected
+      ? doc.run.failure
+      : undefined,
   )
   const advisory = useProgramDoc((doc) => doc.program?.authority === 'advisory')
   const patchNode = useProgramDoc((doc) => doc.patchNode)
@@ -900,7 +903,7 @@ export function NodeInspector() {
   return (
     <div key={node.id}>
       <Section
-        title={node.contract?.name || formatDisplayLabel(node.id)}
+        title={node.contract.name || formatDisplayLabel(node.id)}
         action={
           <Button size="xs" variant="ghost" onClick={() => removeNode(node.id)}>
             Delete
