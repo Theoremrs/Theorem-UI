@@ -101,6 +101,7 @@ import {
   shouldSuppressLocalPersistence,
   memoryTurnOptions,
   noteIncognitoConflict,
+  privateSession,
   useActiveMemoryFork,
   useIncognitoMode,
 } from './memory-session'
@@ -1134,6 +1135,8 @@ function useTheoremThreadRuntime() {
           // otherwise the composer's references go, unless the turn is a run's own input.
           const given = options.runConfig.custom?.theoremContextReferences as TheoremContextReference[] | undefined
           const { id: localId, remoteId: existingId } = aui.threadListItem.getState()
+          // Read now: the message belongs to the session it was submitted in.
+          const session = privateSession(localId, existingId)
           const recipient = agentTurnOptions(existingId ?? localId, localId)
           const draft = recipientDraftKey(localId, recipient.agent ?? null)
           const composerRefs = given ?? (options.runConfig.custom?.theoremRunInput === true
@@ -1180,6 +1183,8 @@ function useTheoremThreadRuntime() {
           const configured = custom.theoremTurnOptions as Record<string,unknown> | undefined
           // The composer's context, Web, Plan and Code mode toggles, client surface and connection choice, read at each send like the model pick.
           // The skills picked in the draft ride as structured ids, so the harness loads them.
+          // Nothing typed in a session that has since ended goes out, as anything.
+          if (session && ((await session.over()) || options.abortSignal.aborted)) return
           const draftText = options.messages.at(-1)?.content.map((part) => part.type === 'text' ? part.text : '').join('\n') ?? ''
           const added = {...(references.length ? {contextReferences:references} : {}),...webTurnOptions(),...planningTurnOptions(localId,remoteId),...codingTurnOptions(localId,remoteId),...memoryTurnOptions(localId,remoteId),...clientSurfaceTurnOptions(),...connectionTurnOptions(localId,remoteId),...skillTurnOptions(draftText),...generationTurnOptions(remoteId),...recipient,...style}
           const composed = Object.keys(added).length ? {

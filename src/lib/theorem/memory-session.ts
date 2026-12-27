@@ -4,7 +4,7 @@ import { TheoremError } from '@theoremharness/sdk'
 import { create } from 'zustand'
 import { cachedCsrfToken, subscribeOwnerChange } from './client'
 import { closeIncognitoSession } from './memory'
-import { dismissRunInput, useRunInputs } from './run-input-store'
+import { dropPrivateRunInputs } from './run-input-store'
 import type { ForkIsolationMode } from './memory'
 
 export interface ActiveMemoryFork {
@@ -116,6 +116,59 @@ export function activeForkFor(
   return fork && !isExpired(fork) ? fork : null
 }
 
+/** How many private sessions each thread has ended, and the ones closing now. */
+const endedSessions = new Map<string, number>()
+const closing = new Map<string, Promise<void>>()
+
+/** A new chat's Incognito moves to its durable id before the chat's state has it. */
+export function isPrivateThread(threadKey: string | undefined): boolean {
+  if (!threadKey) return false
+  const { byThread, movedTo } = useIncognitoMode.getState()
+  return (
+    byThread[threadKey] === true || byThread[movedTo[threadKey] ?? ''] === true
+  )
+}
+
+/** The ids one chat's session can be held under. */
+const sessionKeys = (localId: string, remoteId?: string) => [
+  ...new Set([
+    localId,
+    useIncognitoMode.getState().movedTo[localId] ?? localId,
+    remoteId ?? localId,
+  ]),
+]
+
+/**
+ * The private session something was typed in, held from that moment. `over`
+ * waits for a cleanup in progress and says whether the session has ended since,
+ * in which case what was typed is dropped, never sent.
+ */
+export function privateSession(localId: string, remoteId?: string) {
+  if (!isPrivateThread(localId) && !isPrivateThread(remoteId)) return
+  const ended = () =>
+    sessionKeys(localId, remoteId).reduce(
+      (total, key) => total + (endedSessions.get(key) ?? 0),
+      0,
+    )
+  const then = ended()
+  return {
+    async over() {
+      for (const key of sessionKeys(localId, remoteId))
+        await closing.get(key)?.catch(() => undefined)
+      return ended() !== then
+    },
+  }
+}
+
+/** What a chat's run-input queue needs to know about its session. */
+export const inputPrivacy = (
+  localId: string,
+  remoteId: () => string | undefined,
+) => ({
+  current: () => isPrivateThread(localId) || isPrivateThread(remoteId()),
+  ending: () => sessionKeys(localId, remoteId()).some((key) => closing.has(key)),
+})
+
 /** Whether local durable draft or send-recovery storage must be suppressed for this thread. */
 export function shouldSuppressLocalPersistence(
   threadKey: string | undefined,
@@ -164,7 +217,9 @@ function collectStorageKeys(storage: Storage): string[] {
 
 /** Destroys transient Incognito state for a thread on exit/close without queuing catch-up. */
 export function clearIncognitoSession(threadKey: string): void {
+  endedSessions.set(threadKey, (endedSessions.get(threadKey) ?? 0) + 1)
   useIncognitoMode.getState().set(threadKey, false)
+  dropPrivateRunInputs()
   if (typeof window === 'undefined') return
   try {
     const storage = window.sessionStorage
@@ -188,45 +243,42 @@ const withoutKey = (key: string) => (state: IncognitoState) => ({
  * state. If the server cannot be reached the thread stays in Incognito, so a
  * person is never told it ended when it did not.
  */
-export async function endIncognito(threadKey: string): Promise<void> {
-  if (useIncognitoMode.getState().live[threadKey]) {
-    await closeIncognitoSession(threadKey)
-  }
-  useIncognitoMode.setState(withoutKey(threadKey))
-  clearIncognitoSession(threadKey)
+export function endIncognito(threadKey: string): Promise<void> {
+  const running = closing.get(threadKey)
+  if (running) return running
+  const done = (async () => {
+    if (useIncognitoMode.getState().live[threadKey]) {
+      await closeIncognitoSession(threadKey)
+    }
+    useIncognitoMode.setState(withoutKey(threadKey))
+    clearIncognitoSession(threadKey)
+  })().finally(() => closing.delete(threadKey))
+  closing.set(threadKey, done)
+  return done
 }
 
 /**
  * Holds the chat as it was when Incognito began, and puts it back when it ends:
- * the private turns, the unsent draft and any message still waiting for a run
- * all go, however it ended.
+ * the private turns and the unsent draft go, however it ended. Messages still
+ * waiting for a run go with the session itself.
  */
 export function bindIncognitoExit(
   runtime: Pick<AssistantRuntime, 'thread'>,
   threadKey: () => string,
   dropDraft: () => void,
 ): () => void {
-  const inputs = () => useRunInputs.getState()[threadKey()] ?? []
-  // The turn can move a new chat's Incognito to its durable id before the chat's state has it.
-  const isPrivate = () => {
-    const key = threadKey()
-    const { byThread, movedTo } = useIncognitoMode.getState()
-    return byThread[key] === true || byThread[movedTo[key] ?? ''] === true
-  }
-  let before: { messages: ReturnType<AssistantRuntime['thread']['export']>; inputs: Set<string> } | undefined
+  const isPrivate = () => isPrivateThread(threadKey())
+  let before: ReturnType<AssistantRuntime['thread']['export']> | undefined
   const follow = () => {
     if (isPrivate()) {
-      before ??= { messages: runtime.thread.export(), inputs: new Set(inputs().map((item) => item.id)) }
+      before ??= runtime.thread.export()
       return
     }
     if (!before) return
     const kept = before
     before = undefined
-    for (const item of inputs()) {
-      if (!kept.inputs.has(item.id)) dismissRunInput(threadKey(), item.id)
-    }
     if (runtime.thread.getState().isRunning) runtime.thread.cancelRun()
-    runtime.thread.import(kept.messages)
+    runtime.thread.import(kept)
     void runtime.thread.composer.reset()
     dropDraft()
   }

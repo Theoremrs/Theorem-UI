@@ -48,6 +48,8 @@ export type PendingRunInput = {
   stopped?: boolean
   /** Appended into a new chat; kept until that send is saved or durable. */
   handoff?: boolean
+  /** Typed in an Incognito session: it leaves with it, and is never stored. */
+  private?: boolean
 }
 
 type RunInputSnapshot = {
@@ -62,6 +64,8 @@ type RunInputSnapshot = {
 
 export type RunInputHost = {
   recipient?: () => string | null
+  /** Whether this chat is in Incognito now, and whether that session is closing. */
+  privacy?: { current: () => boolean; ending: () => boolean }
   snapshot: () => RunInputSnapshot
   refresh: () => Promise<{
     active: boolean
@@ -162,6 +166,14 @@ export function createRunInputQueue(host: RunInputHost) {
   const inFlight = new Set<string>()
   const matchesRecipient = (item: PendingRunInput) =>
     !host.recipient || (item.recipient ?? null) === host.recipient()
+  /**
+   * A message goes out only in the session it was typed in: a private one in its
+   * private session, any other one outside it, and neither while one is closing.
+   */
+  const mayGo = (item: PendingRunInput) =>
+    !host.privacy ||
+    (!host.privacy.ending() &&
+      Boolean(item.private) === host.privacy.current())
   const recipientChanged = 'Choose the original recipient before retrying this message.'
   const attemptId = host.attemptId ?? crypto.randomUUID()
   const activeId = () => {
@@ -206,8 +218,9 @@ export function createRunInputQueue(host: RunInputHost) {
     const threadId = activeId()
     if (host.storage) {
       // A retried message stays here until send recovery or durable history has it.
-      const pending = next.filter((item) => item.handoff || !threadId)
-      const durable = threadId ? next.filter((item) => !item.handoff) : []
+      const storable = next.filter((item) => !item.private)
+      const pending = storable.filter((item) => item.handoff || !threadId)
+      const durable = threadId ? storable.filter((item) => !item.handoff) : []
       const ownedPending = restoredFor === TEMPORARY || items.some((item) => item.handoff)
       const waiting = pendingOf(host)
       if (pending.length) host.storage.setItem(waiting, JSON.stringify({ attemptId, items: pending }))
@@ -349,7 +362,7 @@ export function createRunInputQueue(host: RunInputHost) {
       if (snapshot.active) {
         if (snapshot.runId) {
           for (const item of items) {
-            if (item.state === 'waiting' && matchesRecipient(item)) void send(item, snapshot.runId)
+            if (item.state === 'waiting' && matchesRecipient(item) && mayGo(item)) void send(item, snapshot.runId)
           }
         }
         return
@@ -364,7 +377,7 @@ export function createRunInputQueue(host: RunInputHost) {
         reconcile(receipts)
       }
       if (disposed || host.snapshot().isRunning || host.snapshot().isLoading) return
-      const ready = items.filter((item) => item.state === 'next' || item.state === 'waiting')
+      const ready = items.filter((item) => (item.state === 'next' || item.state === 'waiting') && mayGo(item))
       const next = ready.filter(matchesRecipient)
       const held = new Set(ready.filter((item) => !matchesRecipient(item)).map((item) => item.id))
       if (!ready.length) return
@@ -389,7 +402,7 @@ export function createRunInputQueue(host: RunInputHost) {
     const snapshot = host.snapshot()
     reconcile(snapshot.inputs, true)
     for (const item of items) {
-      if (item.state === 'waiting' && snapshot.runId && matchesRecipient(item)) void send(item, snapshot.runId)
+      if (item.state === 'waiting' && snapshot.runId && matchesRecipient(item) && mayGo(item)) void send(item, snapshot.runId)
     }
     if (items.some((item) => item.state === 'next' || item.state === 'queued' || item.state === 'waiting'))
       void refresh()
@@ -431,13 +444,14 @@ export function createRunInputQueue(host: RunInputHost) {
       publish([...items, {
         id: id ?? crypto.randomUUID(), text, state: 'waiting',
         ...(recipient !== undefined ? { recipient } : {}),
+        ...(host.privacy?.current() ? { private: true } : {}),
       }])
       observe()
       return true
     },
     retry(id: string) {
       const item = items.find((candidate) => candidate.id === id)
-      if (!item || item.state !== 'failed' || disposed) return
+      if (!item || item.state !== 'failed' || disposed || !mayGo(item)) return
       if (item.retryAsTurn) {
         if (!matchesRecipient(item)) {
           update(id, { error: recipientChanged })
@@ -464,6 +478,12 @@ export function createRunInputQueue(host: RunInputHost) {
     dismiss(id: string) {
       if (disposed) return
       publish(items.filter((item) => item.id !== id))
+    },
+    /** Its session ended: whatever was typed in it is gone, however far it had got. */
+    dropPrivate() {
+      if (disposed || host.privacy?.current()) return
+      if (items.some((item) => item.private))
+        publish(items.filter((item) => !item.private))
     },
     dispose() { disposed = true },
   }

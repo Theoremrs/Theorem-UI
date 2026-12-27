@@ -6,7 +6,7 @@ import {
   TERMINAL_RUN_EVENTS,
   theorem,
 } from './client'
-import { createIncognitoAwareStorage } from './memory-session'
+import { createIncognitoAwareStorage, inputPrivacy } from './memory-session'
 import { chosenAgentId, useChosenAgent } from './organization-agents'
 import { createRunInputQueue, inputReceipt, runInputReceipt } from './run-input'
 import { registerRunInputQueue, useRunInputs } from './run-input-store'
@@ -152,6 +152,7 @@ export function bindRunInput(
     changed: (items) => useRunInputs.setState({ [threadKey]: items }),
     describeError,
     attemptId: threadKey,
+    privacy: inputPrivacy(threadKey, threadId),
     savedSend: pendingSendText,
     storage: createIncognitoAwareStorage(
       threadKey,
