@@ -40,7 +40,7 @@ export function OnboardingCard({
     if (document.activeElement === document.body) heading.current?.focus()
   }, [])
   return (
-    <div className="mx-auto flex w-full max-w-xl flex-col items-center px-3 py-3 sm:py-8">
+    <div className="mx-auto flex w-full max-w-[622px] flex-col items-center px-3 py-3 sm:py-8">
       {[...later].reverse().map((step, at) => (
         <div
           key={step.title}
@@ -54,7 +54,7 @@ export function OnboardingCard({
       ))}
       <section
         aria-label={title}
-        className="relative flex w-full flex-col rounded-xl border border-separator bg-background shadow-sm"
+        className="relative flex w-full flex-col rounded-[16px] border border-separator bg-background shadow-sm"
       >
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-separator px-4 py-3">
           <Icon aria-hidden className="size-4 shrink-0 text-ink-muted" />

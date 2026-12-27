@@ -61,6 +61,8 @@ function useFiled(
         .join(', '),
     })),
     pending: found.isPending,
+    /** More is filed than the newest ones read here. */
+    more: found.data?.kind === 'items' && found.data.total > items.length,
     problem: found.error ? describeError(found.error) : undefined,
   }
 }
@@ -172,6 +174,7 @@ function FiledAndRecords({
       <ListTable
         label="items"
         rows={rows}
+        more={filed.more}
         rowId={(row) => row.id}
         rowLabel={(row) => row.title}
         columns={COLUMNS(onOpen)}
@@ -189,7 +192,7 @@ function FiledAndRecords({
             size="xs"
             variant="ghost"
             aria-label="Ask about your history"
-            onClick={() => ask('')}
+            onClick={() => ask(q)}
           >
             <span className="md:hidden">Ask</span>
             <span className="max-md:hidden">Ask about your history</span>

@@ -176,20 +176,26 @@ function SelectionFields({
           onChange={(e) => onChange({ folders: e.target.value })}
         />
       )}
-      <Input
-        size="sm"
-        type="date"
-        aria-label="From date"
-        value={selection.since}
-        onChange={(e) => onChange({ since: e.target.value })}
-      />
-      <Input
-        size="sm"
-        type="date"
-        aria-label="To date"
-        value={selection.until}
-        onChange={(e) => onChange({ until: e.target.value })}
-      />
+      <label className="flex items-center gap-2 text-xs text-ink-muted">
+        <span className="w-9 shrink-0">From</span>
+        <Input
+          size="sm"
+          type="date"
+          aria-label="From date"
+          value={selection.since}
+          onChange={(e) => onChange({ since: e.target.value })}
+        />
+      </label>
+      <label className="flex items-center gap-2 text-xs text-ink-muted">
+        <span className="w-9 shrink-0">To</span>
+        <Input
+          size="sm"
+          type="date"
+          aria-label="To date"
+          value={selection.until}
+          onChange={(e) => onChange({ until: e.target.value })}
+        />
+      </label>
       {showFile && (
         <DropArea file={selection.file} onFile={(file) => onChange({ file })} />
       )}

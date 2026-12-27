@@ -832,6 +832,7 @@ function useSearchText(search?: {
 
 export function ListTable<T>({
   label,
+  more,
   rows,
   groups,
   rowId,
@@ -849,6 +850,8 @@ export function ListTable<T>({
 }: {
   /** The plural the view is of: "sources". */
   label: string
+  /** Some rows were not read, so the count is at least this. */
+  more?: boolean
   rows?: readonly T[]
   groups?: readonly ListGroup<T>[]
   rowId: (row: T) => string
@@ -896,7 +899,7 @@ export function ListTable<T>({
     <>
       <ViewBar
         name={chosen ? chosen.label : `All ${label}`}
-        count={NUMBER.format(drawn.length)}
+        count={`${NUMBER.format(drawn.length)}${more ? '+' : ''}`}
       >
         <span className="min-w-2 flex-1" />
         {actions}
