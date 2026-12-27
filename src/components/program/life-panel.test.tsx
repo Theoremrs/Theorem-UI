@@ -2312,7 +2312,8 @@ test('Stop ends a multi-call sync after the current call and leaves Sync again w
   await waitFor(() => sync.answers.length === 2)
 
   await click(buttonNamed(row(container, 'a')!, 'Stop')!)
-  expect(row(container, 'a')!.textContent).toContain(
+  await says(
+    row(container, 'a')!,
     'Stopping after this batch… 12 messages saved so far.',
   )
   await answerLast(sync, { ingested: 8, more: true })
@@ -2358,7 +2359,7 @@ test('a multi-call sync stops on an error, a sign-in error, or an answer that sa
       return { ingested: 5, more: true, auth_error: 'token expired' }
     },
   })
-  await click(await waitFor(() => buttonNamed(row(c2, 'a')!, 'Sync')))
+  await click(buttonNamed(await waitFor(() => row(c2, 'a')), 'Sync')!)
   await says(c2, 'Not synced: token expired.')
   await act(() => new Promise((done) => setTimeout(done, 20)))
   expect(authCalls).toBe(1)
@@ -2376,7 +2377,7 @@ test('a multi-call sync stops on an error, a sign-in error, or an answer that sa
         : { ingested: 0, updated: 0, more: true }
     },
   })
-  await click(await waitFor(() => buttonNamed(row(c3, 'a')!, 'Sync')))
+  await click(buttonNamed(await waitFor(() => row(c3, 'a')), 'Sync')!)
   await says(c3, 'There is more to fetch. Sync again.')
   await act(() => new Promise((done) => setTimeout(done, 20)))
   expect(zeroCalls).toBe(2)
@@ -2528,4 +2529,275 @@ test('only one sync runs at a time per account and older servers without saved c
     'There is more to fetch. Sync again.',
   )
   expect(row(container, 'a')!.textContent).not.toContain('saved')
+})
+
+test('reopening the panel during an in-flight sync shows progress and Stop, and Stop stops further batches', async () => {
+  const sync = held()
+  const container = await open(
+    { jmap_connections: oneAccount, jmap_sync: sync.tool },
+    { Frame: Tab },
+  )
+  await syncAccount(container, sync)
+  await answerLast(sync, { ingested: 10, more: true })
+  await waitFor(() => sync.answers.length === 2)
+
+  // Close the panel and reopen it while batch 2 is still in flight.
+  await click(buttonNamed(container, 'Other tab')!)
+  expect(row(container, 'a')).toBeUndefined()
+  await click(buttonNamed(container, 'Other tab')!)
+
+  const reopened = await waitFor(() => row(container, 'a'))
+  expect(buttonNamed(reopened, 'Sync')!.disabled).toBe(true)
+  expect(buttonNamed(reopened, 'Stop')).toBeDefined()
+  expect(buttonNamed(reopened, 'Stop')!.disabled).toBe(false)
+  expect(reopened.textContent).toContain('Syncing… 10 messages saved so far.')
+
+  // Pressing Stop in the reopened panel ends the run after batch 2.
+  await click(buttonNamed(reopened, 'Stop')!)
+  await says(reopened, 'Stopping after this batch… 10 messages saved so far.')
+  await answerLast(sync, { ingested: 5, more: true })
+  await waitFor(() => !buttonNamed(row(container, 'a')!, 'Sync')!.disabled)
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+
+  expect(sync.answers.length).toBe(2)
+  expect(row(container, 'a')!.textContent).toContain(
+    'Sync stopped. 15 messages saved.',
+  )
+  expect(row(container, 'a')!.textContent).toContain(
+    'There is more to fetch. Sync again.',
+  )
+})
+
+test('pre-batch bootstrap check stops on principal switch, other-tab tenant switch, or bootstrap failure, and passes MutationGuard', async () => {
+  // 1. Same-tenant principal switch without local query invalidation.
+  let principal = 'alice'
+  const s1 = held()
+  const c1 = await open(
+    { jmap_connections: oneAccount, jmap_sync: s1.tool },
+    {
+      routes: {
+        'GET /api/chat/v1/bootstrap': () => ({
+          schema: 'theorem.chat.bootstrap.v1',
+          tenantId: 't-same',
+          csrfToken: 'csrf-fixture',
+          principalId: principal,
+          projects: { items: [] },
+        }),
+      },
+    },
+  )
+  await syncAccount(c1, s1)
+  principal = 'bob'
+  await answerLast(s1, { ingested: 10, more: true })
+  await says(c1, 'Stopped: signed-in account changed.')
+  await waitFor(() => !buttonNamed(row(c1, 'a')!, 'Sync')!.disabled)
+  expect(s1.answers.length).toBe(1)
+  await cleanup()
+  fake?.restore()
+
+  // 2. Other-tab tenant switch without local pagehide or query invalidation.
+  let tenant = 't-one'
+  const s2 = held()
+  const c2 = await open(
+    { jmap_connections: oneAccount, jmap_sync: s2.tool },
+    {
+      routes: {
+        'GET /api/chat/v1/bootstrap': () => ({
+          schema: 'theorem.chat.bootstrap.v1',
+          tenantId: tenant,
+          csrfToken: 'csrf-fixture',
+          principalId: 'alice',
+          projects: { items: [] },
+        }),
+      },
+    },
+  )
+  await syncAccount(c2, s2)
+  tenant = 't-two'
+  await answerLast(s2, { ingested: 10, more: true })
+  await says(c2, 'Stopped: signed-in account changed.')
+  await waitFor(() => !buttonNamed(row(c2, 'a')!, 'Sync')!.disabled)
+  expect(s2.answers.length).toBe(1)
+  await cleanup()
+  fake?.restore()
+
+  // 3. Fresh bootstrap failure before batch 2 stops with its own short message.
+  let bootCalls = 0
+  const s3 = held()
+  const c3 = await open(
+    { jmap_connections: oneAccount, jmap_sync: s3.tool },
+    {
+      routes: {
+        'GET /api/chat/v1/bootstrap': () => {
+          bootCalls += 1
+          if (bootCalls > 1) return problem(503, 'unavailable', 'auth down')
+          return {
+            schema: 'theorem.chat.bootstrap.v1',
+            tenantId: 't-one',
+            csrfToken: 'csrf-fixture',
+            principalId: 'alice',
+            projects: { items: [] },
+          }
+        },
+      },
+    },
+  )
+  await syncAccount(c3, s3)
+  await answerLast(s3, { ingested: 10, more: true })
+  await says(c3, 'Stopped: could not verify your sign-in.')
+  await waitFor(() => !buttonNamed(row(c3, 'a')!, 'Sync')!.disabled)
+  expect(s3.answers.length).toBe(1)
+  await cleanup()
+  fake?.restore()
+
+  // 4. MutationGuard blocks a 403 CSRF retry if the signed-in person changed.
+  let guardPrincipal = 'alice'
+  let syncAttempts = 0
+  const c4 = await open(
+    {
+      jmap_connections: oneAccount,
+      jmap_sync: () => {
+        syncAttempts += 1
+        guardPrincipal = 'bob'
+        return problem(403, 'csrf_invalid', 'stale csrf')
+      },
+    },
+    {
+      routes: {
+        'GET /api/chat/v1/bootstrap': () => ({
+          schema: 'theorem.chat.bootstrap.v1',
+          tenantId: 't-one',
+          csrfToken: `csrf-${guardPrincipal}`,
+          principalId: guardPrincipal,
+          projects: { items: [] },
+        }),
+      },
+    },
+  )
+  await click(buttonNamed(await waitFor(() => row(c4, 'a')), 'Sync')!)
+  await says(c4, 'The canvas account changed before the request could finish.')
+  expect(syncAttempts).toBe(1)
+})
+
+test('pre-batch fresh jmap_connections read stops on remote disconnect, auth_refused, or list failure', async () => {
+  // 1. Remote disconnect in another window without local query invalidation.
+  let status = 'healthy'
+  const s1 = held()
+  const c1 = await open({
+    jmap_connections: () => ({ connections: [mailAccount('a', status)] }),
+    jmap_sync: s1.tool,
+  })
+  await syncAccount(c1, s1)
+  status = 'disconnected'
+  await answerLast(s1, { ingested: 10, more: true })
+  await says(c1, 'Disconnected')
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(s1.answers.length).toBe(1)
+  await cleanup()
+  fake?.restore()
+
+  // 2. Fresh row reporting auth_refused stops before batch 2.
+  let authStatus = 'auth_refused'
+  const s2 = held()
+  const c2 = await open({
+    jmap_connections: () => ({ connections: [mailAccount('a', authStatus)] }),
+    jmap_sync: s2.tool,
+  })
+  await syncAccount(c2, s2)
+  await answerLast(s2, { ingested: 10, more: true })
+  await waitFor(() => !buttonNamed(row(c2, 'a')!, 'Sync')!.disabled)
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(s2.answers.length).toBe(1)
+  authStatus = 'healthy'
+  await cleanup()
+  fake?.restore()
+
+  // 3. Fresh jmap_connections failure before batch 2 stops with its own short message.
+  let listCalls = 0
+  const s3 = held()
+  const c3 = await open({
+    jmap_connections: () => {
+      listCalls += 1
+      if (listCalls === 2) return refused(500, 'connections unavailable')()
+      return { connections: [mailAccount('a', 'healthy')] }
+    },
+    jmap_sync: s3.tool,
+  })
+  await syncAccount(c3, s3)
+  await answerLast(s3, { ingested: 10, more: true })
+  await says(c3, 'Stopped: could not check this mail account.')
+  await waitFor(() => !buttonNamed(row(c3, 'a')!, 'Sync')!.disabled)
+  expect(s3.answers.length).toBe(1)
+})
+
+test('a failed or timed-out mail sync batch still refreshes mail accounts and arrivals', async () => {
+  let status = 'connected'
+  let arrivals: Array<{
+    row_id: string
+    decided_at: string
+    title: string
+    route: { class: string; kind: string; item_id: string; evidence: object }
+  }> = []
+  const container = await open({
+    jmap_connections: () => ({ connections: [mailAccount('a', status)] }),
+    life_gate_log: () => ({ entries: arrivals }),
+    jmap_sync: () => {
+      status = 'more_to_fetch'
+      arrivals = [
+        {
+          row_id: 'g-partial',
+          decided_at: '2026-12-27T00:00:00Z',
+          title: 'Saved before timeout',
+          route: {
+            class: 'mail',
+            kind: 'email',
+            item_id: 'i-partial',
+            evidence: {},
+          },
+        },
+      ]
+      return refused(504, 'gateway timed out')()
+    },
+  })
+  await says(container, 'Connected, not synced yet')
+  await click(buttonNamed(row(container, 'a')!, 'Sync')!)
+  await says(container, 'gateway timed out')
+  await says(container, 'Not finished: there is more to fetch')
+  await says(container, 'Saved before timeout')
+})
+
+test('a second Sync press while the server is still syncing shows a calm note instead of an error', async () => {
+  const c1 = await open({
+    jmap_connections: oneAccount,
+    jmap_sync: refused(
+      400,
+      'jmap_sync: sync_in_progress: a sync of this source is already running in this workspace, so nothing was read or written; try again when it finishes',
+    ),
+  })
+  await click(buttonNamed(await waitFor(() => row(c1, 'a')), 'Sync')!)
+  await says(
+    c1,
+    'A sync is already running for this account. Try again in a moment.',
+  )
+  expect(row(c1, 'a')!.querySelector('[role="alert"]')).toBeNull()
+  await cleanup()
+  fake?.restore()
+
+  const c2 = await open({
+    jmap_connections: oneAccount,
+    jmap_sync: () =>
+      new Response(
+        JSON.stringify({
+          ok: false,
+          refusal: { code: 'sync_in_progress', message: 'busy' },
+        }),
+        { status: 409, headers: { 'content-type': 'application/json' } },
+      ),
+  })
+  await click(buttonNamed(await waitFor(() => row(c2, 'a')), 'Sync')!)
+  await says(
+    c2,
+    'A sync is already running for this account. Try again in a moment.',
+  )
+  expect(row(c2, 'a')!.querySelector('[role="alert"]')).toBeNull()
 })
