@@ -85,6 +85,11 @@ describe('approval outcome', () => {
     expect(approvalOutcome({ status: 'failed', approved: undefined })).toBe(
       'failed',
     )
+    // An allowed action that was then refused is not a success.
+    expect(approvalOutcome({ status: 'failed', approved: true })).toBe('failed')
+    expect(approvalOutcome({ status: 'failed', approved: false })).toBe(
+      'declined',
+    )
     // Expired or replaced: incomplete with no decision.
     expect(approvalOutcome({ status: 'incomplete', approved: undefined })).toBe(
       'unanswered',
