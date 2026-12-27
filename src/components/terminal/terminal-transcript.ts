@@ -210,9 +210,14 @@ export function snapshotOf(
   const shown = new Set<string>()
   let approval: Approval | undefined
   let pending:
-    {
-      id: string; tool: string; summary: string; args?: string; denyOnly?: true
-    } | undefined
+    | {
+        id: string
+        tool: string
+        summary: string
+        args?: string
+        denyOnly?: true
+      }
+    | undefined
   /** What the run says it is doing, from its latest progress part. */
   let activity: string | undefined
   const last = messages.at(-1)

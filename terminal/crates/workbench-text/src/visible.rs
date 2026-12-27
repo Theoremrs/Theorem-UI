@@ -12,34 +12,26 @@
 /// A character a terminal or a reader would act on or hide, beyond the
 /// control characters: bidirectional overrides and isolates, zero-width and
 /// joiner marks, the soft hyphen, the BOM, the line and paragraph separators,
-/// the fillers and blank braille cell drawn as nothing, the format controls,
-/// the tag characters and the supplementary variation selectors. The standard library
-/// has no test for the Unicode format category, so the ranges are listed.
+/// the fillers drawn as nothing, the musical and shorthand format controls,
+/// the tag characters and the supplementary variation selectors. The standard
+/// library has no test for the Unicode format category, so the ranges are
+/// listed.
 pub fn hidden(c: char) -> bool {
     matches!(
         c,
         '\u{ad}'
             | '\u{34f}'
-            | '\u{600}'..='\u{605}'
             | '\u{61c}'
-            | '\u{6dd}'
-            | '\u{70f}'
-            | '\u{890}'..='\u{891}'
-            | '\u{8e2}'
             | '\u{115f}'..='\u{1160}'
             | '\u{17b4}'..='\u{17b5}'
-            | '\u{180b}'..='\u{180f}'
+            | '\u{180e}'
             | '\u{200b}'..='\u{200f}'
             | '\u{2028}'..='\u{202e}'
             | '\u{2060}'..='\u{206f}'
-            | '\u{2800}'
             | '\u{3164}'
             | '\u{feff}'
             | '\u{ffa0}'
             | '\u{fff0}'..='\u{fffb}'
-            | '\u{110bd}'
-            | '\u{110cd}'
-            | '\u{13430}'..='\u{1343f}'
             | '\u{1bca0}'..='\u{1bca3}'
             | '\u{1d173}'..='\u{1d17a}'
             | '\u{e0000}'..='\u{e0fff}'
@@ -122,19 +114,10 @@ mod tests {
     fn every_hidden_range_is_spelled_out_at_both_ends() {
         for c in [
             '\u{ad}',
-            '\u{600}',
-            '\u{605}',
             '\u{61c}',
-            '\u{6dd}',
-            '\u{70f}',
-            '\u{890}',
-            '\u{891}',
-            '\u{8e2}',
             '\u{17b4}',
             '\u{17b5}',
-            '\u{180b}',
             '\u{180e}',
-            '\u{180f}',
             '\u{200b}',
             '\u{200f}',
             '\u{2028}',
@@ -145,7 +128,6 @@ mod tests {
             '\u{2066}',
             '\u{2069}',
             '\u{206f}',
-            '\u{2800}',
             '\u{feff}',
             '\u{fff0}',
             '\u{fff8}',
@@ -156,10 +138,6 @@ mod tests {
             '\u{1160}',
             '\u{3164}',
             '\u{ffa0}',
-            '\u{110bd}',
-            '\u{110cd}',
-            '\u{13430}',
-            '\u{1343f}',
             '\u{1bca0}',
             '\u{1bca3}',
             '\u{1d173}',
@@ -178,6 +156,23 @@ mod tests {
                 format!("\\u{{{:x}}}", u32::from(c))
             );
         }
-        assert!(!hidden('a') && !hidden('\u{2070}') && !hidden('\u{fffc}'));
+        // Visible signs, braille blank, and Mongolian form selectors stay intact in ordinary text.
+        for kept in [
+            'a',
+            '\u{600}',
+            '\u{6dd}',
+            '\u{70f}',
+            '\u{890}',
+            '\u{8e2}',
+            '\u{180b}',
+            '\u{180f}',
+            '\u{2070}',
+            '\u{2800}',
+            '\u{fffc}',
+            '\u{110bd}',
+            '\u{13430}',
+        ] {
+            assert!(!hidden(kept), "{kept:?}");
+        }
     }
 }

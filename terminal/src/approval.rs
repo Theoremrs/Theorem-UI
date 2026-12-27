@@ -3,6 +3,8 @@
 //! width and scrolled inside it; the two answers stay under it whatever its length. A pane
 //! too small for the card gets none, and then nothing offers Allow.
 
+use std::fmt::Write;
+
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -11,8 +13,7 @@ use ratatui::{
     widgets::Widget,
 };
 use serde_json::Value;
-use theorem_workbench_core::caret::escaped;
-use theorem_workbench_text::visible::visible;
+use theorem_workbench_text::visible::joins_emoji;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::palette;
@@ -106,10 +107,62 @@ pub(crate) fn without_wrap_points(text: &str) -> String {
     out
 }
 
-/// `text` as the card shows it: control and hidden characters spelled out, line breaks
+/// Characters spelled out in an approval request beyond [`theorem_workbench_text::visible::hidden`]:
+/// the blank braille cell, non-ASCII spaces, format controls, Mongolian free variation selectors,
+/// variation selectors, and Unicode noncharacters. Matches the web approval card's `UNSEEN` set
+/// (`src/lib/theorem/visible-text.ts`) except that surrogates cannot exist in Rust `&str`, CRLF
+/// normalizes to LF in multi-line bodies, and terminal grids spell out variation selectors, tag
+/// sequences, U+200C and non-pictograph U+200D unconditionally.
+pub(crate) fn hidden(c: char) -> bool {
+    theorem_workbench_text::visible::hidden(c)
+        || (c != ' ' && !c.is_control() && c.is_whitespace())
+        || (u32::from(c) & 0xfffe) == 0xfffe
+        || matches!(
+            c,
+            '\u{600}'..='\u{605}'
+                | '\u{6dd}'
+                | '\u{70f}'
+                | '\u{890}'..='\u{891}'
+                | '\u{8e2}'
+                | '\u{180b}'..='\u{180d}'
+                | '\u{180f}'
+                | '\u{2800}'
+                | '\u{fdd0}'..='\u{fdef}'
+                | '\u{fe00}'..='\u{fe0f}'
+                | '\u{110bd}'
+                | '\u{110cd}'
+                | '\u{13430}'..='\u{1343f}'
+        )
+}
+
+fn spell(text: &str, keep_layout: bool) -> String {
+    if !text.chars().any(|c| c.is_control() || hidden(c)) {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    for (i, &c) in chars.iter().enumerate() {
+        let keep = (keep_layout && matches!(c, '\n' | '\t'))
+            || (joins_emoji(&chars, i) && !hidden(chars[i - 1]) && !hidden(chars[i + 1]));
+        if (c.is_control() || hidden(c)) && !keep {
+            let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Single-line approval text (tool name, risk, argument key): every control and [`hidden`]
+/// character spelled out.
+pub(crate) fn label(text: &str) -> String {
+    spell(text, false)
+}
+
+/// `text` as the card shows it: control and [`hidden`] characters spelled out, line breaks
 /// kept, tabs as spaces.
 pub(crate) fn plain(text: &str) -> String {
-    escaped(&text.replace("\r\n", "\n"))
+    spell(&text.replace("\r\n", "\n"), true)
         .replace('\t', "    ")
         .trim_end_matches('\n')
         .to_owned()
@@ -146,7 +199,7 @@ pub(crate) fn asked(args: &str) -> Option<String> {
                     Value::String(path) if key == "path" && map.len() == 1 => {
                         out.push(path.clone())
                     }
-                    _ => field(&mut out, "", &format!("{}:", visible(key)), value),
+                    _ => field(&mut out, "", &format!("{}:", label(key)), value),
                 }
             }
         }
@@ -190,7 +243,7 @@ fn field(out: &mut Vec<String>, pad: &str, label: &str, value: &Value) {
         Value::Object(map) if !map.is_empty() => {
             out.push(format!("{pad}{label}"));
             for (key, value) in map {
-                field(out, &deeper, &format!("{}:", visible(key)), value);
+                field(out, &deeper, &format!("{}:", self::label(key)), value);
             }
         }
         Value::Array(items) if !items.is_empty() => {
@@ -305,8 +358,8 @@ impl Card {
     ) -> Self {
         let p = palette();
         let width = usize::from(width.saturating_sub(3));
-        let tool = visible(tool);
-        let risk = visible(risk);
+        let tool = label(tool);
+        let risk = label(risk);
         let mut title = format!("{tool} needs your approval");
         let mut heading = vec![
             Span::styled(
@@ -561,6 +614,43 @@ mod tests {
         assert_eq!(
             asked(&args).unwrap(),
             format!("$ {}\\u{{200b}}rest", "a".repeat(40))
+        );
+    }
+
+    #[test]
+    fn approval_hidden_spells_strict_characters_and_keeps_ordinary_text() {
+        for strict in [
+            '\u{a0}',
+            '\u{600}',
+            '\u{6dd}',
+            '\u{70f}',
+            '\u{890}',
+            '\u{8e2}',
+            '\u{180b}',
+            '\u{180f}',
+            '\u{2000}',
+            '\u{2800}',
+            '\u{3000}',
+            '\u{fdd0}',
+            '\u{fe00}',
+            '\u{fe0f}',
+            '\u{fffe}',
+            '\u{110bd}',
+            '\u{13430}',
+        ] {
+            assert!(hidden(strict), "{strict:?}");
+            let expected = format!("a\\u{{{:x}}}b", u32::from(strict));
+            assert_eq!(label(&format!("a{strict}b")), expected);
+            assert_eq!(plain(&format!("a{strict}b")), expected);
+        }
+        // Positive controls: visible braille, Arabic/Mongolian letters, and joined emoji stay.
+        let ok = "ok \u{28ff} \u{627} \u{1820} \u{1F468}\u{200D}\u{1F469}";
+        assert_eq!(plain(ok), ok);
+        assert_eq!(label(ok), ok);
+        // A joiner next to a strict-hidden character is spelled out too.
+        assert_eq!(
+            plain("\u{2800}\u{200d}\u{2800}"),
+            "\\u{2800}\\u{200d}\\u{2800}"
         );
     }
 }

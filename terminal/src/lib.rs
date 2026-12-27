@@ -470,9 +470,8 @@ impl Snapshot {
         spell(&mut self.project);
         self.references.iter_mut().for_each(spell);
         if let Some(approval) = &mut self.approval {
-            spell(&mut approval.tool);
-            approval.summary = approval::without_wrap_points(&approval.summary);
-            spell(&mut approval.summary);
+            approval.tool = approval::label(&approval.tool);
+            approval.summary = approval::plain(&approval::without_wrap_points(&approval.summary));
         }
         self.outgoing.iter_mut().for_each(spell_sent);
         for message in &mut self.messages {
@@ -2160,7 +2159,7 @@ impl Session {
         Some(approval::Card::new(
             &waiting.tool,
             "",
-            &approval::plain(&waiting.summary),
+            &waiting.summary,
             asked.as_deref(),
             width,
         ))
@@ -4591,6 +4590,72 @@ mod tests {
             .collect();
         assert!(text.contains("✗ Failed: Write notes.txt"), "{text}");
         assert!(!text.contains("answer failed"), "{text}");
+    }
+
+    #[test]
+    fn ordinary_text_keeps_braille_arabic_and_mongolian_while_drawer_approvals_spell_them_out() {
+        let chart = "chart \u{2800}\u{28ff}";
+        let arabic = "a\u{6dd}b";
+        let mongolian = "m\u{180b}n";
+        let sample = format!("{chart} {arabic} {mongolian}");
+        let state = serde_json::json!({
+            "messages": [
+                {
+                    "role": "assistant",
+                    "parts": [
+                        {"type": "text", "text": format!("msg {arabic} {mongolian}")},
+                        {
+                            "type": "tool",
+                            "name": "plot",
+                            "summary": "draw",
+                            "status": "complete",
+                            "output": {"lines": [[{"t": chart}]]}
+                        }
+                    ]
+                }
+            ],
+            "approval": {
+                "id": "ap-strict",
+                "tool": format!("run\u{2800}sh"),
+                "summary": format!("Ask {sample}"),
+                "args": serde_json::json!({ "command": format!("echo {sample}") }).to_string(),
+            },
+        })
+        .to_string();
+        let mut app = App::new(false);
+        let mut s = Session::new("t".into(), "T".into(), false);
+        s.expanded = true;
+        s.set_state(&state).unwrap();
+        app.sessions.push(s);
+
+        // Positive control: message and tool output keep U+2800, U+06DD and U+180B unchanged.
+        let drawn = drawer_frame(&mut app, 110, 24);
+        let transcript: String = drawn
+            .lines()
+            .filter(|line| !line.contains('\u{258E}'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let card: String = drawn
+            .lines()
+            .filter(|line| line.contains('\u{258E}'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(transcript.contains(chart), "{transcript}");
+        assert!(transcript.contains(arabic), "{transcript}");
+        assert!(transcript.contains(mongolian), "{transcript}");
+        assert!(!transcript.contains("\\u{2800}"), "{transcript}");
+        assert!(!transcript.contains("\\u{6dd}"), "{transcript}");
+        assert!(!transcript.contains("\\u{180b}"), "{transcript}");
+
+        // Strict approval rule: tool, summary and args spell them out once, leaving U+28FF intact.
+        let spelled = "chart \\u{2800}\u{28ff} a\\u{6dd}b m\\u{180b}n";
+        assert!(card.contains("run\\u{2800}sh needs your approval"), "{card}");
+        assert!(card.contains(&format!("Ask {spelled}")), "{card}");
+        assert!(card.contains(&format!("$ echo {spelled}")), "{card}");
+        assert!(!card.contains('\u{2800}'), "{card}");
+        assert!(!card.contains('\u{6dd}'), "{card}");
+        assert!(!card.contains('\u{180b}'), "{card}");
+        assert!(!card.contains("\\\\u{"), "never double-escaped:\n{card}");
     }
 
     #[test]

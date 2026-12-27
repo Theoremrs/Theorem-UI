@@ -132,7 +132,7 @@ fn run_words(owner: &Owner) -> String {
         "waiting_approval" => match &owner.approval {
             Some(approval) => format!(
                 "Waiting for a person to approve {}.",
-                visible(&approval.tool_name)
+                approval::label(&approval.tool_name)
             ),
             None => "Waiting for a person's approval.".to_owned(),
         },
@@ -4552,14 +4552,14 @@ impl Panel for TheoPanel {
                 Role::Alert,
                 &format!(
                     "{} needs approval: {}",
-                    approval.tool_name,
-                    approval::without_wrap_points(&approval.summary)
+                    approval::label(&approval.tool_name),
+                    approval::label(&approval::without_wrap_points(&approval.summary))
                 ),
                 at(region),
             );
             let mut said = Vec::new();
             if !approval.risk.is_empty() && approval.risk != "unknown" {
-                said.push(format!("{} risk", approval.risk));
+                said.push(format!("{} risk", approval::label(&approval.risk)));
             }
             if let Some(asked) = self.owner.asked(approval) {
                 said.push(asked.to_owned());
@@ -8984,6 +8984,85 @@ mod tests {
             fallback.node(&expected).is_some(),
             "{:?}",
             fallback.tree().nodes
+        );
+    }
+
+    #[test]
+    fn ordinary_text_keeps_braille_arabic_and_mongolian_while_workbench_approvals_spell_them_out() {
+        let chart = "chart \u{2800}\u{28ff}";
+        let arabic = "a\u{6dd}b";
+        let mongolian = "m\u{180b}n";
+        let sample = format!("{chart} {arabic} {mongolian}");
+        let mut r = rig();
+        r.show(
+            1,
+            "t1",
+            json!({
+                "run": {"state": "waiting_approval"},
+                "messages": [
+                    user("m1", "plot it"),
+                    assistant("a1", json!([
+                        {"type": "text", "text": format!("msg {arabic} {mongolian}")},
+                        {"type": "tool", "id": "call-plot", "name": "plot", "args": "{}",
+                         "status": "complete", "result": chart},
+                        {"type": "tool", "id": "call-ask", "name": "run\u{2800}sh",
+                         "args": json!({"command": format!("echo {sample}")}).to_string(),
+                         "status": "running"}
+                    ]), "running")
+                ],
+                "approval": {
+                    "runId": "run-1",
+                    "approvalId": "ap-strict",
+                    "toolCallId": "call-ask",
+                    "toolName": "run\u{2800}sh",
+                    "summary": format!("Ask {sample}"),
+                },
+            }),
+        );
+        // Expand tool output so the braille chart is drawn in the transcript.
+        r.key(Key::Char('o'), Mods::CTRL);
+        let drawn = r.drawn();
+        let transcript: String = drawn
+            .lines()
+            .filter(|line| !line.contains('\u{258E}'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let card = card_of(&drawn);
+
+        // Positive control: message and tool output keep U+2800, U+06DD and U+180B unchanged.
+        assert!(transcript.contains(chart), "{transcript}");
+        assert!(transcript.contains(arabic), "{transcript}");
+        assert!(transcript.contains(mongolian), "{transcript}");
+        assert!(!transcript.contains("\\u{2800}"), "{transcript}");
+        assert!(!transcript.contains("\\u{6dd}"), "{transcript}");
+        assert!(!transcript.contains("\\u{180b}"), "{transcript}");
+
+        // Strict approval rule: tool, summary, args and alert node spell them out.
+        let spelled = "chart \\u{2800}\u{28ff} a\\u{6dd}b m\\u{180b}n";
+        assert!(card.contains("run\\u{2800}sh needs your approval"), "{card}");
+        assert!(card.contains(&format!("Ask {spelled}")), "{card}");
+        assert!(card.contains(&format!("$ echo {spelled}")), "{card}");
+        assert!(!card.contains('\u{2800}'), "{card}");
+        assert!(!card.contains('\u{6dd}'), "{card}");
+        assert!(!card.contains('\u{180b}'), "{card}");
+        let alert = r
+            .tree()
+            .nodes
+            .into_iter()
+            .find(|n| local(n) == "approval")
+            .expect("approval alert node");
+        assert_eq!(
+            alert.name,
+            format!("run\\u{{2800}}sh needs approval: Ask {spelled}")
+        );
+        assert!(
+            alert
+                .state
+                .description
+                .as_deref()
+                .is_some_and(|d| d.contains(&format!("$ echo {spelled}"))),
+            "{:?}",
+            alert.state.description
         );
     }
 
