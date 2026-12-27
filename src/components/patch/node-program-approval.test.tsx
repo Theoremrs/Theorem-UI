@@ -574,7 +574,7 @@ describe('MG-P0-03: NodeProgramApproval inline canvas execution', () => {
 
     test('Approve and run: Run is refused while it starts, and offered again if the start fails', async () => {
       const release = slowStart(
-        () => problem(500, 'start_failed', 'The start failed.') as unknown as Record<string, unknown>,
+        () => problem(500, 'start_failed', 'The start failed.'),
       )
       const { container, host, store } = await mountApproval(AWAITING_PENDING)
       const { hasRunGoing } = await import('./run-control')
