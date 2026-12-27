@@ -58,9 +58,15 @@ const CARD: ThreadMessageLike = {
   ],
 }
 
-function Harness({ onNew }: { onNew: (message: AppendMessage) => Promise<void> }) {
+function Harness({
+  messages = [CARD],
+  onNew,
+}: {
+  messages?: ThreadMessageLike[]
+  onNew: (message: AppendMessage) => Promise<void>
+}) {
   const runtime = useExternalStoreRuntime({
-    messages: [CARD],
+    messages,
     isRunning: false,
     onNew,
     convertMessage: (message: ThreadMessageLike) => message,
@@ -109,4 +115,48 @@ test('a card’s button sends nothing unless the person pressed it, and sends it
   const origin = { kind: 'card', name: 'ops' }
   expect(sent[0]?.metadata?.custom?.[ORIGIN_METADATA]).toEqual(origin)
   expect(sent[0]?.runConfig?.custom?.theoremTurnOptions).toEqual({ origin })
+})
+
+test('a message with an App or card origin displays its label in the thread, while a person’s message does not', async () => {
+  const { container } = await render(
+    <Harness
+      messages={[
+        {
+          id: 'u-app',
+          role: 'user',
+          content: [{ type: 'text', text: 'From app' }],
+          metadata: {
+            custom: {
+              [ORIGIN_METADATA]: { kind: 'app', name: 'Trip planner' },
+            },
+          },
+        },
+        {
+          id: 'u-card',
+          role: 'user',
+          content: [{ type: 'text', text: 'From card' }],
+          metadata: {
+            custom: {
+              [ORIGIN_METADATA]: { kind: 'card', name: 'ops' },
+            },
+          },
+        },
+        {
+          id: 'u-person',
+          role: 'user',
+          content: [{ type: 'text', text: 'Written by person' }],
+        },
+      ]}
+      onNew={async () => {}}
+    />,
+  )
+  await waitFor(
+    () =>
+      container.querySelectorAll('[data-slot="aui_user-message-origin"]')
+        .length === 2,
+  )
+  const labels = [
+    ...container.querySelectorAll('[data-slot="aui_user-message-origin"]'),
+  ].map((el) => el.textContent)
+  expect(labels).toEqual(['From the App Trip planner', 'From the card ops'])
 })

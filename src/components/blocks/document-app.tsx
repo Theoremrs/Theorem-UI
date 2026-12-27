@@ -63,6 +63,7 @@ import {
 import type { ConversationMessage, Displayed } from '@/lib/theorem/app-dossier'
 import { hold, queued, sent, undelivered, useQueued } from '@/lib/theorem/dossier-queue'
 import { messageOrigin, ORIGIN_METADATA } from '@/lib/theorem/message-origin'
+import type { MessageOrigin } from '@/lib/theorem/message-origin'
 import type { Queued } from '@/lib/theorem/dossier-queue'
 import type { AppDocument, AppSnapshot } from '@/lib/theorem/apps'
 import type {
@@ -72,6 +73,8 @@ import type {
 import { persistenceReceipts } from '@/components/artifacts/artifact-runtime-revisions'
 import type { RuntimeSurface } from '@/components/artifacts/artifact-runtime'
 import { cn } from '@/lib/utils'
+import { AppAskConfirm } from './app-ask-confirm'
+import type { PendingAppAsk } from './app-ask-confirm'
 import { AppElement } from './app-element'
 import { AppProblems } from './app-problems'
 import { BlockFrame, detectExplicitReadinessPolicy } from './block-frame'
@@ -235,6 +238,9 @@ function AppPreview({
   snapshot,
   onSelection,
   dossier,
+  pendingAsk,
+  onConfirmAsk,
+  onCancelAsk,
   displayedRef,
   onStart,
   onReport,
@@ -246,6 +252,9 @@ function AppPreview({
   snapshot: AppSnapshot
   onSelection: (value: AppSelectionContext | undefined) => void
   dossier: AppDossier
+  pendingAsk?: PendingAppAsk
+  onConfirmAsk: () => void
+  onCancelAsk: (reason?: string) => void
   displayedRef: { current: Displayed }
   /** Called each time a frame starts the App: its startup runs. */
   onStart?: () => void
@@ -352,6 +361,12 @@ function AppPreview({
     problems: Array<AppProblem>
   }>()
   const shownHtml = shown?.html
+  const shownSrc = shown?.src
+  useEffect(() => {
+    return () => {
+      if (shownSrc) onCancelAsk('The App was reloaded.')
+    }
+  }, [shownSrc, onCancelAsk])
   const declarations = useMemo(
     () => (shownHtml === undefined ? undefined : appDeclarations(shownHtml)),
     [shownHtml],
@@ -462,6 +477,11 @@ function AppPreview({
                   askAbout(appRepairReference(current, problems))
               }
         }
+      />
+      <AppAskConfirm
+        pending={pendingAsk}
+        onSend={onConfirmAsk}
+        onCancel={() => onCancelAsk('Cancelled by user.')}
       />
       {!shown && !error && !problems.length && (
         <div role="status" className="flex items-center gap-2 text-xs text-ink-muted">
@@ -869,22 +889,36 @@ function useAppSelection(app: AppDocument) {
 const NO_MESSAGES: ReadonlyArray<ConversationMessage> = []
 const CLOSED: DossierState = { available: false, running: false, messages: [] }
 
+/** Active waiting ask request id per App document: at most one waiting request per App. */
+const activeAskByApp = new Map<string, string>()
+
+interface WaitingAsk {
+  readonly id: string
+  readonly origin: MessageOrigin
+  readonly question: Omit<Queued, 'id' | 'failed'>
+  readonly conversation: string | undefined
+  readonly resolve: () => void
+  readonly reject: (error: Error) => void
+  readonly stopAbort: () => void
+}
+
 /**
  * The page's conversation as an App's dossier reaches it: one conversation,
- * whichever part of the App a question is asked from. A question goes to the
- * thread on screen with the revision that is running, the moment the App
+ * whichever part of the App a question is asked from. A question waits for
+ * the person's own trusted press of Send on the host page before it goes to
+ * the thread on screen with the revision that is running, the moment the App
  * says it shows and the App's account of where the person is; the App is told
- * the questions it asked and their replies. A question asked while the
- * conversation is answering is held in the dossier queue and sent when the turn
- * ends, so it belongs to the conversation and this App rather than to whichever
- * view of the App happened to ask it.
+ * the questions it asked and their replies. An approved question whose turn is
+ * still running is held in the dossier queue and sent when that turn ends, so
+ * it belongs to the conversation and this App rather than to whichever view of
+ * the App happened to ask it.
  */
 function useAppDossier(
   app: AppDocument,
   openSource: (reveal: { file: string; line: number }) => void,
   displayedRef: { current: Displayed },
   elsewhere = false,
-): AppDossier {
+) {
   const aui = useAui()
   // A runtime kept while its conversation is not on screen asks nothing of
   // the conversation that is.
@@ -898,6 +932,40 @@ function useAppDossier(
   const latest = useRef({ aui, openSource, running, conversation, elsewhere })
   useEffect(() => {
     latest.current = { aui, openSource, running, conversation, elsewhere }
+  })
+  const waitingRef = useRef<WaitingAsk | undefined>(undefined)
+  const [pendingAsk, setPendingAsk] = useState<PendingAppAsk>()
+  const clearWaiting = useCallback(
+    (target: WaitingAsk): boolean => {
+      if (waitingRef.current !== target) return false
+      waitingRef.current = undefined
+      target.stopAbort()
+      if (activeAskByApp.get(app.documentId) === target.id)
+        activeAskByApp.delete(app.documentId)
+      setPendingAsk((current) =>
+        current?.id === target.id ? undefined : current,
+      )
+      return true
+    },
+    [app.documentId],
+  )
+  const cancelWaiting = useCallback(
+    (target: WaitingAsk, reason: string) => {
+      if (!clearWaiting(target)) return
+      target.reject(new Error(reason))
+    },
+    [clearWaiting],
+  )
+  const cancelPendingAsk = useCallback(
+    (reason = 'Cancelled by user.') => {
+      const waiting = waitingRef.current
+      if (waiting) cancelWaiting(waiting, reason)
+    },
+    [cancelWaiting],
+  )
+  const cancelWaitingRef = useRef(cancelWaiting)
+  useEffect(() => {
+    cancelWaitingRef.current = cancelWaiting
   })
   // What this App is holding in this conversation, from the queue's store: a
   // revision flip unmounts this view and mounts the next, and the questions
@@ -917,7 +985,8 @@ function useAppDossier(
         throw new Error('The conversation it was asked in is no longer the one open.')
       const { running: revision, binding } = question.asked
       // The App wrote these words, so they go as the App's.
-      const origin = messageOrigin('app', app.getSnapshot()?.title)
+      const origin =
+        question.origin ?? messageOrigin('app', app.getSnapshot()?.title)
       thread.append({
         role: 'user',
         content: [{ type: 'text', text: question.text }],
@@ -954,25 +1023,78 @@ function useAppDossier(
         return () => void listeners.delete(listener)
       },
       send,
-      async ask(text: string, context: Record<string, unknown>) {
-        // Captured now: a later build or selection does not change what was asked about.
-        // A revision saved while it waits is not the one it was asked about.
-        const question: Omit<Queued, 'id' | 'failed'> = {
-          text,
-          context,
-          asked: questionBinding({ ...displayedRef.current }, app.getSnapshot(), context),
-          conversation: latest.current.conversation,
-          documentId: app.documentId,
-        }
+      ask(
+        text: string,
+        context: Record<string, unknown>,
+        signal?: AbortSignal,
+      ) {
         if (latest.current.elsewhere)
-          throw new Error('This App’s conversation is not the one open.')
+          return Promise.reject(
+            new Error('This App’s conversation is not the one open.'),
+          )
         if (!latest.current.aui.thread.source)
-          throw new Error('This App is not shown in a conversation.')
-        if (latest.current.running) {
-          hold({ id: `queued:${crypto.randomUUID()}`, ...question })
-          return
+          return Promise.reject(
+            new Error('This App is not shown in a conversation.'),
+          )
+        if (signal?.aborted)
+          return Promise.reject(
+            new Error('The App closed before the message was sent.'),
+          )
+        if (waitingRef.current || activeAskByApp.has(app.documentId))
+          return Promise.reject(
+            new Error(
+              'This App already has a message waiting to be sent or cancelled.',
+            ),
+          )
+        // Captured now as a snapshot: a later build, selection, title change,
+        // or frame mutation cannot alter what is shown or sent.
+        const snapshotText = String(text)
+        const snapshotContext = structuredClone(context)
+        let asked: ReturnType<typeof questionBinding>
+        try {
+          asked = questionBinding(
+            { ...displayedRef.current },
+            app.getSnapshot(),
+            snapshotContext,
+          )
+        } catch (error) {
+          return Promise.reject(
+            error instanceof Error ? error : new Error(String(error)),
+          )
         }
-        send(question)
+        const origin = messageOrigin('app', app.getSnapshot()?.title)
+        const askedConversation = latest.current.conversation
+        const question: Omit<Queued, 'id' | 'failed'> = {
+          text: snapshotText,
+          context: snapshotContext,
+          asked,
+          conversation: askedConversation,
+          documentId: app.documentId,
+          origin,
+        }
+        const id = `ask:${crypto.randomUUID()}`
+        return new Promise<void>((resolve, reject) => {
+          const onAbort = () => {
+            const reason =
+              signal?.reason instanceof Error
+                ? signal.reason.message
+                : 'The App closed before the message was sent.'
+            cancelWaitingRef.current(waiting, reason)
+          }
+          const waiting: WaitingAsk = {
+            id,
+            origin,
+            question,
+            conversation: askedConversation,
+            resolve,
+            reject,
+            stopAbort: () => signal?.removeEventListener('abort', onAbort),
+          }
+          waitingRef.current = waiting
+          activeAskByApp.set(app.documentId, id)
+          signal?.addEventListener('abort', onAbort, { once: true })
+          setPendingAsk({ id, origin, text: snapshotText })
+        })
       },
       source(name: string) {
         const current = app.getSnapshot()
@@ -983,6 +1105,49 @@ function useAppDossier(
       },
     }
   }, [app, displayedRef])
+  const confirmPendingAsk = useCallback(() => {
+    const waiting = waitingRef.current
+    if (!waiting || !clearWaiting(waiting)) return
+    if (
+      latest.current.elsewhere ||
+      !latest.current.aui.thread.source ||
+      waiting.conversation !== latest.current.conversation
+    ) {
+      waiting.reject(
+        new Error('The conversation it was asked in is no longer the one open.'),
+      )
+      return
+    }
+    try {
+      if (latest.current.running) {
+        hold({ id: `queued:${crypto.randomUUID()}`, ...waiting.question })
+      } else {
+        dossier.send(waiting.question)
+      }
+      waiting.resolve()
+    } catch (error) {
+      waiting.reject(error instanceof Error ? error : new Error(String(error)))
+    }
+  }, [clearWaiting, dossier])
+  // Switching threads or leaving the conversation cancels any waiting request.
+  useEffect(() => {
+    const waiting = waitingRef.current
+    if (!waiting) return
+    if (waiting.conversation !== conversation || elsewhere || !threadShown) {
+      cancelWaiting(
+        waiting,
+        'The conversation changed before the message was sent.',
+      )
+    }
+  }, [conversation, elsewhere, threadShown, cancelWaiting])
+  // Unmounting the App cancels any waiting request.
+  useEffect(
+    () => () => {
+      if (waitingRef.current)
+        cancelWaiting(waitingRef.current, 'The App was closed.')
+    },
+    [cancelWaiting],
+  )
   // Held questions go, in order, once the turn that was running ends, and
   // only to the conversation each was asked in: one asked elsewhere waits for
   // its conversation to be open again. One that cannot be sent stays, marked
@@ -1007,7 +1172,7 @@ function useAppDossier(
   useEffect(() => {
     dossier.set(withHeld(dossierState(messages, app.documentId, available), held))
   }, [dossier, messages, available, app.documentId, held])
-  return dossier
+  return { dossier, pendingAsk, confirmPendingAsk, cancelPendingAsk }
 }
 
 export function DocumentAppView({
@@ -1051,15 +1216,19 @@ export function DocumentAppView({
   const [running, setRunning] = useState(initiallyRunning)
   const [selection, setSelection] = useAppSelection(app)
   const displayedRef = useRef<Displayed>({})
-  const dossier = useAppDossier(
-    app,
-    (reveal) => {
-      const current = app.getSnapshot()
-      if (current) setEdit({ html: current.html, base: current, reveal })
-    },
-    displayedRef,
-    elsewhere,
-  )
+  const { dossier, pendingAsk, confirmPendingAsk, cancelPendingAsk } =
+    useAppDossier(
+      app,
+      (reveal) => {
+        const current = app.getSnapshot()
+        if (current) setEdit({ html: current.html, base: current, reveal })
+      },
+      displayedRef,
+      elsewhere,
+    )
+  useEffect(() => {
+    if (!running) cancelPendingAsk('The App was closed.')
+  }, [running, cancelPendingAsk])
   const [run, setRun] = useState<AppRunReport>({
     building: false,
     failed: false,
@@ -1115,6 +1284,7 @@ export function DocumentAppView({
         pinnedPosition={pinnedPosition}
         running={running}
         toggle={() => {
+          if (running) cancelPendingAsk('The App was closed.')
           setRunning((value) => !value)
           setSelection(undefined)
         }}
@@ -1130,7 +1300,10 @@ export function DocumentAppView({
                 })
         }
         selected={Boolean(selectionForSource(snapshot, selection))}
-        reload={() => void attempt(() => app.load())}
+        reload={() => {
+          cancelPendingAsk('The App was reloaded.')
+          void attempt(() => app.load())
+        }}
         attention={Boolean(error || snapshot.saveError)}
         editing={edit !== undefined}
         hosted={hosted}
@@ -1187,6 +1360,9 @@ export function DocumentAppView({
           snapshot={snapshot}
           onSelection={setSelection}
           dossier={dossier}
+          pendingAsk={pendingAsk}
+          onConfirmAsk={confirmPendingAsk}
+          onCancelAsk={cancelPendingAsk}
           displayedRef={displayedRef}
           onStart={onStart}
           onReport={setRun}

@@ -12,6 +12,7 @@
 import { create } from 'zustand'
 import { markUndelivered } from './app-dossier'
 import type { HeldQuestion, questionBinding } from './app-dossier'
+import type { MessageOrigin } from './message-origin'
 
 /** A question held while the conversation's turn runs, and where it must go. */
 export interface Queued extends HeldQuestion {
@@ -21,6 +22,8 @@ export interface Queued extends HeldQuestion {
   conversation: string | undefined
   /** The App it was asked from; its dossier is the only one it belongs to. */
   documentId: string
+  /** Snapshot of the App's origin when the person approved sending it. */
+  origin?: MessageOrigin
 }
 
 interface DossierQueue {

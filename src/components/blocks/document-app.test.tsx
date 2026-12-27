@@ -1,10 +1,15 @@
 import { act } from 'react'
 import type { ReactNode } from 'react'
 import * as esbuild from 'esbuild-wasm'
-import { call } from '@/lib/blocks/sandbox/protocol'
-import type { DossierState, PageMethods } from '@/lib/blocks/sandbox/protocol'
+import { call, serve } from '@/lib/blocks/sandbox/protocol'
+import type {
+  DossierState,
+  PageMethods,
+  SandboxMethods,
+} from '@/lib/blocks/sandbox/protocol'
 import { BLOCK_SANDBOX } from '@/lib/blocks/executor'
 import * as hosted from '@/lib/blocks/hosted-app'
+import { answerAppRequest } from '@/lib/blocks/app-operations'
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import {
   AssistantRuntimeProvider,
@@ -15,6 +20,8 @@ import type { TheoremContextReference } from '@theoremharness/sdk'
 import { AppDocument } from '@/lib/theorem/apps'
 import { useComposerReferences } from '@/components/chat/composer-references'
 import { DOSSIER_METADATA } from '@/lib/theorem/app-dossier'
+import { ORIGIN_METADATA } from '@/lib/theorem/message-origin'
+import { APP_ASK_COOLDOWN_MS } from './app-ask-confirm'
 import { connectAppFrame } from '../../../test/blocks/app-frame'
 import { appDocumentFixture } from '../../../test/blocks/app-documents'
 import {
@@ -282,6 +289,40 @@ const askedReferences = (message: AppendMessage) =>
 const heldOf = (state: DossierState) =>
   state.messages.filter((message) => message.queued)
 
+/** A click as the browser reports it: the person's own, or a script's. */
+function press(element: Element, trusted: boolean) {
+  return act(async () => {
+    const event = new MouseEvent('click', { bubbles: true })
+    Object.defineProperty(event, 'isTrusted', { value: trusted })
+    element.dispatchEvent(event)
+  })
+}
+
+/** Asks through the App frame, then confirms with a trusted Send press after the cooldown. */
+async function askAndConfirm(
+  container: ParentNode,
+  frame: Frame,
+  text: string,
+  context: Record<string, unknown> = {},
+) {
+  let now = 10_000
+  const clock = spyOn(performance, 'now').mockImplementation(() => now)
+  try {
+    const pending = call<PageMethods, 'dossier.ask'>(frame.rpc, 'dossier.ask', {
+      text,
+      context,
+    })
+    const confirm = await waitFor(() =>
+      container.querySelector('[data-slot="app-ask-confirm"]'),
+    )
+    now += APP_ASK_COOLDOWN_MS
+    await press(buttonNamed(confirm, 'Send')!, true)
+    await pending
+  } finally {
+    clock.mockRestore()
+  }
+}
+
 /** The App, mounted inside a conversation whose turn the test drives. */
 async function appInConversation(
   app: AppDocument,
@@ -310,10 +351,7 @@ test('questions held while the turn runs survive the revision flip and go, in or
     frames.push(asked.frame)
     const askedRevision = app.getSnapshot()!.revision.position
     for (const text of ['Why is the top row red?', 'Add a column for price']) {
-      await call<PageMethods, 'dossier.ask'>(asked.frame.rpc, 'dossier.ask', {
-        text,
-        context: {},
-      })
+      await askAndConfirm(asked.view.container, asked.frame, text)
     }
     // Asking while the turn runs holds the questions: it does not stop the turn.
     expect(sent).toEqual([])
@@ -346,10 +384,18 @@ test('questions held while the turn runs survive the revision flip and go, in or
       'Why is the top row red?',
       'Add a column for price',
     ])
-    for (const message of sent)
+    for (const message of sent) {
       expect(sentAs(message).metadata?.custom?.[DOSSIER_METADATA]).toMatchObject({
         documentId: 'app-document',
       })
+      expect(sentAs(message).metadata?.custom?.[ORIGIN_METADATA]).toEqual({
+        kind: 'app',
+        name: 'Comparison',
+      })
+      expect(sentAs(message).runConfig?.custom?.theoremTurnOptions).toEqual({
+        origin: { kind: 'app', name: 'Comparison' },
+      })
+    }
     expect(
       sent.map((message) => askedReferences(message)[0]?.location.revision),
     ).toEqual([String(askedRevision), String(askedRevision)])
@@ -374,10 +420,11 @@ test('a question asked in one conversation is never sent to another: it waits fo
   try {
     const asked = await appInConversation(app, sent)
     frames.push(asked.frame)
-    await call<PageMethods, 'dossier.ask'>(asked.frame.rpc, 'dossier.ask', {
-      text: 'Why is the top row red?',
-      context: {},
-    })
+    await askAndConfirm(
+      asked.view.container,
+      asked.frame,
+      'Why is the top row red?',
+    )
     expect(sent).toEqual([])
 
     // The old view unmounts as the revision flip takes it, and the App is next
@@ -439,18 +486,14 @@ test('two views of one App in one conversation send a held question once', async
   const frames: Array<Frame> = []
   try {
     const view = await render(bothViews(true))
-    const inCard = await connectAppFrame(
-      view.container.querySelector('[data-slot="card"]') as HTMLElement,
-    )
+    const card = view.container.querySelector('[data-slot="card"]') as HTMLElement
+    const inCard = await connectAppFrame(card)
     const inPanel = await connectAppFrame(
       view.container.querySelector('[data-slot="panel"]') as HTMLElement,
     )
     frames.push(inCard, inPanel)
-    // Asked from one of them, and held there.
-    await call<PageMethods, 'dossier.ask'>(inCard.rpc, 'dossier.ask', {
-      text: 'Why is the top row red?',
-      context: {},
-    })
+    // Asked from one of them, confirmed by the person, and held there.
+    await askAndConfirm(card, inCard, 'Why is the top row red?')
     expect(sent).toEqual([])
     // The turn ends: both views drain in the same commit, and it goes once.
     await view.rerender(bothViews(false))
@@ -483,10 +526,12 @@ test('a question that cannot be sent stays, marked with why, through every remou
   try {
     const asked = await appInConversation(app, sent)
     frames.push(asked.frame)
-    await call<PageMethods, 'dossier.ask'>(asked.frame.rpc, 'dossier.ask', {
-      text: 'What broke in this commit?',
+    await askAndConfirm(
+      asked.view.container,
+      asked.frame,
+      'What broke in this commit?',
       context,
-    })
+    )
     expect(sent).toEqual([])
 
     // The revision flip: a fresh view, same conversation and App, now idle.
@@ -521,6 +566,340 @@ test('a question that cannot be sent stays, marked with why, through every remou
     expect(kept?.undelivered).toContain('more than the 8192')
   } finally {
     for (const frame of frames) frame.close()
+    compile.mockRestore()
+  }
+}, 30_000)
+
+test('an App ask shows the full plain text outside the frame, keeps focus away, ignores early or untrusted clicks, and posts the snapshot on trusted Send', async () => {
+  const store = await appDocumentFixture()
+  await store.remote('<p>Shortlist</p>')
+  const app = new AppDocument('app-document', store.api, store.change)
+  const sent: Array<AppendMessage> = []
+  const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation((html) =>
+    originalHosted(html, esbuild),
+  )
+  let now = 20_000
+  const clock = spyOn(performance, 'now').mockImplementation(() => now)
+  const frames: Array<Frame> = []
+  try {
+    const view = await render(
+      <Conversation threadId="thread-a" running={false} sent={sent}>
+        <textarea aria-label="Composer" />
+        <DocumentAppView app={app} initiallyRunning />
+      </Conversation>,
+    )
+    const frame = await connectAppFrame(view.container)
+    frames.push(frame)
+    const composer = view.container.querySelector('textarea')!
+    await act(async () => composer.focus())
+    expect(document.activeElement).toBe(composer)
+
+    const liveRegion = view.container.querySelector(
+      '[role="status"][aria-live="polite"]',
+    )!
+    expect(liveRegion.textContent).toBe('')
+
+    const fullText = 'First line\n<b>Not HTML</b>\nThird line'
+    const askPromise = call<PageMethods, 'dossier.ask'>(frame.rpc, 'dossier.ask', {
+      text: fullText,
+      context: {},
+    })
+
+    const confirm = await waitFor(() =>
+      view.container.querySelector<HTMLElement>('[data-slot="app-ask-confirm"]'),
+    )
+    // Rendered in the host page, outside the App's iframe.
+    expect(confirm.closest('iframe')).toBeNull()
+    expect(confirm.textContent).toContain('Comparison')
+    // Announced once in the polite live region.
+    expect(liveRegion.textContent).toContain('Comparison')
+
+    // Exact full text rendered as plain text with line breaks, no HTML elements parsed.
+    const textBox = confirm.querySelector<HTMLElement>(
+      '[data-slot="app-ask-text"]',
+    )!
+    expect(textBox.textContent).toBe(fullText)
+    expect(textBox.querySelector('b')).toBeNull()
+
+    // Focus stays on the composer; Enter typed there does not trigger Send.
+    expect(document.activeElement).toBe(composer)
+    await act(async () => {
+      composer.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      )
+    })
+    expect(sent).toHaveLength(0)
+
+    const sendButton = buttonNamed(confirm, 'Send')!
+    // Trusted click within the first 500 ms is ignored.
+    now += 499
+    await press(sendButton, true)
+    expect(sent).toHaveLength(0)
+    expect(view.container.querySelector('[data-slot="app-ask-confirm"]')).not.toBeNull()
+
+    // Untrusted click after 500 ms is still ignored.
+    now += 1
+    await press(sendButton, false)
+    expect(sent).toHaveLength(0)
+
+    // Trusted click at >= 500 ms sends the exact snapshot and resolves the App's promise.
+    await press(sendButton, true)
+    await askPromise
+    expect(sent).toHaveLength(1)
+    expect(askedText(sent[0]!)).toBe(fullText)
+    expect(sentAs(sent[0]!).metadata?.custom?.[ORIGIN_METADATA]).toEqual({
+      kind: 'app',
+      name: 'Comparison',
+    })
+    expect(sentAs(sent[0]!).runConfig?.custom?.theoremTurnOptions).toEqual({
+      origin: { kind: 'app', name: 'Comparison' },
+    })
+    expect(view.container.querySelector('[data-slot="app-ask-confirm"]')).toBeNull()
+    expect(liveRegion.textContent).toBe('')
+  } finally {
+    for (const frame of frames) frame.close()
+    clock.mockRestore()
+    compile.mockRestore()
+  }
+}, 30_000)
+
+test('only one waiting request per App is allowed; a second is refused plainly without replacing the first, and Cancel rejects', async () => {
+  const store = await appDocumentFixture()
+  await store.remote('<p>Shortlist</p>')
+  const app = new AppDocument('app-document', store.api, store.change)
+  const sent: Array<AppendMessage> = []
+  const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation((html) =>
+    originalHosted(html, esbuild),
+  )
+  const frames: Array<Frame> = []
+  try {
+    const view = await render(
+      <Conversation threadId="thread-a" running={false} sent={sent}>
+        <div data-slot="card">
+          <DocumentAppView app={app} initiallyRunning />
+        </div>
+        <div data-slot="panel">
+          <DocumentAppView app={app} initiallyRunning />
+        </div>
+      </Conversation>,
+    )
+    const card = view.container.querySelector('[data-slot="card"]') as HTMLElement
+    const panel = view.container.querySelector('[data-slot="panel"]') as HTMLElement
+    const inCard = await connectAppFrame(card)
+    const inPanel = await connectAppFrame(panel)
+    frames.push(inCard, inPanel)
+
+    const settleError = (promise: Promise<unknown>) =>
+      promise.then(
+        () => '',
+        (error: Error) => error.message,
+      )
+
+    const firstError = settleError(
+      call<PageMethods, 'dossier.ask'>(inCard.rpc, 'dossier.ask', {
+        text: 'First request',
+        context: {},
+      }),
+    )
+    const confirm = await waitFor(() =>
+      card.querySelector<HTMLElement>('[data-slot="app-ask-confirm"]'),
+    )
+    expect(confirm.querySelector('[data-slot="app-ask-text"]')?.textContent).toBe(
+      'First request',
+    )
+
+    // Second request from the same frame is refused plainly, not queued or swapped in.
+    const sameFrameRefusal = await settleError(
+      call<PageMethods, 'dossier.ask'>(inCard.rpc, 'dossier.ask', {
+        text: 'Second request',
+        context: {},
+      }),
+    )
+    expect(sameFrameRefusal).toContain('already has a message waiting')
+
+    // Second request from another view of the same App is also refused.
+    const otherViewRefusal = await settleError(
+      call<PageMethods, 'dossier.ask'>(inPanel.rpc, 'dossier.ask', {
+        text: 'Third request',
+        context: {},
+      }),
+    )
+    expect(otherViewRefusal).toContain('already has a message waiting')
+    expect(confirm.querySelector('[data-slot="app-ask-text"]')?.textContent).toBe(
+      'First request',
+    )
+
+    // Cancel rejects the waiting request plainly and sends nothing.
+    await click(buttonNamed(confirm, 'Cancel')!)
+    expect(await firstError).toContain('Cancelled')
+    expect(sent).toHaveLength(0)
+    expect(card.querySelector('[data-slot="app-ask-confirm"]')).toBeNull()
+  } finally {
+    for (const frame of frames) frame.close()
+    compile.mockRestore()
+  }
+}, 30_000)
+
+test('closing, reloading, or switching thread cancels a waiting App ask so it goes to its thread or nowhere', async () => {
+  const store = await appDocumentFixture()
+  await store.remote('<p>Shortlist</p>')
+  const app = new AppDocument('app-document', store.api, store.change)
+  const sent: Array<AppendMessage> = []
+  const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation((html) =>
+    originalHosted(html, esbuild),
+  )
+  const frames: Array<Frame> = []
+  try {
+    const settleError = (promise: Promise<unknown>) =>
+      promise.then(
+        () => '',
+        (error: Error) => error.message,
+      )
+
+    // 1. Reload cancels the waiting request.
+    const first = await appInConversation(app, sent, {
+      threadId: 'thread-a',
+      running: false,
+    })
+    frames.push(first.frame)
+    const onReload = settleError(
+      call<PageMethods, 'dossier.ask'>(first.frame.rpc, 'dossier.ask', {
+        text: 'Before reload',
+        context: {},
+      }),
+    )
+    await waitFor(() =>
+      first.view.container.querySelector('[data-slot="app-ask-confirm"]'),
+    )
+    await click(buttonNamed(first.view.container, 'Reload')!)
+    expect(await onReload).toContain('reloaded')
+    expect(
+      first.view.container.querySelector('[data-slot="app-ask-confirm"]'),
+    ).toBeNull()
+
+    // 2. Switching thread cancels the waiting request and never sends to the new thread.
+    const onSwitch = settleError(
+      call<PageMethods, 'dossier.ask'>(first.frame.rpc, 'dossier.ask', {
+        text: 'Only for thread-a',
+        context: {},
+      }),
+    )
+    await waitFor(() =>
+      first.view.container.querySelector('[data-slot="app-ask-confirm"]'),
+    )
+    await first.view.rerender(
+      <Conversation threadId="thread-b" running={false} sent={sent}>
+        <DocumentAppView app={app} initiallyRunning />
+      </Conversation>,
+    )
+    expect(await onSwitch).toContain('conversation changed')
+    expect(
+      first.view.container.querySelector('[data-slot="app-ask-confirm"]'),
+    ).toBeNull()
+
+    // 3. Closing (Stop App) cancels the waiting request.
+    const onStop = settleError(
+      call<PageMethods, 'dossier.ask'>(first.frame.rpc, 'dossier.ask', {
+        text: 'Before close',
+        context: {},
+      }),
+    )
+    await waitFor(() =>
+      first.view.container.querySelector('[data-slot="app-ask-confirm"]'),
+    )
+    await click(buttonNamed(first.view.container, 'Stop App')!)
+    expect(await onStop).toContain('closed')
+    expect(sent).toHaveLength(0)
+  } finally {
+    for (const frame of frames) frame.close()
+    compile.mockRestore()
+  }
+}, 30_000)
+
+test('an agent pressing an App control through app.control can only open the same host confirmation and can never press Send', async () => {
+  const store = await appDocumentFixture()
+  await store.remote('<p>Shortlist</p>')
+  const app = new AppDocument('app-document', store.api, store.change)
+  const sent: Array<AppendMessage> = []
+  const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation((html) =>
+    originalHosted(html, esbuild),
+  )
+  let now = 30_000
+  const clock = spyOn(performance, 'now').mockImplementation(() => now)
+  const frames: Array<Frame> = []
+  try {
+    const mounted = await appInConversation(app, sent, {
+      threadId: 'thread-a',
+      running: false,
+    })
+    frames.push(mounted.frame)
+    let pendingAsk: Promise<null> | undefined
+    serve<SandboxMethods, 'controls.list'>(
+      mounted.frame.rpc,
+      'controls.list',
+      () => [{ name: 'ask-now', label: 'Ask now', kind: 'action' }],
+    )
+    serve<SandboxMethods, 'controls.act'>(
+      mounted.frame.rpc,
+      'controls.act',
+      ({ name }) => {
+        if (name !== 'ask-now') throw new Error(`No control named "${name}".`)
+        pendingAsk = call<PageMethods, 'dossier.ask'>(
+          mounted.frame.rpc,
+          'dossier.ask',
+          { text: 'Prompt triggered via app.control', context: {} },
+        )
+        return { name: 'ask-now', label: 'Ask now', kind: 'action' }
+      },
+    )
+
+    // The agent invokes the App's control through app.control (`controlApp`).
+    const invoked = await answerAppRequest({
+      runId: 'run-control',
+      requestRef: 'ref-control-1',
+      operation: 'app.control',
+      args: { action: 'invoke', name: 'ask-now', documentId: 'app-document' },
+      expectedRevision: 0,
+    })
+    expect(invoked.outcome).toBe('applied')
+
+    // That only opens the host confirmation; nothing is sent on its own.
+    const confirm = await waitFor(() =>
+      mounted.view.container.querySelector<HTMLElement>(
+        '[data-slot="app-ask-confirm"]',
+      ),
+    )
+    expect(confirm.querySelector('[data-slot="app-ask-text"]')?.textContent).toBe(
+      'Prompt triggered via app.control',
+    )
+    expect(sent).toHaveLength(0)
+
+    // app.control cannot see or press the host Send control.
+    const trySend = await answerAppRequest({
+      runId: 'run-control',
+      requestRef: 'ref-control-2',
+      operation: 'app.control',
+      args: { action: 'invoke', name: 'Send', documentId: 'app-document' },
+      expectedRevision: 0,
+    })
+    expect(trySend.outcome).toBe('rejected')
+    expect(sent).toHaveLength(0)
+
+    // Only the person's own trusted press of Send after the cooldown posts it.
+    now += APP_ASK_COOLDOWN_MS
+    await press(buttonNamed(confirm, 'Send')!, false)
+    expect(sent).toHaveLength(0)
+    await press(buttonNamed(confirm, 'Send')!, true)
+    await pendingAsk
+    expect(sent).toHaveLength(1)
+    expect(askedText(sent[0]!)).toBe('Prompt triggered via app.control')
+    expect(sentAs(sent[0]!).metadata?.custom?.[ORIGIN_METADATA]).toEqual({
+      kind: 'app',
+      name: 'Comparison',
+    })
+  } finally {
+    for (const frame of frames) frame.close()
+    clock.mockRestore()
     compile.mockRestore()
   }
 }, 30_000)

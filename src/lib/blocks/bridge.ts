@@ -182,7 +182,11 @@ export const MAX_ARTIFACT_BYTES = 1024 * 1024
 
 /** The page's one conversation, as an App's questions and their replies reach it. */
 export interface AppDossier {
-  ask: (text: string, context: DossierContext) => Promise<void>
+  ask: (
+    text: string,
+    context: DossierContext,
+    signal?: AbortSignal,
+  ) => Promise<void>
   /** The App's part of the conversation now. */
   state: () => DossierState
   subscribe: (listener: (state: DossierState) => void) => () => void
@@ -649,9 +653,22 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
     return host.dossier
   }
   let watching: (() => void) | undefined
+  let activeAsk: AbortController | undefined
   serve<PageMethods, 'dossier.ask'>(rpc, 'dossier.ask', async (raw) => {
     const { text, context } = params.ask.parse(raw)
-    await dossier().ask(text, context)
+    const target = dossier()
+    if (activeAsk)
+      throw new BridgeDenied(
+        'This App already has a message waiting to be sent or cancelled.',
+      )
+    const controller = new AbortController()
+    activeAsk = controller
+    const snapshot = structuredClone(context)
+    try {
+      await target.ask(text, snapshot, controller.signal)
+    } finally {
+      if (activeAsk === controller) activeAsk = undefined
+    }
     return null
   })
   serve<PageMethods, 'dossier.watch'>(rpc, 'dossier.watch', () => {
@@ -731,6 +748,8 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
   })
 
   return () => {
+    activeAsk?.abort(new Error('The App closed before the message was sent.'))
+    activeAsk = undefined
     watching?.()
     for (const unsubscribe of subscriptions.values()) unsubscribe()
     subscriptions.clear()
@@ -825,9 +844,9 @@ export function createAuthoritativeHost(
         state: () => host.dossier!.state(),
         subscribe: (listener) => host.dossier!.subscribe(listener),
         source: (sourceName) => host.dossier!.source(sourceName),
-        ask: (text, context) => {
+        ask: (text, context, signal) => {
           requireAuthority('dossier.ask')
-          return host.dossier!.ask(text, context)
+          return host.dossier!.ask(text, context, signal)
         },
       },
     }),
