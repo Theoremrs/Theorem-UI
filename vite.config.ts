@@ -10,6 +10,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { nitro } from 'nitro/vite'
 import svgr from 'vite-plugin-svgr'
 import { theoremVars } from './theorem-vars'
+import { bundledSource } from './vite-bundled-source'
 
 // `bun run deploy:cloudflare` builds for Workers; every other build is the Bun server.
 const cloudflare = process.env.NITRO_PRESET === 'cloudflare_module'
@@ -526,6 +527,7 @@ const config = defineConfig({
   },
   plugins: [
     automerge,
+    bundledSource(),
     workerEditorBoundary,
     diffsServerStub,
     rustyredServerStub,

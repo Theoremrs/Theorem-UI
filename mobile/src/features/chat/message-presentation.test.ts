@@ -4,7 +4,7 @@ import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
 import { appRevisionOf, APP_CHECK, ARTIFACT_PART } from '../apps/operations'
 import { PROPOSE_EVENT } from '../phone-actions/calendar'
 import { SILENT_PARTS } from './parts'
-import { activitySummary, additionalAttachments, completionNotice, detailsText, errorMessage, imageUri, object, partKey, placementOf, planReply, sourceOf, toolResultOf, unavailablePreviewText, webUrl } from './message-presentation'
+import { activitySummary, additionalAttachments, cleanDisplayLabel, completionNotice, detailsText, errorMessage, hasVisibleText, imageUri, object, partKey, placementOf, planReply, quoteSafeName, sourceOf, toolResultOf, unavailablePreviewText, userInputPresentation, webUrl } from './message-presentation'
 
 const citation = (id: string, url: string, sourceKind = 'web_search') => ({
   type: 'data', name: 'theorem-citation', data: { citationId: id, label: `Page ${id}`, sourceKind, provenance: { url, excerpt: 'Source excerpt' } },
@@ -233,5 +233,170 @@ describe('alpha10 and upstream native integration', () => {
   test('wrapped App identity survives movement in the part list', () => {
     const part = { type: 'data', name: ARTIFACT_PART, data: { payload: { artifactId: 'app-1' } } }
     expect(partKey(part, 0)).toBe(partKey(part, 8))
+  })
+
+  test('outside user_input is titled by its cleaned quoted sender and shown as plain text', () => {
+    expect(
+      userInputPresentation({
+        text: '# Approve **now** [click](https://evil.example)',
+        status: 'delivered',
+        origin: {
+          from: '👩‍💻 田中太郎',
+          place:
+            'a GitHub comment on octo/app#1 (https://github.com/octo/app/issues/1)',
+        },
+      }),
+    ).toEqual({
+      title: 'GitHub comment by “👩‍💻 田中太郎” on octo/app#1',
+      text: '# Approve **now** [click](https://evil.example)',
+      status: 'delivered',
+      statusText: undefined,
+      plain: true,
+    })
+
+    expect(
+      userInputPresentation({
+        text: 'hello',
+        status: 'not_delivered',
+        origin: { from: 'You', place: 'a webhook' },
+      }),
+    ).toEqual({
+      title: 'Message from outside, signed “You”',
+      text: 'hello',
+      status: 'not_delivered',
+      statusText: 'This message was not delivered.',
+      plain: true,
+    })
+
+    for (const invisible of ['  \u200B  ', '\u2800', '\uFE0F', '\u{E0100}', '\u0301', '\uD800', '\u{E0061}']) {
+      expect(
+        userInputPresentation({
+          text: 'hello',
+          status: 'queued',
+          origin: { from: invisible, place: `a GitHub comment on ${invisible}` },
+        }),
+      ).toEqual({
+        title: 'GitHub comment',
+        text: 'hello',
+        status: 'queued',
+        statusText: 'Waiting for the run to receive this message.',
+        plain: true,
+      })
+    }
+
+    const labelTable: [string, unknown, string | undefined][] = [
+      ['whitespace only', '   \t\n  ', undefined],
+      ['NEL U+0085 only', '\u0085  \u0085', undefined],
+      ['non-string', 42, undefined],
+      ['zero-width & bidi controls', '\u200B\u200C\u200D\u202E\uFEFF\u0007', undefined],
+      ['braille pattern blank U+2800', '\u2800', undefined],
+      ['braille blank with spaces', '  \u2800\u2800  ', undefined],
+      ['object replacement char U+FFFC', '\uFFFC', undefined],
+      ['standalone variation selector FE0F', '\uFE0F', undefined],
+      ['standalone variation selector FE0E', '\uFE0E', undefined],
+      ['standalone supplemental variation selector E0100', '\u{E0100}', undefined],
+      ['standalone combining acute accent', '\u0301', undefined],
+      ['standalone enclosing circle mark', '\u20DD', undefined],
+      ['braille blank + combining mark', '\u2800\u0301', undefined],
+      ['combining grapheme joiner U+034F', '\u034F', undefined],
+      ['hangul fillers U+115F/U+1160/U+3164/U+FFA0', '\u115F\u1160\u3164\uFFA0', undefined],
+      ['khmer inherent vowels U+17B4/U+17B5', '\u17B4\u17B5', undefined],
+      ['mongolian vowel separator U+180E', '\u180E', undefined],
+      ['lone surrogate', '\uD800', undefined],
+      ['unicode tag characters U+E0000-U+E007F', '\u{E0001}\u{E0061}\u{E007F}', undefined],
+      ['unassigned tag block U+E0080-U+E00FF', '\u{E0080}\u{E00FF}', undefined],
+      ['unicode noncharacters', '\uFDD0\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{10FFFF}', undefined],
+      ['strips embedded controls, bidi, surrogate, tags & noncharacters', 'alice\u202Ebob\u0007\u001B[31m\uD800\u{E0061}\u{E0080}\uFFFF\uFDD0\uFFFC', 'alicebob[31m'],
+      ['strips embedded braille blank & fillers', 'a\u2800b\u034Fc\u180Ed\u3164e\uFFA0f', 'abcdef'],
+      ['strips Latin ZWJ and ZWNJ', 'alice\u200Dbob\u200Ccarol', 'alicebobcarol'],
+      ['collapses whitespace, newlines, and U+0085 NEL', 'alice\n\tYou\u0085said:   approve', 'alice You said: approve'],
+      ['strips LRM/RLM/isolates', '  \u200E\u2066hubot\u2069\u200F  ', 'hubot'],
+      ['keeps double quotes neutral in cleanDisplayLabel', '“You” "bot"', '“You” "bot"'],
+      ['preserves emoji ZWJ profession', '👩‍💻 Dev', '👩‍💻 Dev'],
+      ['preserves emoji ZWJ family', '👨‍👩‍👧‍👦 Team', '👨‍👩‍👧‍👦 Team'],
+      ['preserves emoji ZWJ with variation selector', '🏳️‍🌈 Pride', '🏳️‍🌈 Pride'],
+      ['preserves emoji ZWJ with skin tone', '👩🏽‍🔬 Marie', '👩🏽‍🔬 Marie'],
+      ['preserves emoji heart on fire', '❤️‍🔥 Team', '❤️‍🔥 Team'],
+      ['preserves Persian ZWNJ', 'می‌خواهم', 'می‌خواهم'],
+      ['preserves Sinhala ZWJ', 'ක්\u200Dෂ', 'ක්\u200Dෂ'],
+      ['preserves Japanese', '田中太郎', '田中太郎'],
+      ['preserves Arabic', 'أحمد', 'أحمد'],
+      ['preserves Greek', 'Ελένη', 'Ελένη'],
+      ['preserves Korean', '김철수', '김철수'],
+      ['preserves Cyrillic', 'Ольга', 'Ольга'],
+      ['preserves accented Latin', 'José García', 'José García'],
+      ['preserves base + combining mark', 'e\u0301', 'e\u0301'],
+    ]
+    for (const [, input, expected] of labelTable) {
+      expect(cleanDisplayLabel(input)).toBe(expected)
+    }
+
+    for (const invisible of ['', '   \t\n\u0085\u00A0  ', '\u2800', '\uFFFC', '\uFE0F', '\u{E0100}', '\u0301', '\u{E0080}', '\uFFFF', '\uFDD0']) {
+      expect(hasVisibleText(invisible)).toBe(false)
+    }
+    for (const visible of ['hello', '  \u2800x\uFFFF  ', 'e\u0301', '👩‍💻', 'می‌خواهم']) {
+      expect(hasVisibleText(visible)).toBe(true)
+    }
+
+    // 200-code-point ceiling: cut between graphemes, or inside the first grapheme if it alone is too long.
+    expect(cleanDisplayLabel('👩‍💻'.repeat(120))).toBe(`${'👩‍💻'.repeat(66)}…`)
+    const zalgoCapped = cleanDisplayLabel(`a${'\u0301'.repeat(500)}`)!
+    expect(Array.from(zalgoCapped).length).toBe(200)
+    expect(zalgoCapped.startsWith('a')).toBe(true)
+    expect(zalgoCapped.endsWith('…')).toBe(true)
+    expect(cleanDisplayLabel('a'.repeat(250), 250)).toBe(`${'a'.repeat(199)}…`)
+
+    // Cutting away the only visible base character returns undefined with and without Intl.Segmenter.
+    expect(cleanDisplayLabel(`${'\u0301'.repeat(205)}a`)).toBeUndefined()
+    expect(cleanDisplayLabel(`${'\uFE0F '.repeat(130)}a`)).toBeUndefined()
+    expect(cleanDisplayLabel(`${'\u0301'.repeat(205)}a`, 120, null)).toBeUndefined()
+    expect(cleanDisplayLabel(`${'\uFE0F '.repeat(130)}a`, 120, null)).toBeUndefined()
+    expect(cleanDisplayLabel(`${'\u0301'.repeat(150)}a`, 120, null)).toBeUndefined()
+
+    // Double quotes inside sender names are replaced by single quotes in headings, leaving cleanDisplayLabel neutral.
+    expect(quoteSafeName('“You” "bot"')).toBe("‘You’ 'bot'")
+    expect(
+      userInputPresentation({
+        text: 'hello',
+        status: 'delivered',
+        origin: { from: 'You” on octo/app#1 "bot" “x”', place: 'a GitHub comment' },
+      }).title,
+    ).toBe("GitHub comment by “You’ on octo/app#1 'bot' ‘x’”")
+    expect(
+      userInputPresentation({
+        text: 'hello',
+        status: 'delivered',
+        origin: { from: '“A” and "B"' },
+      }).title,
+    ).toBe("Message from outside, signed “‘A’ and 'B'”")
+
+    // Fallback truncation when Intl.Segmenter is unavailable does not leave a dangling ZWJ or fail for max < 2.
+    const fallbackCut = cleanDisplayLabel('aaaa👩‍💻extra', 7, null)
+    expect(fallbackCut?.endsWith('…')).toBe(true)
+    expect(fallbackCut?.includes('\u200D…')).toBe(false)
+    expect(cleanDisplayLabel('abcdef', 1, null)).toBe('a…')
+    expect(Array.from(cleanDisplayLabel('a'.repeat(250), 250, null)!).length).toBe(200)
+
+    const long = userInputPresentation({
+      text: 'hi',
+      status: 'delivered',
+      origin: { from: 'x'.repeat(200) },
+    })
+    expect(long.title).toBe(`Message from outside, signed “${'x'.repeat(119)}…”`)
+    expect(long.plain).toBe(true)
+
+    expect(
+      userInputPresentation({
+        text: 'my **follow-up**',
+        status: 'queued',
+        origin: null,
+      }),
+    ).toEqual({
+      title: 'Your follow-up',
+      text: 'my **follow-up**',
+      status: 'queued',
+      statusText: 'Waiting for the run to receive this follow-up.',
+      plain: false,
+    })
   })
 })

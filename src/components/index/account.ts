@@ -6,7 +6,11 @@ import {
   readFor,
   unchecked,
 } from '@/components/connections/personal-context-api'
-import { MutationNotCurrent, bootstrap } from '@/lib/theorem/client'
+import {
+  SessionOwnerChangedError,
+  StaleRequestError,
+  bootstrap,
+} from '@/lib/theorem/client'
 import type { MutationGuard } from '@/lib/theorem/client'
 
 export { readFor }
@@ -28,7 +32,11 @@ export async function asOwner<T>(
     // Leaving the screen does not withdraw a change the person asked for.
     return await send({ owner: session, isCurrent: () => true })
   } catch (error) {
-    if (!(error instanceof MutationNotCurrent)) throw error
+    if (
+      !(error instanceof SessionOwnerChangedError) &&
+      !(error instanceof StaleRequestError)
+    )
+      throw error
     const now = await bootstrap(true).catch(() => undefined)
     if (now && ownerOf(now) === owner)
       throw new NotSent('Your sign-in was renewed. Try again.')

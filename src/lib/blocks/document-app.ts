@@ -108,6 +108,40 @@ export function pinnedAppState(seed: Uint8Array | null) {
   }
 }
 
+/** An App's page read back as its only file, which it cannot change. */
+function pinnedSource(html: string, documentId: string): BridgeHost['client'] {
+  const source = new TextEncoder().encode(html)
+  return {
+    async read(path) {
+      if (path !== 'index.html')
+        throw new BridgeDenied('This App contains only index.html.')
+      return { bytes: source, hash: await contentDigest(source) }
+    },
+    async tree() {
+      return [
+        {
+          id: documentId,
+          path: 'index.html',
+          kind: 'file' as const,
+          size: source.length,
+          mtimeMs: 0,
+        },
+      ]
+    },
+    async write() {
+      throw new BridgeDenied(
+        'This is a saved revision of the App. Open the App to change its source.',
+      )
+    },
+  }
+}
+
+const noAgentRuns = async (): Promise<never> => {
+  throw new BridgeDenied(
+    'Agent blocks are not available inside a conversation App. Ask in the conversation to start work.',
+  )
+}
+
 /**
  * The host for a pinned revision: its own source, no writes, no agent runs.
  * `db`, when given, is the App's databases opened for reading only.
@@ -119,7 +153,6 @@ export function pinnedAppHost(
   db?: AppDatabases,
   revision?: Pick<AppSnapshot['revision'], 'position' | 'contentDigest'>,
 ): BridgeHost {
-  const source = new TextEncoder().encode(html)
   const artifacts = revision
     ? appArtifacts({ documentId, revision })
     : undefined
@@ -129,34 +162,35 @@ export function pinnedAppHost(
     recording: traceRecording,
     compute: appCompute(),
     artifacts,
-    client: {
-      async read(path) {
-        if (path !== 'index.html')
-          throw new BridgeDenied('This App contains only index.html.')
-        return { bytes: source, hash: await contentDigest(source) }
-      },
-      async tree() {
-        return [
-          {
-            id: documentId,
-            path: 'index.html',
-            kind: 'file' as const,
-            size: source.length,
-            mtimeMs: 0,
-          },
-        ]
-      },
-      async write() {
-        throw new BridgeDenied(
-          'This is a saved revision of the App. Open the App to change its source.',
-        )
-      },
-    },
-    run: async () => {
-      throw new BridgeDenied(
-        'Agent blocks are not available inside a conversation App. Ask in the conversation to start work.',
-      )
-    },
+    client: pinnedSource(html, documentId),
+    run: noAgentRuns,
+  }
+}
+
+const notWhileChecked = async (): Promise<never> => {
+  throw new BridgeDenied(
+    'An App being checked has no server computations or recordings. They run when the App is opened.',
+  )
+}
+
+/**
+ * The host for an App being checked, which nobody has opened: its own source,
+ * and the state and databases it is given, which the check keeps in memory.
+ * It lends nothing of the person's account. Each thing it lends is named
+ * here, so that what an opened App is given does not reach a check by default.
+ */
+export function checkedAppHost(
+  html: string,
+  state: StateCollections,
+  db: AppDatabases,
+): BridgeHost {
+  return {
+    state,
+    db,
+    recording: notWhileChecked,
+    compute: { call: notWhileChecked, output: notWhileChecked },
+    client: pinnedSource(html, 'check'),
+    run: noAgentRuns,
   }
 }
 
