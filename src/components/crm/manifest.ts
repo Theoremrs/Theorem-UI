@@ -72,7 +72,15 @@ export type ContextManifest = {
   incognito: boolean
   policyEpoch: number | undefined
   pendingAnalyses: string[]
+  /**
+   * What a source keeps from cloud models and so was not sent, counted by the
+   * source where the server names it.
+   */
+  keptLocal: { count: number; connectionId: string | undefined }[]
 }
+
+/** The reason for content a source allows only a model on this computer. */
+const REMOTE_NOT_ALLOWED = 'remote_model_not_allowed'
 
 function decodeWhy(raw: unknown): ManifestWhy {
   if (!isObject(raw)) return { kind: 'unknown' }
@@ -184,6 +192,13 @@ export function decodeManifestPart(data: unknown): ContextManifest | undefined {
     pendingAnalyses: texts(
       manifest.pendingAnalyses ?? manifest.pending_analyses,
     ),
+    keptLocal: list(manifest.excluded).flatMap((raw) => {
+      if (!isObject(raw) || raw.reason !== REMOTE_NOT_ALLOWED) return []
+      const items = count(raw.count)
+      return items
+        ? [{ count: items, connectionId: text(raw.connectionId) }]
+        : []
+    }),
   }
 }
 
@@ -197,7 +212,8 @@ export const manifestSaysSomething = (manifest: ContextManifest) =>
   manifest.lookUp !== undefined ||
   manifest.incognito ||
   manifest.memoryForkId !== undefined ||
-  manifest.pendingAnalyses.length > 0
+  manifest.pendingAnalyses.length > 0 ||
+  manifest.keptLocal.length > 0
 
 const plural = (n: number, one: string, many: string) =>
   `${n} ${n === 1 ? one : many}`
@@ -234,6 +250,9 @@ export function manifestSummary(manifest: ContextManifest) {
   if (held) parts.push(`${held} held back`)
   if (manifest.overBudget)
     parts.push(`${manifest.overBudget} left out for length`)
+  const local = manifest.keptLocal.reduce((sum, kept) => sum + kept.count, 0)
+  if (local)
+    parts.push(`${plural(local, 'item', 'items')} left out of this cloud chat`)
   return parts.join(' · ')
 }
 

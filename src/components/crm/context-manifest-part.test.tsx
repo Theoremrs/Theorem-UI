@@ -233,3 +233,28 @@ test('records Theorem asked for itself are shown as looked up, with what it aske
   const empty = await part(nothing)
   expect(empty.container.querySelector('button')).not.toBeNull()
 })
+
+test('it says how much was left out of a cloud chat, and links to each source', async () => {
+  const view = await part({
+    manifest: {
+      schema: 'theorem.life_context_manifest.v1',
+      excluded: [
+        { reason: 'remote_model_not_allowed', count: 3, connectionId: 'src:a' },
+        { reason: 'something_else', count: 9 },
+      ],
+    },
+  })
+  expect(view.container.textContent).toContain(
+    '3 items left out of this cloud chat',
+  )
+  await click(view.container.querySelector('button')!)
+  const link = await waitFor(() =>
+    view.container.querySelector('a[href*="source"]'),
+  )
+  expect(view.container.textContent).toContain(
+    '3 items are only used with a model on this computer, so this cloud model did not see them.',
+  )
+  expect(decodeURIComponent(link.getAttribute('href')!)).toBe(
+    '/index?view=default:sources&item=source:src:a',
+  )
+})

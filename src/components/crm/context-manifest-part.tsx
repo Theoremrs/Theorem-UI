@@ -22,7 +22,11 @@ import {
   withheldWords,
 } from './manifest'
 import type { ContextManifest } from './manifest'
-import { recordPageViewId } from '@/components/index/programs'
+import {
+  recordPageViewId,
+  SOURCE_ITEM_PREFIX,
+  SOURCES_VIEW_ID,
+} from '@/components/index/programs'
 import { TypeIcon } from './type-icons'
 
 const article = (word: string) => (/^[aeiou]/i.test(word) ? 'An' : 'A')
@@ -222,6 +226,29 @@ export function ContextManifestView({
                 : `${manifest.overBudget} more records bear on this and were left out to keep the request short.`}
             </p>
           )}
+
+          {manifest.keptLocal.map((kept) => (
+            <p
+              key={kept.connectionId ?? 'unnamed'}
+              className="text-xs leading-5 text-ink-muted"
+            >
+              {kept.count === 1
+                ? '1 item is only used with a model on this computer, so this cloud model did not see it.'
+                : `${kept.count} items are only used with a model on this computer, so this cloud model did not see them.`}{' '}
+              <Link
+                to="/index"
+                search={{
+                  view: SOURCES_VIEW_ID,
+                  ...(kept.connectionId && {
+                    item: `${SOURCE_ITEM_PREFIX}${kept.connectionId}`,
+                  }),
+                }}
+                className={LINK}
+              >
+                {kept.connectionId ? 'Open the source' : 'Open Sources'}
+              </Link>
+            </p>
+          ))}
 
           {manifest.ambiguous.length > 0 && (
             <section

@@ -1,6 +1,12 @@
 // SOURCING: SPEC §2 / M14 transport disclosure and local-only no-silent-remote-fallback guard; reuses lib/machine/machine pairing status
 import { Link } from '@tanstack/react-router'
-import { AlertTriangle, Cloud, HardDrive, Laptop, ShieldCheck } from 'lucide-react'
+import {
+  AlertTriangle,
+  Cloud,
+  HardDrive,
+  Laptop,
+  ShieldCheck,
+} from 'lucide-react'
 import { Tag } from '@/components/crm/twenty/tag'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Button } from '@/components/ui/button'
@@ -59,7 +65,8 @@ const PERMISSION_FLAGS: ReadonlyArray<{
   {
     key: 'allowRemoteModel',
     label: 'Allow remote model use',
-    detail: 'Send excerpts to a model outside this server.',
+    detail:
+      'Send excerpts to a model outside this server. Without this, this history is only used with a model on this computer, and chats on a cloud model will not see it.',
   },
   {
     key: 'allowTraining',
@@ -135,37 +142,38 @@ export function TransportDisclosure({
         </div>
       </dl>
 
-      {guard.blocked && guard.reason !== 'server_storage_permission_required' && (
-        <div
-          role="alert"
-          className="flex flex-col gap-2 border-t border-separator pt-2 text-xs"
-        >
-          <p className="flex items-center gap-1.5 font-medium text-ochre-ink">
-            <AlertTriangle aria-hidden className="size-3.5 shrink-0" />
-            {guard.reason === 'paired_device_required'
-              ? 'No local device is paired yet.'
-              : 'This Theorem runs on a hosted server, so it cannot read files on your computer. Nothing is sent anywhere unless you choose to upload it.'}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Link
-              to="/settings/connections"
-              className="inline-flex h-7 items-center rounded-md border border-separator px-2.5 text-xs font-medium text-ink hover:bg-hover"
-            >
-              Pair a local device
-            </Link>
-            <Button size="xs" variant="outline" onClick={onWaitForLocal}>
-              Wait for local processor
-            </Button>
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => onModeChange('hosted_opt_in')}
-            >
-              Upload to my workspace
-            </Button>
+      {guard.blocked &&
+        guard.reason !== 'server_storage_permission_required' && (
+          <div
+            role="alert"
+            className="flex flex-col gap-2 border-t border-separator pt-2 text-xs"
+          >
+            <p className="flex items-center gap-1.5 font-medium text-ochre-ink">
+              <AlertTriangle aria-hidden className="size-3.5 shrink-0" />
+              {guard.reason === 'paired_device_required'
+                ? 'No local device is paired yet.'
+                : 'This Theorem runs on a hosted server, so it cannot read files on your computer. Nothing is sent anywhere unless you choose to upload it.'}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Link
+                to="/settings/connections"
+                className="inline-flex h-7 items-center rounded-md border border-separator px-2.5 text-xs font-medium text-ink hover:bg-hover"
+              >
+                Pair a local device
+              </Link>
+              <Button size="xs" variant="outline" onClick={onWaitForLocal}>
+                Wait for local processor
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => onModeChange('hosted_opt_in')}
+              >
+                Upload to my workspace
+              </Button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
       <fieldset className="flex flex-col gap-2">
         <legend className="text-xs font-medium text-ink">
@@ -173,10 +181,7 @@ export function TransportDisclosure({
         </legend>
         <div className="flex flex-col gap-1.5">
           {PERMISSION_FLAGS.map((flag) => (
-            <div
-              key={flag.key}
-              className="flex items-start gap-2 text-xs"
-            >
+            <div key={flag.key} className="flex items-start gap-2 text-xs">
               <Checkbox
                 aria-label={flag.label}
                 checked={grants[flag.key]}
