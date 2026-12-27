@@ -89,7 +89,13 @@ export function useErasure(sourceId: string) {
     if (state === 'done')
       void queryClient.invalidateQueries({ queryKey: SOURCES_KEY })
   }, [state, queryClient])
-  return read.data?.erasure
+  return {
+    erasure: read.data?.erasure,
+    /** The latest read failed; `erasure` is then what an earlier one said. */
+    failed: read.isError,
+    checking: read.isFetching,
+    retry: () => void read.refetch(),
+  }
 }
 
 /** The adapters a paired computer's own node answers with, if it does. */

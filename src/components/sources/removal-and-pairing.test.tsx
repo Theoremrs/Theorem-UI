@@ -9,6 +9,7 @@ import {
 import {
   MemoryIndex,
   mountWithRouter,
+  problem,
   stubTheorem,
 } from '../crm/memory-test-kit'
 import { setMachinePairing } from '@/lib/machine/machine'
@@ -165,4 +166,54 @@ test('a command that erases nothing says nothing about clearing', () => {
   expect(
     describeControlOutcome('disconnect', { ...nothingRemoved, erasureScheduled: true }),
   ).toContain('Still being cleared here.')
+})
+
+async function openErasing(read: () => unknown, row = erasing) {
+  stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/sources/adapters')) return adapters
+    if (url.pathname.endsWith('/sources')) return { sources: [row] }
+    if (url.pathname.includes('/sources/connections/')) return read() as object
+    return undefined
+  })
+  return mountWithRouter(() => <MemoryIndex />, '/index?item=source:src%3A1')
+}
+
+test('a status read that fails says so and can be tried again, never as finished', async () => {
+  let ok = false
+  const { container } = await openErasing(() =>
+    ok
+      ? { erasure: { state: 'running', attempts: 1, derivativesCleared: false } }
+      : problem(404, 'Not found'),
+  )
+  await waitFor(() => container.textContent.includes('could not be checked'))
+  expect(container.textContent).not.toContain('Removed.')
+  ok = true
+  await click(buttonNamed(container, 'Try again')!)
+  await waitFor(() => container.textContent.includes('Removal is running'))
+  expect(container.textContent).not.toContain('could not be checked')
+})
+
+test('a later failed read keeps the last known status and says it is old', async () => {
+  let ok = true
+  const { container } = await openErasing(() =>
+    ok
+      ? { erasure: { state: 'running', attempts: 1, derivativesCleared: false } }
+      : problem(503, 'Unavailable'),
+  )
+  await waitFor(() => container.textContent.includes('Removal is running'))
+  ok = false
+  await waitFor(() => container.textContent.includes('could not be checked'), 8000)
+  expect(container.textContent).toContain('Removal is running')
+  expect(container.textContent).toContain('Last known')
+}, 15_000)
+
+test('a source that is not being removed says nothing of a status it cannot read', async () => {
+  let asked = 0
+  const { container } = await openErasing(
+    () => ((asked += 1), problem(404, 'Not found')),
+    { ...erasing, status: 'active' } as SourceConnectionView,
+  )
+  await waitFor(() => asked > 0)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  expect(container.textContent).not.toContain('could not be checked')
 })

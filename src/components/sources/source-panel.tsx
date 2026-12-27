@@ -44,23 +44,44 @@ const REMOVAL_WORDS = {
   failed: 'Removal failed.',
 } as const
 
-/** How far a removal has got, as the server has it; nothing when none is known. */
-function Removal({ sourceId }: { sourceId: string }) {
-  const erasure = useErasure(sourceId)
-  if (!erasure) return null
-  const derived = erasure.derivativesCleared
-    ? 'Derived items cleared.'
-    : 'Derived items not yet cleared.'
+/**
+ * How far a removal has got, as the server has it; nothing when none is known.
+ * A status that cannot be read is said so for a source being erased: silence
+ * would look like there was nothing to wait for.
+ */
+function Removal({ source }: { source: SourceConnectionView }) {
+  const { erasure, failed, checking, retry } = useErasure(source.id)
+  const unread = failed && (erasure !== undefined || source.status === 'erasing')
+  if (!erasure && !unread) return null
   return (
-    <div role="status" className="flex flex-col gap-0.5 text-ink">
-      <span>
-        {REMOVAL_WORDS[erasure.state]}
-        {erasure.attempts > 1 && ` ${erasure.attempts} attempts so far.`}
-      </span>
-      {erasure.error && <span className="text-error-ink">{erasure.error}</span>}
-      <span className="text-ink-muted">
-        {derived} {describeBackups(erasure.pendingBackups)}
-      </span>
+    <div role="status" className="flex flex-col items-start gap-0.5 text-ink">
+      {unread && (
+        <>
+          <span className="text-error-ink">
+            {erasure
+              ? 'The removal could not be checked again. Last known:'
+              : 'The removal could not be checked. It may not be finished.'}
+          </span>
+          <Button data-retry size="xs" variant="outline" disabled={checking} onClick={retry}>
+            Try again
+          </Button>
+        </>
+      )}
+      {erasure && (
+        <>
+          <span>
+            {REMOVAL_WORDS[erasure.state]}
+            {erasure.attempts > 1 && ` ${erasure.attempts} attempts so far.`}
+          </span>
+          {erasure.error && <span className="text-error-ink">{erasure.error}</span>}
+          <span className="text-ink-muted">
+            {erasure.derivativesCleared
+              ? 'Derived items cleared.'
+              : 'Derived items not yet cleared.'}{' '}
+            {describeBackups(erasure.pendingBackups)}
+          </span>
+        </>
+      )}
     </div>
   )
 }
@@ -256,7 +277,7 @@ function SourceBody({
     <div className="flex flex-col gap-3 px-4 py-4 text-[13px]">
       <h2 className="text-base font-medium text-ink">{label}</h2>
       <SourceRows source={source} />
-      <Removal sourceId={source.id} />
+      <Removal source={source} />
       <SourceErrorList
         errors={source.actionableErrors}
         busy={sync.isPending || control.isPending}
