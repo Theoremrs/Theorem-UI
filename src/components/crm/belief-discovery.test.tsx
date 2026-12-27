@@ -1,3 +1,4 @@
+import { predicateWords } from './belief-panel'
 import {
   afterAll,
   afterEach,
@@ -609,4 +610,9 @@ test('a belief change sent in the chat carries ordinary dates', () => {
       recordedAt: '2026-12-27T11:45:57[UTC]', validFrom: '2026-11-23[UTC]',
     }),
   ).toMatchObject({ recordedAt: '2026-12-27T11:45:57Z', validFrom: '2026-11-23' })
+})
+
+test('a predicate is read as words, without the group it is filed under', () => {
+  expect(predicateWords('style:before_commit')).toBe('Before commit')
+  expect(predicateWords('package_manager')).toBe('Package manager')
 })

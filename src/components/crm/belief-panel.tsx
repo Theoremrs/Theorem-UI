@@ -47,7 +47,8 @@ import { Tag } from './twenty/tag'
 
 /** A field key or predicate in words: `due_on` is "Due on". */
 export const predicateWords = (predicate: string) => {
-  const spaced = predicate.replaceAll('_', ' ')
+  // `style:` files a predicate; it is not part of its name.
+  const spaced = predicate.replace(/^style:/, '').replaceAll('_', ' ')
   return spaced.charAt(0).toUpperCase() + spaced.slice(1)
 }
 
