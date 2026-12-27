@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { releaseAll } from '@/components/crm/held-state'
+import { formatStageCounts } from './model'
 import { act } from 'react'
 import {
   buttonNamed,
@@ -567,6 +568,25 @@ test('a source with no account named is not called by the server\'s placeholder'
   await waitFor(() => container.querySelector('table'))
   expect(container.textContent).toContain('Not named')
   expect(container.innerHTML).not.toContain('default:chatgpt-export')
+})
+
+test('a preview of one thing counts it in the singular, and a waiting guess is called to review', async () => {
+  stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/sources/adapters')) return adapters(true)
+    if (url.pathname.endsWith('/sources')) return { sources: [] }
+    if (url.pathname.endsWith('/preview'))
+      return { ...previewReply, adapter: 'claude-code', processingLocation: 'local', approxCounts: { sessions: 1, messages: 3 } }
+    return undefined
+  })
+  const { container } = await mountAdding()
+  await waitFor(() => radio(container, 'Claude Code sessions'))
+  await toRead(container)
+  await click(buttonNamed(container, 'Preview source')!)
+  await waitFor(() => buttonNamed(container, 'Connect source'))
+  expect(container.textContent).toContain('1 session')
+  expect(container.textContent).not.toContain('1 sessions')
+  expect(container.textContent).toContain('3 messages')
+  expect(formatStageCounts(source().counts).map((stage) => stage.label)).toContain('To review')
 })
 
 test('a file dropped on the drop area is the one previewed', async () => {

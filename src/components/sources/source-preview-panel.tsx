@@ -106,7 +106,8 @@ function PreviewFigures({ preview }: { preview: SourcePreviewResponse }) {
     <div className="flex flex-wrap gap-3 text-ink-muted tabular-nums">
       {Object.entries(preview.approxCounts).map(([kind, value]) => (
         <span key={kind}>
-          <strong className="font-medium text-ink">{value}</strong> {kind}
+          <strong className="font-medium text-ink">{value}</strong>{' '}
+          {value === 1 ? kind.replace(/s$/, '') : kind}
         </span>
       ))}
       {Boolean(earliest || latest) && (

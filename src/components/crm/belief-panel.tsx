@@ -403,7 +403,7 @@ function OpenQuestion({ item }: { item: PanelBelief['question'] }) {
   return (
     <div className="flex flex-col gap-2 border-t border-separator px-4 py-3">
       <p className="text-[13px] font-medium text-ink">{item.prompt}</p>
-      <p className="text-xs text-ink-muted">
+      <p className="text-xs wrap-anywhere text-ink-muted">
         {item.evidenceSummary} · Why now: {item.whyNow}
       </p>
       <ReviewAnswer key={item.currentAssessment.revision} item={item} />
