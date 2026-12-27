@@ -231,10 +231,6 @@ impl Panel for StudioPanel {
             generation: None,
         })
     }
-
-    fn takes_an_answer(&self) -> bool {
-        false
-    }
 }
 
 #[cfg(test)]

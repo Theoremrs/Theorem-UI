@@ -4826,17 +4826,6 @@ impl Panel for TheoPanel {
     fn takes_chord(&self, key: &KeyInput) -> bool {
         TheoPanel::takes_chord(self, key)
     }
-
-    fn takes_an_answer(&self) -> bool {
-        (self.kind == Kind::Side && !self.bound())
-            || (self.in_queue && !self.queue().is_empty())
-            || (self.bound()
-                && self
-                    .owner
-                    .approval
-                    .as_ref()
-                    .is_some_and(|a| self.answered.as_deref() != Some(a.approval_id.as_str())))
-    }
 }
 
 /// The empty Side chat: what choosing it offers, drawn instead of a composer

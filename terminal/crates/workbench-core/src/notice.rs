@@ -198,13 +198,9 @@ impl Model {
     /// notice of its own.
     pub fn notice_line(&self) -> Option<NoticeLine> {
         if self.keys_held() {
-            let text = if self.focused_takes_an_answer() {
-                "This pane is waiting for your answer. Click it or press Esc first."
-            } else {
-                "Another pane has the keyboard now. Pause, click or press Esc to type here."
-            };
             return Some(NoticeLine {
-                text: text.to_owned(),
+                text: "Another pane has the keyboard now. Click or press Esc to type here."
+                    .to_owned(),
                 severity: NoticeSeverity::Warning,
                 persistent: false,
             });

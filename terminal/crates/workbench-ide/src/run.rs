@@ -1733,10 +1733,6 @@ impl Panel for RunPanel {
     /// Closing the view sends nothing: the run belongs to the host, and a stop is its own
     /// action behind its own confirmation.
     fn teardown(&mut self, _cx: &mut Ctx, _destroy: bool) {}
-
-    fn takes_an_answer(&self) -> bool {
-        self.asking || self.picker.is_some() || self.focus != Focus::Output
-    }
 }
 
 pub(crate) fn kind() -> PanelKind {

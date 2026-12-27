@@ -154,8 +154,10 @@ impl ProcessPanel {
             .or_else(|| data.profiles.iter().find(|p| is_shell(p) && p.available));
         if let Some(p) = picked {
             self.auto_start = false;
-            self.open(
+            let opener = self.pending_opener.take();
+            self.open_as(
                 cx,
+                opener,
                 Choice {
                     id: p.id.clone(),
                     label: p.label.clone(),
@@ -353,7 +355,19 @@ impl ProcessPanel {
         follows: Option<String>,
         grant: Option<String>,
     ) {
-        let opener = self.pending_opener.take();
+        self.auto_start = false;
+        self.pending_opener = None;
+        self.open_as(cx, None, choice, follows, grant);
+    }
+
+    fn open_as(
+        &mut self,
+        cx: &mut Ctx,
+        opener: Option<Actor>,
+        choice: Choice,
+        follows: Option<String>,
+        grant: Option<String>,
+    ) {
         let (cols, rows) = self.size();
         // Open and attach are one effect: the pane names its attachment now
         // and the answer carries it back.
@@ -412,7 +426,18 @@ impl ProcessPanel {
     }
 
     fn attach_to(&mut self, cx: &mut Ctx, session: String, backend: TerminalBackend) {
-        let opener = self.pending_opener.take();
+        self.auto_start = false;
+        self.pending_opener = None;
+        self.attach_to_as(cx, None, session, backend);
+    }
+
+    fn attach_to_as(
+        &mut self,
+        cx: &mut Ctx,
+        opener: Option<Actor>,
+        session: String,
+        backend: TerminalBackend,
+    ) {
         self.binds += 1;
         let prefix = self.prefix(cx);
         let (cols, rows) = self.size();
@@ -492,6 +517,8 @@ impl ProcessPanel {
 
     /// Detach from the session and show the chooser. Never ends the process.
     fn back_to_chooser(&mut self, cx: &mut Ctx, note: Option<String>) {
+        self.auto_start = false;
+        self.pending_opener = None;
         if let Stage::Bound(b) = &self.stage {
             let claim = b.claim();
             let _ = b.emit(cx, EffectBody::TerminalDetach(claim));
@@ -1329,7 +1356,8 @@ impl ProcessPanel {
                     saved.workspace, self.identity.workspace
                 ));
             } else {
-                self.attach_to(cx, saved.session, saved.backend);
+                let opener = self.pending_opener.take();
+                self.attach_to_as(cx, opener, saved.session, saved.backend);
             }
         }
         if let Some(focused) = self.pending_focus.take()
@@ -1434,18 +1462,13 @@ impl Panel for ProcessPanel {
                 | PanelMsg::Focus(_)
                 | PanelMsg::Cached(_)
                 | PanelMsg::Workspace(_)
+                | PanelMsg::OpenedBy(_)
         );
         match msg {
-            PanelMsg::Key(key) => {
-                self.pending_opener = None;
-                self.on_key(key, cx);
-            }
+            PanelMsg::Key(key) => self.on_key(key, cx),
             PanelMsg::Text(text) => self.on_text(text, cx),
             PanelMsg::Paste(text) => self.on_paste(text, cx),
-            PanelMsg::Pointer(p) => {
-                self.pending_opener = None;
-                self.on_pointer(p, cx);
-            }
+            PanelMsg::Pointer(p) => self.on_pointer(p, cx),
             PanelMsg::Resize { area, .. } => {
                 self.body = area;
                 let term = self.geo().term;
@@ -1497,10 +1520,7 @@ impl Panel for ProcessPanel {
                     b.hold_report(report);
                 }
             }
-            PanelMsg::Action(id) => {
-                self.pending_opener = None;
-                self.on_action(id, cx);
-            }
+            PanelMsg::Action(id) => self.on_action(id, cx),
             PanelMsg::Workspace(identity) => self.adopt(&identity),
             PanelMsg::Tick => self.on_tick(cx),
             PanelMsg::OpenedBy(actor) => {
@@ -1608,10 +1628,6 @@ impl Panel for ProcessPanel {
             }
             _ => {}
         }
-    }
-
-    fn takes_an_answer(&self) -> bool {
-        self.bound().is_some_and(|b| b.end == EndAsk::Asking)
     }
 }
 

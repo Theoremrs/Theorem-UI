@@ -303,22 +303,15 @@ export const useShell = create<ShellState>()(
       setIdeFilesHeight: (ideFilesHeight) => set({ ideFilesHeight }),
       setProjectOrder: (projectOrder) => set({ projectOrder }),
       setWorkbench: (workbench) =>
-        set(
-          workbench === 'side' || workbench === 'bottom'
-            ? {
-                workbench,
-                workbenchOpenedByAgent: false,
-                lastCompanion: workbench,
-                sideDrawer: undefined,
-              }
-            : workbench === 'full'
-              ? {
-                  workbench,
-                  workbenchOpenedByAgent: false,
-                  sideDrawer: undefined,
-                }
-              : { workbench, workbenchOpenedByAgent: false },
-        ),
+        set(() => {
+          const base = { workbench, workbenchOpenedByAgent: false }
+          if (workbench === 'side' || workbench === 'bottom') {
+            return { ...base, lastCompanion: workbench, sideDrawer: undefined }
+          }
+          return workbench === 'full'
+            ? { ...base, sideDrawer: undefined }
+            : base
+        }),
       openWorkbenchForAgent: (workbench) =>
         set((s) => {
           const wasClosed =

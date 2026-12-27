@@ -693,8 +693,4 @@ impl Panel for MarkdownPanel {
             Phase::Waiting | Phase::Failed(_) => {}
         }
     }
-
-    fn takes_an_answer(&self) -> bool {
-        false
-    }
 }

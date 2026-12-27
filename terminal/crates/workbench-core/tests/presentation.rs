@@ -117,10 +117,6 @@ impl Panel for DocPanel {
         let resource = self.resource();
         let _ = cx.emit(|id| Effect::new(id, resource, EffectBody::DocumentClose));
     }
-
-    fn takes_an_answer(&self) -> bool {
-        false
-    }
 }
 
 fn descriptor(kind: &str, requires: &[&str], actions: Vec<ActionDescriptor>) -> PanelDescriptor {

@@ -70,9 +70,6 @@ impl Panel for Theo {
     fn serialize(&self) -> Value {
         json!({})
     }
-    fn takes_an_answer(&self) -> bool {
-        false
-    }
 }
 
 struct Shell(String);
@@ -85,9 +82,6 @@ impl Panel for Shell {
     }
     fn serialize(&self) -> Value {
         json!({"session": self.0})
-    }
-    fn takes_an_answer(&self) -> bool {
-        false
     }
 }
 

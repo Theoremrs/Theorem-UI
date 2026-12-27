@@ -89,12 +89,6 @@ impl KeyTarget {
 /// Apply `msg` and return the effects the host must perform.
 pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
     let tick = matches!(msg, Msg::Tick);
-    // Expire any timed hold whose quiet window has already run out before this
-    // message arrives, so a later question cannot revive a hold that already
-    // ended and a Tick redraws the cleared notice.
-    if model.key_hold_since.is_some() && !model.keys_held() {
-        model.clear_key_hold();
-    }
     let is_key_input = matches!(
         msg,
         Msg::Key(_) | Msg::KeyRepeat(_) | Msg::Text(_) | Msg::Paste(_) | Msg::Composition(_)
@@ -143,18 +137,11 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
         Msg::Key(key) if model.keys_held() => {
             if key.key() == Key::Esc && key.mods().is_empty() {
                 model.clear_key_hold();
-            } else {
-                model.hold_keys();
             }
             model.settle_for(false);
             return vec![];
         }
-        Msg::KeyRepeat(_) if model.keys_held() => {
-            model.settle_for(false);
-            return vec![];
-        }
-        Msg::Text(_) | Msg::Paste(_) if model.keys_held() => {
-            model.hold_keys();
+        Msg::KeyRepeat(_) | Msg::Text(_) | Msg::Paste(_) if model.keys_held() => {
             model.settle_for(false);
             return vec![];
         }
@@ -3419,7 +3406,7 @@ impl Model {
         let waiting = self.in_flight.take_all();
         let origins = std::mem::take(&mut self.origins);
         self.origin_actors.clear();
-        self.key_hold_since = None;
+        self.keys_held = false;
         self.ignore_composition = false;
         for (effect, pending) in waiting {
             let Some(panel) = origins.get(&effect).cloned() else {

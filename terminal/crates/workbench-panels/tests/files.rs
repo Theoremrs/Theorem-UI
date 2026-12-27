@@ -68,10 +68,6 @@ impl Panel for Doc {
             generation: None,
         })
     }
-
-    fn takes_an_answer(&self) -> bool {
-        false
-    }
 }
 
 struct Rig {

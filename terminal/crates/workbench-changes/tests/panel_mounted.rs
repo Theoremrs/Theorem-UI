@@ -77,9 +77,6 @@ impl Panel for Probe {
     fn text_entry(&self) -> bool {
         self.0.borrow().text_entry()
     }
-    fn takes_an_answer(&self) -> bool {
-        self.0.borrow().takes_an_answer()
-    }
 }
 
 thread_local! {
@@ -121,9 +118,6 @@ impl Panel for Doc {
     }
     fn serialize(&self) -> Value {
         serde_json::json!({ "path": self.0 })
-    }
-    fn takes_an_answer(&self) -> bool {
-        false
     }
 }
 

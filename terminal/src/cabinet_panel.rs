@@ -558,10 +558,6 @@ impl Panel for CabinetPanel {
             generation: None,
         })
     }
-
-    fn takes_an_answer(&self) -> bool {
-        false
-    }
 }
 
 /// Register the Artifacts panel. `link` is the mount's.

@@ -214,10 +214,6 @@ impl Panel for Probe {
             generation: self.generation.map(Generation),
         })
     }
-
-    fn takes_an_answer(&self) -> bool {
-        false
-    }
 }
 
 fn descriptor(
@@ -1331,8 +1327,7 @@ fn an_agent_revealing_a_panel_ends_where_the_persons_key_or_click_does() {
     };
     let settle_key_hold = |m: &mut Model| {
         if m.keys_held() {
-            m.set_clock(|| 1_000_000_000_000_000.0);
-            update(m, Msg::Tick);
+            update(m, Msg::Key(KeyInput::new(Key::Esc, Mods::NONE)));
         }
     };
     let agent = Actor::Agent {
@@ -1422,8 +1417,7 @@ fn closing_a_view_by_its_tab_action_is_the_dock_close_and_emits_no_destroy() {
     assert_eq!(fx, want);
     assert!(panels_of(&m, "term").is_empty());
     if m.keys_held() {
-        m.set_clock(|| 1_000_000_000_000_000.0);
-        update(&mut m, Msg::Tick);
+        update(&mut m, Msg::Key(KeyInput::new(Key::Esc, Mods::NONE)));
     }
     assert_eq!(state_of(&mut m), state_of(&mut by_dock));
 

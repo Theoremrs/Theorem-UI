@@ -136,10 +136,6 @@ impl Panel for Unavailable {
     fn serialize(&self) -> Value {
         self.state.clone()
     }
-
-    fn takes_an_answer(&self) -> bool {
-        false
-    }
 }
 
 /// The picker's body. The picker's state lives in the root's model (it is the
@@ -342,10 +338,6 @@ impl Panel for PickerPanel {
 
     fn serialize(&self) -> Value {
         Value::Null
-    }
-
-    fn takes_an_answer(&self) -> bool {
-        false
     }
 }
 

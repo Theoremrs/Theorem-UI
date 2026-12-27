@@ -85,10 +85,6 @@ impl Panel for Probe {
     fn serialize(&self) -> Value {
         Value::Null
     }
-
-    fn takes_an_answer(&self) -> bool {
-        false
-    }
 }
 
 fn model_with(caps: &[&'static str]) -> (Model, Shared) {

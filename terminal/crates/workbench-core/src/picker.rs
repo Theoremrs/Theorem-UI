@@ -264,11 +264,6 @@ impl Picker {
         self.open && !self.resting
     }
 
-    /// Waiting for the person to confirm a layout deletion or submit a name entry.
-    pub fn takes_an_answer(&self) -> bool {
-        self.open && (self.confirm.is_some() || self.naming.is_some())
-    }
-
     pub fn page(&self) -> Page {
         self.page
     }

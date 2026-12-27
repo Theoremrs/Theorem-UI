@@ -387,10 +387,6 @@ impl Panel for TestPanel {
             self.try_emit(cx, EffectBody::TerminalEnd);
         }
     }
-
-    fn takes_an_answer(&self) -> bool {
-        false
-    }
 }
 
 fn descriptor(
@@ -7853,9 +7849,6 @@ fn on_completion_passes_parent_actor_to_follow_up_effects_and_holds_keys() {
         fn serialize(&self) -> Value {
             Value::Null
         }
-        fn takes_an_answer(&self) -> bool {
-            false
-        }
     }
 
     let make_model = || {
@@ -7892,7 +7885,6 @@ fn on_completion_passes_parent_actor_to_follow_up_effects_and_holds_keys() {
         assert!(issues.is_empty(), "{issues:?}");
         let (dock, _) = Dock::from_preset(DockConfig::default(), Preset::Default);
         let mut m = Model::new(reg, factories, keys, Capabilities::of(ALL_CAPS), dock);
-        m.set_clock(|| 1_000.0);
         action(&mut m, "chain.open");
         m
     };
@@ -7975,7 +7967,6 @@ fn restore_and_account_change_clear_key_hold_and_stale_composition() {
 
     let setup_held = || {
         let (mut m, log) = new_model();
-        m.set_clock(|| 5_000.0);
         action(&mut m, "note.open");
         action(&mut m, "chat.open");
         let saved = m.document();
@@ -7996,11 +7987,11 @@ fn restore_and_account_change_clear_key_hold_and_stale_composition() {
         (m, log, saved)
     };
 
-    // 1. Model::restore clears both key_hold_since and ignore_composition.
+    // 1. Model::restore clears both keys_held and ignore_composition.
     {
         let (mut m, log, saved) = setup_held();
         m.restore(saved).unwrap();
-        assert!(!m.keys_held(), "Model::restore must clear key_hold_since");
+        assert!(!m.keys_held(), "Model::restore must clear keys_held");
         let _ = send(
             &mut m,
             Msg::Composition(Composition::Update { text: "ok".into() }),
@@ -8014,7 +8005,7 @@ fn restore_and_account_change_clear_key_hold_and_stale_composition() {
         );
     }
 
-    // 2. HostMessage::AccountChanged clears both key_hold_since and ignore_composition.
+    // 2. HostMessage::AccountChanged clears both keys_held and ignore_composition.
     {
         let (mut m, log, _) = setup_held();
         let _ = send(
@@ -8023,7 +8014,7 @@ fn restore_and_account_change_clear_key_hold_and_stale_composition() {
                 account: "acct-2".into(),
             }),
         );
-        assert!(!m.keys_held(), "AccountChanged must clear key_hold_since");
+        assert!(!m.keys_held(), "AccountChanged must clear keys_held");
         let _ = send(
             &mut m,
             Msg::Composition(Composition::Update { text: "ok".into() }),

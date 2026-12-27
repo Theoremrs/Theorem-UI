@@ -131,12 +131,19 @@ test('openWorkbenchForAgent marks closed-to-open agent opens without persisting 
     // Calling openWorkbenchForAgent while already open does not bump the open sequence.
     useShell.getState().openWorkbenchForAgent('bottom')
     expect(useShell.getState().workbenchAgentOpenSeq).toBe(1)
+    // Closing the workbench clears workbenchOpenedByAgent too.
+    useShell.getState().setWorkbench('closed')
+    expect(useShell.getState().workbenchOpenedByAgent).toBe(false)
+    // Next closed -> agent open sets the flag and bumps the sequence.
+    useShell.getState().openWorkbenchForAgent('side')
+    expect(useShell.getState().workbenchOpenedByAgent).toBe(true)
+    expect(useShell.getState().workbenchAgentOpenSeq).toBe(2)
     // Person open clears the flag, and a subsequent agent call while already open does not set it.
     useShell.getState().setWorkbench('side')
     expect(useShell.getState().workbenchOpenedByAgent).toBe(false)
     useShell.getState().openWorkbenchForAgent('side')
     expect(useShell.getState().workbenchOpenedByAgent).toBe(false)
-    expect(useShell.getState().workbenchAgentOpenSeq).toBe(1)
+    expect(useShell.getState().workbenchAgentOpenSeq).toBe(2)
   } finally {
     useShell.setState(previous, true)
     localStorage.removeItem('theorem-ui:shell')

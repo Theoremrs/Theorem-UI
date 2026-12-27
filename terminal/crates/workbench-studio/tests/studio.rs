@@ -48,9 +48,6 @@ impl Panel for Opener {
     fn serialize(&self) -> Value {
         Value::Null
     }
-    fn takes_an_answer(&self) -> bool {
-        false
-    }
 }
 
 fn factories() -> PanelFactories {

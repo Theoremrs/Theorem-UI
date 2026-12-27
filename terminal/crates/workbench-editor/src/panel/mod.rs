@@ -780,12 +780,6 @@ impl Panel for EditorPanel {
             Phase::Waiting | Phase::Failed(_) => {}
         }
     }
-
-    fn takes_an_answer(&self) -> bool {
-        self.history_confirming()
-            || self.naming.is_some()
-            || self.doc().is_some_and(|d| d.rename.is_some())
-    }
 }
 
 #[cfg(test)]

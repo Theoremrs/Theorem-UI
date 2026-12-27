@@ -906,24 +906,6 @@ pub trait Panel {
         self.text_entry()
     }
 
-    /// Whether Enter or a single key here would submit an open confirmation,
-    /// approval, prompt, naming/rename field, menu, chooser, or form (not plain
-    /// chat or editor text). Implemented explicitly by every panel so a new
-    /// answer-taking state cannot default to false silently.
-    ///
-    /// Production panels:
-    /// - `TheoPanel` (`theo` / `side-chat`): waiting approval, non-empty queue list, or unbound side-chat chooser.
-    /// - `ChangesPanel` (`changes`): pending discard/restore/conflict confirmation or branch/merge prompt.
-    /// - `EditorPanel` (`document`): history restore confirmation, new-page naming, or symbol rename field.
-    /// - `ThreadsPanel` (`threads`): delete confirmation, inline rename field, or thread action menu.
-    /// - `FilesPanel` (`files`): delete/copy-replace confirmation or inline rename/create field.
-    /// - `ProcessPanel` (`shell`): `shell.end` process-termination confirmation.
-    /// - `RunPanel` (`run-output`): `run.stop` confirmation, open runs picker, or run configuration form.
-    /// - `SearchPanel` (`search`): multi-file replace confirmation.
-    /// - `Picker` (`picker`, via `Picker::takes_an_answer`): layout delete confirmation or name-entry prompt.
-    /// - `MarkdownPanel`, `DelegationPanel`, `StudioPanel`, `CabinetPanel`, `DiagnosticsPanel`, `Unavailable`, `PickerPanel`: always `false`.
-    fn takes_an_answer(&self) -> bool;
-
     /// The view is closing. Emit what the view's own lifetime rule needs (a
     /// terminal detaches, a document keeps its draft). `destroy` is true only
     /// when a `Destroy` action is running; without it the root refuses any

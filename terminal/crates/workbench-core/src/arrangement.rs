@@ -618,6 +618,14 @@ impl Model {
                 if self.arrangements.device {
                     self.notify(Notice::Arrangement(ArrangementNotice::DeviceCopy));
                 }
+                if switched && self.picker.holds_keys() {
+                    self.picker.update(
+                        crate::picker::PickerMsg::Rest,
+                        &self.registry,
+                        &self.caps,
+                        &self.pinned,
+                    );
+                }
                 match &loaded.document {
                     Some(document) => {
                         self.read_record(&document.named_layouts, &document.current);
@@ -830,8 +838,15 @@ impl Model {
                 // named. (One it registers but cannot serve stays as a
                 // placeholder that keeps its state, and so does one that kept
                 // a document: the person can show it another way, R48.)
+                let mut seen_picker = false;
                 for group in doc.groups.values_mut() {
                     group.tabs.retain(|tab| {
+                        if tab.kind.name == PICKER_KIND {
+                            if seen_picker {
+                                return false;
+                            }
+                            seen_picker = true;
+                        }
                         let known = self
                             .registry
                             .get(&PanelKind::new(tab.kind.name.as_str()))
@@ -933,7 +948,10 @@ impl Model {
             if placed.contains(&l.id) {
                 continue;
             }
-            if tools_stand && l.kind == PICKER_KIND && self.picker.is_resting() {
+            if l.kind == PICKER_KIND
+                && ((tools_stand && self.picker.is_resting())
+                    || entries.values().any(|e| e.kind.as_str() == PICKER_KIND))
+            {
                 continue;
             }
             let role = match seated(&l.kind) {
@@ -967,15 +985,25 @@ impl Model {
             let _ = dock.focus_panel(&Self::dock_id(panel));
         }
 
-        let has_picker = entries.values().any(|e| e.kind.as_str() == PICKER_KIND);
+        let picker_id = entries
+            .iter()
+            .find(|(_, e)| e.kind.as_str() == PICKER_KIND)
+            .map(|(id, _)| id.clone());
+        let has_picker = picker_id.is_some();
+        if self.picker.holds_keys()
+            && let Some(id) = &picker_id
+        {
+            let prev_group = dock.focused();
+            let _ = dock.focus_panel(&Self::dock_id(id));
+            if prev_group != dock.focused() {
+                let _ = dock.focus_group(prev_group);
+            }
+        }
         self.dock = dock;
         // A new dock holds nothing a companion hid; settle looks again.
         self.companion_hid = None;
         self.companion_hid_threads = None;
         self.panels = entries;
-        if tools_stand {
-            self.dismiss_resting_picker();
-        }
         self.drag = None;
         self.capture = None;
         self.announced_focus = None;

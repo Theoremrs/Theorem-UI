@@ -1311,8 +1311,4 @@ impl Panel for FilesPanel {
     fn takes_chord(&self, key: &KeyInput) -> bool {
         self.new_chord(key).is_some()
     }
-
-    fn takes_an_answer(&self) -> bool {
-        matches!(self.mode, Mode::Confirm(_) | Mode::Edit(_))
-    }
 }
