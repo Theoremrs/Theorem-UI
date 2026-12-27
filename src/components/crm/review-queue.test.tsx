@@ -422,3 +422,31 @@ test('C: a fact about a person is never answered with "I had to use it"; a habit
   expect(await offered(habit.prompt)).toEqual(['I had to use it', 'I dislike it', 'It depends', 'Skip', 'More choices…'])
   expect(await offered(fact.prompt)).toEqual(['Correct role', 'I’m not sure', 'Skip', 'More choices…'])
 })
+
+test('a question the server could not answer is said in plain words and kept', async () => {
+  stubTheorem(({ url }) =>
+    url.pathname.endsWith('/discovery/query')
+      ? Response.json(
+          {
+            title: 'The question could not be answered',
+            status: 503,
+            code: 'discovery_unavailable',
+            detail: 'extraction_failed: head standin $.additionalProperties',
+          },
+          { status: 503 },
+        )
+      : undefined,
+  )
+  const { container } = await mountWithRouter(
+    () => <MemoryIndex />,
+    `/index?item=ask:${useExplorations.getState().start('How do I review?')}`,
+  )
+  await waitFor(() => byLabel(container, 'Discovery question'))
+  await click(buttonNamed(container, 'Ask')!)
+  await waitFor(() =>
+    container.textContent.includes('Theorem could not answer this just now.'),
+  )
+  expect(container.textContent).not.toContain('extraction_failed')
+  expect((byLabel(container, 'Discovery question') as HTMLInputElement).value)
+    .toBe('How do I review?')
+})

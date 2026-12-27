@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Input } from '@/components/coss/input'
 import { Button } from '@/components/ui/button'
-import { describeError } from '@/lib/theorem/client'
+import { describeError, hasStatus } from '@/lib/theorem/client'
 import { runDiscoveryQuery } from '@/lib/theorem/memory'
 import type {
   DiscoveryDependentIssue,
@@ -234,7 +234,10 @@ export function DiscoveryPanel({
         {result && <DiscoveryResultView result={result} />}
         {query.error && (
           <p role="alert" className="text-error-ink">
-            {describeError(query.error)}
+            {/* The server's detail here is its model call's error. */}
+            {hasStatus(query.error, 503)
+              ? 'Theorem could not answer this just now. Your question is kept, so you can ask again.'
+              : describeError(query.error)}
           </p>
         )}
       </div>
