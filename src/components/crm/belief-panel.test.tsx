@@ -104,12 +104,12 @@ test('Why and Used in read in words, open every justification, and link the draf
   const { container } = await open()
   await waitFor(() => buttonNamed(container, 'Why'))
   await section(container, 'Why')
-  await waitFor(() => container.textContent.includes('Holds'))
-  expect(container.textContent).toContain('Contradicts: Earlier note E1')
+  await waitFor(() => container.textContent.includes('Supporting notes'))
+  expect(container.textContent).toContain('Says otherwise: Earlier note E1')
   expect(container.textContent).not.toContain('direct_statement')
-  expect(container.textContent).not.toContain('Missing a premise')
-  await click(buttonNamed(container, /Show all 2/)!)
-  expect(container.textContent).toContain('Missing a premise')
+  expect(container.textContent).not.toContain('Missing a piece')
+  await click(buttonNamed(container, 'Show both sources')!)
+  expect(container.textContent).toContain('Missing a piece')
 
   await section(container, 'Used in')
   await waitFor(() => container.textContent.includes('Unsent draft to Noor'))
@@ -205,7 +205,7 @@ test('each thing in the menu says what it will do first, then sends it against t
     ['Always wrong', 'always_wrong', 'never true'],
     ['Only here', 'only_here', 'only in workshop'],
     ['Stop using', 'stop_using', 'stop using it'],
-    ['Forget', 'forget', 'suppression marker'],
+    ['Forget', 'forget', 'bring the same statement back'],
   ] as const) {
     await click(
       await waitFor(() => container.querySelector('[aria-label="More"]')),

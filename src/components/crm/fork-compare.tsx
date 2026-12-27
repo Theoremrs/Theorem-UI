@@ -87,7 +87,12 @@ function ScopePreviewBox({
         >
           {iso.label}
         </Tag>
-        <span className="text-ink-muted">{iso.detail}</span>
+        <span className="text-ink-muted">
+          {iso.detail}
+          {'strictIsolationVerified' in fork && fork.strictIsolationVerified
+            ? ' This chat can’t look up excluded material.'
+            : ''}
+        </span>
       </div>
       {iso.reasons.length > 0 && (
         <ul className="list-disc ps-4 text-error-ink">
@@ -98,13 +103,15 @@ function ScopePreviewBox({
       )}
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-ink-muted">
         {scopePreview.resolvedAliases.length > 0 && (
-          <span>Aliases: {scopePreview.resolvedAliases.join(', ')}</span>
+          <span>Also known as {scopePreview.resolvedAliases.join(', ')}</span>
         )}
         {scopePreview.linkedAccounts.length > 0 && (
           <span>Accounts: {scopePreview.linkedAccounts.join(', ')}</span>
         )}
-        <span>Coauthored items: {scopePreview.coauthoredItems}</span>
-        <span>Indirect dependents: {scopePreview.indirectDependents}</span>
+        <span>{counted(scopePreview.coauthoredItems, 'item')} written together</span>
+        <span>
+          {counted(scopePreview.indirectDependents, 'other conclusion')} may change
+        </span>
       </div>
       {onToggleAmbiguous && scopePreview.ambiguousMatches.length > 0 && (
         <div className="flex flex-col gap-1 border-t border-separator pt-2">
@@ -130,6 +137,8 @@ function ScopePreviewBox({
 /** What a person can do with a row of the comparison. */
 type RowEdits = Readonly<Record<string, string>>
 
+const counted = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
 interface OutcomeRow {
   readonly item: BeliefAssessmentView
   /** Only a row that carries a change worth applying can be selected. */
@@ -139,11 +148,11 @@ interface OutcomeRow {
 const OUTCOMES: ReadonlyArray<
   [keyof MemoryForkCompareResponse, string, boolean]
 > = [
-  ['lostAllSupport', 'Lost all support', true],
-  ['retainedIndependentSupport', 'Retained independent support', false],
-  ['changedScopeOrStrength', 'Changed scope or strength', true],
+  ['lostAllSupport', 'No longer supported', true],
+  ['retainedIndependentSupport', 'Still supported by others', false],
+  ['changedScopeOrStrength', 'Narrower or weaker', true],
   ['newlyAppeared', 'Newly appeared', false],
-  ['unresolved', 'Unresolved', true],
+  ['unresolved', 'Undecided', true],
 ]
 
 function ComparisonResults({
@@ -234,7 +243,7 @@ function ComparisonResults({
           {compare.disclaimer}
         </p>
         <span className="text-ink-muted tabular-nums">
-          Stable conclusions: {compare.stableCount} unchanged.
+          {counted(compare.stableCount, 'other conclusion')} unchanged.
         </span>
         {Object.keys(edits).length > 0 && (
           <Button
@@ -282,7 +291,7 @@ function buildForkRequest(
   const person = scope.person.trim()
   const source = scope.source.trim()
   const excluded = scope.personName || scope.sourceName || scope.issueName
-  const label = excluded ? `Without ${excluded}` : 'Memory fork'
+  const label = excluded ? `Without ${excluded}` : 'Comparison'
   return {
     label,
     ...(person
@@ -480,7 +489,7 @@ function ForkScopeForm({
             checked={scope.mode === 'exclude_connected_evidence'}
             onChange={() => onChange({ mode: 'exclude_connected_evidence' })}
           />
-          Exclude connected evidence
+          Leave out what connects to it
         </label>
         <label className="flex items-center gap-1.5 text-ink">
           <input
@@ -489,14 +498,14 @@ function ForkScopeForm({
             checked={scope.mode === 'remove_mentions'}
             onChange={() => onChange({ mode: 'remove_mentions' })}
           />
-          Remove mentions only
+          Only remove mentions
         </label>
         <label className="flex items-center gap-1.5 text-ink">
           <Switch
             checked={scope.strict}
             onCheckedChange={(strict) => onChange({ strict })}
           />
-          Strict isolation
+          Leave out completely
         </label>
       </div>
 
@@ -534,7 +543,7 @@ function describeApplied(
       allRows(compare).find((row) => row.issueKey === key)?.predicate ??
       'another belief',
   )
-  return `${applied} ${conflicts.length} could not be applied because ${names.join(', ')} changed since the fork was made.`
+  return `${applied} ${conflicts.length} could not be applied because ${names.join(', ')} changed since this comparison was made.`
 }
 
 function useForkCompare(fork: MemoryForkView) {
@@ -653,7 +662,7 @@ function ForkOutcomeView({
     mutationFn: () => discardMemoryFork(fork.forkId),
     onSuccess: () => {
       useActiveMemoryFork.getState().forget(fork.forkId)
-      onDiscarded('Fork discarded. Parent memory remains unchanged.')
+      onDiscarded('Comparison discarded. Your memory is unchanged.')
     },
   })
 
@@ -663,11 +672,11 @@ function ForkOutcomeView({
     const store = useActiveMemoryFork.getState()
     if (activeThreadKey) {
       store.set(activeThreadKey, active)
-      setStatusMessage(`"${label}" is now active for this conversation.`)
+      setStatusMessage(`This chat is now “${label}”.`)
     } else {
       store.setNextNewThreadFork(active)
       setStatusMessage(
-        `"${label}" will be used for your next new conversation.`,
+        `Your next new chat will be “${label}”.`,
       )
       void navigate({ to: '/' })
     }
@@ -900,7 +909,7 @@ function describeFork(
   scope: ForkScope,
 ) {
   return {
-    label: request.label ?? 'Isolated fork',
+    label: request.label ?? 'Comparison',
     summary:
       scope.personName ||
       scope.sourceName ||
@@ -928,6 +937,7 @@ function FailureLine({ error }: { error: unknown }) {
 }
 
 function PreviewedScope({
+  name,
   preview,
   ambiguous,
   creating,
@@ -935,6 +945,8 @@ function PreviewedScope({
   onToggleAmbiguous,
   onCreate,
 }: {
+  /** What the person knows the left-out thing as. */
+  name: string
   preview: MemoryForkPreview
   ambiguous: readonly string[]
   creating: boolean
@@ -956,7 +968,7 @@ function PreviewedScope({
           disabled={busy}
           onClick={onCreate}
         >
-          {creating ? 'Building clean view…' : 'Create isolated fork'}
+          {creating ? 'Setting up…' : `Compare without ${name}`}
         </Button>
       )}
     </>
@@ -1043,6 +1055,12 @@ function ForkSetup({
         )}
         {previewed && (
           <PreviewedScope
+            name={
+              previewed.scope.personName ||
+              previewed.scope.sourceName ||
+              previewed.scope.issueName ||
+              'it'
+            }
             preview={previewed.preview}
             ambiguous={previewed.scope.ambiguous.map((match) => match.id)}
             creating={createMut.isPending}
@@ -1094,7 +1112,7 @@ export function ForkCompare({
 
   return (
     <section
-      aria-label="Try without fork comparison"
+      aria-label="Try without"
       className="flex h-full min-w-0 flex-col bg-background text-xs"
     >
       {!fork && (

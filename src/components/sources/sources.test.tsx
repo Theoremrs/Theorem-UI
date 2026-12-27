@@ -39,7 +39,7 @@ test('starting choices and transport guard enforce explicit permissions and proh
     'full_history',
     'start_fresh',
   ])
-  expect(STARTING_CHOICES[0]?.leavesOut).toContain('general life profile')
+  expect(STARTING_CHOICES[0]?.leavesOut).toContain('profile of your life')
 
   expect(DEFAULT_GRANTS.allowServerStorage).toBe(false)
   expect(DEFAULT_GRANTS.allowCrossDeviceSync).toBe(false)
@@ -233,9 +233,9 @@ test('filter parsing, stage counts, and control outcomes format truthfully', () 
       pendingBackups: 1,
     },
   })
-  expect(outcome).toContain('Erasure scheduled')
+  expect(outcome).toContain('will be removed')
   expect(outcome).toContain('1 record supported by another source remains')
-  expect(outcome).toContain('1 backup pending expiry')
+  expect(outcome).toContain('1 backup expires later')
 
   const pluralOutcome = describeControlOutcome('pause', {
     connection: { ...baseConnection, status: 'paused' },
@@ -245,8 +245,8 @@ test('filter parsing, stage counts, and control outcomes format truthfully', () 
       pendingBackups: 2,
     },
   })
-  expect(pluralOutcome).toContain('Source paused')
-  expect(pluralOutcome).toContain('2 backups pending expiry')
+  expect(pluralOutcome).toContain('Paused. Nothing new is read')
+  expect(pluralOutcome).toContain('2 backups expire later')
 })
 
 /** What a server on the person's own machine lists. */
@@ -503,7 +503,7 @@ test('the Sources view blocks local-only transfer when local processor is unavai
   )
   expect(container.textContent).toContain('Pair a local device')
   expect(container.textContent).toContain('Wait for local processor')
-  expect(container.textContent).toContain('Switch to explicit hosted opt-in')
+  expect(container.textContent).toContain('Upload to my workspace')
   expect(buttonNamed(container, 'Next')!.disabled).toBe(true)
 })
 
@@ -629,7 +629,7 @@ test('the Sources view clears stale preview on mode change, renders Import a new
 
   await click(buttonNamed(container, 'Back')!)
   const hostedBtn = [...container.querySelectorAll('button')].find((b) =>
-    b.textContent?.includes('Opt-in hosted ingestion'),
+    b.textContent?.includes('Upload to my workspace'),
   )!
   await click(hostedBtn)
   await click(container.querySelector('[aria-label="Allow server storage"]')!)

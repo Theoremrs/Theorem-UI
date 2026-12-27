@@ -12,6 +12,7 @@ import type {
   ReviewQueueItem,
 } from '@/lib/theorem/memory'
 import { describeDecisionError } from './belief-model'
+import { answersFor } from './review-answers'
 import { reviewToasts } from './undo-toasts'
 import { hasStatus } from '@/lib/theorem/client'
 
@@ -38,20 +39,26 @@ export function clearReceipts() {
 }
 
 const words = (held: readonly Receipt[]) =>
-  `Recorded ${held.length} ${held.length === 1 ? 'decision' : 'decisions'}: ${held
-    .map((r) => r.summary)
-    .join('; ')}`
+  held.length === 1 ? held[0]!.summary : `${held.length} answers saved`
+
+/** What was saved, one line each, and what Undo cannot reach. */
+function details(held: readonly Receipt[], failure: unknown) {
+  if (failure) return describeDecisionError(failure)
+  const lines = [
+    held.length > 1 ? held.map((receipt) => receipt.summary).join(' ') : '',
+    held.some((receipt) => receipt.fromEdit)
+      ? 'Undo takes back this answer. The field you edited stays as it is.'
+      : '',
+  ]
+  return lines.filter(Boolean).join(' ') || undefined
+}
 
 /** Offers to take back what was just answered. */
 function offerUndo(queryClient: QueryClient, failure?: unknown) {
   reviewToasts.add({
     id: TOAST,
     title: words(receipts),
-    description: failure
-      ? describeDecisionError(failure)
-      : receipts.some((receipt) => receipt.fromEdit)
-        ? 'Undo takes back this answer. The field you edited stays as it is.'
-        : undefined,
+    description: details(receipts, failure),
     type: failure ? 'error' : undefined,
     timeout: 20_000,
     actionProps: {
@@ -177,14 +184,6 @@ export function OfflineNote() {
   )
 }
 
-const DIRECT: ReadonlyArray<[BeliefDecisionAction, string]> = [
-  ['confirm', 'Yes'],
-  ['had_to_use', 'I had to use it'],
-  ['dislike', 'I dislike it'],
-  ['it_depends', 'It depends'],
-  ['skip', 'Skip'],
-]
-
 type Answer = (
   action: BeliefDecisionAction,
   opts?: Partial<DecideOptions>,
@@ -242,17 +241,23 @@ export function ReviewAnswer({ item }: { item: ReviewQueueItem }) {
   return (
     <div className="flex flex-col gap-2.5 text-xs">
       <div className="flex flex-wrap gap-1.5">
-        {DIRECT.map(([action, label]) => (
-          <Button
-            key={action}
-            size="xs"
-            variant={action === 'confirm' ? 'default' : 'outline'}
-            disabled={busy}
-            onClick={() => answer(action)}
-          >
-            {label}
-          </Button>
-        ))}
+        <Button size="xs" disabled={busy} onClick={() => answer('confirm')}>
+          Yes
+        </Button>
+        {answersFor(item).map(([action, label]) =>
+          // A record's value is corrected in the record, linked above.
+          action === 'correct' ? null : (
+            <Button
+              key={action}
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              onClick={() => answer(action)}
+            >
+              {label}
+            </Button>
+          ),
+        )}
         {/* A value a record holds is corrected in the record's field. */}
         {!item.currentAssessment.crmFieldRef && (
           <Button
@@ -283,7 +288,7 @@ export function ReviewAnswer({ item }: { item: ReviewQueueItem }) {
           checked={allowPersonalization}
           onCheckedChange={(v) => setAllowPersonalization(v === true)}
         />
-        Use my answer when suggesting in future turns
+        Use my answer when suggesting things later
       </label>
 
       <OfflineNote />

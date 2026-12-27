@@ -57,12 +57,13 @@ function MixedContentCard({
     <div className="border-t border-separator pt-2">
       <p className="flex items-center gap-1.5 font-medium text-ink">
         <FileWarning aria-hidden className="size-3.5 text-ink-muted" />
-        Mixed content — select items to exclude
+        Personal material mixed in
       </p>
       <ul className="mt-1.5 flex flex-col gap-1.5">
         {warnings.map((item) => (
           <li key={item.itemRef} className="flex items-start gap-2">
             <Checkbox
+              aria-label={`Leave out ${item.itemRef}`}
               checked={excludedItems.has(item.itemRef)}
               onCheckedChange={() => onToggleExclude(item.itemRef)}
             />
@@ -70,6 +71,7 @@ function MixedContentCard({
               <span className="font-medium text-ink">{item.itemRef}</span>
               {' — '}
               <span className="text-ink-muted">{item.reason}</span>
+              <span className="block text-ink-muted">Leave out this item</span>
             </span>
           </li>
         ))}
@@ -143,7 +145,7 @@ export function SourcePreviewPanel({
           </Tag>
         </div>
         <span className="text-ink-muted">
-          Storage: {preview.storageLocation}
+          Kept: {preview.storageLocation}
         </span>
       </div>
 
@@ -201,7 +203,14 @@ export function SourcePreviewPanel({
             {!preview.capabilities.liveSync && ' (file import only)'}
           </span>
         </label>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {excludedItems.size > 0 && (
+            <span role="status" className="text-ink-muted">
+              {excludedItems.size === 1
+                ? '1 item will be skipped'
+                : `${excludedItems.size} items will be skipped`}
+            </span>
+          )}
           <Button size="sm" variant="ghost" onClick={onCancel}>
             Cancel
           </Button>

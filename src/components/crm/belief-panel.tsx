@@ -130,7 +130,8 @@ function Strength({ assessment }: { assessment: BeliefAssessmentView }) {
     <span>
       {conf.level}, {conf.independentSources} independent{' '}
       {conf.independentSources === 1 ? 'source' : 'sources'},{' '}
-      {conf.counterexamples} counterexamples
+      {conf.counterexamples}{' '}
+      {conf.counterexamples === 1 ? 'counterexample' : 'counterexamples'}
     </span>
   )
 }
@@ -201,7 +202,7 @@ function AwaitingProcessor() {
   if (!settings?.generativeModelsDisabled || !pending.length) return null
   return (
     <p className="px-4 pb-2 text-xs text-ochre-ink">
-      Awaiting processor (models disabled): {pending.map((analysis) => analysis.label).join(' · ')}
+      Waiting for a model: {pending.map((analysis) => analysis.label).join(' · ')}
     </p>
   )
 }

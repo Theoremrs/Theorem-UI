@@ -30,7 +30,7 @@ const DEPENDENT_OUTCOME_LABEL: Record<
 
 const DISCOVERY_KIND_LABEL: Record<DiscoveryQueryResponse['kind'], string> = {
   direct_evidence: 'Direct evidence',
-  conjecture: 'Conjecture',
+  conjecture: 'A guess',
   abstain: 'Not enough evidence',
   comparison: 'Comparison',
   dependency_audit: 'What depends on this',
@@ -45,7 +45,7 @@ function DependentIssuesList({
   if (!issues?.length) return null
   return (
     <div className="flex flex-col gap-1 border-t border-separator pt-2">
-      <p className="font-medium text-ink">Dependent conclusions</p>
+      <p className="font-medium text-ink">What rests on this</p>
       <ul className="flex flex-col gap-1">
         {issues.map((dep) => {
           const meta = DEPENDENT_OUTCOME_LABEL[dep.outcomeWithoutScope]
@@ -139,7 +139,7 @@ function DiscoveryResultView({ result }: { result: DiscoveryQueryResponse }) {
       <p className="text-[13px] leading-5 text-ink">{result.answer}</p>
       {result.missingContexts.length > 0 && (
         <p className="text-ink-muted">
-          Missing contexts: {result.missingContexts.join(', ')}
+          Not covered: {result.missingContexts.join(', ')}
         </p>
       )}
       <Citations citations={result.citations} />
@@ -151,12 +151,12 @@ function DiscoveryResultView({ result }: { result: DiscoveryQueryResponse }) {
       )}
       {result.rivalExplanations.length > 0 && (
         <p className="text-ink-muted">
-          Rival explanations: {result.rivalExplanations.join(' · ')}
+          Other explanations: {result.rivalExplanations.join(' · ')}
         </p>
       )}
       {result.suggestedExperiment && (
         <p className="text-ink">
-          Reversible experiment: {result.suggestedExperiment}
+          Something to try: {result.suggestedExperiment}
         </p>
       )}
       <DependentIssuesList issues={result.dependentIssues} />
@@ -192,7 +192,7 @@ export function DiscoveryPanel({
   return (
     <SidePanel
       kind="Your history"
-      label="Open discovery inquiry"
+      label="Ask about your history"
       onClose={onClose}
       className={className}
     >
@@ -225,7 +225,7 @@ export function DiscoveryPanel({
             checked={temporary}
             onCheckedChange={(v) => change({ temporary: v === true })}
           />
-          Keep this exploration temporary (do not store insight automatically)
+          Keep this temporary: nothing is saved from it
         </label>
         {result && <DiscoveryResultView result={result} />}
         {query.error && (

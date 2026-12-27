@@ -432,7 +432,10 @@ const reviews = (query) => ({
     .slice(0, Number(query.get('limit') ?? 10))
     .map(([issueKey, prompt, evidenceSummary, consequenceScore, affectedDecisionsCount, whyNow]) => ({
       issueKey, prompt, evidenceSummary, consequenceScore, affectedDecisionsCount, whyNow,
-      options: ['confirm', 'had_to_use', 'dislike', 'it_depends', 'edit', 'skip'],
+      // A record's value is a fact, so it is not asked whether it was disliked.
+      options: beliefByIssue(issueKey).crmFieldRef
+        ? ['confirm', 'it_depends', 'edit', 'skip']
+        : ['confirm', 'had_to_use', 'dislike', 'it_depends', 'edit', 'skip'],
       currentAssessment: beliefByIssue(issueKey),
     })),
 })

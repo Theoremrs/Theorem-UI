@@ -99,13 +99,13 @@ test('ActiveForkPill displays active fork and clears on dismiss, and ModelsDisab
       <ModelsDisabledPill />
     </QueryClientProvider>,
   )
-  await waitFor(() => container.textContent.includes('Models disabled'))
+  await waitFor(() => container.textContent.includes('Models off'))
   expect(container.textContent).toContain('Without Noor')
-  expect(container.textContent).toContain('strict')
-  expect(container.textContent).toContain('Models disabled')
+  expect(container.textContent).toContain('Fully left out')
+  expect(container.textContent).toContain('Models off')
 
   const exitForkBtn = [...container.querySelectorAll('button')].find((b) =>
-    b.getAttribute('aria-label')?.includes('Exit fork'),
+    b.getAttribute('aria-label')?.includes('Leave comparison'),
   )!
   await click(exitForkBtn)
   expect(useActiveMemoryFork.getState().byThread['t-fork']).toBeUndefined()

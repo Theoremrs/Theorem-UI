@@ -196,12 +196,12 @@ test('E-10: a chat export is uploaded only after the storage permission, then pr
   await waitFor(() => radio(container, 'ChatGPT export'))
   await click(radio(container, 'ChatGPT export')!)
   await next(container)
-  await waitFor(() => buttonNamed(container, 'Switch to explicit hosted opt-in'))
-  await click(buttonNamed(container, 'Switch to explicit hosted opt-in')!)
+  await waitFor(() => buttonNamed(container, 'Upload to my workspace'))
+  await click(buttonNamed(container, 'Upload to my workspace')!)
   // No file can be picked before server storage is allowed.
   expect(byLabel(container, 'Chat export file')).toBeNull()
   expect(buttonNamed(container, 'Next')!.disabled).toBe(true)
-  expect(container.textContent).toContain('Where bytes live')
+  expect(container.textContent).toContain('Kept:')
   await click(container.querySelector('[aria-label="Allow server storage"]')!)
   await next(container)
   await waitFor(() => byLabel(container, 'Chat export file'))
@@ -383,7 +383,7 @@ test('A11: a paired computer is offered only when one is paired', async () => {
   const { container } = await mount()
   await next(container)
   await waitFor(() => container.textContent.includes('This computer'))
-  expect(container.textContent).not.toContain('Paired local device')
+  expect(container.textContent).not.toContain('Paired computer')
 })
 
 test('E-05: a sync whose run log cannot be read says so', async () => {
@@ -528,7 +528,7 @@ test('a file dropped on the drop area is the one previewed', async () => {
   const { container } = await mount('full_history')
   await waitFor(() => radio(container, 'ChatGPT export'))
   await next(container)
-  await click(await waitFor(() => buttonNamed(container, 'Switch to explicit hosted opt-in')))
+  await click(await waitFor(() => buttonNamed(container, 'Upload to my workspace')))
   await click(container.querySelector('[aria-label="Allow server storage"]')!)
   await next(container)
   await waitFor(() => byLabel(container, 'Chat export file'))
@@ -542,4 +542,24 @@ test('a file dropped on the drop area is the one previewed', async () => {
   await click(buttonNamed(container, 'Preview source')!)
   await waitFor(() => pathIs(seen, '/preview').length === 1)
   expect(pathIs(seen, '/preview')[0]!.body).toMatchObject({ uploadIds: ['up:drop'] })
+})
+
+test('C: what is left out is said beside Connect', async () => {
+  stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/sources/adapters')) return adapters(true)
+    if (url.pathname.endsWith('/sources')) return { sources: [] }
+    if (url.pathname.endsWith('/preview'))
+      return {
+        previewId: 'p1', adapter: 'claude-code', processingLocation: 'local', storageLocation: 'this computer',
+        remoteProcessingDisclosed: false, approxCounts: { sessions: 2 }, dateCoverage: {},
+        overlaps: [], sensitiveWarnings: [], samples: [], capabilities: { liveSync: true },
+        mixedContentWarnings: [{ itemRef: 'taxes.jsonl', reason: 'Looks personal', suggestedExclusion: true }],
+      }
+    return undefined
+  })
+  const { container } = await mountAdding()
+  await toRead(container)
+  await click(await waitFor(() => buttonNamed(container, 'Preview source')))
+  await waitFor(() => container.textContent.includes('1 item will be skipped'))
+  expect(container.querySelector('[aria-label="Leave out taxes.jsonl"]')).not.toBeNull()
 })

@@ -34,7 +34,7 @@ const item = (issueKey: string, prompt: string, revision = 4): ReviewQueueItem =
   consequenceScore: 0.9,
   affectedDecisionsCount: 2,
   whyNow: 'New project',
-  options: ['confirm', 'skip'],
+  options: ['confirm', 'had_to_use', 'dislike', 'it_depends', 'skip'],
   currentAssessment: sampleAssessment({
     issueKey,
     revision,
@@ -95,7 +95,7 @@ async function openAnswer(container: HTMLElement) {
   await click(
     await waitFor(() =>
       [...document.querySelectorAll('[role="menuitem"]')].find(
-        (item) => item.textContent === 'Open for more choices…',
+        (item) => item.textContent === 'More choices…',
       ),
     ),
   )
@@ -114,7 +114,7 @@ test('E-05: a failed review list shows the failure, not a quiet day', async () =
   const { container } = await mountReview()
   await waitFor(() => container.querySelector('[role="alert"]'))
   expect(container.textContent).toContain('Review service is down')
-  expect(container.textContent).not.toContain('Quiet day')
+  expect(container.textContent).not.toContain('Nothing needs your answer')
 })
 
 test('E-05: a refused decision is shown, and a decision carries the belief revision', async () => {
@@ -289,9 +289,9 @@ test('nothing is used for suggestions or kept unless the person says so, and For
   expect(lastBody().allowPersonalization).toBe(false)
 
   // Forget says what it cannot promise before it is done, and offers no Undo.
-  expect(document.body.textContent).not.toContain('suppression marker')
+  expect(document.body.textContent).not.toContain('bring the same statement back')
   await pickFromPanelMenu(container, 'Forget…')
-  const dialog = await dialogSaying('suppression marker')
+  const dialog = await dialogSaying('bring the same statement back')
   expect(decisions(seen)).toHaveLength(3)
   await click(buttonNamed(dialog, 'Forget')!)
   await waitFor(() => decisions(seen).length === 4)
@@ -333,7 +333,7 @@ test('an answer picked in the row is sent, and the question leaves the table and
       ),
     ),
   )
-  await waitFor(() => container.textContent.includes('Quiet day'))
+  await waitFor(() => container.textContent.includes('Nothing needs your answer'))
   expect(decisions(seen)[0]!.body).toMatchObject({ action: 'dislike' })
   expect(buttonNamed(panel(container), 'Skip')).toBeUndefined()
 })
@@ -394,4 +394,30 @@ test('A13: a refused answer is said on its own row, with a way to read it again'
   const before = reads
   await click(buttonNamed(rowOf('Prefer B?'), 'Refresh')!)
   await waitFor(() => reads > before)
+})
+
+test('C: a fact about a person is never answered with "I had to use it"; a habit can be', async () => {
+  const habit = { ...item('issue:cpp', 'Do you prefer C++?'), options: ['confirm', 'had_to_use', 'dislike', 'it_depends', 'edit', 'skip'] }
+  const fact = {
+    ...habit,
+    issueKey: 'issue:role',
+    prompt: 'Does Noor run the glaze workshop?',
+    currentAssessment: sampleAssessment({ issueKey: 'issue:role', predicate: 'role', displayValue: 'Runs the glaze workshop' }),
+  }
+  stubTheorem(({ url }) =>
+    url.pathname === '/api/memory/v1/reviews' ? { items: [habit, fact] } : undefined,
+  )
+  const { container } = await mountReview()
+  const offered = async (prompt: string) => {
+    await click(await waitFor(() => container.querySelector(`[aria-label="Other answers to ${prompt}"]`)))
+    await waitFor(() => document.querySelector('[role="menuitem"]'))
+    const words = [...document.querySelectorAll('[role="menuitem"]')].map((node) => node.textContent)
+    await act(async () => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    await waitFor(() => !document.querySelector('[role="menuitem"]'))
+    return words
+  }
+  expect(await offered(habit.prompt)).toEqual(['I had to use it', 'I dislike it', 'It depends', 'Skip', 'More choices…'])
+  expect(await offered(fact.prompt)).toEqual(['Correct role', 'I’m not sure', 'Skip', 'More choices…'])
 })

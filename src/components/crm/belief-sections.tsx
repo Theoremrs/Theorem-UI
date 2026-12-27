@@ -20,15 +20,15 @@ import { SkeletonLine } from './twenty/skeleton-line'
 import { Tag } from './twenty/tag'
 
 const JUSTIFICATION_WORDS: Record<BeliefJustification['status'], string> = {
-  active: 'Holds',
-  undercut: 'Undercut',
-  missing_premise: 'Missing a premise',
+  active: 'Supporting notes',
+  undercut: 'Weakened',
+  missing_premise: 'Missing a piece',
 }
 
 const CONTRADICTION_WORDS: Record<BeliefContradiction['kind'], string> = {
-  contradicts: 'Contradicts',
-  undercuts: 'Undercuts',
-  tension: 'In tension',
+  contradicts: 'Says otherwise',
+  undercuts: 'Weakens it',
+  tension: 'Pulls the other way',
 }
 
 const USE_WORDS: Record<BeliefUse['targetKind'], string> = {
@@ -77,7 +77,7 @@ export function WhyPanel({ assessment }: { assessment: BeliefAssessmentView }) {
       {assessment.contradictions.length > 0 && (
         <div>
           <p className="font-medium text-ochre-ink">
-            Contradictions & undercutters
+            What points the other way
           </p>
           <ul className="mt-1 flex flex-col gap-1 text-ink-muted">
             {assessment.contradictions.map((c) => (
@@ -97,8 +97,10 @@ export function WhyPanel({ assessment }: { assessment: BeliefAssessmentView }) {
           onClick={() => setExpanded((prev) => !prev)}
         >
           {expanded
-            ? 'Show shortest sufficient explanation'
-            : `Show all ${assessment.justifications.length} justification paths`}
+            ? 'Show less'
+            : assessment.justifications.length === 2
+              ? 'Show both sources'
+              : `Show all ${assessment.justifications.length} sources`}
         </Button>
       )}
     </div>
@@ -109,7 +111,7 @@ export function UsesPanel({ uses }: { uses: readonly BeliefUse[] }) {
   if (!uses.length) {
     return (
       <p className="text-xs text-ink-muted">
-        No recorded drafts, responses, or actions have used this belief yet.
+        Nothing has used this yet.
       </p>
     )
   }
@@ -134,7 +136,7 @@ export function UsesPanel({ uses }: { uses: readonly BeliefUse[] }) {
               </span>
             )}
             {use.stale && (
-              <Tag tone="ochre">Stale · used an earlier version</Tag>
+              <Tag tone="ochre">Used an earlier version</Tag>
             )}
           </div>
           <p className="text-ink-muted">{use.summary}</p>
@@ -212,7 +214,7 @@ export function HistoryPanel({
   if (!episodes.length && !receipts.length) {
     return (
       <p className="text-xs text-ink-muted">
-        No prior belief episodes recorded.
+        No earlier values.
       </p>
     )
   }

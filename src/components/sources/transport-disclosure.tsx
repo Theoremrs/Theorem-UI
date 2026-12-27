@@ -17,20 +17,20 @@ const TRANSPORT_OPTIONS: ReadonlyArray<{
 }> = [
   {
     mode: 'paired_device',
-    label: 'Paired local device',
-    detail: 'Read and analyze on your paired machine without uploading bytes.',
+    label: 'Paired computer',
+    detail: 'Read on your paired computer. Nothing is uploaded.',
     Icon: Laptop,
   },
   {
     mode: 'local_only',
-    label: 'This computer (local only)',
+    label: 'Save on this computer',
     detail: 'Read folders on the computer that runs Theorem.',
     Icon: HardDrive,
   },
   {
     mode: 'hosted_opt_in',
-    label: 'Opt-in hosted ingestion',
-    detail: 'Upload selected material to your owner-scoped Theorem workspace.',
+    label: 'Upload to my workspace',
+    detail: 'Upload what you pick to your workspace on the server.',
     Icon: Cloud,
   },
 ]
@@ -49,22 +49,22 @@ const PERMISSION_FLAGS: ReadonlyArray<{
   {
     key: 'allowServerStorage',
     label: 'Allow server storage',
-    detail: 'Store permitted bytes or revisions in your hosted workspace.',
+    detail: 'Keep what you pick in your workspace on the server.',
   },
   {
     key: 'allowCrossDeviceSync',
     label: 'Allow cross-device sync',
-    detail: 'Replicate permitted records to your other signed-in devices.',
+    detail: 'Copy records to your other signed-in devices.',
   },
   {
     key: 'allowRemoteModel',
     label: 'Allow remote model use',
-    detail: 'Send permitted excerpts to a configured remote model for extraction.',
+    detail: 'Send excerpts to a model outside this server.',
   },
   {
     key: 'allowTraining',
     label: 'Allow training',
-    detail: 'Permit use for model training (off by default; never implied).',
+    detail: 'Let it be used to train models.',
   },
 ]
 
@@ -90,7 +90,7 @@ export function TransportDisclosure({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
           <ShieldCheck aria-hidden className="size-3.5 text-ink-muted" />
-          Storage & processing boundary
+          Where should Theorem read these files?
         </span>
         <Tag tone={pairing ? 'teal' : 'neutral'}>
           {pairing ? `Paired: ${pairing.url}` : 'No paired device'}
@@ -126,11 +126,11 @@ export function TransportDisclosure({
 
       <dl className="flex flex-col gap-1 border-t border-separator pt-2 text-xs">
         <div>
-          <dt className="inline font-medium text-ink">Where bytes live: </dt>
+          <dt className="inline font-medium text-ink">Kept: </dt>
           <dd className="inline text-ink-muted">{guard.storageDisclosure}</dd>
         </div>
         <div>
-          <dt className="inline font-medium text-ink">Where analysis runs: </dt>
+          <dt className="inline font-medium text-ink">Read by: </dt>
           <dd className="inline text-ink-muted">{guard.analysisDisclosure}</dd>
         </div>
       </dl>
@@ -161,7 +161,7 @@ export function TransportDisclosure({
               variant="outline"
               onClick={() => onModeChange('hosted_opt_in')}
             >
-              Switch to explicit hosted opt-in
+              Upload to my workspace
             </Button>
           </div>
         </div>
@@ -169,7 +169,7 @@ export function TransportDisclosure({
 
       <fieldset className="flex flex-col gap-2">
         <legend className="text-xs font-medium text-ink">
-          Separate explicit permissions (all off unless you check them)
+          Also allow (all off unless you tick them)
         </legend>
         <div className="flex flex-col gap-1.5">
           {PERMISSION_FLAGS.map((flag) => (

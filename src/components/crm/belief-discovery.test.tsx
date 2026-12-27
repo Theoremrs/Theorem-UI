@@ -43,7 +43,7 @@ async function openAnswer(container: HTMLElement) {
   await click(
     await waitFor(() =>
       [...document.querySelectorAll('[role="menuitem"]')].find(
-        (item) => item.textContent === 'Open for more choices…',
+        (item) => item.textContent === 'More choices…',
       ),
     ),
   )
@@ -104,7 +104,7 @@ test('belief-model enforces epistemic badges, calibration-only percentages, date
     'First-ever accepted',
     'Applies from',
     'Last changed',
-    'Used by',
+    'Last used',
   ])
   expect(dates.rows.find((r) => r.label === 'Applies from')?.value).toBe(
     '2026-11-23',
@@ -150,7 +150,7 @@ test('belief-model enforces epistemic badges, calibration-only percentages, date
     '1 unsent draft needs review',
   )
   expect(formatStaleDraftAlert(['d1', 'd2'])).toBe('2 unsent drafts need review')
-  expect(FORGET_EXPLANATION).toContain('future import')
+  expect(FORGET_EXPLANATION).toContain('later import')
 
   // Boundary date cases: no firstEverAcceptedAt, equal firstEverAcceptedAt, and validTo interval.
   const sameEpisodeDates = extractBeliefDates({
@@ -191,7 +191,7 @@ test('belief-model enforces epistemic badges, calibration-only percentages, date
   expect(nestedValidToNull?.staleDraftIds).toEqual(['d-1'])
 
   expect(describeIsolationMode('declined', ['personalized weights']).label).toBe(
-    'Declined',
+    'Cannot compare',
   )
 })
 
@@ -260,7 +260,7 @@ test('a belief panel says when its analysis is waiting on a processor', async ()
     () => <MemoryIndex />,
     '/index?item=belief:issue%3Acommitment%3Amaterials%3Adue',
   )
-  await waitFor(() => container.textContent.includes('Awaiting processor'))
+  await waitFor(() => container.textContent.includes('Waiting for a model'))
   expect(container.textContent).not.toContain('%')
 })
 
@@ -275,6 +275,7 @@ test('ReviewQueue submits review action with separate personalization checkbox a
     whyNow: 'New project language choice depends on this assumption.',
     options: ['confirm', 'had_to_use', 'dislike', 'it_depends', 'edit', 'skip'],
     currentAssessment: sampleAssessment({
+      crmFieldRef: undefined,
       issueKey: 'issue:cpp',
       predicate: 'prefers_cpp',
       displayValue: 'C++',
@@ -421,13 +422,13 @@ test('ForkCompare previews scope, isolation badge, comparison groups, and non-li
   await waitFor(() => container.textContent.includes('Noor K.'))
   await click(
     [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('Create isolated fork'),
+      b.textContent?.includes('Compare without'),
     )!,
   )
-  await waitFor(() => container.textContent.includes('Lost all support'))
-  expect(container.textContent).toContain('Strict isolation')
-  expect(container.textContent).toContain('Retained independent support')
-  expect(container.textContent).toContain('19 unchanged')
+  await waitFor(() => container.textContent.includes('No longer supported'))
+  expect(container.textContent).toContain('Fully left out')
+  expect(container.textContent).toContain('Still supported by others')
+  expect(container.textContent).toContain('19 other conclusions unchanged')
   expect(container.textContent).toContain(
     'does not establish what your life would have been',
   )

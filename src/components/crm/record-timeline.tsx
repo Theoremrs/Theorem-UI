@@ -433,14 +433,14 @@ function TimelineStates({
       )}
       {failed && (
         <Failure onRetry={() => void beliefs.refetch()}>
-          Could not load belief activity: {describeError(failed)}
+          Could not load what Theorem learned: {describeError(failed)}
         </Failure>
       )}
       {empty && (
         <p className="px-4 py-4 text-[13px] text-ink-muted">
           {showsChanges(filter)
             ? `No changes are recorded for this ${type.label_singular.toLowerCase()}.`
-            : 'No belief activity receipts for this filter yet.'}
+            : 'Nothing under this filter yet.'}
         </p>
       )}
     </>

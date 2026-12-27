@@ -5,6 +5,7 @@ import { Cpu, EyeOff, GitBranch, ShieldAlert, X } from 'lucide-react'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
 import { Switch } from '@/components/coss/switch'
+import { describeIsolationMode } from '@/components/crm/belief-model'
 import { describeError } from '@/lib/theorem/client'
 import {
   activeForkFor,
@@ -137,11 +138,11 @@ export function ActiveForkPill({ threadKey }: { threadKey: string }) {
         variant={fork.isolationMode === 'strict' ? 'success' : 'warning'}
         size="sm"
       >
-        {fork.isolationMode}
+        {describeIsolationMode(fork.isolationMode).label}
       </Badge>
       <button
         type="button"
-        aria-label={`Exit fork ${fork.label}`}
+        aria-label={`Leave comparison ${fork.label}`}
         onClick={clearFork}
         className="flex size-4 items-center justify-center rounded-full text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
       >
@@ -162,7 +163,7 @@ function ModelsOff() {
   return (
     <Badge variant="warning" size="sm">
       <Cpu aria-hidden className="size-3" />
-      Models disabled
+      Models off
     </Badge>
   )
 }

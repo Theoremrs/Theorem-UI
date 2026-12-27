@@ -695,7 +695,7 @@ function PlaceStep({
       )}
       {transport.guard.reason === 'server_storage_permission_required' && (
         <p className="text-xs text-ink-muted">
-          Check “Allow server storage” above to opt into hosted ingestion.
+          Tick “Allow server storage” to upload.
         </p>
       )}
     </OnboardingCard>

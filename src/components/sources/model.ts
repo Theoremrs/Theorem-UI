@@ -22,26 +22,24 @@ export const STARTING_CHOICES: readonly StartingChoiceMeta[] = [
     preset: 'coding_history',
     title: 'Bring my coding history',
     permits:
-      'Selected coding tools, repositories, sessions, authored instructions, edits, and test results. Learn engineering practices and project context.',
+      'Coding tools, repositories, sessions, your instructions, edits and test results, to learn how you build.',
     leavesOut:
-      'General chat archives, personal connectors, and a general life profile. Mixed personal material is flagged for exclusion and unrelated personal inferences are withheld.',
+      'General chats and a profile of your life. Personal material mixed in is marked so you can leave it out, and nothing is inferred from it.',
     defaultPurposes: ['coding_context', 'engineering_practices'],
   },
   {
     preset: 'full_history',
     title: 'Bring my full history',
     permits:
-      'Selected coding and general chat archives, files, and available personal sources, showing each proposed account, device, time window, purpose, and destination.',
-    leavesOut:
-      'Unselected sources, inaccessible data, future connections, and background collection without consent.',
+      'Coding and chat archives, files and other sources you pick, each shown with its account, device, dates and where it goes.',
+    leavesOut: 'Anything you do not pick, and anything collected without asking.',
     defaultPurposes: ['personal_memory', 'crm_proposals', 'coding_context'],
   },
   {
     preset: 'start_fresh',
     title: 'Start fresh',
-    permits:
-      'Normal use with your chosen memory settings. Sources remains available whenever you want to bring history in later.',
-    leavesOut: 'Historical collection.',
+    permits: 'Normal chat with your memory settings. Add history later from Sources.',
+    leavesOut: 'Your past history.',
     defaultPurposes: ['normal_use'],
   },
 ] as const
@@ -118,21 +116,21 @@ const MODE_DISCLOSURE: Record<
 > = {
   local_only: {
     storage:
-      'Selected browser files remain local; bytes are not stored on Theorem servers unless explicitly enabled.',
+      'On this computer. Nothing goes to a Theorem server unless you turn that on.',
     analysis:
-      'Analysis runs on your local processor only. Remote models are never used silently.',
+      'This computer. No outside model is used.',
   },
   paired_device: {
     storage:
-      'Source bytes stay on your paired local device embedded store.',
+      'On your paired local device.',
     analysis:
-      'Extraction and indexing run on your paired local device. No remote fallback is permitted.',
+      'Your paired local device. It never falls back to the server.',
   },
   hosted_opt_in: {
     storage:
-      'Selected bytes are uploaded to your owner-scoped hosted Theorem workspace storage.',
+      'In your workspace on the server.',
     analysis:
-      'Extraction runs in the hosted workspace; remote model inference runs only if separately checked below.',
+      'Your workspace. An outside model is used only if you allow it below.',
   },
 }
 
@@ -201,7 +199,7 @@ export function validateConnectGuard(input: {
   if (input.guard.blocked) {
     return {
       blocked: true,
-      message: 'Transfer is blocked by the active transport boundary.',
+      message: 'Choose where to read it first.',
     }
   }
   const isHostedPreview = input.preview.processingLocation === 'hosted'
@@ -209,14 +207,14 @@ export function validateConnectGuard(input: {
     return {
       blocked: true,
       message:
-        'Refused: local-only and paired-device modes cannot connect a hosted processing preview.',
+        'This preview would be read on the server, which you did not choose.',
     }
   }
   if (isHostedPreview && !input.preview.remoteProcessingDisclosed) {
     return {
       blocked: true,
       message:
-        'Refused: remote processing location was not disclosed in the preview.',
+        'The preview did not say where it would be processed, so it was not connected.',
     }
   }
   return { blocked: false }
@@ -252,10 +250,10 @@ export function formatStageCounts(
 }
 
 const COMMAND_SUMMARY: Partial<Record<SourceControlCommand, string>> = {
-  pause: 'Source paused. New reads and pending analysis stopped.',
-  resume: 'Source resumed within its active grant.',
-  stop_using: 'Access denied immediately for raw and derived context.',
-  disconnect: 'Credentials cleared and source disconnected.',
+  pause: 'Paused. Nothing new is read.',
+  resume: 'Reading again.',
+  stop_using: 'Theorem has stopped using it and anything derived from it.',
+  disconnect: 'Disconnected. Its sign-in details are removed.',
 }
 
 function summarizeControlAction(
@@ -266,8 +264,8 @@ function summarizeControlAction(
   if (fixed) return fixed
   if (command === 'remove_imported_data') {
     return response.erasureScheduled
-      ? 'Erasure scheduled for imported data and derivatives.'
-      : 'Imported contributions removed.'
+      ? 'The imported data and what came from it will be removed.'
+      : 'The imported data was removed.'
   }
   return `Source updated (${response.connection.status}).`
 }
@@ -275,13 +273,15 @@ function summarizeControlAction(
 function summarizeReplicaStatus(
   replica: NonNullable<SourceControlResponse['replicaStatus']>,
 ): string {
-  const backupNote =
+  const local = replica.localCleared ? 'Cleared here.' : 'Still being cleared here.'
+  const derived = replica.derivativesCleared
+    ? 'Derived items cleared.'
+    : 'Derived items still being cleared.'
+  const backups =
     replica.pendingBackups === 1
-      ? '1 backup pending expiry'
-      : `${replica.pendingBackups} backups pending expiry`
-  const local = replica.localCleared ? 'cleared' : 'pending'
-  const deriv = replica.derivativesCleared ? 'cleared' : 'pending'
-  return `Replicas: local ${local}, derivatives ${deriv}, ${backupNote}.`
+      ? '1 backup expires later.'
+      : `${replica.pendingBackups} backups expire later.`
+  return `${local} ${derived} ${backups}`
 }
 
 export function describeControlOutcome(

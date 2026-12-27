@@ -96,7 +96,7 @@ export const ACTIVITY_CATEGORY_LABELS: Record<ActivityCategory, string> = {
 }
 
 export const FORGET_EXPLANATION =
-  'Full erasure removes stored copies and derivatives; without retaining a minimal suppression marker, a brand-new future import could re-introduce the same statement.'
+  'Forgetting removes stored copies and anything derived from them. A later import could bring the same statement back.'
 
 export type ConfidenceDisplay =
   | {
@@ -174,7 +174,7 @@ export function extractBeliefDates(dates: BeliefDates): {
       : dates.validFrom,
   )
   push('Last changed', dates.lastChangedAt)
-  push('Used by', dates.usedAt)
+  push('Last used', dates.usedAt)
   return {
     rows,
     reconstructed: Boolean(dates.reconstructedAt),
@@ -233,22 +233,19 @@ export interface IsolationBadgeMeta {
 
 const ISOLATION_META: Record<ForkIsolationMode, IsolationBadgeMeta> = {
   strict: {
-    label: 'Strict isolation',
+    label: 'Fully left out',
     variant: 'success',
-    detail:
-      'Excluded evidence, aliases, summaries, caches, and re-acquisition tools are isolated from this fork.',
+    detail: 'What you left out is kept out of this comparison.',
   },
   limited: {
-    label: 'Limited isolation',
+    label: 'Partly left out',
     variant: 'warning',
-    detail:
-      'Some inseparable or untraceable material prevents full strict isolation.',
+    detail: 'Some material cannot be separated, so part of it stays in.',
   },
   declined: {
-    label: 'Declined',
+    label: 'Cannot compare',
     variant: 'error',
-    detail:
-      'Strict comparison was declined because excluded material could not be isolated cleanly.',
+    detail: 'What you want left out cannot be cleanly separated.',
   },
 }
 
@@ -350,7 +347,7 @@ export function describeDecisionError(error: unknown): string {
 
 const DISPATCH_REFUSALS: Readonly<Record<string, string>> = {
   draft_basis_stale:
-    'This draft used an older value, so it was not marked as sent. Update the draft first.',
+    'This draft used an older value, so it was not marked as sent.',
   draft_grant_revoked:
     'Access this draft relied on was withdrawn, so it was not marked as sent.',
   draft_not_found: 'This draft no longer exists.',

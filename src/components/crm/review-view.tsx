@@ -27,6 +27,7 @@ import type {
 } from '@/lib/theorem/memory'
 import { describeDecisionError } from './belief-model'
 import { EpistemicStatusBadge } from './belief-status'
+import { answersFor } from './review-answers'
 import { useCrmPanelItem, useMemoryNavigate } from './navigation'
 import {
   DecisionError,
@@ -49,14 +50,6 @@ export function useReviews() {
     retry: false,
   })
 }
-
-const ANSWERS: ReadonlyArray<[BeliefDecisionAction, string]> = [
-  ['had_to_use', 'I had to use it'],
-  ['dislike', 'I dislike it'],
-  ['it_depends', 'It depends'],
-  ['skip', 'Skip'],
-]
-
 
 export function ReviewView() {
   const reviews = useReviews()
@@ -176,18 +169,22 @@ export function ReviewView() {
               }
             />
             <MenuPopup align="end">
-              {ANSWERS.map(([action, label]) => (
+              {answersFor(item).map(([action, label]) => (
                 <MenuItem
                   key={action}
                   disabled={unable}
-                  onClick={() => answer(item, action)}
+                  onClick={() =>
+                    action === 'correct'
+                      ? openBelief(item.issueKey)
+                      : answer(item, action)
+                  }
                 >
                   {label}
                 </MenuItem>
               ))}
               <MenuSeparator />
               <MenuItem onClick={() => openBelief(item.issueKey)}>
-                Open for more choices…
+                More choices…
               </MenuItem>
             </MenuPopup>
           </Menu>
@@ -282,7 +279,7 @@ export function ReviewView() {
           onSelectedChange={setSelected}
           empty={
             <p className="px-3 py-3 text-ink-muted">
-              Quiet day — no high-consequence assumptions need review right now.
+              Nothing needs your answer right now.
             </p>
           }
         />

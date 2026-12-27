@@ -99,7 +99,7 @@ test('E-07: the fork is previewed before it exists, and ticking a match changes 
     return undefined
   })
   const { container } = await mount()
-  expect(buttonNamed(container, 'Create isolated fork')).toBeUndefined()
+  expect(buttonNamed(container, /^Compare without/)).toBeUndefined()
 
   await enter(byLabel(container, 'Person to leave out')!, 'Noor')
   // A typed name that is nobody yet cannot be previewed.
@@ -119,7 +119,7 @@ test('E-07: the fork is previewed before it exists, and ticking a match changes 
     excludePersonIds: ['person:noor', 'person:noor-2'],
   })
 
-  await click(buttonNamed(container, 'Create isolated fork')!)
+  await click(buttonNamed(container, /^Compare without/)!)
   await waitFor(() => named(seen, '/api/memory/v1/forks').length === 1)
   expect(named(seen, '/api/memory/v1/forks')[0]!.body).toMatchObject({
     label: 'Without Noor',
@@ -127,7 +127,7 @@ test('E-07: the fork is previewed before it exists, and ticking a match changes 
   })
   // One fork, and no way to make a second without discarding the first.
   await waitFor(() => container.textContent.includes('Chat this way'))
-  expect(buttonNamed(container, 'Create isolated fork')).toBeUndefined()
+  expect(buttonNamed(container, /^Compare without/)).toBeUndefined()
   expect(buttonNamed(container, 'Preview')).toBeUndefined()
 })
 
@@ -152,8 +152,8 @@ const open = async (cmp: MemoryForkCompareResponse, applyReply?: object | Respon
   const view = await mount()
   await pickPerson(view.container, 'Noor')
   await click(buttonNamed(view.container, 'Preview')!)
-  await waitFor(() => buttonNamed(view.container, 'Create isolated fork'))
-  await click(buttonNamed(view.container, 'Create isolated fork')!)
+  await waitFor(() => buttonNamed(view.container, /^Compare without/))
+  await click(buttonNamed(view.container, /^Compare without/)!)
   await waitFor(() => view.container.textContent.includes('Evidence comparison only.'))
   return { ...view, seen }
 }
@@ -219,8 +219,8 @@ test('E-08: Chat this way applies to that thread, or waits for the next new one,
   const view = await mount('thread-7')
   await pickPerson(view.container, 'Noor')
   await click(buttonNamed(view.container, 'Preview')!)
-  await waitFor(() => buttonNamed(view.container, 'Create isolated fork'))
-  await click(buttonNamed(view.container, 'Create isolated fork')!)
+  await waitFor(() => buttonNamed(view.container, /^Compare without/))
+  await click(buttonNamed(view.container, /^Compare without/)!)
   await waitFor(
     () => !buttonNamed(view.container, 'Chat this way')?.disabled &&
       buttonNamed(view.container, 'Chat this way'),
@@ -274,8 +274,8 @@ test('E-08: a fork the server says has expired is forgotten in every chat', asyn
   const { container } = await mount()
   await pickPerson(container, 'Noor')
   await click(buttonNamed(container, 'Preview')!)
-  await waitFor(() => buttonNamed(container, 'Create isolated fork'))
-  await click(buttonNamed(container, 'Create isolated fork')!)
+  await waitFor(() => buttonNamed(container, /^Compare without/))
+  await click(buttonNamed(container, /^Compare without/)!)
   await waitFor(() => container.textContent.includes('This fork has expired'))
   expect(useActiveMemoryFork.getState().byThread['thread-9']).toBeUndefined()
 })
@@ -296,7 +296,7 @@ test('a fork is strict and excludes connected evidence unless the person changes
   )
   const view = await mount()
   const radio = [...view.container.querySelectorAll('label')]
-    .find((label) => label.textContent.includes('Remove mentions only'))!
+    .find((label) => label.textContent.includes('Only remove mentions'))!
     .querySelector('input')!
   await click(radio)
   await click(buttonNamed(view.container, 'Preview')!)
@@ -332,7 +332,7 @@ test('opened on a subject with a doubtful match, it asks before making anything'
   const { container } = await mountWithRouter(() => (
     <WithoutView subject={subjectRef({ kind: 'person', id: 'person:noor', name: 'Noor' })} />
   ))
-  await waitFor(() => buttonNamed(container, 'Create isolated fork'))
+  await waitFor(() => buttonNamed(container, /^Compare without/))
   expect(container.textContent).toContain('Noor Rahman')
   expect(named(seen, '/api/memory/v1/forks')).toHaveLength(0)
 })
