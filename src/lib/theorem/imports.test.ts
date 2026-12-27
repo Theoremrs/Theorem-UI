@@ -1,7 +1,13 @@
 // The uploads route's real response shape, served in-process; no hosted backend is running.
+import { TheoremError } from '@theoremharness/sdk'
 import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test'
 import { bootstrap } from './client'
-import { isLearning, uploadFile } from './imports'
+import {
+  importsUnavailable,
+  isLearning,
+  isTerminalImportError,
+  uploadFile,
+} from './imports'
 import type { ImportRecord } from './imports'
 
 let uploads: Request[] = []
@@ -84,4 +90,28 @@ test('a ready import still being read for the UserModel keeps the list polling',
     isLearning(record({ state: 'applied', applied: 1, held: 0, rejected: 0 })),
   ).toBe(false)
   expect(isLearning(record(undefined))).toBe(false)
+})
+
+test('missing project 404 is distinct from a server that does not serve imports yet', () => {
+  const err = (statusCode: number, body?: unknown) =>
+    new TheoremError({ message: `HTTP ${statusCode}`, statusCode, body })
+  expect(importsUnavailable(err(404))).toBe('not-served')
+  expect(importsUnavailable(err(404, { detail: 'not served here' }))).toBe(
+    'not-served',
+  )
+  expect(importsUnavailable(err(405))).toBe('not-served')
+  expect(
+    importsUnavailable(err(404, { code: 'chat_resource_not_found' })),
+  ).toBe('no-project')
+  expect(importsUnavailable(err(404, { code: 'project_not_found' }))).toBe(
+    'no-project',
+  )
+  expect(importsUnavailable(err(401))).toBeUndefined()
+  expect(importsUnavailable(err(503))).toBeUndefined()
+  expect(isTerminalImportError(err(401))).toBe(true)
+  expect(isTerminalImportError(err(403))).toBe(true)
+  expect(isTerminalImportError(err(404))).toBe(true)
+  expect(isTerminalImportError(err(405))).toBe(true)
+  expect(isTerminalImportError(err(500))).toBe(false)
+  expect(isTerminalImportError(new Error('offline'))).toBe(false)
 })

@@ -19,17 +19,18 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { describeError } from '@/lib/theorem/client'
 import {
+  importsUnavailable,
   isRunning,
+  isTerminalImportError,
+  searchNotice,
   useImportMutations,
   useImports,
-  useSearchNotice,
 } from '@/lib/theorem/imports'
 import type {
   ImportRecord,
   ImportStatus,
   RecallUnavailable,
 } from '@/lib/theorem/imports'
-import { isNotServed } from '@/lib/theorem/passthrough'
 
 export const Route = createFileRoute('/settings/import')({
   component: ImportSettings,
@@ -40,7 +41,8 @@ const ACCEPT = '.pdf,.docx,.md,.markdown,.txt,.html,.htm,.csv,.json'
 
 function ImportSettings() {
   const { project, isPending, error } = useActiveProject()
-  const unsearchable = useSearchNotice(project?.projectId)
+  const imports = useImports(project?.projectId)
+  const unsearchable = imports.error ? undefined : searchNotice(imports.data)
   return (
     <SettingsPage
       title="Import context"
@@ -53,7 +55,11 @@ function ImportSettings() {
       {project ? (
         <>
           <AddImport projectId={project.projectId} />
-          <ImportList projectId={project.projectId} />
+          <ImportList
+            projectId={project.projectId}
+            query={imports}
+            unsearchable={unsearchable}
+          />
         </>
       ) : error ? (
         <Empty className="rounded-lg border border-separator">
@@ -64,7 +70,9 @@ function ImportSettings() {
         !isPending && (
           <Empty className="rounded-lg border border-separator">
             <EmptyTitle>No project yet</EmptyTitle>
-            <EmptyDescription>Imports belong to a project. Create one from the sidebar first.</EmptyDescription>
+            <EmptyDescription>
+              Imports belong to a project. Create one from the sidebar first.
+            </EmptyDescription>
           </Empty>
         )
       )}
@@ -87,7 +95,10 @@ function AddImport({ projectId }: { projectId: string }) {
   }
 
   return (
-    <SettingsSection title="Add" description="A link, a file (a ChatGPT or Claude export's conversations.json works too) or pasted text.">
+    <SettingsSection
+      title="Add"
+      description="A link, a file (a ChatGPT or Claude export's conversations.json works too) or pasted text."
+    >
       <Tabs defaultValue="url" className="gap-3">
         <TabsList className="self-start">
           <TabsTab value="url" className="gap-1.5">
@@ -108,7 +119,10 @@ function AddImport({ projectId }: { projectId: string }) {
             className="flex gap-2"
             onSubmit={(event) =>
               submit(event, () =>
-                start.mutate({ kind: 'url', url: url.trim() }, { onSuccess: () => setUrl('') }),
+                start.mutate(
+                  { kind: 'url', url: url.trim() },
+                  { onSuccess: () => setUrl('') },
+                ),
               )
             }
           >
@@ -121,7 +135,11 @@ function AddImport({ projectId }: { projectId: string }) {
               onChange={(event) => setUrl(event.target.value)}
               className="flex-1"
             />
-            <Button type="submit" className="h-9" disabled={!url.trim() || pending}>
+            <Button
+              type="submit"
+              className="h-9"
+              disabled={!url.trim() || pending}
+            >
               Import
             </Button>
           </form>
@@ -135,7 +153,9 @@ function AddImport({ projectId }: { projectId: string }) {
           >
             <Icon.Attachment className="size-4" />
             {startFile.isPending ? 'Uploading...' : 'Choose a file'}
-            <span className="text-xs text-ink-faint">PDF, Word, Markdown, text, HTML, CSV or JSON</span>
+            <span className="text-xs text-ink-faint">
+              PDF, Word, Markdown, text, HTML, CSV or JSON
+            </span>
           </button>
           <input
             ref={fileInput}
@@ -179,7 +199,11 @@ function AddImport({ projectId }: { projectId: string }) {
               value={text}
               onChange={(event) => setText(event.target.value)}
             />
-            <Button type="submit" className="self-end" disabled={!text.trim() || pending}>
+            <Button
+              type="submit"
+              className="self-end"
+              disabled={!text.trim() || pending}
+            >
               Import
             </Button>
           </form>
@@ -190,7 +214,10 @@ function AddImport({ projectId }: { projectId: string }) {
   )
 }
 
-const STATUS: Record<ImportStatus, { label: string; variant: 'secondary' | 'info' | 'success' | 'error' }> = {
+const STATUS: Record<
+  ImportStatus,
+  { label: string; variant: 'secondary' | 'info' | 'success' | 'error' }
+> = {
   queued: { label: 'Queued', variant: 'secondary' },
   extracting: { label: 'Extracting', variant: 'info' },
   indexing: { label: 'Indexing', variant: 'info' },
@@ -198,7 +225,11 @@ const STATUS: Record<ImportStatus, { label: string; variant: 'secondary' | 'info
   failed: { label: 'Failed', variant: 'error' },
 }
 
-const KIND_MARK = { url: Icon.Link, upload: Icon.Attachment, text: Icon.Article } as const
+const KIND_MARK = {
+  url: Icon.Link,
+  upload: Icon.Attachment,
+  text: Icon.Article,
+} as const
 
 function describeUserModel(record: ImportRecord) {
   const model = record.userModel
@@ -216,9 +247,11 @@ function describeUserModel(record: ImportRecord) {
 }
 
 function describe(record: ImportRecord) {
-  if (record.status === 'failed') return record.error?.detail ?? record.error?.code
+  if (record.status === 'failed')
+    return record.error?.detail ?? record.error?.code
   const parts = [record.origin]
-  if (record.status === 'ready' && record.chunks) parts.push(`${record.chunks} passages`)
+  if (record.status === 'ready' && record.chunks)
+    parts.push(`${record.chunks} passages`)
   parts.push(describeUserModel(record))
   return parts.filter(Boolean).join(' · ')
 }
@@ -229,16 +262,31 @@ const SEARCH_STATE: Record<RecallUnavailable, string> = {
   failed: 'Search is not working at the moment.',
 }
 
-function ImportList({ projectId }: { projectId: string }) {
-  const { data, error, isPending } = useImports(projectId)
+function ImportList({
+  projectId,
+  query,
+  unsearchable,
+}: {
+  projectId: string
+  query: ReturnType<typeof useImports>
+  unsearchable: RecallUnavailable | undefined
+}) {
+  const { data, error, isPending, isFetching, refetch } = query
   const { remove } = useImportMutations(projectId)
   const imports = data?.items
-  const unsearchable = useSearchNotice(projectId)
+  const unavailable = importsUnavailable(error)
+  const terminal = isTerminalImportError(error)
+  const keepList = Boolean(data && !terminal)
+  const reason =
+    unsearchable && Object.hasOwn(SEARCH_STATE, unsearchable)
+      ? SEARCH_STATE[unsearchable]
+      : undefined
   const failure =
-    error &&
-    (isNotServed(error)
+    unavailable === 'not-served'
       ? 'This Theorem does not import yet'
-      : 'Theorem did not list the imports')
+      : unavailable === 'no-project'
+        ? 'Theorem no longer has this project'
+        : 'Theorem did not list the imports'
 
   return (
     <SettingsSection
@@ -255,7 +303,7 @@ function ImportList({ projectId }: { projectId: string }) {
             Your imports are saved, but search is unavailable
           </AlertTitle>
           <AlertDescription>
-            {SEARCH_STATE[unsearchable] && <p>{SEARCH_STATE[unsearchable]}</p>}
+            {reason && <p>{reason}</p>}
             <p>
               Until it works, chats will not recall them, except through a
               primary agent whose knowledge is set to Lexical search.
@@ -263,25 +311,53 @@ function ImportList({ projectId }: { projectId: string }) {
           </AlertDescription>
         </Alert>
       )}
-      {/* A reload that failed leaves the list already on screen, and focus in it. */}
-      {error && data && (
-        <p role="alert" className="px-1 text-sm text-ink-muted">
-          {failure}, so this list may be out of date. {describeError(error)}
-        </p>
+      {/* A transient reload failure leaves the loaded list on screen, and focus in it. */}
+      {error && keepList && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <p role="alert" className="text-sm text-error-ink">
+            {failure}, so this list may be out of date. {describeError(error)}
+          </p>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            aria-busy={isFetching}
+            onClick={() => {
+              if (!isFetching) void refetch()
+            }}
+          >
+            Try again
+          </Button>
+        </div>
       )}
-      {error && !data ? (
+      {error && !keepList ? (
         <Empty className="rounded-lg border border-separator">
           <EmptyTitle>{failure}</EmptyTitle>
           <EmptyDescription>
-            {isNotServed(error)
+            {unavailable === 'not-served'
               ? 'Until it does, attach a file to a message to put it in that turn.'
               : describeError(error)}
           </EmptyDescription>
+          {!terminal && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              aria-busy={isFetching}
+              onClick={() => {
+                if (!isFetching) void refetch()
+              }}
+            >
+              Try again
+            </Button>
+          )}
         </Empty>
       ) : isPending ? (
         <p className="px-1 text-sm text-ink-muted">Loading...</p>
       ) : !imports?.length ? (
-        <p className="px-1 text-sm text-ink-muted">Nothing imported into this project yet.</p>
+        <p className="px-1 text-sm text-ink-muted">
+          Nothing imported into this project yet.
+        </p>
       ) : (
         <SettingsBox>
           {imports.map((record) => (

@@ -6,7 +6,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { TheoremError } from '@theoremharness/sdk'
-import { mutate, theorem } from './client'
+import { hasStatus, isSignedOut, mutate, theorem } from './client'
 import { isNotServed, theoremJson } from './passthrough'
 
 export type ImportStatus =
@@ -76,6 +76,60 @@ export const searchNotice = (list: ImportList | undefined) =>
     ? list.recallUnavailable
     : undefined
 
+const problemCode = (error: unknown) => {
+  if (
+    !(error instanceof TheoremError) ||
+    !error.body ||
+    typeof error.body !== 'object'
+  )
+    return undefined
+  const code = (error.body as { code?: unknown }).code
+  return typeof code === 'string' && code.trim() ? code.trim() : undefined
+}
+
+/**
+ * Why a project's imports could not be read: a bare 404 or 405 means this
+ * Theorem does not serve the route yet, while a 404 carrying a Theorem problem
+ * code (such as `chat_resource_not_found`) means the project itself is missing.
+ */
+export function importsUnavailable(
+  error: unknown,
+): 'not-served' | 'no-project' | undefined {
+  if (!isNotServed(error)) return undefined
+  return error instanceof TheoremError &&
+    error.statusCode === 404 &&
+    problemCode(error) !== undefined
+    ? 'no-project'
+    : 'not-served'
+}
+
+/**
+ * Refusals that will not recover on their own and must clear any cached list
+ * from an earlier session or project: signed out, forbidden, or missing.
+ */
+export const isTerminalImportError = (error: unknown) =>
+  isSignedOut(error) || hasStatus(error, 403) || isNotServed(error)
+
+const TRANSIENT_POLL_MS = 30_000
+const MAX_TRANSIENT_POLLS = 5
+
+const pollBaseline = new WeakMap<
+  object,
+  { dataUpdateCount: number; errorUpdateCount: number }
+>()
+
+function consecutiveErrors(query: {
+  state: { dataUpdateCount?: number; errorUpdateCount?: number }
+}): number {
+  const dataCount = query.state.dataUpdateCount ?? 0
+  const errorCount = query.state.errorUpdateCount ?? 1
+  const baseline = pollBaseline.get(query)
+  if (baseline && baseline.dataUpdateCount === dataCount) {
+    return Math.max(1, errorCount - baseline.errorUpdateCount)
+  }
+  return errorCount
+}
+
 const importsKey = (projectId: string) =>
   ['theorem', 'imports', projectId] as const
 const importsPath = (projectId: string) =>
@@ -85,25 +139,32 @@ export const importsQuery = (projectId: string) =>
   queryOptions({
     queryKey: importsKey(projectId),
     queryFn: () => theoremJson<ImportList>(importsPath(projectId)),
-    retry: (count, error) => !isNotServed(error) && count < 2,
+    retry: (count, error) => !isTerminalImportError(error) && count < 2,
     // Poll while Theorem is still extracting, indexing or reading something,
     // and more slowly while the search notice shows, so it can leave.
+    // Transient failures back off to a slow bounded poll so the page can
+    // recover; signed-out, forbidden or missing refusals stop immediately.
     refetchInterval: (query) => {
-      const { data, error } = query.state
+      const { data, error, dataUpdateCount, errorUpdateCount } = query.state
+      if (error) {
+        if (isTerminalImportError(error)) return false
+        return consecutiveErrors(query) <= MAX_TRANSIENT_POLLS
+          ? TRANSIENT_POLL_MS
+          : false
+      }
+      pollBaseline.set(query, {
+        dataUpdateCount: Number.isFinite(dataUpdateCount) ? dataUpdateCount : 0,
+        errorUpdateCount: Number.isFinite(errorUpdateCount)
+          ? errorUpdateCount
+          : 0,
+      })
       if (data?.items.some((r) => isRunning(r) || isLearning(r))) return 2000
-      // A failed reload hides the notice, so there is nothing to take down.
-      return !error && searchNotice(data) ? 10_000 : false
+      return searchNotice(data) ? 10_000 : false
     },
   })
 
 export function useImports(projectId: string | undefined) {
   return useQuery({ ...importsQuery(projectId ?? ''), enabled: !!projectId })
-}
-
-/** The warning a project's page shows. A failed reload says nothing about search. */
-export function useSearchNotice(projectId: string | undefined) {
-  const { data, error } = useImports(projectId)
-  return error ? undefined : searchNotice(data)
 }
 
 const hex = (bytes: ArrayBuffer) =>
