@@ -103,7 +103,7 @@ test('a frame that never reports ready fails fast as unable to start, not a run 
   expect(frame.isConnected).toBe(false)
   expect(close).toHaveBeenCalledTimes(1)
   expect(failures).toHaveLength(1)
-  expect(failures[0]).toContain('Python could not start')
+  expect(failures[0]).toBe('the isolated frame did not become ready.')
 
   const answer = await answerPythonRequest(
     {
@@ -121,8 +121,100 @@ test('a frame that never reports ready fails fast as unable to start, not a run 
       ),
   )
   expect(answer.outcome).toBe('failed')
-  expect(answer.reason).toContain('Python could not start')
+  expect(answer.reason).toContain('the isolated frame did not become ready.')
   expect(answer.reason).not.toContain('hosted computation')
+})
+
+/** Starts a real isolated frame in the DOM and answers its ready handshake with a fake RPC worker. */
+function mountedFrameEngine(
+  onRun: (
+    id: number,
+    request: { code: string },
+  ) => Promise<PythonWorkerMethods['python.run']['result']>,
+) {
+  let starts = 0
+  const frames: Array<HTMLIFrameElement> = []
+  const makeEngine = () =>
+    workerEngine((script, port, onFailure) => {
+      starts += 1
+      const id = starts
+      const end = startIsolatedWorker(script, port, onFailure)
+      const frame = [...document.querySelectorAll('iframe')].at(-1)!
+      frames.push(frame)
+      frame.contentWindow!.postMessage = (
+        _data: unknown,
+        _origin?: string | WindowPostMessageOptions,
+        transfer?: Transferable[],
+      ) => {
+        const transferred = transfer?.[0] as MessagePort | undefined
+        if (!transferred) return
+        const worker = rpcOver(transferred)
+        serve<PythonWorkerMethods, 'python.run'>(
+          worker,
+          'python.run',
+          ({ request }) => onRun(id, request),
+        )
+      }
+      window.dispatchEvent(
+        Object.assign(new Event('message'), {
+          data: { type: FRAME_READY },
+          source: frame.contentWindow,
+        }),
+      )
+      return end
+    })
+  return { makeEngine, frames, starts: () => starts }
+}
+
+const okResult = (
+  value: number,
+): PythonWorkerMethods['python.run']['result'] => ({
+  value: { json: value },
+  figures: [],
+  files: [],
+  loaded: [],
+  python: '3',
+  pyodide: '314',
+  loadMs: 1,
+})
+
+test('removing the frame between runs fails it immediately and the next run starts fresh', async () => {
+  const { makeEngine, frames, starts } = mountedFrameEngine(async (id) =>
+    okResult(id),
+  )
+  const first = await runInBrowser({ code: '1' }, 1000, makeEngine)
+  expect(first.value).toEqual({ json: 1 })
+  expect(starts()).toBe(1)
+
+  frames[0]!.remove()
+  await Bun.sleep(0)
+
+  const second = await runInBrowser({ code: '2' }, 1000, makeEngine)
+  expect(second.timedOut).toBeUndefined()
+  expect(second.value).toEqual({ json: 2 })
+  expect(starts()).toBe(2)
+})
+
+test('removing the frame during an active run ends the run immediately and the next run starts fresh', async () => {
+  let activeStarted!: () => void
+  const running = new Promise<void>((resolve) => (activeStarted = resolve))
+  const { makeEngine, frames, starts } = mountedFrameEngine(async (id) => {
+    if (id === 1) {
+      activeStarted()
+      return new Promise(() => {})
+    }
+    return okResult(id)
+  })
+
+  const first = runInBrowser({ code: 'sleep' }, 5000, makeEngine)
+  await running
+  frames[0]!.remove()
+  await expect(first).rejects.toThrow('the isolated frame was removed.')
+
+  const second = await runInBrowser({ code: '2' }, 1000, makeEngine)
+  expect(second.timedOut).toBeUndefined()
+  expect(second.value).toEqual({ json: 2 })
+  expect(starts()).toBe(2)
 })
 
 /** The frame's script, with its globals stood in. */

@@ -62,10 +62,16 @@ export function startIsolatedWorker(
   frame.srcdoc = `<!doctype html><meta charset="utf-8"><script>${FRAME_SCRIPT}</script>`
   let started = false
   let closed = false
+  const observer = new MutationObserver(() => {
+    if (frame.isConnected || closed) return
+    cleanup()
+    onFailure('the isolated frame was removed.')
+  })
   const cleanup = () => {
     if (closed) return
     closed = true
     clearTimeout(readyTimer)
+    observer.disconnect()
     window.removeEventListener('message', heard)
     if (!started) port.close()
     frame.remove()
@@ -89,11 +95,10 @@ export function startIsolatedWorker(
   const readyTimer = setTimeout(() => {
     if (started || closed) return
     cleanup()
-    onFailure(
-      'Python could not start: the isolated frame did not become ready.',
-    )
+    onFailure('the isolated frame did not become ready.')
   }, readyTimeoutMs)
   window.addEventListener('message', heard)
   document.body.append(frame)
+  observer.observe(document.body, { childList: true })
   return cleanup
 }
