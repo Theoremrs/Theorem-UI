@@ -4,7 +4,7 @@
 // in a project, then Claude Code and Codex on each saved computer. One button
 // starts a new conversation; the composer there chooses who receives it.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, Pressable, RefreshControl, ScrollView, SectionList, StyleSheet, View } from 'react-native'
+import { Pressable, RefreshControl, ScrollView, SectionList, StyleSheet, View } from 'react-native'
 import { useFocusEffect } from 'expo-router'
 import { describeError, type Theorem } from '@/lib/theorem'
 import { useRequest } from '@/lib/use-request'
@@ -19,6 +19,7 @@ import { refreshComputers, useComputers } from '../agents/computers'
 import { folderName, type AgentConversation } from '../agents/discovery'
 import { agentName } from '../agents/shell'
 import { sameSelection, type Selection } from './selection'
+import { organizeThread } from './thread-organize-menu'
 import { loadProjects, loadThreads, threadActivityMs, threadDetails, threadState, threadTitle } from './threads'
 
 /** Window width (points) from which the conversation sits beside the list. */
@@ -339,8 +340,14 @@ export function ThreadList({
                 ]
                   .filter(Boolean)
                   .join(', ')}
-                accessibilityHint="Long press for details"
-                onLongPress={() => Alert.alert(threadTitle(item.thread), threadDetails(item.thread, project?.title))}
+                accessibilityHint="Long press to rename, archive, snooze or delete"
+                onLongPress={() =>
+                  void organizeThread(item.thread, {
+                    title: threadTitle(item.thread),
+                    details: threadDetails(item.thread, project?.title),
+                    onChanged: () => threads.reload(),
+                  })
+                }
                 selected={sameSelection(selected, { kind: 'theorem', threadId: item.thread.threadId })}
                 onPress={() => onOpen({ kind: 'theorem', threadId: item.thread.threadId })}
               />

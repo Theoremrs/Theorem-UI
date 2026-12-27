@@ -12,6 +12,7 @@ export default function ChatLayout() {
       <Stack.Screen name="history" options={{ title: 'Conversations' }}>
         <SettingsToolbar />
       </Stack.Screen>
+      <Stack.Screen name="archived" options={{ title: 'Archived and deleted' }} />
       <Stack.Screen name="new" options={{ title: 'New conversation' }} />
       <Stack.Screen name="agent" options={{ title: 'Conversation' }} />
       <Stack.Screen name="[threadId]" options={{ title: 'Conversation' }} />

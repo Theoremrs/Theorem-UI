@@ -15,7 +15,7 @@ This is an early slice. Hosted Theorem conversations are implemented. Areas Theo
 | --------------- | -------------------------------------------------------------------------------------------------------------------- |
 | App, navigation | Expo SDK 58, Expo Router (`src/app`), native tabs with the adaptable iPad sidebar                                    |
 | Conversation    | `@assistant-ui/react-native` over `@theoremharness/sdk` `HeadlessConversation` (external store, `projectThreadView`) |
-| Theorem API     | `@theoremharness/sdk` 0.6.0-alpha.10, pinned to `vendor/theoremharness-sdk-0.6.0-alpha.10.tgz`                        |
+| Theorem API     | `@theoremharness/sdk` 0.6.0-alpha.20, pinned to `vendor/theoremharness-sdk-0.6.0-alpha.20.tgz`                        |
 | Sign-in         | `expo-web-browser` (ASWebAuthenticationSession), `expo-crypto`, `expo-secure-store` (Keychain)                       |
 | Local data      | `expo-sqlite`: conversation journal, drafts, small preferences                                                       |
 | Browser         | `react-native-webview` (WKWebView)                                                                                   |

@@ -1,0 +1,915 @@
+{
+  "schema": "theorem-ios-t3-portable-acceptance-catalog/1",
+  "nativeTheoremImportSchema": false,
+  "version": "1.0.0",
+  "changeId": "theorem-ios-t3-adoption",
+  "spec": "theorem-ios-t3-adoption-v1.0.md",
+  "initialApproval": "User approved product direction and requested implementation handoff; completed feature not accepted.",
+  "sources": {
+    "T3": "f07f6bc789a311ef2c6eb441f0f966399f146c82",
+    "Theorem": "91b05addc5f596603b745113bd2d0d2df05143fa",
+    "Theorem-UI": "7ee6093b2d66b41da728da6a4a1e2a846e641312"
+  },
+  "requirements": [
+    {
+      "id": "MT3-R01",
+      "obligation": "Broad, attributable native T3 reuse and flow parity",
+      "executableCriteria": [],
+      "supplementalCriteria": [
+        "MT3-X01"
+      ],
+      "status": "not-run",
+      "evidenceSummary": "Import/parity manifest, source diff and review; every required flow assigned evidence or an explicit unresolved gate"
+    },
+    {
+      "id": "MT3-R02",
+      "obligation": "Adaptive native shell with stable context and discoverable Git/threads/settings",
+      "executableCriteria": [
+        "MT3-T02",
+        "MT3-T10",
+        "MT3-T12",
+        "MT3-P04"
+      ],
+      "supplementalCriteria": [
+        "MT3-X10",
+        "MT3-X15"
+      ],
+      "status": "not-run",
+      "evidenceSummary": "MT3-T02, T10, T12; MT3-P04; native navigation recording"
+    },
+    {
+      "id": "MT3-R03",
+      "obligation": "Resting Liquid Glass continuous-corner squircle and lower control row",
+      "executableCriteria": [
+        "MT3-T11",
+        "MT3-T12",
+        "MT3-T13"
+      ],
+      "supplementalCriteria": [
+        "MT3-X14"
+      ],
+      "status": "not-run",
+      "evidenceSummary": "MT3-T11, T12, T13; human shape/material assessment"
+    },
+    {
+      "id": "MT3-R04",
+      "obligation": "Stable native editing, accessibility and fallback behavior",
+      "executableCriteria": [
+        "MT3-T02",
+        "MT3-T11",
+        "MT3-T12",
+        "MT3-T13",
+        "MT3-P04"
+      ],
+      "supplementalCriteria": [
+        "MT3-X14"
+      ],
+      "status": "not-run",
+      "evidenceSummary": "MT3-T02, T11–T13; MT3-P04; device keyboard/VoiceOver checks"
+    },
+    {
+      "id": "MT3-R05",
+      "obligation": "Canonical conversation, durable send/queue, explicit Stop and approval authority",
+      "executableCriteria": [
+        "MT3-T01",
+        "MT3-T03",
+        "MT3-T04",
+        "MT3-P01",
+        "MT3-P02"
+      ],
+      "supplementalCriteria": [],
+      "status": "not-run",
+      "evidenceSummary": "MT3-T01, T03, T04; MT3-P01, P02; existing outbox/approval regressions"
+    },
+    {
+      "id": "MT3-R06",
+      "obligation": "Full thread organization mapped to existing owners with revision/retention rules",
+      "executableCriteria": [
+        "MT3-T10"
+      ],
+      "supplementalCriteria": [
+        "MT3-X08"
+      ],
+      "status": "not-run",
+      "evidenceSummary": "MT3-T10; upstream thread regressions and owner readback"
+    },
+    {
+      "id": "MT3-R07",
+      "obligation": "Canonical multi-repository/workspace targeting",
+      "executableCriteria": [
+        "MT3-T06",
+        "MT3-T15"
+      ],
+      "supplementalCriteria": [
+        "MT3-X13",
+        "MT3-X23"
+      ],
+      "status": "not-run",
+      "evidenceSummary": "MT3-T06, T15; owner binding and independent Git readback"
+    },
+    {
+      "id": "MT3-R08",
+      "obligation": "Git overview/review/selected-file commit parity and draft preservation",
+      "executableCriteria": [
+        "MT3-T05",
+        "MT3-T07"
+      ],
+      "supplementalCriteria": [
+        "MT3-X02",
+        "MT3-X04",
+        "MT3-X13",
+        "MT3-X15"
+      ],
+      "status": "not-run",
+      "evidenceSummary": "MT3-T05, T07; upstream commit/diff regressions and real repository state"
+    },
+    {
+      "id": "MT3-R09",
+      "obligation": "Branch/worktree/pull flows with ownership and pagination",
+      "executableCriteria": [
+        "MT3-T15"
+      ],
+      "supplementalCriteria": [
+        "MT3-X03",
+        "MT3-X21",
+        "MT3-X24"
+      ],
+      "status": "not-run",
+      "evidenceSummary": "MT3-T15; branch pagination, pull/divergence and worktree owner integration cases"
+    },
+    {
+      "id": "MT3-R10",
+      "obligation": "Git mutation preconditions, serialization and honest uncertain outcomes",
+      "executableCriteria": [
+        "MT3-T07",
+        "MT3-T08",
+        "MT3-T18"
+      ],
+      "supplementalCriteria": [
+        "MT3-X02",
+        "MT3-X05",
+        "MT3-X20",
+        "MT3-X24"
+      ],
+      "status": "not-run",
+      "evidenceSummary": "MT3-T07, T08, T18; MT3-P02; owner fault injection and real effect readback"
+    },
+    {
+      "id": "MT3-R11",
+      "obligation": "PR workflows with real provider outcomes, head guards and draft recovery",
+      "executableCriteria": [
+        "MT3-T16"
+      ],
+      "supplementalCriteria": [
+        "MT3-X04",
+        "MT3-X05",
+        "MT3-X06",
+        "MT3-X17"
+      ],
+      "status": "not-run",
+      "evidenceSummary": "MT3-T16; disposable remote/provider integration and adapted upstream PR regressions"
+    },
+    {
+      "id": "MT3-R12",
+      "obligation": "Correct settings scopes, inheritance, reset, policy and conflict behavior",
+      "executableCriteria": [
+        "MT3-T09",
+        "MT3-P03"
+      ],
+      "supplementalCriteria": [
+        "MT3-X07",
+        "MT3-X22"
+      ],
+      "status": "not-run",
+      "evidenceSummary": "MT3-T09; MT3-P03; scoped settings and second-client readback"
+    },
+    {
+      "id": "MT3-R13",
+      "obligation": "Accurate capabilities, offline/version/auth states and tenant isolation",
+      "executableCriteria": [
+        "MT3-T06",
+        "MT3-T09",
+        "MT3-T10",
+        "MT3-T17",
+        "MT3-T18"
+      ],
+      "supplementalCriteria": [
+        "MT3-X09",
+        "MT3-X10",
+        "MT3-X13",
+        "MT3-X17",
+        "MT3-X18",
+        "MT3-X23"
+      ],
+      "status": "not-run",
+      "evidenceSummary": "MT3-T06, T09, T10, T17, T18; negative and successful controls"
+    },
+    {
+      "id": "MT3-R14",
+      "obligation": "Persistent terminal attach/detach, correct target and epoch-safe input",
+      "executableCriteria": [
+        "MT3-T14"
+      ],
+      "supplementalCriteria": [
+        "MT3-X16"
+      ],
+      "status": "not-run",
+      "evidenceSummary": "MT3-T14; real session/native view lifecycle recording"
+    },
+    {
+      "id": "MT3-R15",
+      "obligation": "Existing typed outputs, canonical references and phone integrations preserved",
+      "executableCriteria": [
+        "MT3-T17"
+      ],
+      "supplementalCriteria": [
+        "MT3-X10",
+        "MT3-X12",
+        "MT3-X15",
+        "MT3-X19"
+      ],
+      "status": "not-run",
+      "evidenceSummary": "MT3-T17; existing output/intake/browser/presence regression suites"
+    },
+    {
+      "id": "MT3-R16",
+      "obligation": "Matched SDK/native dependency integration without generated-source edits",
+      "executableCriteria": [],
+      "supplementalCriteria": [
+        "MT3-X01",
+        "MT3-X11",
+        "MT3-X12",
+        "MT3-X18"
+      ],
+      "status": "not-run",
+      "evidenceSummary": "Installed SDK package tests, typecheck, native build, provenance manifest"
+    },
+    {
+      "id": "MT3-R17",
+      "obligation": "Evidence bound to current candidates, transparent residual gates",
+      "executableCriteria": [],
+      "supplementalCriteria": [
+        "MT3-X25"
+      ],
+      "status": "not-run",
+      "evidenceSummary": "Evidence manifest/checks; no implementation narrative promoted to acceptance"
+    },
+    {
+      "id": "MT3-R18",
+      "obligation": "Completion covers all required feature families, not only first slice",
+      "executableCriteria": [],
+      "supplementalCriteria": [
+        "MT3-X01",
+        "MT3-X25"
+      ],
+      "status": "not-run",
+      "evidenceSummary": "Full parity ledger, acceptance mapping and separate human review"
+    }
+  ],
+  "executableCriteria": [
+    {
+      "id": "MT3-T01",
+      "title": "Chat send survives lost acknowledgement without duplicate work",
+      "fixture": "chat",
+      "kind": "fixed-scenario",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R05"
+      ]
+    },
+    {
+      "id": "MT3-T02",
+      "title": "Draft and canonical selection survive navigation, resize and relaunch",
+      "fixture": "chat",
+      "kind": "fixed-scenario",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R02",
+        "MT3-R04"
+      ]
+    },
+    {
+      "id": "MT3-T03",
+      "title": "Detach preserves execution; explicit Stop controls the intended run",
+      "fixture": "running-chat",
+      "kind": "fixed-scenario",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R05"
+      ]
+    },
+    {
+      "id": "MT3-T04",
+      "title": "Approval race settles once and reconnect never replays a decision",
+      "fixture": "approval",
+      "kind": "fixed-scenario",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R05"
+      ]
+    },
+    {
+      "id": "MT3-T05",
+      "title": "Whole-file commit includes selected content and preserves unrelated index",
+      "fixture": "git-selection",
+      "kind": "fixed-scenario",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R08"
+      ]
+    },
+    {
+      "id": "MT3-T06",
+      "title": "Related repository mutation preserves every target identity",
+      "fixture": "git-two-repositories",
+      "kind": "fixed-scenario",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R07",
+        "MT3-R13"
+      ]
+    },
+    {
+      "id": "MT3-T07",
+      "title": "Stale Git HEAD cannot apply a previously previewed mutation",
+      "fixture": "git-selection",
+      "kind": "fixed-scenario",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R08",
+        "MT3-R10"
+      ]
+    },
+    {
+      "id": "MT3-T08",
+      "title": "Non-fast-forward push remains rejected without force or replay",
+      "fixture": "git-diverged",
+      "kind": "fixed-scenario",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R10"
+      ]
+    },
+    {
+      "id": "MT3-T09",
+      "title": "Settings preserve scope, effective state and offline failure",
+      "fixture": "scoped-settings",
+      "kind": "fixed-scenario",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R12",
+        "MT3-R13"
+      ]
+    },
+    {
+      "id": "MT3-T10",
+      "title": "Threads remain environment-scoped; rename/archive honor active-run semantics",
+      "fixture": "two-environments-same-local-id",
+      "kind": "fixed-scenario",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R02",
+        "MT3-R06",
+        "MT3-R13"
+      ]
+    },
+    {
+      "id": "MT3-T11",
+      "title": "Resting composer is a native Liquid Glass continuous-corner squircle",
+      "fixture": "native-composer-rest",
+      "kind": "fixed-scenario",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R03",
+        "MT3-R04"
+      ]
+    },
+    {
+      "id": "MT3-T12",
+      "title": "Keyboard and text growth preserve selection, draft and unobstructed controls",
+      "fixture": "native-composer-rest",
+      "kind": "fixed-scenario",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R02",
+        "MT3-R03",
+        "MT3-R04"
+      ]
+    },
+    {
+      "id": "MT3-T13",
+      "title": "Accessibility material changes retain usable actions and the mounted editor",
+      "fixture": "native-composer-rest",
+      "kind": "fixed-scenario",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R03",
+        "MT3-R04"
+      ]
+    },
+    {
+      "id": "MT3-T14",
+      "title": "Terminal persists after detach; stale disconnected input is never replayed",
+      "fixture": "terminal",
+      "kind": "fixed-scenario",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R14"
+      ]
+    },
+    {
+      "id": "MT3-T15",
+      "title": "Branch occupancy and worktree selection protect other checkouts",
+      "fixture": "git-worktrees",
+      "kind": "fixed-scenario",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R07",
+        "MT3-R09"
+      ]
+    },
+    {
+      "id": "MT3-T16",
+      "title": "Pull-request actions bind current head and expose conflicts",
+      "fixture": "fixture-pr",
+      "kind": "fixed-scenario",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R11"
+      ]
+    },
+    {
+      "id": "MT3-T17",
+      "title": "General conversation and object references survive T3 UI adoption",
+      "fixture": "no-repository-chat",
+      "kind": "fixed-scenario",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R13",
+        "MT3-R15"
+      ]
+    },
+    {
+      "id": "MT3-T18",
+      "title": "Unknown SCM outcomes are reconciled or remain explicitly unresolved",
+      "fixture": "git-selection",
+      "kind": "fixed-scenario",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R10",
+        "MT3-R13"
+      ]
+    },
+    {
+      "id": "MT3-P01",
+      "title": "Duplicate/reordered deliveries and restart converge without cursor loss",
+      "fixture": "event-recovery",
+      "kind": "seeded-property",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R05"
+      ]
+    },
+    {
+      "id": "MT3-P02",
+      "title": "Repeated delivery of one durable command has one effect",
+      "fixture": "chat",
+      "kind": "seeded-property",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R05"
+      ]
+    },
+    {
+      "id": "MT3-P03",
+      "title": "Generated settings writes never bleed across scopes or environments",
+      "fixture": "scoped-settings",
+      "kind": "seeded-property",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R12"
+      ]
+    },
+    {
+      "id": "MT3-P04",
+      "title": "Generated navigation sequences preserve a Unicode draft and thread identity",
+      "fixture": "chat",
+      "kind": "seeded-property",
+      "status": "blocked",
+      "reason": "Real native/owner evaluation adapter is not authored in this specification package.",
+      "requirements": [
+        "MT3-R02",
+        "MT3-R04"
+      ]
+    }
+  ],
+  "supplementalCriteria": [
+    {
+      "id": "MT3-X01",
+      "requirements": [
+        "MT3-R01",
+        "MT3-R16",
+        "MT3-R18"
+      ],
+      "title": "Import and parity review",
+      "given": "Pinned donor and completed import manifest",
+      "when": "Review every required feature/action and its source/owner mapping",
+      "then": "All required flows have reused/adapted source, real owner and acceptance evidence; native dependencies/notices preserved; unavailable intermediate screens remain open obligations",
+      "evidenceKind": "source-review",
+      "source": "T3-SOURCE-MAP.md",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X02",
+      "requirements": [
+        "MT3-R08",
+        "MT3-R10"
+      ],
+      "title": "Commit failure and partial branch creation",
+      "given": "Commit form with exclusions and draft; inject branch-created/commit-failed result",
+      "when": "Retry from authoritative state",
+      "then": "Draft and exclusions survive; no duplicate branch; successful retry commits only intended content",
+      "evidenceKind": "upstream-regression-plus-owner",
+      "source": "GitCommitSheet.test.tsx",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X03",
+      "requirements": [
+        "MT3-R09"
+      ],
+      "title": "Branch pagination and default naming",
+      "given": "More than 200 local branches, including a conflicting auto-name after page one",
+      "when": "Navigate later pages and create a branch",
+      "then": "Later branch is reachable; generated name considers all refs; occupied branch remains protected",
+      "evidenceKind": "upstream-regression-plus-owner",
+      "source": "GitBranchesSheet.pagination.test.tsx",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X04",
+      "requirements": [
+        "MT3-R08",
+        "MT3-R11"
+      ],
+      "title": "Paged diff refresh and revision coherence",
+      "given": "Multi-page diff with later pages cached",
+      "when": "Refresh first page after source revision changes",
+      "then": "Dependent stale pages are invalidated; selected line cannot silently attach to old content",
+      "evidenceKind": "upstream-regression",
+      "source": "pullRequestDiffPages.test.ts",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X05",
+      "requirements": [
+        "MT3-R10",
+        "MT3-R11"
+      ],
+      "title": "Compound commit-push-PR recovery",
+      "given": "Disposable repo/test remote and workflow with recorded phase receipts",
+      "when": "Drop response or background after each completed phase, then recover",
+      "then": "Resume the unfinished phase; no extra commit, duplicate PR or falsely rolled-back completed work",
+      "evidenceKind": "native-owner-provider-integration",
+      "source": "packages/client-runtime/src/state/gitActions.ts",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X06",
+      "requirements": [
+        "MT3-R11"
+      ],
+      "title": "Inline comment and review draft recovery",
+      "given": "Real PR line selection and text draft",
+      "when": "Reject save, move head, retry after revalidation",
+      "then": "Failed draft survives; stale line rejected; final intended comment appears once",
+      "evidenceKind": "upstream-regression-plus-provider",
+      "source": "PullRequestInlineCommentScreen.test.tsx",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X07",
+      "requirements": [
+        "MT3-R12"
+      ],
+      "title": "Override reset, policy locks and bulk target failures",
+      "given": "Two environments, two projects, a managed key and a project override",
+      "when": "Clear override; attempt locked write; explicitly write a fixed environment list with one failure",
+      "then": "Parent defaults unchanged; effective value follows inheritance; lock enforced; per-target outcomes truthful",
+      "evidenceKind": "upstream-regression-plus-owner",
+      "source": "settings-scoped-server.test.ts",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X08",
+      "requirements": [
+        "MT3-R06"
+      ],
+      "title": "Organization, undo and retention",
+      "given": "Idle and running threads; shared references; pending delete confirmation",
+      "when": "Pin/reorder/read/snooze/wake/undo; revoke permission before delete",
+      "then": "Actions persist and undo once; neighbors unchanged; permission rechecked; deletion follows Theorem retention and does not kill unrelated terminal sessions",
+      "evidenceKind": "upstream-regression-plus-owner",
+      "source": "useThreadListActions.test.ts",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X09",
+      "requirements": [
+        "MT3-R13"
+      ],
+      "title": "Account switch with open draft and Git sheet",
+      "given": "Two accounts/tenants with overlapping local resource labels",
+      "when": "Switch account, reconnect and reopen views",
+      "then": "No cross-account drafts, attachments, journal replay, cached Git state or credentials",
+      "evidenceKind": "native-owner-integration",
+      "source": "mobile/src/lib/journal-store.ts",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X10",
+      "requirements": [
+        "MT3-R02",
+        "MT3-R13",
+        "MT3-R15"
+      ],
+      "title": "Signed-out notification/deep-link routing",
+      "given": "Theorem link for a particular account/environment/thread received while signed out",
+      "when": "Authenticate and resolve destination",
+      "then": "Correct canonical item opens once; destination survives login; no T3 cloud/login fallback",
+      "evidenceKind": "native-device",
+      "source": "mobile/src/lib/pending-destination.ts",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X11",
+      "requirements": [
+        "MT3-R16"
+      ],
+      "title": "Installed SDK package correctness",
+      "given": "Backend/SDK commit and packed mobile dependency",
+      "when": "Run package tests and actual mobile typecheck/native path",
+      "then": "Installed tarball matches recorded source/hash; actual request/response and version capabilities agree",
+      "evidenceKind": "package-and-owner-integration",
+      "source": "THEOREM-INTEGRATION-MAP.md",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X12",
+      "requirements": [
+        "MT3-R15",
+        "MT3-R16"
+      ],
+      "title": "Native identity and extension preservation",
+      "given": "Theorem bundle, App Groups, Keychain and extensions",
+      "when": "Install/update and exercise sharing/widget/App Intent/notification entry",
+      "then": "Existing identities remain or have explicit migration; data/credentials remain correctly scoped; native entries route to Theorem",
+      "evidenceKind": "native-device",
+      "source": "mobile/app.config.ts",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X13",
+      "requirements": [
+        "MT3-R07",
+        "MT3-R08",
+        "MT3-R13"
+      ],
+      "title": "Repository state and filename boundaries",
+      "given": "Temporary unborn and detached repos; binary, empty, renamed/deleted and Unicode/tab/newline paths",
+      "when": "Open status/diff and perform supported selected-file action",
+      "then": "No guessed clean state; path identity and bytes preserved; unsupported rendering remains explicit",
+      "evidenceKind": "real-git-owner-integration",
+      "source": "rustyredcore_THG/crates/theorem-ide-runtime/src/scm.rs",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X14",
+      "requirements": [
+        "MT3-R03",
+        "MT3-R04"
+      ],
+      "title": "Squircle state family and native input",
+      "given": "Reference images and bound phone build",
+      "when": "Capture empty rest, single/multiline, keyboard, run/Stop, voice when supported, offline, light/dark and large text",
+      "then": "Continuous-corner shape, action hierarchy, focus and readability remain coherent; human assessment attributed",
+      "evidenceKind": "human-and-native-device",
+      "source": "references/reference-resting-squircle.png",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X15",
+      "requirements": [
+        "MT3-R02",
+        "MT3-R08",
+        "MT3-R15"
+      ],
+      "title": "Bounded large-content rendering",
+      "given": "500 messages, 100 files/10000 diff lines, large referenced object",
+      "when": "Scroll, navigate, change targets and leave screens",
+      "then": "App remains operable; no whole-object-graph eager projection; cancellation/eviction works; record device, frame/interaction timing and memory",
+      "evidenceKind": "native-performance",
+      "source": "docs/internals/11_mobile-layout.md",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X16",
+      "requirements": [
+        "MT3-R14"
+      ],
+      "title": "Remote host re-adoption and binding epochs",
+      "given": "Disposable real terminal and a host restart/replacement process",
+      "when": "Detach/reopen, restart host and deliver old-epoch input",
+      "then": "Session/process identity is accurate; old input refused; native surface resumes or explains real loss",
+      "evidenceKind": "native-host-integration",
+      "source": "packages/theorem-sdk/src/terminal.ts",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X17",
+      "requirements": [
+        "MT3-R11",
+        "MT3-R13"
+      ],
+      "title": "Actual provider permissions and outcomes",
+      "given": "Designated provider test project, no production test targets",
+      "when": "Create/update/review/merge supported PRs and deny one unauthorized action",
+      "then": "Provider readback agrees; credentials stay server-side; positive and refusal controls both work",
+      "evidenceKind": "live-provider-integration",
+      "source": "THEOREM-INTEGRATION-MAP.md",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X18",
+      "requirements": [
+        "MT3-R13",
+        "MT3-R16"
+      ],
+      "title": "Normal authenticated native build",
+      "given": "Production-style association/client registration and build signing",
+      "when": "Sign in through supported OAuth; revoke credentials and recover",
+      "then": "Ordinary supported login works; revoked/expired/version states truthful; fixture token evidence not substituted",
+      "evidenceKind": "native-device-auth",
+      "source": "mobile/docs/sign-in.md",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X19",
+      "requirements": [
+        "MT3-R15"
+      ],
+      "title": "Existing phone and contextual browser flows",
+      "given": "Attachment/draft and existing browser/native output features",
+      "when": "Open/hide browser; attach/share content; copy links/code; revisit rich reply",
+      "then": "Draft/references/provenance and browser session persist; existing phone output actions remain functional",
+      "evidenceKind": "native-regression",
+      "source": "docs/plans/mobile-chat-first-implementation.md",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X20",
+      "requirements": [
+        "MT3-R10"
+      ],
+      "title": "Cross-client Git mutation concurrency",
+      "given": "Phone preview with selected changes and simultaneous desktop/agent principal",
+      "when": "Change HEAD/index/content while phone submits; also mutate an independent checkout",
+      "then": "Shared checkout serialized or refused at owner; stale content not committed; unrelated checkout not globally blocked",
+      "evidenceKind": "real-git-owner-integration",
+      "source": "rustyredcore_THG/crates/theorem-ide-runtime/src/scm.rs",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X21",
+      "requirements": [
+        "MT3-R09"
+      ],
+      "title": "Worktree release and writer ownership",
+      "given": "Worktrees with dirty/unpushed content and active other-agent writer",
+      "when": "Attempt unsupported takeover/release and successful permitted operation",
+      "then": "Protected state unchanged; capability failure explained; legitimate workflow succeeds",
+      "evidenceKind": "workspace-owner-integration",
+      "source": "rustyredcore_THG/crates/theorem-agent-workspace",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X22",
+      "requirements": [
+        "MT3-R12"
+      ],
+      "title": "Generation inheritance and concurrent setting revisions",
+      "given": "Account defaults, conversation override and concurrent other-client edit",
+      "when": "Read effective generation, reset override and submit stale revision",
+      "then": "Request/conversation/account/model precedence retained; reset affects chosen scope only; stale update does not overwrite newer state",
+      "evidenceKind": "owner-integration",
+      "source": "packages/theorem-sdk",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X23",
+      "requirements": [
+        "MT3-R07",
+        "MT3-R13"
+      ],
+      "title": "SCM write versus thread-operation permissions",
+      "given": "Related repo write permitted but primary thread workspace mutation denied",
+      "when": "Commit related repo, then attempt primary branch/worktree change",
+      "then": "Authorized Git succeeds independently; unauthorized thread mutation refused; parent metadata unchanged",
+      "evidenceKind": "owner-integration",
+      "source": "apps/mobile/src/state/use-selected-thread-git-actions.test.ts",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X24",
+      "requirements": [
+        "MT3-R09",
+        "MT3-R10"
+      ],
+      "title": "Pull and divergence behavior",
+      "given": "Disposable bare remote and clean, dirty and divergent local checkouts",
+      "when": "Pull through actual adopted flow",
+      "then": "Target/ref correct; permitted update succeeds; conflicts/dirty-state refusal truthful; no implicit discard or force",
+      "evidenceKind": "real-git-owner-integration",
+      "source": "THEOREM-INTEGRATION-MAP.md",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    },
+    {
+      "id": "MT3-X25",
+      "requirements": [
+        "MT3-R17",
+        "MT3-R18"
+      ],
+      "title": "Completion and evidence review",
+      "given": "Candidate commits, baseline hashes and all results",
+      "when": "Review coverage, old criterion mappings and residual gates",
+      "then": "No stale/mock/checker-only evidence promoted; missing flows remain visible; human acceptance separate from build/release",
+      "evidenceKind": "evidence-review",
+      "source": "EVIDENCE-POLICY.md",
+      "status": "authored-procedure-not-run",
+      "execution": "Adapt the cited regression or perform the stated native/owner procedure; no product execution claimed by this package."
+    }
+  ],
+  "propertyBudget": {
+    "seed": 20261206,
+    "casesPerProperty": 12,
+    "automatedShrinker": false,
+    "replay": "Retain full seed/input; replay with --seed and --only."
+  },
+  "humanGates": [
+    "Resting and expanded squircle shape/material",
+    "Navigation/typography/control hierarchy",
+    "Physical iPhone and iPad input/accessibility",
+    "Feature usefulness and acceptance"
+  ],
+  "commands": {
+    "checker": "node --test acceptance/harness.test.mjs",
+    "catalog": "node acceptance/run.mjs --list",
+    "product": "node acceptance/run.mjs --spec /absolute/path/to/theorem-ios-t3-adoption-v1.0.md --adapter /absolute/path/to/reviewed-native-adapter.mjs --evidence-dir /absolute/path/to/results"
+  },
+  "coveragePolicy": "All 18 requirement obligations remain visible. Executable checks are not complete parity coverage alone; applicable supplemental procedures/upstream regressions and human gates are required. No raw test-count acceptance percentage."
+}

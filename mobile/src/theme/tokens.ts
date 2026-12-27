@@ -122,7 +122,11 @@ export const type = {
 } as const
 
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24 } as const
-/** DESIGN.md radii: the composer is 16 du. */
+/**
+ * DESIGN.md radii: composer-like fields are 16 du. The conversation composer's
+ * resting shape is the approved two-row continuous squircle and takes its
+ * geometry from src/features/composer/squircle.ts (theorem-ios-t3-adoption §4.1).
+ */
 export const radius = { control: 8, card: 12, composer: 16, pill: 999 } as const
 /** Apple's minimum touch target. */
 export const touchTarget = 44
