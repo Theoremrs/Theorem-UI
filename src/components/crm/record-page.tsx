@@ -1,6 +1,6 @@
 // SOURCING: Twenty's record page for the anatomy (a 300 px property column beside tabbed content); coss ui Tabs; the pieces shared with the preview (./record-fields); the change log Theorem keeps for every record (recordChanges) for the Timeline; the relation fields of the schema register for Related. Two tabs only: Theorem has no tasks, notes or files on a record to fill others with
 import { ChevronLeft, FolderInput } from 'lucide-react'
-import { useState } from 'react'
+import { use, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/coss/tabs'
 import type { ObjectType } from '@/components/records/contract'
@@ -17,7 +17,7 @@ import { useCrmRecord, useCrmWrites } from './queries'
 import { useFieldBeliefs } from './field-beliefs'
 import { RecordTimeline } from './record-timeline'
 import { RecordMenu } from './record-menu'
-import { CompactSidebarButton } from './table-frame'
+import { CompactHeaderContext, CompactSidebarButton } from './table-frame'
 import {
   AskTheoremButton,
   PrivateToggle,
@@ -28,6 +28,9 @@ import {
   UnsavedEdits,
   crmErrorText,
 } from './record-fields'
+import { recordTitle } from '@/components/records/model'
+import { useAskTheorem } from './ask-theorem'
+import { recordReference } from './reference'
 import { TypeIcon } from './type-icons'
 
 /** Spec width of the record page's property column. */
@@ -119,6 +122,25 @@ function LoadedRecord({
   const [tab, setTab] = useState('timeline')
   const { openBelief, openSources } = useMemoryNavigate()
   const sources = useFieldBeliefs(record.id)
+  const compact = use(CompactHeaderContext)
+  const ask = useAskTheorem()
+  // Sources narrows by person; for any other record it would only repeat the sidebar.
+  const person = builtInName(type) === 'person'
+  const theirSources = () => openSources(`person:${record.id}`)
+  const folded = [
+    {
+      label: 'Ask Theorem',
+      run: () =>
+        ask(
+          recordReference(
+            type.name_singular,
+            record.id,
+            recordTitle(type, record),
+          ),
+        ),
+    },
+    ...(person ? [{ label: 'Their sources', run: theirSources }] : []),
+  ]
   return (
     <section
       aria-label={type.label_singular}
@@ -135,19 +157,15 @@ function LoadedRecord({
           {type.label_plural}
         </Button>
         <span className="flex-1" />
-        {/* Sources narrows by person; for any other record it would only repeat the sidebar. */}
-        {builtInName(type) === 'person' && (
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => openSources(`person:${record.id}`)}
-          >
+        {!compact && person && (
+          <Button size="xs" variant="ghost" onClick={theirSources}>
             <FolderInput aria-hidden />
             <span className="max-sm:sr-only">Their sources</span>
           </Button>
         )}
-        <AskTheoremButton type={type} record={record} />
+        {!compact && <AskTheoremButton type={type} record={record} />}
         <RecordMenu
+          also={compact ? folded : undefined}
           type={type}
           record={record}
           writes={writes}

@@ -22,7 +22,10 @@ export function RecordMenu({
   writes,
   writable,
   onDeleted,
+  also,
 }: {
+  /** The header's own actions, where there is no room for their buttons. */
+  also?: ReadonlyArray<{ label: string; run: () => void }>
   type: ObjectType
   record: CrmRecord
   writes: CrmWrites
@@ -47,6 +50,11 @@ export function RecordMenu({
           }
         />
         <MenuPopup align="end">
+          {also?.map((action) => (
+            <MenuItem key={action.label} onClick={action.run}>
+              {action.label}
+            </MenuItem>
+          ))}
           {builtInName(type) === 'person' && (
             <MenuItem
               onClick={() =>

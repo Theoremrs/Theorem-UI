@@ -1,3 +1,4 @@
+import { CompactHeaderContext } from './table-frame'
 // SOURCING: bun:test rendering the CRM's record views as the Index draws them (a type's table, a record's page, the records home, the record open beside a view, and the records part of the Index panel) with React into happy-dom, inside a router that knows the Index's place (./test-harness). window.fetch is the in-memory fixture (./fixture), which answers each record verb as the server does, as no Theorem is running
 import {
   afterAll,
@@ -853,6 +854,34 @@ test('a record page has its properties, its changes and what it is tied to', asy
     container.querySelector('section[aria-label="People, Owed to"]'),
   )
   expect(related.textContent).toContain('Noor')
+})
+
+test('on a phone a record page has one menu in its header, holding what the buttons did', async () => {
+  const { container } = await mountAt(pageAt('person', 'person:noor'), () => (
+    <CompactHeaderContext
+      value={{ onOpenSidebar: () => undefined, claim: () => () => undefined }}
+    >
+      <IndexRecords />
+    </CompactHeaderContext>
+  ))
+  const header = await waitFor(() =>
+    container.querySelector('[data-crm-region="page-header"]'),
+  )
+  await waitFor(() => header.querySelector('[aria-label^="More for"]'))
+  expect(buttonNamed(header, 'Ask Theorem')).toBeUndefined()
+  expect(buttonNamed(header, 'Their sources')).toBeUndefined()
+  await click(header.querySelector('[aria-label^="More for"]')!)
+  const items = await waitFor(() => {
+    const found = [...document.querySelectorAll('[role="menuitem"]')]
+    return found.length ? found : undefined
+  })
+  expect(items.map((item) => item.textContent)).toEqual(
+    expect.arrayContaining(['Ask Theorem', 'Their sources']),
+  )
+  await click(items.find((item) => item.textContent === 'Ask Theorem')!)
+  expect(useComposerReferences.getState().references[0]).toMatchObject({
+    location: { resource: { objectId: 'person:noor' } },
+  })
 })
 
 test('a record page shows a note whole; the preview keeps it to its first line', async () => {

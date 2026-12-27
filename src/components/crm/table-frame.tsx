@@ -10,6 +10,8 @@ import {
   useRef,
   useState,
 } from 'react'
+import { createPortal } from 'react-dom'
+import { create } from 'zustand'
 import type { ReactNode } from 'react'
 import {
   Menu,
@@ -45,6 +47,10 @@ export const CompactHeaderContext = createContext<{
   onOpenSidebar: () => void
   claim: () => () => void
 } | null>(null)
+
+/** The place in a phone's title row where the view's own bar goes. */
+const useTitleRow = create<{ slot: HTMLElement | null }>(() => ({ slot: null }))
+const offerSlot = (slot: HTMLElement | null) => useTitleRow.setState({ slot })
 
 /**
  * The sidebar button for a title row that stands in for the shell's header,
@@ -94,6 +100,7 @@ function CompactPageHeader({
       >
         {title}
       </h1>
+      <div ref={offerSlot} className="flex shrink-0 items-center" />
       {actions.length > 0 && (
         <Popover>
           <PopoverTrigger
@@ -157,6 +164,22 @@ export function ViewBar({
   count: ReactNode
   children?: ReactNode
 }) {
+  const compact = use(CompactHeaderContext)
+  const slot = useTitleRow((s) => s.slot)
+  // A phone has one header row, and the title in it already names the view.
+  if (compact && slot)
+    return createPortal(
+      <div
+        data-crm-region="view-bar"
+        className="flex items-center gap-0.5 text-[13px]"
+      >
+        {count !== undefined && count !== null && (
+          <span className="text-ink-muted tabular-nums">{count}</span>
+        )}
+        {children}
+      </div>,
+      slot,
+    )
   return (
     <div
       data-crm-region="view-bar"

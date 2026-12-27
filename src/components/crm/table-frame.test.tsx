@@ -1,7 +1,12 @@
 import { afterEach, expect, test } from 'bun:test'
 import { Inbox } from 'lucide-react'
 import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
-import { CompactHeaderContext, ListTable, PageHeader } from './table-frame'
+import {
+  CompactHeaderContext,
+  ListTable,
+  PageHeader,
+  ViewBar,
+} from './table-frame'
 import type { ListColumn } from './table-frame'
 
 interface Row {
@@ -102,5 +107,27 @@ test('on a phone the view title is the header row: sidebar button, title and one
   expect(opened).toBe(1)
   await click(header.querySelector('[aria-label="People actions"]')!)
   await waitFor(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'New record'))
+  await view.unmount?.()
+})
+
+test('on a phone the table\'s own bar is in the title row, not under it', async () => {
+  const view = await render(
+    <CompactHeaderContext
+      value={{ onOpenSidebar: () => undefined, claim: () => () => undefined }}
+    >
+      <PageHeader icon={<Inbox />} title="Sources">
+        <button type="button">Add source</button>
+      </PageHeader>
+      <ViewBar name="All sources" count="3">
+        <button type="button">Search</button>
+      </ViewBar>
+    </CompactHeaderContext>,
+  )
+  const header = view.container.querySelector('header')!
+  await waitFor(() => header.textContent.includes('Search'))
+  expect(header.textContent).toContain('3')
+  // The title already names the view.
+  expect(view.container.textContent).not.toContain('All sources')
+  expect(view.container.querySelectorAll('[data-crm-region="view-bar"]')).toHaveLength(1)
   await view.unmount?.()
 })
