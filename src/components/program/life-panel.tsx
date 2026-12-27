@@ -543,6 +543,12 @@ type SyncAnswer = {
   resync_count?: number
   /** The too-large items among `skipped`. An older server does not send this. */
   item_errors?: unknown
+  /** Opaque cursor for the next page. Compare only; never show, log, or retain. */
+  next_cursor?: { token?: unknown } | null
+  /** False when the server did not persist the updated cursor. */
+  cursor_persisted?: boolean
+  /** True when the connection changed while this sync call ran. */
+  connection_changed_during_sync?: boolean
 }
 
 const answerHasSavedCount = (answer: SyncAnswer | null | undefined) =>
@@ -555,6 +561,27 @@ const savedInAnswer = (answer: SyncAnswer | null | undefined) =>
   !answer || typeof answer !== 'object' || Array.isArray(answer)
     ? 0
     : nonNegInt(answer.ingested) + nonNegInt(answer.updated)
+
+const cursorToken = (answer: SyncAnswer | null | undefined): string | null => {
+  if (!answer || typeof answer !== 'object' || Array.isArray(answer))
+    return null
+  const cursor = answer.next_cursor
+  if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor))
+    return null
+  return nonEmptyText(cursor.token)
+}
+
+/** Keeps only UI-facing summary fields so opaque cursor tokens are never retained. */
+const retainedSyncAnswer = (
+  answer: SyncAnswer | null | undefined,
+): SyncAnswer | undefined =>
+  !answer || typeof answer !== 'object' || Array.isArray(answer)
+    ? undefined
+    : {
+        auth_error: answer.auth_error,
+        more: answer.more,
+        cancelled: answer.cancelled,
+      }
 
 const savedMessagesText = (count: number) =>
   count === 1 ? '1 message' : `${count} messages`
@@ -888,10 +915,10 @@ function SyncNotes({
   const running = progress?.running === true
   const statusLine = running
     ? progress.stopping
-      ? progress.hasSavedCount
+      ? progress.hasSavedCount && progress.saved > 0
         ? `Stopping after this batch… ${savedMessagesText(progress.saved)} saved so far.`
         : 'Stopping after this batch…'
-      : progress.hasSavedCount
+      : progress.hasSavedCount && progress.saved > 0
         ? `Syncing… ${savedMessagesText(progress.saved)} saved so far.`
         : 'Syncing…'
     : progress?.stoppedByUser
@@ -1394,7 +1421,8 @@ function MailRow({
       const runId = mailSync.read().runId + 1
       let totalSaved = 0
       let hasSavedCount = false
-      let lastAnswer: SyncAnswer | null | undefined
+      let previousToken: string | null = null
+      let lastAnswer: SyncAnswer | undefined
       let stopNote: string | null = null
       let failed = false
       const shouldStopLocally = () => {
@@ -1442,18 +1470,26 @@ function MailRow({
             failed = true
             throw error
           }
-          lastAnswer = answer
+          lastAnswer = retainedSyncAnswer(answer)
           const callHasCount = answerHasSavedCount(answer)
           const callSaved = savedInAnswer(answer)
           if (callHasCount) {
             hasSavedCount = true
             totalSaved += callSaved
           }
+          const nextToken = cursorToken(answer)
+          const tokenAdvanced =
+            nextToken !== null && nextToken !== previousToken
+          if (nextToken !== null) previousToken = nextToken
           const hasAuthError = nonEmptyText(answer?.auth_error) !== null
           const wantsMore = answer?.more === true && !hasAuthError
+          const stoppedByServer =
+            answer?.cursor_persisted === false ||
+            answer?.connection_changed_during_sync === true
           if (
             !wantsMore ||
-            callSaved === 0 ||
+            stoppedByServer ||
+            (callSaved === 0 && !tokenAdvanced) ||
             step + 1 >= MAX_MAIL_SYNC_CALLS ||
             shouldStopLocally()
           ) {

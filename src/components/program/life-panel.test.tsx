@@ -6,7 +6,7 @@ import {
   QueryClientProvider,
   useQueryClient,
 } from '@tanstack/react-query'
-import { act, Fragment, useState } from 'react'
+import { act, Fragment, useEffect, useState } from 'react'
 import type { ComponentType, ReactNode } from 'react'
 import { installMediaFake, problem } from '../../../test/media-theorem'
 import type { ToolHandlers } from '../../../test/media-theorem'
@@ -2800,4 +2800,157 @@ test('a second Sync press while the server is still syncing shows a calm note in
     'A sync is already running for this account. Try again in a moment.',
   )
   expect(row(c2, 'a')!.querySelector('[role="alert"]')).toBeNull()
+})
+
+test('a page that saves nothing still advances when next_cursor.token changes, without showing or retaining the token', async () => {
+  let calls = 0
+  const captured: { client?: QueryClient } = {}
+  function CaptureClient({ children }: { children: ReactNode }) {
+    const client = useQueryClient()
+    useEffect(() => {
+      captured.client = client
+    }, [client])
+    return <>{children}</>
+  }
+  const container = await open(
+    {
+      jmap_connections: oneAccount,
+      jmap_sync: () => {
+        calls += 1
+        if (calls === 1) {
+          return {
+            ingested: 0,
+            updated: 0,
+            more: true,
+            next_cursor: { token: 'opaque-cursor-1' },
+          }
+        }
+        if (calls === 2) {
+          return {
+            ingested: 0,
+            updated: 0,
+            more: true,
+            next_cursor: { token: 'opaque-cursor-2' },
+          }
+        }
+        return {
+          ingested: 4,
+          updated: 0,
+          more: false,
+          next_cursor: { token: 'opaque-cursor-3' },
+        }
+      },
+    },
+    { Frame: CaptureClient },
+  )
+  await click(buttonNamed(await waitFor(() => row(container, 'a')), 'Sync')!)
+  await says(container, '4 messages saved.')
+  await waitFor(() => !buttonNamed(row(container, 'a')!, 'Sync')!.disabled)
+  expect(calls).toBe(3)
+  expect(container.textContent).not.toContain('opaque-cursor-')
+  const cachedQueries = JSON.stringify(
+    captured
+      .client!.getQueryCache()
+      .getAll()
+      .map((q) => q.state.data),
+  )
+  const cachedMutations = JSON.stringify(
+    captured
+      .client!.getMutationCache()
+      .getAll()
+      .map((m) => m.state.data),
+  )
+  expect(cachedQueries).not.toContain('opaque-cursor-')
+  expect(cachedMutations).not.toContain('opaque-cursor-')
+})
+
+test('a sync stops when nothing is saved and next_cursor.token stands still', async () => {
+  let calls = 0
+  const captured: { client?: QueryClient } = {}
+  function CaptureClient({ children }: { children: ReactNode }) {
+    const client = useQueryClient()
+    useEffect(() => {
+      captured.client = client
+    }, [client])
+    return <>{children}</>
+  }
+  const container = await open(
+    {
+      jmap_connections: oneAccount,
+      jmap_sync: () => {
+        calls += 1
+        return {
+          ingested: 0,
+          updated: 0,
+          more: true,
+          next_cursor: { token: 'opaque-stuck-token' },
+        }
+      },
+    },
+    { Frame: CaptureClient },
+  )
+  await click(buttonNamed(await waitFor(() => row(container, 'a')), 'Sync')!)
+  await says(container, 'There is more to fetch. Sync again.')
+  await waitFor(() => !buttonNamed(row(container, 'a')!, 'Sync')!.disabled)
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(calls).toBe(2)
+  expect(container.textContent).not.toContain('opaque-stuck-token')
+  const cachedQueries = JSON.stringify(
+    captured
+      .client!.getQueryCache()
+      .getAll()
+      .map((q) => q.state.data),
+  )
+  const cachedMutations = JSON.stringify(
+    captured
+      .client!.getMutationCache()
+      .getAll()
+      .map((m) => m.state.data),
+  )
+  expect(cachedQueries).not.toContain('opaque-stuck-token')
+  expect(cachedMutations).not.toContain('opaque-stuck-token')
+})
+
+test('a sync stops when cursor_persisted is false or connection_changed_during_sync is true', async () => {
+  let unpersistedCalls = 0
+  const c1 = await open({
+    jmap_connections: oneAccount,
+    jmap_sync: () => {
+      unpersistedCalls += 1
+      return {
+        ingested: 10,
+        more: true,
+        next_cursor: { token: `tok-${unpersistedCalls}` },
+        cursor_persisted: false,
+      }
+    },
+  })
+  await click(buttonNamed(await waitFor(() => row(c1, 'a')), 'Sync')!)
+  await says(c1, 'There is more to fetch. Sync again.')
+  await waitFor(() => !buttonNamed(row(c1, 'a')!, 'Sync')!.disabled)
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(unpersistedCalls).toBe(1)
+  expect(row(c1, 'a')!.textContent).toContain('10 messages saved.')
+  await cleanup()
+  fake?.restore()
+
+  let changedCalls = 0
+  const c2 = await open({
+    jmap_connections: oneAccount,
+    jmap_sync: () => {
+      changedCalls += 1
+      return {
+        ingested: 10,
+        more: true,
+        next_cursor: { token: `tok-${changedCalls}` },
+        connection_changed_during_sync: true,
+      }
+    },
+  })
+  await click(buttonNamed(await waitFor(() => row(c2, 'a')), 'Sync')!)
+  await says(c2, 'There is more to fetch. Sync again.')
+  await waitFor(() => !buttonNamed(row(c2, 'a')!, 'Sync')!.disabled)
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(changedCalls).toBe(1)
+  expect(row(c2, 'a')!.textContent).toContain('10 messages saved.')
 })
