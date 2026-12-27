@@ -403,6 +403,50 @@ test('a request the terminal cannot allow says it can only be denied', () => {
   expect(sent()).not.toHaveProperty('denyOnly')
 })
 
+test('a waiting tool call preserves non-ASCII spaces in its summary while non-waiting calls collapse them', () => {
+  const args = { command: 'rm\u00A0a\t\nb' }
+  const argsText = JSON.stringify(args)
+  const drawn = draw([
+    {
+      ...message('assistant', [
+        {
+          ...tool,
+          toolName: 'shell',
+          args,
+          argsText,
+          result: 'ok',
+        },
+        {
+          ...tool,
+          toolName: 'shell',
+          args,
+          argsText,
+          artifact: {
+            theoremApproval: {
+              approvalId: 'ap-ws',
+              toolCallId: 'call-ws',
+              toolName: 'shell',
+              summary: 'Run shell',
+              status: 'pending',
+            },
+          },
+        },
+      ]),
+      metadata: { custom: { theoremRunId: 'run-1' } },
+    } as unknown as ThreadMessage,
+  ])
+  expect(drawn.messages[0]?.parts[0]).toMatchObject({
+    type: 'tool',
+    status: 'complete',
+    summary: 'rm a b',
+  })
+  expect(drawn.messages[0]?.parts[1]).toMatchObject({
+    type: 'tool',
+    status: 'approval',
+    summary: 'rm\u00A0a b',
+  })
+})
+
 test('an outside user_input carries origin and renders as a named plain notice, not the person prompt', () => {
   const origin = {
     from: '👩‍💻 田中太郎',

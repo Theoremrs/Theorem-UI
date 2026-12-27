@@ -13,7 +13,6 @@ use ratatui::{
     widgets::Widget,
 };
 use serde_json::Value;
-use theorem_workbench_text::visible::joins_emoji;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::palette;
@@ -87,8 +86,8 @@ const WRAP_AFTER: usize = 40;
 
 /// An approval's summary without the server's own wrap points: a zero-width space after
 /// exactly [`WRAP_AFTER`] characters with no space or line break, followed by a character
-/// that is not a space. Any other zero-width space stays, to be spelled out. For summaries
-/// only; wrap points appear nowhere else.
+/// that is neither a space nor a line break (`\n`, `\r`). Any other zero-width space stays,
+/// to be spelled out. For summaries only; wrap points appear nowhere else.
 pub(crate) fn without_wrap_points(text: &str) -> String {
     if !text.contains('\u{200b}') {
         return text.to_owned();
@@ -97,7 +96,12 @@ pub(crate) fn without_wrap_points(text: &str) -> String {
     let mut word = 0;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '\u{200b}' && word == WRAP_AFTER && chars.peek().is_some_and(|&next| next != ' ') {
+        if c == '\u{200b}'
+            && word == WRAP_AFTER
+            && chars
+                .peek()
+                .is_some_and(|&next| !matches!(next, ' ' | '\n' | '\r'))
+        {
             word = 0;
             continue;
         }
@@ -110,9 +114,11 @@ pub(crate) fn without_wrap_points(text: &str) -> String {
 /// Characters spelled out in an approval request beyond [`theorem_workbench_text::visible::hidden`]:
 /// the blank braille cell, non-ASCII spaces, format controls, Mongolian free variation selectors,
 /// variation selectors, and Unicode noncharacters. Matches the web approval card's `UNSEEN` set
-/// (`src/lib/theorem/visible-text.ts`) except that surrogates cannot exist in Rust `&str`, CRLF
-/// normalizes to LF in multi-line bodies, and terminal grids spell out variation selectors, tag
-/// sequences, U+200C and non-pictograph U+200D unconditionally.
+/// (`src/lib/theorem/visible-text.ts`) with these terminal differences: surrogates cannot exist
+/// in Rust `&str`; multi-line bodies (`plain`) normalize `\r\n` to `\n`, expand `\t` to 4 spaces,
+/// and strip trailing `\n`, while single-line `label` also spells out `\n` and `\t`; marks render
+/// as `\u{xxxx}`; and terminal approvals have no visible-sequence exceptions (U+200D including
+/// inside emoji, U+200C, variation selectors, and tags are all spelled out unconditionally).
 pub(crate) fn hidden(c: char) -> bool {
     theorem_workbench_text::visible::hidden(c)
         || (c != ' ' && !c.is_control() && c.is_whitespace())
@@ -139,11 +145,9 @@ fn spell(text: &str, keep_layout: bool) -> String {
     if !text.chars().any(|c| c.is_control() || hidden(c)) {
         return text.to_owned();
     }
-    let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
-    for (i, &c) in chars.iter().enumerate() {
-        let keep = (keep_layout && matches!(c, '\n' | '\t'))
-            || (joins_emoji(&chars, i) && !hidden(chars[i - 1]) && !hidden(chars[i + 1]));
+    for c in text.chars() {
+        let keep = keep_layout && matches!(c, '\n' | '\t');
         if (c.is_control() || hidden(c)) && !keep {
             let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
         } else {
@@ -600,6 +604,8 @@ mod tests {
             format!("{}\u{200b}z", "x".repeat(41)),
             format!("{a}\u{200b}"),
             format!("{a}\u{200b} z"),
+            format!("{a}\u{200b}\nz"),
+            format!("{a}\u{200b}\r\nz"),
             format!("{a} \u{200b}z"),
             "a\u{200b}b".to_owned(),
         ] {
@@ -622,35 +628,61 @@ mod tests {
         for strict in [
             '\u{a0}',
             '\u{600}',
+            '\u{605}',
             '\u{6dd}',
             '\u{70f}',
             '\u{890}',
+            '\u{891}',
             '\u{8e2}',
+            '\u{1680}',
             '\u{180b}',
+            '\u{180d}',
             '\u{180f}',
             '\u{2000}',
+            '\u{200a}',
+            '\u{202f}',
+            '\u{205f}',
             '\u{2800}',
             '\u{3000}',
             '\u{fdd0}',
+            '\u{fdef}',
             '\u{fe00}',
             '\u{fe0f}',
             '\u{fffe}',
+            '\u{ffff}',
             '\u{110bd}',
+            '\u{110cd}',
             '\u{13430}',
+            '\u{1343f}',
+            '\u{1fffe}',
+            '\u{10ffff}',
         ] {
             assert!(hidden(strict), "{strict:?}");
             let expected = format!("a\\u{{{:x}}}b", u32::from(strict));
             assert_eq!(label(&format!("a{strict}b")), expected);
             assert_eq!(plain(&format!("a{strict}b")), expected);
         }
-        // Positive controls: visible braille, Arabic/Mongolian letters, and joined emoji stay.
-        let ok = "ok \u{28ff} \u{627} \u{1820} \u{1F468}\u{200D}\u{1F469}";
+        // Positive controls: visible braille, Arabic/Mongolian letters, and U+FFFC stay.
+        let ok = "ok \u{28ff} \u{627} \u{1820} \u{fffc}";
         assert_eq!(plain(ok), ok);
         assert_eq!(label(ok), ok);
-        // A joiner next to a strict-hidden character is spelled out too.
-        assert_eq!(
-            plain("\u{2800}\u{200d}\u{2800}"),
-            "\\u{2800}\\u{200d}\\u{2800}"
-        );
+    }
+
+    #[test]
+    fn zero_width_joiner_is_always_spelled_out_in_approvals() {
+        for (raw, expected) in [
+            (".\u{200d}./", ".\\u{200d}./"),
+            ("/\u{200d}/", "/\\u{200d}/"),
+            ("-\u{200d}-", "-\\u{200d}-"),
+            (" \u{200d} ", " \\u{200d} "),
+            ("\u{fffc}\u{200d}\u{fffc}", "\u{fffc}\\u{200d}\u{fffc}"),
+            ("a\u{301}\u{200d}\u{301}b", "a\u{301}\\u{200d}\u{301}b"),
+            ("\u{1F468}\u{200D}\u{1F469}", "\u{1F468}\\u{200d}\u{1F469}"),
+        ] {
+            assert_eq!(plain(raw), expected, "{raw:?}");
+            assert_eq!(label(raw), expected, "{raw:?}");
+        }
+        let args = serde_json::json!({"command": "rm -rf /tmp/a/\u{200d}/b"}).to_string();
+        assert_eq!(asked(&args).unwrap(), "$ rm -rf /tmp/a/\\u{200d}/b");
     }
 }

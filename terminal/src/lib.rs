@@ -482,11 +482,17 @@ impl Snapshot {
                     Part::Tool {
                         name,
                         summary,
+                        status,
                         output,
                         ..
                     } => {
-                        spell(name);
-                        spell(summary);
+                        if status == "approval" {
+                            *name = approval::label(name);
+                            *summary = approval::label(summary);
+                        } else {
+                            spell(name);
+                            spell(summary);
+                        }
                         if let Some(output) = output {
                             spell_tokens(&mut output.lines);
                             spell_diff(&mut output.diff);
@@ -494,7 +500,7 @@ impl Snapshot {
                     }
                     Part::Program { lines, .. } => spell_tokens(lines),
                     Part::Input(sent) => spell_sent(sent),
-                    Part::Receipt { text, .. } => spell(text),
+                    Part::Receipt { text, .. } => *text = approval::label(text),
                     Part::Code { lang, lines, diff } => {
                         spell(lang);
                         spell_tokens(lines);
@@ -4649,13 +4655,93 @@ mod tests {
 
         // Strict approval rule: tool, summary and args spell them out once, leaving U+28FF intact.
         let spelled = "chart \\u{2800}\u{28ff} a\\u{6dd}b m\\u{180b}n";
-        assert!(card.contains("run\\u{2800}sh needs your approval"), "{card}");
+        assert!(
+            card.contains("run\\u{2800}sh needs your approval"),
+            "{card}"
+        );
         assert!(card.contains(&format!("Ask {spelled}")), "{card}");
         assert!(card.contains(&format!("$ echo {spelled}")), "{card}");
         assert!(!card.contains('\u{2800}'), "{card}");
         assert!(!card.contains('\u{6dd}'), "{card}");
         assert!(!card.contains('\u{180b}'), "{card}");
         assert!(!card.contains("\\\\u{"), "never double-escaped:\n{card}");
+    }
+
+    #[test]
+    fn waiting_approval_row_and_receipt_in_drawer_use_approval_rule_while_normal_calls_do_not() {
+        let long = "a".repeat(40);
+        let state = serde_json::json!({
+            "messages": [
+                {
+                    "role": "assistant",
+                    "parts": [
+                        {
+                            "type": "tool",
+                            "name": "plot\u{2800}",
+                            "summary": "normal a\u{a0}b \u{2800}\u{28ff}",
+                            "status": "complete"
+                        },
+                        {
+                            "type": "receipt",
+                            "text": "Done \u{2800}a\u{a0}b /\u{200d}/",
+                            "outcome": "approved",
+                            "approval": "ap-0"
+                        },
+                        {
+                            "type": "tool",
+                            "name": "run\u{2800}\u{a0}sh",
+                            "summary": "rm \u{2800}/\u{200d}/ a\u{a0}b",
+                            "status": "approval"
+                        }
+                    ]
+                }
+            ],
+            "approval": {
+                "id": "ap-1",
+                "tool": "run\u{2800}\u{a0}sh",
+                "summary": format!("{long}\u{200b}\nkeep \u{1F468}\u{200D}\u{1F469}"),
+                "args": serde_json::json!({ "command": "rm /\u{200d}/" }).to_string(),
+            },
+        })
+        .to_string();
+        let mut app = App::new(false);
+        let mut s = Session::new("t".into(), "T".into(), false);
+        s.set_state(&state).unwrap();
+        app.sessions.push(s);
+
+        let drawn = drawer_frame(&mut app, 110, 24);
+        let transcript: String = drawn
+            .lines()
+            .filter(|line| !line.contains('\u{258E}'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let card: String = drawn
+            .lines()
+            .filter(|line| line.contains('\u{258E}'))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        // Non-waiting tool row keeps ordinary U+2800 and U+00A0 unchanged.
+        assert!(transcript.contains("plot\u{2800}"), "{transcript}");
+        assert!(
+            transcript.contains("normal a\u{a0}b \u{2800}\u{28ff}"),
+            "{transcript}"
+        );
+        // Answered receipt uses the approval rule.
+        assert!(
+            transcript.contains("Allowed: Done \\u{2800}a\\u{a0}b /\\u{200d}/"),
+            "{transcript}"
+        );
+        // Waiting approval scroll row spells out U+2800, U+00A0, and U+200D.
+        assert!(transcript.contains("run\\u{2800}\\u{a0}sh"), "{transcript}");
+        assert!(
+            transcript.contains("rm \\u{2800}/\\u{200d}/ a\\u{a0}b"),
+            "{transcript}"
+        );
+        // Card keeps U+200B before \n (R2) and spells out U+200D inside emoji and paths (R1).
+        assert!(card.contains(&format!("{long}\\u{{200b}}")), "{card}");
+        assert!(card.contains("keep \u{1F468} \\u{200d}\u{1F469}"), "{card}");
+        assert!(card.contains("$ rm /\\u{200d}/"), "{card}");
     }
 
     #[test]

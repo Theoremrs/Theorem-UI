@@ -75,7 +75,7 @@ const RECENT_BYTES: usize = 8 * 1024;
 /// spoke, their words, and each tool call with its state. Every line goes
 /// through `visible`, and the whole is cut from the front to a bound, so the
 /// newest words are the ones kept.
-fn recent_transcript(messages: &[OwnerMessage]) -> String {
+fn recent_transcript(messages: &[OwnerMessage], waiting: Option<&OwnerApproval>) -> String {
     let from = messages.len().saturating_sub(RECENT_MESSAGES);
     let mut lines = Vec::new();
     for message in &messages[from..] {
@@ -104,8 +104,20 @@ fn recent_transcript(messages: &[OwnerMessage]) -> String {
         ));
         lines.extend(text.map(|l| format!("  {}", visible(l))));
         for part in &message.parts {
-            if let OwnerPart::Tool { name, status, .. } = part {
-                lines.push(format!("  [{} {}]", visible(name), visible(status)));
+            if let OwnerPart::Tool {
+                id,
+                name,
+                status,
+                approval_outcome,
+                ..
+            } = part
+            {
+                let shown = if awaiting_approval(id, status, approval_outcome.as_deref(), waiting) {
+                    approval::label(name)
+                } else {
+                    visible(name)
+                };
+                lines.push(format!("  [{shown} {}]", visible(status)));
             }
         }
     }
@@ -506,7 +518,11 @@ fn drawn(project: &str, owner: &Owner) -> Snapshot {
         .map(|message| Message {
             id: (!message.id.is_empty()).then(|| message.id.clone()),
             role: message.role.clone(),
-            parts: message.parts.iter().flat_map(parts_of).collect(),
+            parts: message
+                .parts
+                .iter()
+                .flat_map(|part| parts_of(part, owner.approval.as_ref()))
+                .collect(),
             attachments: message.attachments.iter().map(|a| a.name.clone()).collect(),
         })
         .collect();
@@ -548,9 +564,31 @@ fn drawn(project: &str, owner: &Owner) -> Snapshot {
     }
 }
 
+/// Whether a tool call is currently waiting for approval, so its transcript row and
+/// semantic nodes use the stricter approval escaping rule.
+fn awaiting_approval(
+    id: &str,
+    status: &str,
+    approval_outcome: Option<&str>,
+    waiting: Option<&OwnerApproval>,
+) -> bool {
+    status == "approval"
+        || approval_outcome == Some("awaiting")
+        || waiting.is_some_and(|a| a.tool_call_id == id)
+}
+
+/// Collapse runs of ASCII whitespace to one space without turning non-ASCII spaces into plain
+/// ones before approval escaping spells them out.
+fn collapse_ascii_whitespace(text: &str) -> String {
+    text.split(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r'))
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// A part as the transcript draws it: an answered approval adds its receipt before the call
 /// that asked.
-fn parts_of(part: &OwnerPart) -> Vec<Part> {
+fn parts_of(part: &OwnerPart, waiting: Option<&OwnerApproval>) -> Vec<Part> {
     let receipt = match part {
         OwnerPart::Tool {
             name,
@@ -564,12 +602,7 @@ fn parts_of(part: &OwnerPart) -> Vec<Part> {
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
                 .map(approval::without_wrap_points)
-                .unwrap_or_else(|| {
-                    format!(
-                        "{name} {}",
-                        args.split_whitespace().collect::<Vec<_>>().join(" ")
-                    )
-                });
+                .unwrap_or_else(|| format!("{name} {}", collapse_ascii_whitespace(args)));
             Some(Part::Receipt {
                 text: asked,
                 outcome: outcome.clone(),
@@ -578,10 +611,13 @@ fn parts_of(part: &OwnerPart) -> Vec<Part> {
         }
         _ => None,
     };
-    receipt.into_iter().chain([part_of(part)]).collect()
+    receipt
+        .into_iter()
+        .chain([part_of(part, waiting)])
+        .collect()
 }
 
-fn part_of(part: &OwnerPart) -> Part {
+fn part_of(part: &OwnerPart, waiting: Option<&OwnerApproval>) -> Part {
     let plain = |text: &str| -> Vec<Vec<Token>> {
         text.lines()
             .map(|row| {
@@ -615,6 +651,7 @@ fn part_of(part: &OwnerPart) -> Part {
             result_truncated,
             diff,
             open,
+            approval_outcome,
             ..
         } => {
             let mut lines = result.as_deref().map(plain).unwrap_or_default();
@@ -644,9 +681,21 @@ fn part_of(part: &OwnerPart) -> Part {
                     .collect(),
                 more: 0,
             });
+            let (name, summary) =
+                if awaiting_approval(id, status, approval_outcome.as_deref(), waiting) {
+                    (
+                        approval::label(name),
+                        approval::label(&collapse_ascii_whitespace(args)),
+                    )
+                } else {
+                    (
+                        name.clone(),
+                        args.split_whitespace().collect::<Vec<_>>().join(" "),
+                    )
+                };
             Part::Tool {
-                name: name.clone(),
-                summary: args.split_whitespace().collect::<Vec<_>>().join(" "),
+                name,
+                summary,
                 status: status.clone(),
                 output,
                 open: open.clone(),
@@ -2309,15 +2358,18 @@ impl TheoPanel {
         true
     }
 
-    /// What a card is drawn for: the approval and all it shows, so one whose words or
-    /// arguments change is a card not yet read.
+    /// What a card is drawn for: the approval and all it shows, so one whose words,
+    /// risk, choices, or arguments change is a card not yet read.
     fn card_key(&self, approval: &OwnerApproval) -> String {
         let args = self.owner.asked(approval).unwrap_or_default();
+        let choices = format!("{}:{}", approval.may_allow(), approval.may_deny());
         [
             &approval.approval_id,
             &approval.tool_name,
+            &approval.risk,
             &approval.summary,
             &args,
+            &choices,
         ]
         .map(|s| format!("{s:?}"))
         .concat()
@@ -4007,6 +4059,9 @@ impl Panel for TheoPanel {
             // waiting approval, the run's activity, the branch, a notice.
             if self.bound() && !self.unreadable && !self.owner.loading {
                 session.hint_in_footer = true;
+                session.approval_refused = self.owner.approval.as_ref().is_some_and(|a| {
+                    self.approval_refused.as_deref() == Some(a.approval_id.as_str())
+                });
                 session.draw_status(buf, status);
             }
             if referenced {
@@ -4135,8 +4190,9 @@ impl Panel for TheoPanel {
 
         // The transcript: one node per message, in order, each with the rows it
         // takes on screen (clamped to the body when it is scrolled off).
-        let mut log = Node::new("log", Role::Log, "Conversation", body)
-            .with_text(&recent_transcript(&self.owner.messages));
+        let mut log = Node::new("log", Role::Log, "Conversation", body).with_text(
+            &recent_transcript(&self.owner.messages, self.owner.approval.as_ref()),
+        );
         log.binding = resource.clone();
         log.state.busy = self.owner.working();
         // What the run is doing, first, so an agent reading the tree knows
@@ -4242,10 +4298,20 @@ impl Panel for TheoPanel {
                 else {
                     continue;
                 };
+                let shown_name = if awaiting_approval(
+                    id,
+                    status,
+                    approval_outcome.as_deref(),
+                    self.owner.approval.as_ref(),
+                ) {
+                    approval::label(name)
+                } else {
+                    name.clone()
+                };
                 let mut tool = Node::new(
                     &format!("t:{id}"),
                     Role::Group,
-                    &format!("Tool {name}: {status}"),
+                    &format!("Tool {shown_name}: {status}"),
                     rect,
                 );
                 tool.state.expanded = result
@@ -4327,7 +4393,12 @@ impl Panel for TheoPanel {
                     let mut receipt = Node::new(
                         &format!("r:{approval}"),
                         Role::Status,
-                        &format!("{answer}: {}", visible(asked.trim())),
+                        &format!(
+                            "{answer}: {}",
+                            approval::label(
+                                asked.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r'))
+                            )
+                        ),
                         at,
                     );
                     receipt.binding = resource.clone();
@@ -4566,6 +4637,8 @@ impl Panel for TheoPanel {
             }
             if !approval.may_allow() && approval.may_deny() {
                 said.push("It can only be denied".to_owned());
+            } else if !approval.may_allow() && !approval.may_deny() {
+                said.push("No answer offered".to_owned());
             }
             dialog.state.description = (!said.is_empty()).then(|| said.join("\n"));
             let unread = !self.approval_shown.borrow().is(&self.card_key(approval));
@@ -6589,7 +6662,7 @@ mod tests {
                 ..Default::default()
             })
             .collect();
-        let text = recent_transcript(&many);
+        let text = recent_transcript(&many, None);
         assert!(text.len() <= RECENT_BYTES + '\u{2026}'.len_utf8());
         assert!(text.contains("39: word"), "the newest is kept");
         assert!(!text.contains("27: word"), "only the last few messages");
@@ -9029,17 +9102,25 @@ mod tests {
             .join("\n");
         let card = card_of(&drawn);
 
-        // Positive control: message and tool output keep U+2800, U+06DD and U+180B unchanged.
-        assert!(transcript.contains(chart), "{transcript}");
-        assert!(transcript.contains(arabic), "{transcript}");
-        assert!(transcript.contains(mongolian), "{transcript}");
-        assert!(!transcript.contains("\\u{2800}"), "{transcript}");
-        assert!(!transcript.contains("\\u{6dd}"), "{transcript}");
-        assert!(!transcript.contains("\\u{180b}"), "{transcript}");
+        // Positive control: message and non-waiting plot output keep U+2800, U+06DD and U+180B unchanged.
+        let ordinary: String = transcript
+            .lines()
+            .filter(|line| !line.contains("run"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(ordinary.contains(chart), "{ordinary}");
+        assert!(ordinary.contains(arabic), "{ordinary}");
+        assert!(ordinary.contains(mongolian), "{ordinary}");
+        assert!(!ordinary.contains("\\u{2800}"), "{ordinary}");
+        assert!(!ordinary.contains("\\u{6dd}"), "{ordinary}");
+        assert!(!ordinary.contains("\\u{180b}"), "{ordinary}");
 
         // Strict approval rule: tool, summary, args and alert node spell them out.
         let spelled = "chart \\u{2800}\u{28ff} a\\u{6dd}b m\\u{180b}n";
-        assert!(card.contains("run\\u{2800}sh needs your approval"), "{card}");
+        assert!(
+            card.contains("run\\u{2800}sh needs your approval"),
+            "{card}"
+        );
         assert!(card.contains(&format!("Ask {spelled}")), "{card}");
         assert!(card.contains(&format!("$ echo {spelled}")), "{card}");
         assert!(!card.contains('\u{2800}'), "{card}");
@@ -9063,6 +9144,159 @@ mod tests {
                 .is_some_and(|d| d.contains(&format!("$ echo {spelled}"))),
             "{:?}",
             alert.state.description
+        );
+    }
+
+    #[test]
+    fn waiting_approval_scroll_row_nodes_and_receipt_use_approval_rule() {
+        let long = "a".repeat(40);
+        let mut r = rig();
+        r.show(
+            1,
+            "t1",
+            json!({
+                "run": {"state": "waiting_approval"},
+                "messages": [
+                    user("m1", "go"),
+                    assistant("a1", json!([
+                        {"type": "tool", "id": "call-done", "name": "plot\u{2800}",
+                         "args": "ok a\u{a0}b", "status": "complete", "result": "ok"},
+                        {"type": "tool", "id": "call-past", "name": "shell",
+                         "args": "ls", "status": "complete", "result": "ok",
+                         "approvalId": "ap-past", "approvalOutcome": "approved",
+                         "approvalSummary": "Past \u{2800}a\u{a0}b /\u{200d}/"},
+                        {"type": "tool", "id": "call-wait", "name": "run\u{2800}\u{a0}sh",
+                         "args": json!({"command": "rm \u{2800}/\u{200d}/ a\u{a0}b"}).to_string(),
+                         "status": "approval", "approvalId": "ap-wait"}
+                    ]), "running")
+                ],
+                "approval": {
+                    "runId": "run-1",
+                    "approvalId": "ap-wait",
+                    "toolCallId": "call-wait",
+                    "toolName": "run\u{2800}\u{a0}sh",
+                    "summary": format!("{long}\u{200b}\nkeep \u{1F468}\u{200D}\u{1F469}"),
+                },
+            }),
+        );
+        let drawn = r.drawn();
+        let transcript: String = drawn
+            .lines()
+            .filter(|line| !line.contains('\u{258E}'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let card = card_of(&drawn);
+        let tree = r.tree();
+
+        // Non-waiting tool row, node, and recent_transcript keep ordinary U+2800 unchanged.
+        assert!(transcript.contains("plot\u{2800}"), "{transcript}");
+        let done_node = tree
+            .nodes
+            .iter()
+            .find(|n| local(n) == "t:call-done")
+            .expect("completed tool node");
+        assert_eq!(done_node.name, "Tool plot\u{2800}: complete");
+
+        // Waiting approval scroll row, t:{id} node, and recent_transcript use approval::label.
+        assert!(transcript.contains("run\\u{2800}\\u{a0}sh"), "{transcript}");
+        assert!(
+            transcript.contains("rm \\u{2800}/\\u{200d}/ a\\u{a0}b"),
+            "{transcript}"
+        );
+        let wait_node = tree
+            .nodes
+            .iter()
+            .find(|n| local(n) == "t:call-wait")
+            .expect("waiting tool node");
+        assert_eq!(wait_node.name, "Tool run\\u{2800}\\u{a0}sh: approval");
+        let log_text = tree
+            .nodes
+            .iter()
+            .find(|n| local(n) == "log")
+            .and_then(|n| n.text.as_deref())
+            .expect("log text");
+        assert!(log_text.contains("[plot\u{2800} complete]"), "{log_text}");
+        assert!(
+            log_text.contains("[run\\u{2800}\\u{a0}sh approval]"),
+            "{log_text}"
+        );
+
+        // Answered receipt keeps the approval rule in both transcript and r:{approval} node.
+        assert!(
+            transcript.contains("Allowed: Past \\u{2800}a\\u{a0}b /\\u{200d}/"),
+            "{transcript}"
+        );
+        let receipt_node = tree
+            .nodes
+            .iter()
+            .find(|n| local(n) == "r:ap-past")
+            .expect("receipt node");
+        assert_eq!(
+            receipt_node.name,
+            "Allowed: Past \\u{2800}a\\u{a0}b /\\u{200d}/"
+        );
+
+        // Card keeps U+200B before \n (R2) and spells out U+200D inside emoji and paths (R1).
+        assert!(card.contains(&format!("{long}\\u{{200b}}")), "{card}");
+        assert!(card.contains("keep \u{1F468} \\u{200d}\u{1F469}"), "{card}");
+        assert!(card.contains("$ rm \\u{2800}/\\u{200d}/ a\\u{a0}b"), "{card}");
+        let alert = tree
+            .nodes
+            .iter()
+            .find(|n| local(n) == "approval")
+            .expect("approval alert");
+        assert!(
+            alert.name.contains("keep \u{1F468}\\u{200d}\u{1F469}"),
+            "{}",
+            alert.name
+        );
+    }
+
+    #[test]
+    fn short_workbench_pane_says_cannot_be_allowed_and_card_key_tracks_risk_and_choices() {
+        // Optional 1: short pane (approval_rows == 0) shows "cannot be allowed" after y.
+        let mut r = rig();
+        r.show(1, "t1", offering(&["reject_once"]));
+        let before = drawn_at(&mut r, 80, 7);
+        assert!(before.contains("enlarge to read it"), "{before}");
+        assert!(r.key(Key::Char('y'), Mods::NONE).is_empty());
+        let after = drawn_at(&mut r, 80, 7);
+        assert!(after.contains("cannot be allowed"), "{after}");
+
+        // Optional 5: alert node includes "No answer offered" when neither Allow nor Deny exists.
+        let mut r = rig();
+        r.show(1, "t1", offering(&["allow_always"]));
+        let _ = r.drawn();
+        let alert = r
+            .tree()
+            .nodes
+            .into_iter()
+            .find(|n| local(n) == "approval")
+            .expect("approval alert");
+        assert!(
+            alert
+                .state
+                .description
+                .as_deref()
+                .is_some_and(|d| d.contains("No answer offered")),
+            "{:?}",
+            alert.state.description
+        );
+
+        // Optional 5: changing risk on the same approval resets the settle timer.
+        let mut r = rig();
+        let mut body = waiting();
+        body["approval"]["risk"] = json!("low");
+        r.show(1, "t1", body.clone());
+        r.read_card();
+        body["approval"]["risk"] = json!("high");
+        r.show(2, "t1", body);
+        let _ = r.drawn();
+        assert_eq!(decided(&r.typed_effects("y")), None);
+        approval::wait(approval::SETTLE_MS);
+        assert_eq!(
+            decided(&r.typed_effects("y")),
+            Some(("ap-1".into(), ApprovalDecision::Allow))
         );
     }
 

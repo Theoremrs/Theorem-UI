@@ -127,9 +127,14 @@ function viewPrograms(part: { data: unknown }) {
 }
 
 /** A tool call's one-line summary: its first string argument, else the raw args. */
-function toolSummary(args: Record<string, unknown>, argsText: string) {
+function toolSummary(
+  args: Record<string, unknown>,
+  argsText: string,
+  waiting = false,
+) {
   const first = Object.values(args).find((v) => typeof v === 'string')
-  return (typeof first === 'string' ? first : argsText).replace(/\s+/g, ' ')
+  const raw = typeof first === 'string' ? first : argsText
+  return raw.replace(waiting ? /[ \t\r\n]+/g : /\s+/g, ' ')
 }
 
 const MAX_OUTSIDE_LINES = 40
@@ -344,7 +349,7 @@ export function snapshotOf(
         {
           type: 'tool',
           name: part.toolName,
-          summary: toolSummary(part.args, part.argsText),
+          summary: toolSummary(part.args, part.argsText, waiting),
           status: waiting
             ? 'approval'
             : part.result !== undefined
