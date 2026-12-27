@@ -96,7 +96,7 @@ check(
 await page.getByRole('button', { name: 'Next' }).click()
 check(
   'M14: Storage & processing boundary disclosure is visible before transfer',
-  await page.getByText('Where bytes live:').first().isVisible(),
+  await page.getByText('Kept:').first().isVisible(),
 )
 await shot('1-sources')
 
