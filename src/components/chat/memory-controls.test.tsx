@@ -243,6 +243,9 @@ test('E-02: turning Incognito off destroys the server session, and stays on when
       ? problem(500, 'Could not end the session')
       : { purged: true, postExitCatchupQueued: 0 },
   )
+  // Who is signed in is settled first: learned later, under a session another
+  // file's test began to watch, it reads as a change of account and ends it.
+  await bootstrap(true)
   await startIncognitoTurn('thread-1')
   const { container } = await render(<IncognitoToggle threadKey="thread-1" />)
 

@@ -24,7 +24,7 @@ beforeAll(() => {
   toastManager.add = ((toast: { title?: unknown; description?: unknown }) => {
     said.push(`${String(toast.title)} ${String(toast.description ?? '')}`)
     return ''
-  }) as typeof toastManager.add
+  })
 })
 afterAll(() => {
   toastManager.add = realAdd

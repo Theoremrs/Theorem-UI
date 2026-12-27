@@ -481,9 +481,12 @@ test('a reopened draft is the composer’s text and the message it sends', async
 test('a long paste in a private chat stays in the draft, where elsewhere it becomes a file', async () => {
   const long = Array.from({ length: 80 }, (_, n) => `private line ${n + 1}`).join('\n')
   const attached: string[] = []
-  let aui: ReturnType<typeof useAui>
+  const held: { aui?: ReturnType<typeof useAui> } = {}
   function Probe() {
-    aui = useAui()
+    const current = useAui()
+    useEffect(() => {
+      held.aui = current
+    }, [current])
     return null
   }
   function Chat() {
@@ -522,10 +525,10 @@ test('a long paste in a private chat stays in the draft, where elsewhere it beco
       await Bun.sleep(30)
     })
   }
-  const chat = aui!.threadListItem().getState().id
+  const chat = held.aui!.threadListItem().getState().id
   useIncognitoMode.getState().set(chat, true)
   await paste()
-  await waitFor(() => aui.composer().getState().text.includes('private line 80'))
+  await waitFor(() => held.aui!.composer().getState().text.includes('private line 80'))
   expect(attached).toEqual([])
   useIncognitoMode.getState().set(chat, false)
   await paste()

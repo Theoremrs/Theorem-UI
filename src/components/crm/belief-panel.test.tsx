@@ -654,7 +654,7 @@ test('a correction being typed survives the panel being drawn again, and Cancel 
         ? { items: [] }
         : undefined,
   )
-  const typed = (root: ParentNode) => byLabel(root, 'Edit belief value') as HTMLInputElement | null
+  const typed = (root: ParentNode) => byLabel(root, 'Edit belief value')
   const first = await open()
   await click(await waitFor(() => buttonNamed(first.container, 'Correct')))
   await enter(typed(first.container)!, 'Monday')
@@ -716,7 +716,7 @@ test('a Changed on being filled in survives the panel being drawn again', async 
   await cleanup()
 
   await open()
-  await waitFor(() => (byLabel(document.body, 'New value') as HTMLInputElement | null)?.value === 'Monday')
+  await waitFor(() => (byLabel(document.body, 'New value'))?.value === 'Monday')
   await click(buttonNamed(document.body, 'Cancel')!)
   await waitFor(() => !byLabel(document.body, 'New value'))
 })
