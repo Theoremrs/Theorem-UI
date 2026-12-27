@@ -103,7 +103,10 @@ export function useReturnFocus(
   // panel drawn again, with nothing focused, keeps what first opened it.
   useState(() => {
     const key = focusedKey()
-    if (key) origins.set(item, key)
+    // A panel drawn again, at another width, opens with the keyboard inside the
+    // one it replaces; what first opened it is outside any panel and is kept.
+    const inPanel = origins.has(item) && document.activeElement?.closest('aside')
+    if (key && !inPanel) origins.set(item, key)
   })
   useEffect(() => {
     const node = panel.current!

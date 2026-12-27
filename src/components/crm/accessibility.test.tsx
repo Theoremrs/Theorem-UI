@@ -325,3 +325,36 @@ test('D1: a panel drawn again keeps what first opened it, not the close button b
   await settled()
   expect(document.activeElement).toBe(noor())
 })
+
+function Resizing() {
+  const [open, setOpen] = useState(false)
+  const [width, setWidth] = useState('wide')
+  return (
+    <>
+      <button type="button" aria-label="Row Noor" onClick={() => setOpen(true)}>
+        Noor
+      </button>
+      <button type="button" data-resize="" onClick={() => setWidth('narrow')}>
+        Narrow
+      </button>
+      {open && (
+        <SidePanel key={width} item="record:noor" kind="Person" label="Noor" onClose={() => setOpen(false)}>
+          <button type="button" aria-label="Edit role">Edit</button>
+        </SidePanel>
+      )}
+    </>
+  )
+}
+
+test('D1: a panel drawn again for another width still gives the focus to what first opened it', async () => {
+  const { container } = await render(<Resizing />)
+  const find = (label: string) => container.querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+  find('Row Noor').focus()
+  await click(find('Row Noor'))
+  await settled()
+  find('Edit role').focus()
+  await click(container.querySelector<HTMLElement>('[data-resize]')!)
+  await settled()
+  await click(find('Close preview'))
+  await waitFor(() => document.activeElement === find('Row Noor'))
+})
