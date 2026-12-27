@@ -1,8 +1,10 @@
 // SOURCING: SPEC §4, §6.1, §10 the panel's Why, History and Used in: what a belief rests on, what it was, and what used it; @tanstack/react-query over lib/theorem/memory; the ported Twenty Tag and SkeletonLine
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { describeError, theorem } from '@/lib/theorem/client'
+import { describeError, hasStatus, theorem } from '@/lib/theorem/client'
+import { organizationKey } from '@/lib/theorem/organization'
+import type { OrganizationRead } from '@/lib/theorem/organization'
 import { isUntitledTitle } from '@/lib/theorem/thread-title'
 import { getBeliefHistory } from '@/lib/theorem/memory'
 import type {
@@ -133,22 +135,38 @@ const usedAt = (iso: string) => {
   return Number.isNaN(time) ? iso : USED_AT.format(time)
 }
 
-/** The titles of the chats that used it, for those the person may read. */
-function useChatTitles(uses: readonly BeliefUse[]) {
+/** How many uses are drawn, and so read, at a time. */
+const USES_PAGE = 10
+
+/**
+ * The titles of the chats behind the uses on screen: from the thread list
+ * already read where it has them, else read one by one. `gone` names those
+ * that no longer exist or are not the person's to read.
+ */
+function useChats(uses: readonly BeliefUse[]) {
+  const listed = new Map(
+    (useQueryClient().getQueryData<OrganizationRead>(organizationKey)?.threads ?? []).map(
+      (thread) => [thread.threadId, thread.title],
+    ),
+  )
   const ids = [...new Set(uses.flatMap((use) => use.threadId ?? []))]
+  const unlisted = ids.filter((id) => !listed.has(id))
   const read = useQueries({
-    queries: ids.map((threadId) => ({
+    queries: unlisted.map((threadId) => ({
       queryKey: ['theorem', 'memory', 'use-thread', threadId],
       queryFn: () => theorem().chat.threads.get({ threadId }),
       retry: false,
     })),
   })
-  return new Map(
-    ids.flatMap((id, index) => {
-      const title = read[index]?.data?.thread?.title
-      return title && !isUntitledTitle(title) ? [[id, title] as const] : []
-    }),
-  )
+  const titles = new Map<string, string>()
+  const gone = new Set<string>()
+  for (const id of ids) {
+    const answer = read[unlisted.indexOf(id)]
+    const title = listed.get(id) ?? answer?.data?.thread?.title
+    if (title && !isUntitledTitle(title)) titles.set(id, title)
+    if (answer?.error && hasStatus(answer.error, 403, 404)) gone.add(id)
+  }
+  return { titles, gone }
 }
 
 export function UsesPanel({
@@ -159,12 +177,14 @@ export function UsesPanel({
   /** The record the belief is bound to, so a new draft starts from it. */
   record?: DraftRecord
 }) {
-  const titles = useChatTitles(uses)
+  const [count, setCount] = useState(USES_PAGE)
+  const shown = uses.slice(0, count)
+  const { titles, gone } = useChats(shown)
   if (!uses.length) {
     return <p className="text-xs text-ink-muted">Nothing has used this yet.</p>
   }
   // What a link is called: the chat and the time, numbered where two read alike.
-  const about = uses.map((use) =>
+  const about = shown.map((use) =>
     [titles.get(use.threadId ?? ''), usedAt(use.usedAt)].filter(Boolean).join(', '),
   )
   const named = about.map((words, index) =>
@@ -174,7 +194,7 @@ export function UsesPanel({
   )
   return (
     <ul className="flex flex-col gap-2 text-xs">
-      {uses.map((use, index) => (
+      {shown.map((use, index) => (
         <li
           key={use.useId}
           className="flex flex-col gap-1 border-b border-separator pb-2 last:border-b-0"
@@ -201,9 +221,12 @@ export function UsesPanel({
             <p className="truncate text-ink">{titles.get(use.threadId)}</p>
           )}
           <p className="text-ink-muted">{use.summary}</p>
+          {use.threadId && gone.has(use.threadId) && (
+            <p className="text-ink-muted">This chat is no longer available.</p>
+          )}
           {(use.threadId || use.runId) && (
             <p className="flex gap-3">
-              {use.threadId && (
+              {use.threadId && !gone.has(use.threadId) && (
                 <Link
                   to="/c/$threadId"
                   params={{ threadId: use.threadId }}
@@ -233,6 +256,13 @@ export function UsesPanel({
           </span>
         </li>
       ))}
+      {uses.length > shown.length && (
+        <li>
+          <Button size="xs" variant="outline" onClick={() => setCount(count + USES_PAGE)}>
+            Show {Math.min(USES_PAGE, uses.length - shown.length)} more
+          </Button>
+        </li>
+      )}
     </ul>
   )
 }

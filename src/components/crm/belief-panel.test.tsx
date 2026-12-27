@@ -667,3 +667,32 @@ test('a correction being typed survives the panel being drawn again, and Cancel 
   await click(await waitFor(() => buttonNamed(again.container, 'Correct')))
   expect(typed(again.container)!.value).toBe('Friday, Dec 4')
 })
+
+test('a belief used in many chats reads only the chats on screen, and says when one is gone', async () => {
+  const uses = Array.from({ length: 40 }, (_, n) => ({
+    useId: `u${n}`,
+    targetKind: 'response' as const,
+    targetId: `r${n}`,
+    usedAt: '2026-12-27T14:00:00Z',
+    revisionUsed: 2,
+    stale: false,
+    summary: 'A reply was given this.',
+    threadId: `thread-${n}`,
+  }))
+  const seen = stubTheorem(({ url }) => {
+    if (url.pathname.includes('/explain/')) return sampleAssessment({ uses })
+    if (url.pathname.endsWith('/threads/thread-0')) return problem(404, 'Not found')
+    const id = /\/threads\/(thread-\d+)$/.exec(url.pathname)?.[1]
+    if (id) return { thread: { threadId: id, title: `Chat ${id}` }, messages: [] }
+    return undefined
+  })
+  const reads = () => seen.filter((r) => /\/threads\/thread-\d+$/.test(r.url.pathname))
+  const { container } = await open()
+  await click(await waitFor(() => buttonNamed(container, 'Used in')))
+  await waitFor(() => container.textContent.includes('Chat thread-1'))
+  await waitFor(() => container.textContent.includes('This chat is no longer available.'))
+  expect(reads()).toHaveLength(10)
+  expect(container.querySelectorAll('a[aria-label^="Open the chat"]')).toHaveLength(9)
+  await click(buttonNamed(container, 'Show 10 more')!)
+  await waitFor(() => reads().length === 20)
+})
