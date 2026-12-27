@@ -30,9 +30,9 @@
 // is called at all: scripts/e2e/context-standin.mjs sits in OpenRouter's place,
 // keeps each request and answers from the saved records in it.
 //
-// With E2E_MEMORY_STANDIN set, for reviewing the memory screens only and never
-// for acceptance, the UI reaches Theorem through scripts/e2e/memory-standin.mjs,
-// which invents the /api/memory/v1 answers no server gives yet.
+// With E2E_MEMORY_STANDIN set, the UI reaches Theorem through
+// scripts/e2e/memory-standin.mjs, which passes every request on and can force
+// one to fail. It invents no other answer.
 //
 // With E2E_LOCAL_HOME set, for scripts/e2e/memory-discovery.mjs, the server runs
 // as a node on the person's own machine (`--local-node`) and may read session
@@ -491,7 +491,7 @@ if (process.env.E2E_MEMORY_STANDIN) {
     E2E_MEMORY_STANDIN_PORT: String(MEMORY_STANDIN_PORT),
     E2E_MEMORY_UPSTREAM: API,
   })
-  await ready('memory stand-in (UI review only)', `${MEMORY_STANDIN}/__standin/log`)
+  await ready('memory stand-in (forced failures)', `${MEMORY_STANDIN}/__standin/log`)
 }
 
 // A stack can serve the built UI instead of the dev server (`bun run build`,

@@ -20,7 +20,7 @@ export const STANDIN = `http://127.0.0.1:${STANDIN_PORT}`
 export const NEON = `http://127.0.0.1:${NEON_PORT}`
 export const IDE_HOST = `http://127.0.0.1:${IDE_HOST_PORT}`
 export const SCRIPTED = `http://127.0.0.1:${SCRIPTED_PORT}`
-/** memory-standin.mjs: a stand-in for UI review, never for acceptance. */
+/** memory-standin.mjs, which forces failures in front of the real server. */
 export const MEMORY_STANDIN = `http://127.0.0.1:${MEMORY_STANDIN_PORT}`
 
 /** The model scripted-model.mjs serves, as Theorem's catalog names it. */
