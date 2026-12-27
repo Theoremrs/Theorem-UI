@@ -108,6 +108,7 @@ const STANDIN_MODELS = [
   'deepseek/deepseek-v4.1-flash-1017',
   'minimax/minimax-m3',
   'qwen/qwen3.8-flash',
+  'thinkingmachines/inkling',
   'z-ai/glm-5.3',
   'z-ai/glm-5.3-flash',
 ]
@@ -403,6 +404,8 @@ if (process.env.E2E_CONTEXT_STANDIN) {
     }),
   )
   serverEnv.OPENROUTER_API_KEY = secret.testProviderKey
+  // A model not listed above still reaches the stand-in and nothing else.
+  serverEnv.OPENROUTER_CHAT_URL = `${STANDIN}/api/v1/chat/completions`
   // On the person's own machine, what a local-only source says may go to a
   // model on that machine and nowhere else. The stand-in is that model, so an
   // import is analysed and Theorem has something to ask about.
