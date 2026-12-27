@@ -91,7 +91,7 @@ test('an uncommitted controlled input updates React on restore and fires native 
   const nativeChanges: Array<string> = []
   input.addEventListener('change', () => nativeChanges.push(input.value))
 
-  const tracker = keepPlace(document)
+  const tracker = keepPlace(document, () => true)
   await act(async () =>
     tracker.restore({
       fields: [
@@ -113,9 +113,129 @@ test('an uncommitted controlled input updates React on restore and fires native 
   expect(nativeChanges).toEqual([])
 
   await act(async () => {
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
     input.blur()
   })
 
   expect(nativeChanges).toEqual(['invoice 7'])
   expect(reactChanges).toBe(1)
+})
+
+test('replaying an unsaved controlled input triggers React onChange without firing change and preserves selection, scroll and focus', async () => {
+  const seen: Array<{ value: string; restoring: boolean }> = []
+  const tracker = keepPlace(document, () => true)
+  function Controlled() {
+    const [value, setValue] = useState('')
+    return (
+      <input
+        id="controlled"
+        value={value}
+        onChange={(event) => {
+          seen.push({
+            value: event.target.value,
+            restoring: tracker.restoring(),
+          })
+          setValue(event.target.value)
+        }}
+      />
+    )
+  }
+
+  const view = await render(<Controlled />)
+  const input = view.container.querySelector<HTMLInputElement>('#controlled')!
+  const nativeChanges: Array<string> = []
+  input.addEventListener('change', () => nativeChanges.push(input.value))
+
+  await act(async () =>
+    tracker.restore(
+      {
+        fields: [
+          {
+            keys: ['id:controlled'],
+            kind: 'input:text',
+            changed: true,
+            value: 'invoice 7',
+            uncommitted: true,
+            unsaved: true,
+            focused: true,
+            selection: { start: 2, end: 7, direction: 'forward' },
+            scroll: { top: 0, left: 12 },
+          },
+        ],
+      },
+      undefined,
+      undefined,
+      true,
+    ),
+  )
+  tracker.focus(true)
+  expect(seen).toEqual([{ value: 'invoice 7', restoring: true }])
+
+  await act(async () => {
+    tracker.release()
+  })
+
+  expect(seen).toEqual([
+    { value: 'invoice 7', restoring: true },
+    { value: 'invoice 7', restoring: false },
+  ])
+  expect(nativeChanges).toEqual([])
+  expect(input.value).toBe('invoice 7')
+  expect(document.activeElement).toBe(input)
+  expect(input.selectionStart).toBe(2)
+  expect(input.selectionEnd).toBe(7)
+  expect(input.scrollLeft).toBe(12)
+})
+
+test('replaying an unsaved controlled input cleared to empty still notifies React', async () => {
+  const seen: Array<{ value: string; restoring: boolean }> = []
+  const tracker = keepPlace(document, () => true)
+  function Controlled() {
+    const [value, setValue] = useState('initial')
+    return (
+      <input
+        id="controlled"
+        value={value}
+        onChange={(event) => {
+          seen.push({
+            value: event.target.value,
+            restoring: tracker.restoring(),
+          })
+          setValue(event.target.value)
+        }}
+      />
+    )
+  }
+
+  const view = await render(<Controlled />)
+  const input = view.container.querySelector<HTMLInputElement>('#controlled')!
+  await act(async () =>
+    tracker.restore(
+      {
+        fields: [
+          {
+            keys: ['id:controlled'],
+            kind: 'input:text',
+            changed: true,
+            value: '',
+            uncommitted: true,
+            unsaved: true,
+          },
+        ],
+      },
+      undefined,
+      undefined,
+      true,
+    ),
+  )
+  tracker.focus(true)
+  await act(async () => {
+    tracker.release()
+  })
+
+  expect(input.value).toBe('')
+  expect(seen).toEqual([
+    { value: '', restoring: true },
+    { value: '', restoring: false },
+  ])
 })

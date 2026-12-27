@@ -371,12 +371,12 @@ An `.html` file, or a folder with `index.html`, opens as an app.
   App's `input` and `change` handlers for fields the old revision already
   committed, and `input` only for text fields the person had not committed yet
   (firing `change` once the person commits or acts elsewhere if the browser
-  would not fire one itself). Host writes made in answer to already-saved
-  fields (`state`, `files`, `db` changes, capability and compute actions) are
-  not sent until 1.5 seconds after the last field or until the person acts, and
-  a held write is never reported as saved. A delayed persistence write for text
-  the old revision had not stored yet is allowed once the new revision takes
-  over. Everything else the
+  would not fire one itself). Host writes made in answer (`state`, `files`,
+  `db` changes, capability and compute actions) are not sent until 1.5 seconds
+  after the last field on the active frame or until the person acts. Any text
+  field typed into within 5 seconds of the swap gets one more `input` event
+  once the hold ends so a delayed `input` save whose timer died with the old
+  frame still runs. Everything else the
   App holds, canvas and game state included, starts again unless it registers `theorem.handoff.registerExporter` and
   `registerAdopter` ([the contract agents read](../../src/lib/artifacts/capabilities/records.ts),
   `library:@theorem/ui`, section `revisions`).
