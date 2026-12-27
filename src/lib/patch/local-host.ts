@@ -7,6 +7,19 @@
 import { compareWires } from './wire-order'
 import { applyEdits, EditError, freshId } from './edit'
 import { accepts, itemsOf, kindLabel } from './kinds'
+import {
+  evaluatePinReading,
+  normalizeReadingOrigin,
+  serializeInvestigationOutput,
+} from './spatial-discovery'
+import {
+  DEFAULT_MOTIF_MARGIN_MM,
+  DEFAULT_MOTIF_SPACING_MM,
+  predictMotifPositions,
+  serializeMotifOutput,
+  validateSupportConstraints,
+} from './spatial-motif'
+import type { MotifRuleKind } from './spatial-motif'
 import type { PatchTransport } from './api'
 import type {
   Conversion,
@@ -340,6 +353,183 @@ export function referenceOperators(delayMs: number): Array<Operator> {
             : 0
         const index = Math.min(raw, all.length - 1)
         return { out: [all[index]!] }
+      },
+    },
+    {
+      spec: spec('spatial.investigate', 'Spatial investigation', {
+        summary:
+          'Plan which camera move or observation settles competing hypotheses offline.',
+        family: 'spatial',
+        effect: 'pure',
+        hints: { face: 'investigation' },
+        inputs: [
+          port('evidence', {
+            kinds: ['*/*'],
+            many: true,
+            title: 'Evidence',
+          }),
+        ],
+        outputs: [
+          port('out', {
+            kinds: ['application/json'],
+            title: 'Investigation',
+          }),
+        ],
+        properties: {
+          baseline_mm: {
+            type: 'number',
+            title: 'Camera baseline (mm)',
+            minimum: 0,
+            maximum: 120,
+            default: 0,
+            'x-internal': true,
+          },
+          reading_px: {
+            type: 'number',
+            title: 'Reading pixel x',
+            default: 640,
+            'x-internal': true,
+          },
+          origin: {
+            type: 'string',
+            title: 'Reading origin',
+            enum: ['independent', 'generated', 'duplicate'],
+            default: 'independent',
+            'x-internal': true,
+          },
+          visible: {
+            type: 'boolean',
+            title: 'Pin visible',
+            default: true,
+            'x-internal': true,
+          },
+        },
+      }),
+      run: ({ params }) => {
+        const baselineMm =
+          typeof params.baseline_mm === 'number' &&
+          Number.isFinite(params.baseline_mm)
+            ? Math.max(0, Math.min(120, params.baseline_mm))
+            : 0
+        const pixelX =
+          typeof params.reading_px === 'number' &&
+          Number.isFinite(params.reading_px)
+            ? params.reading_px
+            : 640
+        const origin = normalizeReadingOrigin(params.origin)
+        const visible = params.visible !== false
+        const evaluation = evaluatePinReading({
+          baselineMm,
+          pixelX,
+          origin,
+          visible,
+        })
+        return {
+          out: [
+            {
+              kind: 'application/json',
+              body: {
+                at: 'inline',
+                value: serializeInvestigationOutput(evaluation),
+              },
+            },
+          ],
+        }
+      },
+    },
+    {
+      spec: spec('spatial.motif', 'Paired-support motif', {
+        summary:
+          'Derive, challenge, and pin reusable paired-support rules with zero inherited evidence.',
+        family: 'spatial',
+        effect: 'pure',
+        hints: { face: 'motif' },
+        inputs: [
+          port('examples', {
+            kinds: ['*/*'],
+            many: true,
+            title: 'Examples',
+          }),
+        ],
+        outputs: [
+          port('out', {
+            kinds: ['application/json'],
+            title: 'Motif evaluation',
+          }),
+        ],
+        properties: {
+          span_mm: {
+            type: 'number',
+            title: 'Rail span (mm)',
+            minimum: 50,
+            maximum: 4000,
+            default: 800,
+            'x-internal': true,
+          },
+          rule: {
+            type: 'string',
+            title: 'Rule',
+            enum: ['ambiguous', 'fixed_margin', 'fixed_spacing_centred'],
+            default: 'ambiguous',
+            'x-internal': true,
+          },
+          settling: {
+            type: 'string',
+            title: 'Settling state',
+            default: 'unsettled',
+            'x-internal': true,
+          },
+          revision: {
+            type: 'string',
+            title: 'Pinned revision',
+            default: 'rev1',
+            'x-internal': true,
+          },
+        },
+      }),
+      run: ({ params }) => {
+        const spanMm =
+          typeof params.span_mm === 'number' && Number.isFinite(params.span_mm)
+            ? params.span_mm
+            : 800
+        const ruleRaw = params.rule
+        const rule: MotifRuleKind =
+          ruleRaw === 'fixed_spacing_centred'
+            ? 'fixed_spacing_centred'
+            : 'fixed_margin'
+        const parameterMm =
+          rule === 'fixed_margin'
+            ? DEFAULT_MOTIF_MARGIN_MM
+            : DEFAULT_MOTIF_SPACING_MM
+        const predicted = predictMotifPositions(rule, spanMm, parameterMm)
+        const evaluation = validateSupportConstraints({
+          spanMm,
+          rule,
+          parameterMm,
+          placements: [
+            { id: 'support_left', positionMm: predicted[0], bracketPresent: true },
+            { id: 'support_right', positionMm: predicted[1], bracketPresent: true },
+          ],
+          singleExampleOnly: ruleRaw === 'ambiguous' || params.settling === 'unsettled',
+        })
+        const revision =
+          typeof params.revision === 'string' && params.revision
+            ? params.revision
+            : 'rev1'
+        return {
+          out: [
+            {
+              kind: 'application/json',
+              body: {
+                at: 'inline',
+                value: serializeMotifOutput(
+                  evaluation,
+                  `paired-supports@${revision}`,
+                ),
+              },
+            },
+          ],
+        }
       },
     },
   ]

@@ -52,13 +52,17 @@ describe('MG-P2-01: screen-space SelectionToolbar & BlockInspector', () => {
       </PatchStoreContext.Provider>,
     )
 
-    expect(container.querySelector('[role="toolbar"]')).not.toBeNull()
+    const toolbar = container.querySelector('[role="toolbar"]')
+    expect(toolbar).not.toBeNull()
+    expect(toolbar?.className).toContain('flex-wrap')
     const btn = (text: string) =>
       [...container.querySelectorAll<HTMLButtonElement>('button')].find(
         (b) =>
           b.textContent.trim() === text ||
           b.getAttribute('aria-label')?.startsWith(text),
       )!
+
+    expect(btn('Inspect').className).toContain('min-h-9')
 
     await click(btn('Bypass'))
     await store.getState().settled()

@@ -5,6 +5,7 @@ import { createLocalHost } from './local-host'
 import {
   buildPatchFromProgramRun,
   materializeProgramRunOnCanvas,
+  producerKindForOperation,
 } from './from-program-run'
 import type { OperatorSpec, PatchRequest, PatchResponse } from './types'
 import type { ProgramDefinition, ProgramNode } from '@/lib/program/contracts'
@@ -698,6 +699,273 @@ describe('MG-P3-01: progressive graph reveal from conversational ProgramRun', ()
           r.program_node_id === 'edit',
       ),
     ).toBe(true)
+  })
+
+  test('SD-04 / AT-07: reconstructs theorem.spatial.atlas_chisel, spatial_interpret & spatial_reconstruct_asset runs', () => {
+    const atlasPart: ProgramRunPart = {
+      ...EDIT_PART,
+      name: 'Two-view Atlas hinge interpretation',
+      effects: [
+        {
+          nodeId: 'chisel',
+          operation: 'theorem.spatial.atlas_chisel',
+          modelId: 'worldlabs/atlas-chisel',
+          endpointHost: 'api.atlas.worldlabs.ai',
+          outputCount: 2,
+          inputs: [{ role: 'source', assetId: 'asset:sha256:front-exr' }],
+          maxCostMicroUsd: 500_000,
+          billable: true,
+        },
+        {
+          nodeId: 'splat',
+          operation: 'spatial_reconstruct_asset',
+          modelId: 'worldlabs/posed-images-2-splats',
+          endpointHost: 'api.atlas.worldlabs.ai',
+          outputCount: 1,
+          inputs: [{ role: 'source', fromNode: 'chisel' }],
+          maxCostMicroUsd: 500_000,
+          billable: true,
+          atlas: {
+            method: 'posedImages2Splats',
+            refine: false,
+          },
+        },
+      ],
+    }
+
+    const atlasProgram = makeProgram({
+      name: 'Two-view Atlas hinge interpretation',
+      nodes: [
+        {
+          id: 'chisel',
+          block_id: 'theorem.spatial.atlas_chisel',
+          kind: 'stochastic',
+          affordance_id: 'theorem.spatial.atlas_chisel',
+          contract: CONTRACT_GEN,
+          parameters: {
+            prompt: 'Matte steel hinge in a neutral workshop.',
+            returnDepth: true,
+          },
+          inputs: [],
+          outputs: [],
+          bypassed: false,
+          muted: false,
+        },
+        {
+          id: 'splat',
+          block_id: 'theorem.spatial.reconstruct_asset',
+          kind: 'stochastic',
+          affordance_id: 'theorem.spatial.reconstruct_asset',
+          contract: CONTRACT_GEN,
+          parameters: { refine: false },
+          inputs: [],
+          outputs: [],
+          bypassed: false,
+          muted: false,
+        },
+      ],
+      edges: [
+        {
+          id: 'e-chisel-splat',
+          from_node: 'chisel',
+          from_port: 'out',
+          to_node: 'splat',
+          to_port: 'source',
+        },
+      ],
+    })
+
+    const { patch, adoptions } = buildPatchFromProgramRun({
+      part: atlasPart,
+      program: atlasProgram,
+    })
+
+    const interpretNode = patch.nodes.find((n) => n.op === 'spatial.interpret')
+    const reconNode = patch.nodes.find(
+      (n) => n.op === 'spatial.reconstruct_asset',
+    )
+    expect(interpretNode).toBeDefined()
+    expect(interpretNode?.params?.return_depth).toBe(true)
+    expect(reconNode).toBeDefined()
+    expect(reconNode?.params?.refine).toBe(false)
+    expect(adoptions).toEqual([
+      { patchNodeId: interpretNode!.id, programNodeId: 'chisel' },
+      { patchNodeId: reconNode!.id, programNodeId: 'splat' },
+    ])
+  })
+
+  test('P0 #3b: recognizes engine camelCase Atlas operations (atlasChisel, atlasGenerate, posedImages2Splats, splats2Mesh, images2PosedRGBD)', () => {
+    expect(producerKindForOperation('atlas.atlasChisel')).toBe('spatial_interpret')
+    expect(producerKindForOperation('atlas.atlasGenerate')).toBe('spatial_interpret')
+    expect(producerKindForOperation('atlas.posedImages2Splats')).toBe(
+      'spatial_reconstruct_asset',
+    )
+    expect(producerKindForOperation('atlas.splats2Mesh')).toBe(
+      'spatial_reconstruct_asset',
+    )
+    expect(producerKindForOperation('atlas.images2PosedRGBD')).toBe(
+      'spatial_register',
+    )
+    // Existing snake_case operations continue matching
+    expect(producerKindForOperation('theorem.spatial.atlas_chisel')).toBe(
+      'spatial_interpret',
+    )
+    expect(producerKindForOperation('theorem.spatial.atlas_generate')).toBe(
+      'spatial_interpret',
+    )
+    expect(producerKindForOperation('atlas.posed_images_2_splats')).toBe(
+      'spatial_reconstruct_asset',
+    )
+    expect(producerKindForOperation('atlas.splats_2_mesh')).toBe(
+      'spatial_reconstruct_asset',
+    )
+    expect(producerKindForOperation('atlas.images_2_posed_rgbd')).toBe(
+      'spatial_register',
+    )
+    expect(producerKindForOperation('spatial_register')).toBe('spatial_register')
+
+    const camelAtlasPart: ProgramRunPart = {
+      ...EDIT_PART,
+      name: 'CamelCase Atlas Pipeline',
+      effects: [
+        {
+          nodeId: 'reg',
+          operation: 'atlas.images2PosedRGBD',
+          modelId: 'worldlabs/images2posed-rgbd',
+          endpointHost: 'api.atlas.worldlabs.ai',
+          outputCount: 1,
+          inputs: [{ role: 'source', assetId: 'asset:sha256:capture-1' }],
+          maxCostMicroUsd: 200_000,
+          billable: true,
+        },
+        {
+          nodeId: 'gen_world',
+          operation: 'atlas.atlasGenerate',
+          modelId: 'worldlabs/atlas-generate',
+          endpointHost: 'api.atlas.worldlabs.ai',
+          outputCount: 1,
+          inputs: [{ role: 'source', fromNode: 'reg' }],
+          maxCostMicroUsd: 400_000,
+          billable: true,
+        },
+        {
+          nodeId: 'chisel',
+          operation: 'atlas.atlasChisel',
+          modelId: 'worldlabs/atlas-chisel',
+          endpointHost: 'api.atlas.worldlabs.ai',
+          outputCount: 2,
+          inputs: [{ role: 'source', fromNode: 'gen_world' }],
+          maxCostMicroUsd: 500_000,
+          billable: true,
+        },
+        {
+          nodeId: 'splat',
+          operation: 'atlas.posedImages2Splats',
+          modelId: 'worldlabs/posed-images-2-splats',
+          endpointHost: 'api.atlas.worldlabs.ai',
+          outputCount: 1,
+          inputs: [{ role: 'source', fromNode: 'chisel' }],
+          maxCostMicroUsd: 500_000,
+          billable: true,
+        },
+        {
+          nodeId: 'mesh',
+          operation: 'atlas.splats2Mesh',
+          modelId: 'worldlabs/splats-2-mesh',
+          endpointHost: 'api.atlas.worldlabs.ai',
+          outputCount: 1,
+          inputs: [{ role: 'source', fromNode: 'splat' }],
+          maxCostMicroUsd: 500_000,
+          billable: true,
+        },
+      ],
+    }
+
+    const { patch } = buildPatchFromProgramRun({ part: camelAtlasPart })
+    const ops = patch.nodes.filter((n) => n.op !== 'input').map((n) => n.op)
+    expect(ops).toEqual([
+      'spatial.register',
+      'spatial.interpret',
+      'spatial.interpret',
+      'spatial.reconstruct_asset',
+      'spatial.reconstruct_asset',
+    ])
+  })
+
+  test('P2 #1: falls back to program.nodes when part.effects is empty for theorem.spatial.atlas_execute', () => {
+    const emptyEffectsPart: ProgramRunPart = {
+      ...EDIT_PART,
+      name: 'Atlas execute fallback program',
+      effects: [],
+    }
+    const atlasExecProgram = makeProgram({
+      name: 'Atlas execute fallback program',
+      nodes: [
+        {
+          id: 'reg',
+          block_id: 'theorem.spatial.atlas_execute',
+          kind: 'stochastic',
+          affordance_id: 'theorem.spatial.atlas_execute',
+          contract: CONTRACT_GEN,
+          parameters: { method: 'images2PosedRGBD' },
+          inputs: [],
+          outputs: [],
+          bypassed: false,
+          muted: false,
+        },
+        {
+          id: 'chisel',
+          block_id: 'theorem.spatial.atlas_execute',
+          kind: 'stochastic',
+          affordance_id: 'theorem.spatial.atlas_execute',
+          contract: CONTRACT_GEN,
+          parameters: { method: 'atlasChisel', returnDepth: true },
+          inputs: [],
+          outputs: [],
+          bypassed: false,
+          muted: false,
+        },
+        {
+          id: 'splat',
+          block_id: 'theorem.spatial.atlas_execute',
+          kind: 'stochastic',
+          affordance_id: 'theorem.spatial.atlas_execute',
+          contract: CONTRACT_GEN,
+          parameters: { operation: 'atlas.posedImages2Splats', refine: false },
+          inputs: [],
+          outputs: [],
+          bypassed: false,
+          muted: false,
+        },
+      ],
+      edges: [
+        {
+          id: 'e1',
+          from_node: 'reg',
+          from_port: 'out',
+          to_node: 'chisel',
+          to_port: 'source',
+        },
+        {
+          id: 'e2',
+          from_node: 'chisel',
+          from_port: 'out',
+          to_node: 'splat',
+          to_port: 'source',
+        },
+      ],
+    })
+
+    const { patch } = buildPatchFromProgramRun({
+      part: emptyEffectsPart,
+      program: atlasExecProgram,
+    })
+    const ops = patch.nodes.filter((n) => n.op !== 'input').map((n) => n.op)
+    expect(ops).toEqual([
+      'spatial.register',
+      'spatial.interpret',
+      'spatial.reconstruct_asset',
+    ])
   })
 })
 

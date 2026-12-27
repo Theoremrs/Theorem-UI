@@ -106,6 +106,7 @@ export function NodeProgramApproval({
   const client = useQueryClient()
   const [startedRunId, setStartedRunId] = useState<string | undefined>()
   const [grantOpen, setGrantOpen] = useState(false)
+  const [traceOpen, setTraceOpen] = useState(false)
   const adoptError = usePatch((state) => state.adoptErrors[patchNodeId])
   const startError = usePatch((state) => state.startErrors[patchNodeId])
   const followed = useProgramRun(pending, true)
@@ -518,6 +519,42 @@ export function NodeProgramApproval({
                   {cancel.isPending ? 'Cancelling…' : 'Cancel run'}
                 </Button>
               </div>
+            </div>
+          )}
+
+          {(runId || events.length > 0 || (result.data?.effects.length ?? 0) > 0) && (
+            <div data-slot="run-trace-disclosure" className="pt-1">
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                aria-expanded={traceOpen}
+                className="min-h-9 px-2 text-xs text-ink-muted"
+                onClick={() => setTraceOpen((open) => !open)}
+              >
+                {traceOpen ? 'Hide execution trace' : 'Show execution trace'}
+              </Button>
+              {traceOpen && (
+                <div
+                  data-slot="run-trace-body"
+                  className="mt-1 flex flex-col gap-1 rounded-sm border border-separator bg-sheet p-2 font-mono text-xs text-ink-muted tabular-nums"
+                >
+                  {runId && <span>Run ID: {runId}</span>}
+                  <span>State: {(status ?? pending.state).replaceAll('_', ' ')}</span>
+                  {result.data?.effects.map((eff) => (
+                    <span key={eff.effectId}>
+                      Effect {eff.effectId}: {eff.state}
+                      {eff.outcome ? ` (${eff.outcome})` : ''}
+                      {eff.resolution ? ` · reconciled: ${eff.resolution.resolution}` : ''}
+                    </span>
+                  ))}
+                  {events.length > 0 && (
+                    <span>
+                      Events: {events.map((e) => `#${e.sequence} ${e.kind}`).join(' → ')}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

@@ -95,7 +95,7 @@ export function SelectionToolbar({
     >
       <Toolbar
         aria-label="Selected block actions"
-        className="items-center gap-1 rounded-lg border-separator bg-raised/95 px-1.5 py-1 shadow-lg backdrop-blur-xs"
+        className="flex-wrap items-center gap-1 rounded-lg border-separator bg-raised/95 px-1.5 py-1 shadow-lg backdrop-blur-xs sm:flex-nowrap"
       >
         <ToolbarGroup aria-label="Execution">
           {going.length > 0 && (
@@ -251,7 +251,7 @@ export function SelectionToolbar({
                 size="xs"
                 variant={inspectorOpen ? 'secondary' : 'ghost'}
                 aria-pressed={inspectorOpen}
-                className="min-h-8 gap-1.5 px-3.5 text-xs"
+                className="min-h-9 gap-1.5 px-3.5 text-xs sm:min-h-8"
                 onClick={onToggleInspector}
               >
                 <SlidersHorizontal aria-hidden="true" className="size-3.5" />

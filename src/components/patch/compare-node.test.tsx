@@ -174,4 +174,165 @@ describe('MG-P2-01: interactive CompareFace block', () => {
     expect(shown()).toContain('Batch #3')
     expect(shown()).toContain('Batch #2')
   })
+
+  test('SD-04 / AT-08: spatial compare locks camera/pose/lighting/time and toggles Geometry, Predictions, Source Overlay, Atlas Interpretation & Depth Residual', async () => {
+    const spatialPatch: Patch = {
+      id: 'p-cmp-spatial',
+      nodes: [
+        {
+          id: 'a',
+          op: 'input',
+          label: 'Branch A (20 mm)',
+          params: {
+            items: [
+              {
+                kind: 'spatial/viewset',
+                body: { at: 'inline', value: { branch: 'A' } },
+                meta: {
+                  spatial: true,
+                  camera: {
+                    yawDeg: 0,
+                    pitchDeg: 90,
+                    projection: 'perspective',
+                    fovDeg: 35,
+                    poseLabel: '+120 mm baseline',
+                    lightingLabel: 'Neutral workshop',
+                    timeLabel: 'rev 4',
+                  },
+                  depthResidual: {
+                    total: 100,
+                    valid: 100,
+                    shifted: 20,
+                    shift_mm: 30,
+                  },
+                },
+              },
+            ],
+          },
+        },
+        {
+          id: 'b',
+          op: 'input',
+          label: 'Branch B (60 mm)',
+          params: {
+            items: [
+              {
+                kind: 'spatial/viewset',
+                body: { at: 'inline', value: { branch: 'B' } },
+                meta: { spatial: true },
+              },
+            ],
+          },
+        },
+        { id: 'cmp', op: 'compare', params: { selected: 0, view: 'side_by_side' } },
+      ],
+      wires: [
+        { id: 'w1', from: { node: 'a' }, to: { node: 'cmp', port: 'items' }, order: 0 },
+        { id: 'w2', from: { node: 'b' }, to: { node: 'cmp', port: 'items' }, order: 1 },
+      ],
+    }
+
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed(spatialPatch)
+    const store = createPatchStore({ send: host.send, pollMs: 0 })
+    stores.push(store)
+    await store.getState().load('p-cmp-spatial')
+    const node = store.getState().view!.patch.nodes.find((n) => n.id === 'cmp')!
+    const spec = store.getState().specFor('compare')!
+
+    const { container } = await render(
+      <PatchStoreContext.Provider value={store}>
+        <CompareFace node={node} spec={spec} zoomTier="working" />
+      </PatchStoreContext.Provider>,
+    )
+
+    expect(container.querySelector('[data-slot="spatial-compare-controls"]')).not.toBeNull()
+    expect(container.textContent).toContain('Locked A/B camera, pose, lighting & time')
+    expect(container.textContent).toContain('Geometry')
+    expect(container.textContent).toContain('Predictions')
+    expect(container.textContent).toContain('Source Overlay')
+    expect(container.textContent).toContain('Atlas Interpretation')
+    expect(container.textContent).toContain('Depth Residual')
+
+    // AT-08 drift verdict: 20/100 pixels shifted 30 mm -> p95 = 30 mm -> drift
+    const residualEl = container.querySelector('[data-slot="depth-residual-summary"]')
+    expect(residualEl?.getAttribute('data-status')).toBe('drift')
+    expect(container.textContent).toContain('100.0%')
+    expect(container.textContent).toContain('30.00 mm')
+
+    // Toggling Depth Residual hides the residual panel cleanly
+    const residualToggle = [...container.querySelectorAll('button')].find((b) =>
+      b.textContent.trim() === 'Depth Residual',
+    )!
+    expect(residualToggle.className).toContain('min-h-9')
+    await click(residualToggle)
+    expect(container.querySelector('[data-slot="depth-residual-summary"]')).toBeNull()
+  })
+
+  test('DEFECT-01 & DEFECT-03: CompareFace distant/overview opens via Focus button and switches to side_by_side even with 1 candidate', async () => {
+    const singlePatch: Patch = {
+      id: 'p-cmp-one',
+      nodes: [
+        { id: 'a', op: 'input', label: 'Gemini', params: { items: [img('gemini')] } },
+        { id: 'cmp', op: 'compare', params: { selected: 0, view: 'slider' } },
+      ],
+      wires: [
+        { id: 'w1', from: { node: 'a' }, to: { node: 'cmp', port: 'items' }, order: 0 },
+      ],
+    }
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed(singlePatch)
+    const store = createPatchStore({ send: host.send, pollMs: 0 })
+    stores.push(store)
+    await store.getState().load('p-cmp-one')
+    const node = store.getState().view!.patch.nodes.find((n) => n.id === 'cmp')!
+    const spec = store.getState().specFor('compare')!
+
+    const focused: Array<string> = []
+    const actions = {
+      addAfter: () => {},
+      keep: () => {},
+      putResultAway: () => {},
+      showResult: () => {},
+      select: () => {},
+      runAfter: () => {},
+      focusNode: (id: string) => focused.push(id),
+    }
+
+    const distant = await render(
+      <PatchStoreContext.Provider value={store}>
+        <CanvasActionsContext.Provider value={actions}>
+          <CompareFace node={node} spec={spec} zoomTier="distant" />
+        </CanvasActionsContext.Provider>
+      </PatchStoreContext.Provider>,
+    )
+    const openBtn = distant.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Focus block"]',
+    )
+    expect(openBtn).not.toBeNull()
+    expect(openBtn!.className).toContain('min-h-9')
+    await click(openBtn!)
+    await store.getState().settled()
+    expect(focused).toEqual(['cmp'])
+
+    await cleanup()
+    const working = await render(
+      <PatchStoreContext.Provider value={store}>
+        <CanvasActionsContext.Provider value={actions}>
+          <CompareFace node={node} spec={spec} zoomTier="working" />
+        </CanvasActionsContext.Provider>
+      </PatchStoreContext.Provider>,
+    )
+    const face = working.container.querySelector('[data-slot="compare-face"]')!
+    expect(face.className).toContain('max-w-[min(20rem,calc(100vw-2.5rem))]')
+
+    const sbsRadio = [...working.container.querySelectorAll('[role="radio"]')].find((b) =>
+      b.textContent.includes('Side by side'),
+    ) as HTMLElement
+    await click(sbsRadio)
+    await store.getState().settled()
+    expect(
+      store.getState().view!.patch.nodes.find((n) => n.id === 'cmp')?.params?.view,
+    ).toBe('side_by_side')
+  })
 })

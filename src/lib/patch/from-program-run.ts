@@ -41,6 +41,112 @@ export type BuiltPatchFromProgramRun = {
 
 const IMAGE_EDIT_BLOCK = 'theorem.media.image_edit'
 const IMAGE_GENERATE_BLOCK = 'theorem.media.image_generate'
+const SPATIAL_ATLAS_CHISEL_BLOCK = 'theorem.spatial.atlas_chisel'
+const SPATIAL_ATLAS_EXECUTE_BLOCK = 'theorem.spatial.atlas_execute'
+const SPATIAL_INTERPRET_BLOCK = 'theorem.spatial.interpret'
+const SPATIAL_RECONSTRUCT_BLOCK = 'theorem.spatial.reconstruct_asset'
+const SPATIAL_REGISTER_BLOCK = 'theorem.spatial.register'
+
+type ProducerKind =
+  | 'image_edit'
+  | 'image_generate'
+  | 'spatial_interpret'
+  | 'spatial_reconstruct_asset'
+  | 'spatial_register'
+
+function producerKindForBlock(
+  blockId: string | undefined,
+  parameters?: Record<string, unknown>,
+): ProducerKind | undefined {
+  if (!blockId) return undefined
+  if (blockId === IMAGE_EDIT_BLOCK) return 'image_edit'
+  if (blockId === IMAGE_GENERATE_BLOCK) return 'image_generate'
+  if (blockId === SPATIAL_ATLAS_EXECUTE_BLOCK) {
+    const methodOrOp = readParamString(parameters, ['method', 'operation'])
+    return producerKindForOperation(methodOrOp) ?? 'spatial_interpret'
+  }
+  if (
+    blockId === SPATIAL_ATLAS_CHISEL_BLOCK ||
+    blockId === SPATIAL_INTERPRET_BLOCK ||
+    blockId === 'spatial_interpret' ||
+    blockId === 'spatial.interpret' ||
+    blockId === 'atlas.atlasChisel' ||
+    blockId === 'atlas.atlasGenerate'
+  ) {
+    return 'spatial_interpret'
+  }
+  if (
+    blockId === SPATIAL_RECONSTRUCT_BLOCK ||
+    blockId === 'spatial_reconstruct_asset' ||
+    blockId === 'spatial.reconstruct_asset' ||
+    blockId === 'atlas.posedImages2Splats' ||
+    blockId === 'atlas.splats2Mesh'
+  ) {
+    return 'spatial_reconstruct_asset'
+  }
+  if (
+    blockId === SPATIAL_REGISTER_BLOCK ||
+    blockId === 'spatial_register' ||
+    blockId === 'spatial.register' ||
+    blockId === 'atlas.images2PosedRGBD'
+  ) {
+    return 'spatial_register'
+  }
+  return undefined
+}
+
+export function producerKindForOperation(
+  operation: string | undefined,
+): ProducerKind | undefined {
+  if (!operation) return undefined
+  if (operation.endsWith('image_edit')) return 'image_edit'
+  if (operation.endsWith('image_generate')) return 'image_generate'
+  if (
+    operation.endsWith('atlasChisel') ||
+    operation.endsWith('atlas_chisel') ||
+    operation.endsWith('atlasGenerate') ||
+    operation.endsWith('atlas_generate') ||
+    operation.endsWith('spatial_interpret') ||
+    operation.endsWith('spatial.interpret')
+  ) {
+    return 'spatial_interpret'
+  }
+  if (
+    operation.endsWith('posedImages2Splats') ||
+    operation.endsWith('posed_images_2_splats') ||
+    operation.endsWith('splats2Mesh') ||
+    operation.endsWith('splats_2_mesh') ||
+    operation.endsWith('spatial_reconstruct_asset') ||
+    operation.endsWith('spatial.reconstruct_asset') ||
+    operation.endsWith('reconstruct_asset')
+  ) {
+    return 'spatial_reconstruct_asset'
+  }
+  if (
+    operation.endsWith('images2PosedRGBD') ||
+    operation.endsWith('images_2_posed_rgbd') ||
+    operation.endsWith('spatial_register') ||
+    operation.endsWith('spatial.register')
+  ) {
+    return 'spatial_register'
+  }
+  return undefined
+}
+
+function patchOpForProducer(kind: ProducerKind): string {
+  switch (kind) {
+    case 'image_edit':
+      return 'edit.image'
+    case 'image_generate':
+      return 'generate.image'
+    case 'spatial_interpret':
+      return 'spatial.interpret'
+    case 'spatial_reconstruct_asset':
+      return 'spatial.reconstruct_asset'
+    case 'spatial_register':
+      return 'spatial.register'
+  }
+}
 
 function assetItem(assetId: string, label: string): Item {
   return {
@@ -87,15 +193,15 @@ function resolveNodeAssetId(node: ProgramNode | undefined): string | undefined {
   return undefined
 }
 
-function isMediaProducerBlock(blockId: string | undefined): boolean {
-  return blockId === IMAGE_EDIT_BLOCK || blockId === IMAGE_GENERATE_BLOCK
+function isMediaProducerBlock(
+  blockId: string | undefined,
+  parameters?: Record<string, unknown>,
+): boolean {
+  return producerKindForBlock(blockId, parameters) !== undefined
 }
 
 function isMediaOperation(operation: string | undefined): boolean {
-  if (!operation) return false
-  return (
-    operation.endsWith('image_edit') || operation.endsWith('image_generate')
-  )
+  return producerKindForOperation(operation) !== undefined
 }
 
 type ResolvedSlot =
@@ -105,12 +211,15 @@ type ResolvedSlot =
 
 type ResolvedMediaEffect = {
   nodeId: string
+  producerKind: ProducerKind
   isEdit: boolean
   source?: ResolvedSlot
   references: Array<ResolvedSlot>
   prompt: string
   model: string
   aspectRatio?: string
+  returnDepth?: boolean
+  refine?: boolean
 }
 
 function slotIdentity(slot: ResolvedSlot): string {
@@ -276,10 +385,18 @@ function resolveEffect(args: {
     }
   }
 
+  const detectedKind =
+    producerKindForOperation(effect.operation) ??
+    producerKindForBlock(programNode?.block_id, rawParams)
+  const isSpatial =
+    detectedKind === 'spatial_interpret' ||
+    detectedKind === 'spatial_reconstruct_asset' ||
+    detectedKind === 'spatial_register'
   const isEdit =
-    effect.operation.endsWith('image_edit') ||
-    programNode?.block_id === IMAGE_EDIT_BLOCK ||
-    source !== undefined
+    !isSpatial &&
+    (detectedKind === 'image_edit' || source !== undefined)
+  const producerKind: ProducerKind =
+    detectedKind ?? (isEdit ? 'image_edit' : 'image_generate')
 
   if (isEdit && !source) {
     source = { kind: 'unresolved', fromNode: 'source-image' }
@@ -292,20 +409,35 @@ function resolveEffect(args: {
   const model =
     effect.modelId.trim() ||
     readParamString(rawParams, ['model_id', 'modelId', 'model']) ||
-    'google/gemini-2.5-flash-image'
+    (isSpatial ? 'worldlabs/atlas-chisel' : 'google/gemini-2.5-flash-image')
   const aspectRatio = readParamString(rawParams, [
     'aspect_ratio',
     'aspectRatio',
   ])
+  const returnDepth =
+    typeof rawParams?.returnDepth === 'boolean'
+      ? rawParams.returnDepth
+      : typeof rawParams?.return_depth === 'boolean'
+        ? rawParams.return_depth
+        : undefined
+  const refine =
+    typeof rawParams?.refine === 'boolean'
+      ? rawParams.refine
+      : typeof effect.atlas?.refine === 'boolean'
+        ? effect.atlas.refine
+        : undefined
 
   return {
     nodeId: effect.nodeId,
+    producerKind,
     isEdit,
     source,
     references,
     prompt,
     model,
     aspectRatio,
+    returnDepth,
+    refine,
   }
 }
 
@@ -318,15 +450,17 @@ export function buildPatchFromProgramRun(args: {
   const nodeById = new Map((program?.nodes ?? []).map((n) => [n.id, n]))
 
   // Discover media effects from part.effects, or fall back to program.nodes in topological order.
-  let rawEffects: Array<EffectQuote> = part.effects.filter(
-    (effect) =>
+  let rawEffects: Array<EffectQuote> = part.effects.filter((effect) => {
+    const pNode = nodeById.get(effect.nodeId)
+    return (
       isMediaOperation(effect.operation) ||
-      isMediaProducerBlock(nodeById.get(effect.nodeId)?.block_id),
-  )
+      isMediaProducerBlock(pNode?.block_id, pNode?.parameters)
+    )
+  })
 
   if (rawEffects.length === 0 && program?.nodes.length) {
     const producerNodes = program.nodes.filter((n) =>
-      isMediaProducerBlock(n.block_id),
+      isMediaProducerBlock(n.block_id, n.parameters),
     )
     const sortedIds = topoSortIds(
       producerNodes.map((n) => n.id),
@@ -334,10 +468,14 @@ export function buildPatchFromProgramRun(args: {
     )
     rawEffects = sortedIds.map((id): EffectQuote => {
       const pNode = nodeById.get(id)!
-      const params = pNode.parameters as Record<string, unknown> | undefined
+      const params = pNode.parameters
+      const fallbackOp =
+        pNode.block_id === SPATIAL_ATLAS_EXECUTE_BLOCK
+          ? (readParamString(params, ['operation', 'method']) ?? pNode.block_id)
+          : pNode.block_id
       return {
         nodeId: id,
-        operation: pNode.block_id,
+        operation: fallbackOp,
         modelId:
           readParamString(params, ['model_id', 'modelId', 'model']) ?? '',
         endpointHost: '',
@@ -543,11 +681,15 @@ export function buildPatchFromProgramRun(args: {
       model: effect.model,
       ...(effect.aspectRatio ? { aspect_ratio: effect.aspectRatio } : {}),
       ...(effect.isEdit ? { mode: 'combined' } : {}),
+      ...(typeof effect.returnDepth === 'boolean'
+        ? { return_depth: effect.returnDepth }
+        : {}),
+      ...(typeof effect.refine === 'boolean' ? { refine: effect.refine } : {}),
     }
 
     nodes.push({
       id: primaryNodeId,
-      op: effect.isEdit ? 'edit.image' : 'generate.image',
+      op: patchOpForProducer(effect.producerKind),
       label: part.name,
       params: primaryParams,
       ui: { x: 400, y: 80 },
@@ -702,11 +844,15 @@ export function buildPatchFromProgramRun(args: {
       model: effect.model,
       ...(effect.aspectRatio ? { aspect_ratio: effect.aspectRatio } : {}),
       ...(effect.isEdit ? { mode: 'combined' } : {}),
+      ...(typeof effect.returnDepth === 'boolean'
+        ? { return_depth: effect.returnDepth }
+        : {}),
+      ...(typeof effect.refine === 'boolean' ? { refine: effect.refine } : {}),
     }
 
     nodes.push({
       id: patchNodeId,
-      op: effect.isEdit ? 'edit.image' : 'generate.image',
+      op: patchOpForProducer(effect.producerKind),
       label: effect.nodeId,
       params,
       ui: { x: 400 + depth * 380, y: 80 + row * 280 },

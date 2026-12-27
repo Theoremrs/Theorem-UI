@@ -17,6 +17,10 @@ export type CanvasActions = {
   select: (nodeId: string) => void
   /** Run everything this node feeds directly. */
   runAfter: (nodeId: string) => void
+  /** Zoom into working tier and align this node cleanly inside the visible viewport. */
+  focusNode?: (nodeId: string) => void
+  /** Select this node and open the fixed-screen-size block inspector. */
+  openInspector?: (nodeId: string) => void
 }
 
 export const CanvasActionsContext = createContext<CanvasActions | undefined>(

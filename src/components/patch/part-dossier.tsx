@@ -26,6 +26,23 @@ export type Live = { name: string; value: number } | null
 /** What opens below the rows: the part's features, the script, or a drawn sketch. */
 export type Panel = 'features' | 'script' | 'sketch' | null
 
+/** Edit commit scope distinguishing local override, branch fork, and published motif revision (SD-03 / AT-09). */
+export type PartEditScope = 'instance_override' | 'new_branch' | 'motif_revision'
+
+/** Pre-commit impact summary shown before committing a parameter change. */
+export type PartImpactSummary = {
+  affectedClaims: ReadonlyArray<string>
+  validCachedViews: number
+  staleRenders: ReadonlyArray<string>
+  estimatedCostLabel?: string
+}
+
+const EDIT_SCOPES: ReadonlyArray<{ id: PartEditScope; label: string }> = [
+  { id: 'instance_override', label: 'Instance override' },
+  { id: 'new_branch', label: 'New branch' },
+  { id: 'motif_revision', label: 'Published motif revision' },
+]
+
 const PANELS: Array<[Exclude<Panel, null>, string]> = [
   ['features', 'Features'],
   ['script', 'Script'],
@@ -73,6 +90,9 @@ export function PartDossier({
   onClose,
   panel,
   onPanel,
+  impactSummary,
+  editScope = 'instance_override',
+  onEditScopeChange,
   children,
 }: {
   /** The parameters given a row, in the part's order. */
@@ -91,6 +111,11 @@ export function PartDossier({
   onClose: () => void
   panel: Panel
   onPanel: (next: Panel) => void
+  /** Optional pre-commit impact summary (affected claims, valid cached views, stale renders). */
+  impactSummary?: PartImpactSummary
+  /** Selected commit scope: instance override, new branch, or published motif revision. */
+  editScope?: PartEditScope
+  onEditScopeChange?: (scope: PartEditScope) => void
   /** The open panel. */
   children?: ReactNode
 }) {
@@ -156,6 +181,71 @@ export function PartDossier({
         </span>
       </div>
       {children}
+      {(impactSummary || onEditScopeChange) && (
+        <div
+          data-slot="part-impact-summary"
+          className="col-span-2 mt-1.5 flex flex-col gap-1.5 border-t border-separator pt-2 text-xs"
+        >
+          {onEditScopeChange && (
+            <div className="flex flex-col gap-1">
+              <span className="font-medium text-ink-muted">Commit scope</span>
+              <div
+                role="radiogroup"
+                aria-label="Parameter edit scope"
+                className="flex flex-wrap gap-1"
+              >
+                {EDIT_SCOPES.map((scope) => {
+                  const checked = editScope === scope.id
+                  return (
+                    <button
+                      key={scope.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={checked}
+                      onClick={() => onEditScopeChange(scope.id)}
+                      className={
+                        checked
+                          ? 'min-h-9 rounded-md border border-focus bg-raised px-2 py-1 text-xs font-medium text-ink focus-visible:outline-2 focus-visible:outline-focus'
+                          : 'min-h-9 rounded-md border border-separator bg-sheet px-2 py-1 text-xs text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-focus'
+                      }
+                    >
+                      {scope.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+          {impactSummary && (
+            <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 tabular-nums">
+              <dt className="text-ink-muted">Affected claims</dt>
+              <dd className="m-0 text-end font-mono text-ink">
+                {impactSummary.affectedClaims.length > 0
+                  ? impactSummary.affectedClaims.join(', ')
+                  : 'None'}
+              </dd>
+              <dt className="text-ink-muted">Valid cached views</dt>
+              <dd className="m-0 text-end font-mono text-ink">
+                {impactSummary.validCachedViews}
+              </dd>
+              <dt className="text-ink-muted">Stale renders</dt>
+              <dd className="m-0 text-end font-mono text-ink">
+                {impactSummary.staleRenders.length > 0
+                  ? `${impactSummary.staleRenders.length} (${impactSummary.staleRenders.join(', ')})`
+                  : '0'}
+              </dd>
+              {impactSummary.estimatedCostLabel && (
+                <>
+                  <dt className="text-ink-muted">Refresh estimate</dt>
+                  <dd className="m-0 text-end font-mono text-ink">
+                    {impactSummary.estimatedCostLabel}
+                  </dd>
+                </>
+              )}
+            </dl>
+          )}
+        </div>
+      )}
       {readout && (
         <dl className="col-span-2 m-0 mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 border-t border-separator pt-1.5">
           <dt><Text size="xsm" color="secondary">Volume</Text></dt>

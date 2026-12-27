@@ -55,7 +55,9 @@ import {
   offerLayer,
   offerPicker,
   partMesh,
+  rgbdPreview,
   showMarks,
+  unprojectRgbdPoints,
   useModelSpots,
 } from '@/lib/patch/models'
 import type {
@@ -65,6 +67,8 @@ import type {
   ModelFormat,
   ModelSpot,
   PartHit,
+  RgbdDepthFrame,
+  RgbdPointCloud,
   ShownMark,
 } from '@/lib/patch/models'
 import { clipProjection, isPlan, worldFrame } from '@/lib/patch/world'
@@ -173,9 +177,61 @@ function partObject(url: string): Object3D {
   return group
 }
 
+/** Build a THREE.Points cloud from an unprojected RGBD preview buffer (SD-02 / SD-04). */
+function rgbdPointsObject(cloud: RgbdPointCloud): Object3D {
+  if (cloud.pointCount === 0) throw new Error('The RGBD preview has no valid depth points')
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new BufferAttribute(cloud.positions, 3))
+  if (cloud.colors.length === cloud.positions.length) {
+    geometry.setAttribute('color', new BufferAttribute(cloud.colors, 3))
+  }
+  return new Points(
+    geometry,
+    new PointsMaterial({
+      size: 2.5,
+      sizeAttenuation: false,
+      color: PART_COLOUR,
+      vertexColors: geometry.hasAttribute('color'),
+    }),
+  )
+}
+
 /** Read a model file into an object, in the file's own units and place. */
 async function read(url: string, format: ModelFormat): Promise<Object3D> {
   if (format === 'part') return partObject(url)
+  if (format === 'rgbd_points') {
+    const cached = rgbdPreview(url)
+    if (cached) return rgbdPointsObject(cached)
+    const response = await fetch(url)
+    if (!response.ok) throw new Error(`The RGBD preview answered ${response.status}`)
+    const payload = (await response.json()) as Partial<RgbdDepthFrame> & {
+      positions?: ArrayLike<number>
+      colors?: ArrayLike<number>
+    }
+    if (payload.positions && payload.positions.length >= 3) {
+      const positions = Float32Array.from(payload.positions)
+      const colors = payload.colors
+        ? Float32Array.from(payload.colors)
+        : new Float32Array(positions.length).fill(0.8)
+      return rgbdPointsObject({
+        positions,
+        colors,
+        pointCount: positions.length / 3,
+      })
+    }
+    if (
+      typeof payload.width === 'number' &&
+      typeof payload.height === 'number' &&
+      typeof payload.fx === 'number' &&
+      typeof payload.fy === 'number' &&
+      typeof payload.cx === 'number' &&
+      typeof payload.cy === 'number' &&
+      payload.depth
+    ) {
+      return rgbdPointsObject(unprojectRgbdPoints(payload as RgbdDepthFrame))
+    }
+    throw new Error('The RGBD preview payload is missing camera intrinsics or depth data')
+  }
   const response = await fetch(url)
   if (!response.ok) throw new Error(`The file answered ${response.status}`)
   if (Number(response.headers.get('content-length') ?? 0) > LARGEST_FILE)
@@ -771,7 +827,7 @@ export default function ModelLayer({
   const top = tilted ? 0 : ground.top
   const element = useRef<HTMLCanvasElement>(null)
   const stage = useRef<Stage | null>(null)
-  const world = tilted && anchor && camera ? { camera, anchor } : undefined
+  const world = tilted && anchor ? { camera, anchor } : undefined
   const view = useRef<View>({ left, top, x, y, zoom, world })
 
   useEffect(() => {
@@ -809,7 +865,7 @@ export default function ModelLayer({
       x,
       y,
       zoom,
-      world: tilted && anchor && camera ? { camera, anchor } : undefined,
+      world: tilted && anchor ? { camera, anchor } : undefined,
     }
     stage.current?.look(view.current)
   }, [anchor, camera, left, tilted, top, x, y, zoom])

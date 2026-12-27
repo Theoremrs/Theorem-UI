@@ -9,7 +9,9 @@ import {
   Check,
   Columns2,
   Layers,
+  Lock,
   SplitSquareHorizontal,
+  Unlock,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
@@ -22,6 +24,9 @@ import { Slider } from '@/components/ui/slider'
 import { assetUrl } from '@/lib/patch/assets'
 import { wireItems } from '@/lib/patch/kinds'
 import { nodeName } from '@/lib/patch/look'
+import { uiWith } from '@/lib/patch/place'
+import { evaluateDepthResidual } from '@/lib/patch/spatial-discovery'
+import type { DepthResidualSummary } from '@/lib/patch/spatial-discovery'
 import { usePatch, usePatchStore } from '@/lib/patch/store'
 import type {
   Item,
@@ -30,11 +35,38 @@ import type {
   OperatorSpec,
   Patch,
 } from '@/lib/patch/types'
+import type { WorldCamera } from '@/lib/patch/world'
+import { PLAN } from '@/lib/patch/world'
 import type { ZoomTier } from '@/lib/patch/zoom'
 import { cn } from '@/lib/utils'
 import { useCanvasActions } from './canvas-actions'
 
 export type CompareViewMode = 'slider' | 'side_by_side' | 'toggle'
+
+export type SpatialCompareLayer =
+  | 'geometry'
+  | 'predictions'
+  | 'source_overlay'
+  | 'atlas_interpretation'
+  | 'depth_residual'
+
+const SPATIAL_LAYER_TOGGLES: ReadonlyArray<{
+  id: SpatialCompareLayer
+  label: string
+}> = [
+  { id: 'geometry', label: 'Geometry' },
+  { id: 'predictions', label: 'Predictions' },
+  { id: 'source_overlay', label: 'Source Overlay' },
+  { id: 'atlas_interpretation', label: 'Atlas Interpretation' },
+  { id: 'depth_residual', label: 'Depth Residual' },
+]
+
+export type LockedSpatialCamera = {
+  camera: WorldCamera
+  poseLabel: string
+  lightingLabel: string
+  timeLabel: string
+}
 
 type Candidate = {
   index: number
@@ -42,6 +74,98 @@ type Candidate = {
   item: Item
   imageUrl?: string
   textPreview?: string
+  spatial: boolean
+  residual?: DepthResidualSummary
+  camera?: Partial<LockedSpatialCamera>
+}
+
+function isSpatialItem(item: Item): boolean {
+  const kind = item.kind.toLowerCase()
+  if (
+    kind.startsWith('model/') ||
+    kind.startsWith('spatial/') ||
+    kind.includes('rgbd') ||
+    kind.includes('spatial') ||
+    kind.includes('viewset')
+  ) {
+    return true
+  }
+  const meta = item.meta
+  if (
+    meta &&
+    (meta.spatial === true ||
+      meta.residual !== undefined ||
+      meta.depthResidual !== undefined ||
+      meta.camera !== undefined)
+  ) {
+    return true
+  }
+  return false
+}
+
+function parseResidualFromItem(item: Item): DepthResidualSummary | undefined {
+  const raw = (item.meta?.depthResidual ?? item.meta?.residual) as
+    | Record<string, unknown>
+    | undefined
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const totalPixels =
+    typeof raw.totalPixels === 'number'
+      ? raw.totalPixels
+      : typeof raw.total === 'number'
+        ? raw.total
+        : 0
+  const validPixels =
+    typeof raw.validPixels === 'number'
+      ? raw.validPixels
+      : typeof raw.valid === 'number'
+        ? raw.valid
+        : 0
+  if (totalPixels <= 0) return undefined
+  const errorsMm: Array<number> = Array.isArray(raw.errorsMm)
+    ? raw.errorsMm.filter((v): v is number => typeof v === 'number')
+    : (() => {
+        const shifted = typeof raw.shifted === 'number' ? raw.shifted : 0
+        const shiftMm = typeof raw.shiftMm === 'number'
+          ? raw.shiftMm
+          : typeof raw.shift_mm === 'number'
+            ? raw.shift_mm
+            : 0
+        const arr = new Array<number>(validPixels).fill(0)
+        for (let i = 0; i < Math.min(shifted, validPixels); i++) {
+          arr[i] = shiftMm
+        }
+        return arr
+      })()
+  return evaluateDepthResidual({
+    totalPixels,
+    validPixels,
+    errorsMm,
+    minCoverage:
+      typeof raw.minCoverage === 'number' ? raw.minCoverage : undefined,
+    maxP95Mm: typeof raw.maxP95Mm === 'number' ? raw.maxP95Mm : undefined,
+  })
+}
+
+function parseCameraFromItem(
+  item: Item,
+): Partial<LockedSpatialCamera> | undefined {
+  const raw = item.meta?.camera as Record<string, unknown> | undefined
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const yawDeg = typeof raw.yawDeg === 'number' ? raw.yawDeg : PLAN.yawDeg
+  const pitchDeg = typeof raw.pitchDeg === 'number' ? raw.pitchDeg : PLAN.pitchDeg
+  const projection =
+    raw.projection === 'orthographic' || raw.projection === 'ortho'
+      ? 'orthographic'
+      : 'perspective'
+  const fovDeg = typeof raw.fovDeg === 'number' ? raw.fovDeg : PLAN.fovDeg
+  return {
+    camera: { yawDeg, pitchDeg, projection, fovDeg },
+    ...(typeof raw.poseLabel === 'string' ? { poseLabel: raw.poseLabel } : {}),
+    ...(typeof raw.lightingLabel === 'string'
+      ? { lightingLabel: raw.lightingLabel }
+      : {}),
+    ...(typeof raw.timeLabel === 'string' ? { timeLabel: raw.timeLabel } : {}),
+  }
 }
 
 function itemImageUrl(item: Item): string | undefined {
@@ -88,6 +212,9 @@ function resolveCompareCandidates(
         item,
         imageUrl: itemImageUrl(item),
         textPreview: itemTextPreview(item),
+        spatial: isSpatialItem(item),
+        residual: parseResidualFromItem(item),
+        camera: parseCameraFromItem(item),
       })
     })
   }
@@ -109,6 +236,16 @@ export function CompareFace({
   const actions = useCanvasActions()
   const [splitPct, setSplitPct] = useState(50)
   const [toggleIndex, setToggleIndex] = useState(0)
+  const [cameraLocked, setCameraLocked] = useState(true)
+  const [activeLayers, setActiveLayers] = useState<
+    Record<SpatialCompareLayer, boolean>
+  >({
+    geometry: true,
+    predictions: true,
+    source_overlay: false,
+    atlas_interpretation: true,
+    depth_residual: true,
+  })
 
   const candidates = useMemo(() => {
     if (!patch) return []
@@ -116,6 +253,24 @@ export function CompareFace({
       store.getState().specFor(op),
     )
   }, [patch, status, node.id, store])
+
+  const isSpatialCompare = candidates.some((c) => c.spatial)
+  const sharedCamera = useMemo<LockedSpatialCamera>(() => {
+    const firstCam = candidates.find((c) => c.camera)?.camera
+    return {
+      camera: firstCam?.camera ?? PLAN,
+      poseLabel: firstCam?.poseLabel ?? 'Datum aligned · +120 mm baseline',
+      lightingLabel: firstCam?.lightingLabel ?? 'Neutral workshop key',
+      timeLabel: firstCam?.timeLabel ?? 't = 0.00 s (locked)',
+    }
+  }, [candidates])
+  const residualSummary = useMemo(
+    () => candidates.find((c) => c.residual)?.residual,
+    [candidates],
+  )
+  const toggleLayer = (layer: SpatialCompareLayer) => {
+    setActiveLayers((prev) => ({ ...prev, [layer]: !prev[layer] }))
+  }
 
   const viewMode: CompareViewMode =
     node.params?.view === 'side_by_side'
@@ -170,22 +325,62 @@ export function CompareFace({
     against.index < selected.index ? [against, selected] : [selected, against]
   const shownToggle = candidates[toggleIndex % candidates.length]!
 
-  if (zoomTier === 'distant') {
+  const openAndFocus = () => {
+    store.getState().edit(
+      [
+        {
+          edit: 'set_ui',
+          node_id: node.id,
+          ui: uiWith(node, { open: true }),
+        },
+      ],
+      { record: false },
+    )
+    actions?.focusNode?.(node.id)
+  }
+
+  if (zoomTier === 'distant' || zoomTier === 'overview') {
     return (
       <div
         data-slot="compare-face"
-        className="td-part flex items-center gap-1.5 px-3 py-2"
+        className="nodrag nowheel td-part flex items-center justify-between gap-2 px-3 py-2"
       >
-        {first.imageUrl && (
-          <img
-            src={first.imageUrl}
-            alt={first.label}
-            className="h-10 w-10 rounded-sm object-cover"
-          />
-        )}
-        <span className="text-[11px] text-ink-muted tabular-nums">
-          {candidates.length} outputs · #{selectedIndex + 1} selected
-        </span>
+        <div className="flex min-w-0 items-center gap-1.5">
+          {first.imageUrl && (
+            <img
+              src={first.imageUrl}
+              alt={first.label}
+              className="h-10 w-10 shrink-0 rounded-sm object-cover"
+            />
+          )}
+          <span className="truncate text-xs text-ink-muted tabular-nums">
+            {candidates.length} outputs · #{selectedIndex + 1}
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {actions?.openInspector && (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              aria-label="Inspect block"
+              className="nodrag min-h-9 shrink-0 px-2 text-xs"
+              onClick={() => actions.openInspector?.(node.id)}
+            >
+              Inspect
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            aria-label="Focus block"
+            className="nodrag min-h-9 shrink-0 px-2.5 text-xs"
+            onClick={openAndFocus}
+          >
+            Open
+          </Button>
+        </div>
       </div>
     )
   }
@@ -193,7 +388,7 @@ export function CompareFace({
   return (
     <div
       data-slot="compare-face"
-      className="nodrag nowheel td-part flex w-full min-w-72 flex-col gap-2.5 px-3 py-2.5"
+      className="nodrag nowheel td-part flex w-full min-w-0 max-w-[min(20rem,calc(100vw-2.5rem))] flex-col gap-2.5 px-2.5 py-2.5"
     >
       <SegmentedControl
         size="sm"
@@ -205,30 +400,30 @@ export function CompareFace({
           role="radio"
           aria-checked={viewMode === 'slider'}
           data-checked={viewMode === 'slider' ? '' : undefined}
-          className="min-h-9 flex-1 gap-1 px-3 text-[11px]"
+          className="min-h-9 flex-1 gap-1 px-2 text-xs whitespace-nowrap"
           onClick={() => setView('slider')}
         >
-          <SplitSquareHorizontal aria-hidden="true" className="size-3" />
+          <SplitSquareHorizontal aria-hidden="true" className="size-3 shrink-0" />
           Split
         </SegmentedControlItem>
         <SegmentedControlItem
           role="radio"
           aria-checked={viewMode === 'side_by_side'}
           data-checked={viewMode === 'side_by_side' ? '' : undefined}
-          className="min-h-9 flex-1 gap-1 px-3 text-[11px]"
+          className="min-h-9 flex-1 gap-1 px-2 text-xs whitespace-nowrap"
           onClick={() => setView('side_by_side')}
         >
-          <Columns2 aria-hidden="true" className="size-3" />
+          <Columns2 aria-hidden="true" className="size-3 shrink-0" />
           Side by side
         </SegmentedControlItem>
         <SegmentedControlItem
           role="radio"
           aria-checked={viewMode === 'toggle'}
           data-checked={viewMode === 'toggle' ? '' : undefined}
-          className="min-h-9 flex-1 gap-1 px-3 text-[11px]"
+          className="min-h-9 flex-1 gap-1 px-2 text-xs whitespace-nowrap"
           onClick={() => setView('toggle')}
         >
-          <Layers aria-hidden="true" className="size-3" />
+          <Layers aria-hidden="true" className="size-3 shrink-0" />
           Toggle
         </SegmentedControlItem>
       </SegmentedControl>
@@ -383,6 +578,111 @@ export function CompareFace({
           )
         })}
       </div>
+
+      {isSpatialCompare && (
+        <div
+          data-slot="spatial-compare-controls"
+          className="flex flex-col gap-2 rounded-md border border-separator bg-sheet p-2 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <Button
+              type="button"
+              size="xs"
+              variant={cameraLocked ? 'default' : 'outline'}
+              aria-pressed={cameraLocked}
+              className="min-h-9 gap-1.5 px-2.5 text-xs"
+              onClick={() => setCameraLocked((locked) => !locked)}
+            >
+              {cameraLocked ? (
+                <Lock aria-hidden="true" className="size-3" />
+              ) : (
+                <Unlock aria-hidden="true" className="size-3" />
+              )}
+              {cameraLocked
+                ? 'Locked A/B camera, pose, lighting & time'
+                : 'Unlocked cameras'}
+            </Button>
+            <span className="font-mono text-xs text-ink-muted tabular-nums">
+              yaw {sharedCamera.camera.yawDeg}° · pitch{' '}
+              {sharedCamera.camera.pitchDeg}° · {sharedCamera.camera.projection}
+            </span>
+          </div>
+          <p className="font-mono text-xs text-ink-muted">
+            {sharedCamera.poseLabel} · {sharedCamera.lightingLabel} ·{' '}
+            {sharedCamera.timeLabel}
+          </p>
+          <div
+            role="group"
+            aria-label="Spatial overlay layers"
+            className="flex flex-wrap gap-1"
+          >
+            {SPATIAL_LAYER_TOGGLES.map((layer) => {
+              const on = activeLayers[layer.id]
+              return (
+                <Button
+                  key={layer.id}
+                  type="button"
+                  size="xs"
+                  variant={on ? 'default' : 'outline'}
+                  aria-pressed={on}
+                  className="min-h-9 px-2.5 text-xs"
+                  onClick={() => toggleLayer(layer.id)}
+                >
+                  {layer.label}
+                </Button>
+              )
+            })}
+          </div>
+          {activeLayers.depth_residual && residualSummary && (
+            <div
+              data-slot="depth-residual-summary"
+              data-status={residualSummary.status}
+              className="flex flex-col gap-1 rounded-sm border border-separator bg-raised p-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="font-medium text-ink">Depth residual check</span>
+                <Badge
+                  size="sm"
+                  variant={
+                    residualSummary.status === 'consistent'
+                      ? 'success'
+                      : residualSummary.status === 'drift'
+                        ? 'error'
+                        : 'warning'
+                  }
+                  className="text-xs"
+                >
+                  {residualSummary.status}
+                </Badge>
+              </div>
+              <dl className="grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
+                <div>
+                  <dt className="text-ink-muted">Valid coverage</dt>
+                  <dd className="text-ink">
+                    {(residualSummary.coverageFraction * 100).toFixed(1)}% (
+                    {residualSummary.validPixels}/{residualSummary.totalPixels})
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-ink-muted">Excluded</dt>
+                  <dd className="text-ink">
+                    {(residualSummary.excludedFraction * 100).toFixed(1)}%
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-ink-muted">Nearest-rank p95</dt>
+                  <dd className="text-ink">
+                    {residualSummary.p95AbsErrorMm.toFixed(2)} mm
+                  </dd>
+                </div>
+              </dl>
+              <p className="text-xs text-ink-muted">
+                {residualSummary.reason}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
 
       {actions && (
         <Button

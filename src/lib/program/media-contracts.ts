@@ -57,6 +57,41 @@ export function blockedBy(
   return { label: known.label, reason: availability.reason ?? known.reason }
 }
 
+export type AtlasQuoteMetadata = {
+  /** Destination Atlas project / account label. */
+  project?: string
+  account?: string
+  /** Atlas v2 method name (atlasChisel, atlasGenerate, posedImages2Splats, splats2Mesh, images2PosedRGBD). */
+  method?: string
+  /** Number of controlled target frames (4 rollout slots each). */
+  controlledTargets?: number
+  /** Number of camera-only target frames (1 rollout slot each). */
+  cameraOnlyTargets?: number
+  /** Number of posed RGB context frames (1 rollout slot each). */
+  contextFrames?: number
+  /** Server-reported rollout slots used for this task. */
+  slotBudgetUsed?: number
+  /** Maximum permitted rollout slot budget (default 128). */
+  slotBudgetLimit?: number
+  /** Exported data classes sent outside Theorem (e.g. EXR linear axial depth, PNG keep masks). */
+  exportedDataClasses?: Array<string>
+  /** Retention and transient purge horizon (e.g. "1h transient outputs · 30d trace"). */
+  retentionPolicy?: string
+  /** Whether outputs are transient rather than project-retained. */
+  transient?: boolean
+  /** Credits for the next immediate task (separate from cumulative chain max). */
+  nextTaskCredits?: number | null
+  /** Cumulative maximum credits across the entire downstream chain. */
+  cumulativeChainMaxCredits?: number | null
+  /** Remaining credits in the authorized budget cap. */
+  remainingBudgetCredits?: number | null
+  /** Dated rate source & expiry; missing/stale rates block automatic spending. */
+  rateSource?: string
+  rateExpiresAt?: string
+  /** Explicit splat refinement mode (false = draft 500 cr, true = refined 5000 cr). */
+  refine?: boolean
+}
+
 export type EffectQuote = {
   nodeId: string
   operation: string
@@ -66,6 +101,8 @@ export type EffectQuote = {
   inputs: Array<{ role: string; assetId?: string; fromNode?: string }>
   maxCostMicroUsd: number | null
   billable: boolean
+  /** Optional World Labs Atlas quote metadata (Spec §§6–7, AT-07, AT-13). */
+  atlas?: AtlasQuoteMetadata
 }
 
 export type ProgramOutput = {

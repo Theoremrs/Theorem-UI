@@ -12,8 +12,8 @@ import { assetUrl } from './assets'
 import { kindForName } from './kinds'
 import type { Item, JsonValue } from './types'
 
-/** The file formats the canvas can draw, and `part`: a solid a part's script made. */
-export type ModelFormat = 'gltf' | 'stl' | 'obj' | 'ply' | 'part'
+/** The file formats the canvas can draw, `part` (CADrs solid), and `rgbd_points` (unprojected RGBD preview). */
+export type ModelFormat = 'gltf' | 'stl' | 'obj' | 'ply' | 'part' | 'rgbd_points'
 
 const FORMAT_OF: Record<string, ModelFormat> = {
   'model/gltf-binary': 'gltf',
@@ -21,6 +21,8 @@ const FORMAT_OF: Record<string, ModelFormat> = {
   'model/stl': 'stl',
   'model/obj': 'obj',
   'model/ply': 'ply',
+  'model/rgbd-points': 'rgbd_points',
+  'application/vnd.theorem.rgbd-points+json': 'rgbd_points',
 }
 
 /** A kind that says nothing about what the file is, so its name is asked instead. */
@@ -171,6 +173,86 @@ export function holdPartMesh(url: string, bodies: ReadonlyArray<PartMesh>) {
     partMeshes.delete(partMeshes.keys().next().value as string)
 }
 export const partMesh = (url: string) => partMeshes.get(url)
+
+/** Pinhole depth + RGB frame used to unproject a local point-cloud preview before any paid splat task. */
+export type RgbdDepthFrame = {
+  width: number
+  height: number
+  fx: number
+  fy: number
+  cx: number
+  cy: number
+  /** Linear axial depth per pixel in metres (0 or non-finite means no surface). */
+  depth: ArrayLike<number>
+  /** Optional RGB bytes [r,g,b,...] in 0..255 or floats in 0..1 (length = width * height * 3). */
+  rgb?: ArrayLike<number>
+  /** Optional validity mask (0 excludes pixel). */
+  mask?: ArrayLike<number>
+  /** Optional coordinate convention ('rub' looks along -Z, 'rdf' looks along +Z). Default 'rub'. */
+  coordinateSystem?: 'rub' | 'rdf'
+  /** Optional pixel stride for fast preview decimation. Default 1. */
+  stride?: number
+}
+
+export type RgbdPointCloud = {
+  /** Interleaved XYZ positions in metres. */
+  positions: Float32Array
+  /** Interleaved normalized RGB colors in [0, 1]. */
+  colors: Float32Array
+  pointCount: number
+}
+
+/**
+ * Unproject a linear axial depth buffer + pinhole intrinsics into 3D points (SD-02 / SD-04).
+ * Skips non-finite, zero/negative depths and masked-out pixels.
+ */
+export function unprojectRgbdPoints(frame: RgbdDepthFrame): RgbdPointCloud {
+  const { width, height, fx, fy, cx, cy, depth, rgb, mask } = frame
+  const stride = Math.max(1, Math.floor(frame.stride ?? 1))
+  const zSign = frame.coordinateSystem === 'rdf' ? 1 : -1
+  const ySign = frame.coordinateSystem === 'rdf' ? 1 : -1
+  const posList: Array<number> = []
+  const colList: Array<number> = []
+  const rgbNormalized =
+    rgb && rgb.length >= 3 && rgb[0]! <= 1 && rgb[1]! <= 1 && rgb[2]! <= 1
+
+  for (let v = 0; v < height; v += stride) {
+    for (let u = 0; u < width; u += stride) {
+      const idx = v * width + u
+      if (mask && mask[idx] === 0) continue
+      const z = depth[idx]
+      if (z === undefined || !Number.isFinite(z) || z <= 0) continue
+      const x = ((u - cx) * z) / fx
+      const y = (((v - cy) * z) / fy) * ySign
+      posList.push(x, y, z * zSign)
+      if (rgb && idx * 3 + 2 < rgb.length) {
+        const scale = rgbNormalized ? 1 : 1 / 255
+        colList.push(
+          rgb[idx * 3]! * scale,
+          rgb[idx * 3 + 1]! * scale,
+          rgb[idx * 3 + 2]! * scale,
+        )
+      } else {
+        colList.push(0.8, 0.82, 0.85)
+      }
+    }
+  }
+
+  return {
+    positions: Float32Array.from(posList),
+    colors: Float32Array.from(colList),
+    pointCount: posList.length / 3,
+  }
+}
+
+const rgbdPreviews = new Map<string, RgbdPointCloud>()
+/** Cache an unprojected RGBD point-cloud preview for ModelLayer (`format: 'rgbd_points'`). */
+export function holdRgbdPreview(url: string, cloud: RgbdPointCloud) {
+  rgbdPreviews.set(url, cloud)
+  while (rgbdPreviews.size > 32)
+    rgbdPreviews.delete(rgbdPreviews.keys().next().value as string)
+}
+export const rgbdPreview = (url: string) => rgbdPreviews.get(url)
 
 const sameMarks = (a: ReadonlyArray<ShownMark> | undefined, b: ReadonlyArray<ShownMark>) =>
   a !== undefined &&

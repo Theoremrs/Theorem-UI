@@ -67,7 +67,9 @@ import {
   resolveConnectedImages,
 } from './image-role-editor'
 import { InputSurface } from './input-surface'
+import { InvestigationFace } from './investigation-face'
 import { ModelStand } from './model-stand'
+import { MotifFace } from './motif-face'
 import { PartStand } from './part-stand'
 import { MARK_LABEL, doesWork, nodeLook, runLabel } from './node-state'
 import { cancelBlockRun, useRunGoing } from './run-control'
@@ -569,6 +571,15 @@ function StepFace({
       ? 'working'
       : rawZoomTier
   const isCompare = spec?.id === 'compare'
+  const isInvestigation =
+    spec?.id === 'spatial.investigate' ||
+    spec?.id === 'tool:inquiry_next_observation' ||
+    spec?.hints?.face === 'investigation'
+  const isMotif =
+    spec?.id === 'spatial.motif' ||
+    spec?.id === 'tool:motif_derive' ||
+    spec?.id === 'tool:motif_evaluate' ||
+    spec?.hints?.face === 'motif'
 
   const fields = useMemo(() => paramFields(spec), [spec])
   const essential = useMemo(() => essentialFields(spec, fields), [spec, fields])
@@ -781,7 +792,7 @@ function StepFace({
             </button>
           )}
           {spec && <SkipFlag node={node} />}
-          {fields.length > 0 && (
+          {(fields.length > 0 || isInvestigation || isMotif || isCompare) && (
             <SettingsMark node={node} open={open} className="td-quiet" />
           )}
         </div>
@@ -883,6 +894,14 @@ function StepFace({
 
       {spec && isCompare && (
         <CompareFace node={node} spec={spec} zoomTier={zoomTier} />
+      )}
+
+      {spec && isInvestigation && (
+        <InvestigationFace node={node} spec={spec} zoomTier={zoomTier} />
+      )}
+
+      {spec && isMotif && (
+        <MotifFace node={node} spec={spec} zoomTier={zoomTier} />
       )}
 
       {(zoomTier === 'working' || zoomTier === 'focused') &&

@@ -73,7 +73,7 @@ import {
 import type { Box } from '@/lib/patch/result'
 import { heldField } from '@/lib/patch/role'
 import { PatchStoreContext, usePatch } from '@/lib/patch/store'
-import { anyBlockVisible } from '@/lib/patch/zoom'
+import { anyBlockVisible, computeFocusedViewport } from '@/lib/patch/zoom'
 import type { PatchStore } from '@/lib/patch/store'
 import type {
   Item,
@@ -855,6 +855,134 @@ function Canvas({
     [placeList, toFlow],
   )
 
+  const focusSeqRef = useRef(0)
+
+  const focusNodeById = useCallback(
+    (nodeId: string) => {
+      const seq = ++focusSeqRef.current
+      const views = useScopedCanvasViews.getState()
+      if (viewId) {
+        if (views.views[viewId]?.outlineMode) {
+          views.setOutlineMode(viewId, false)
+        }
+        views.setSelection(viewId, [nodeId])
+        views.setFocusedNode(viewId, nodeId)
+      }
+      setOverlay((previous) => {
+        const next: Record<string, Overlay> = {}
+        for (const [id, known] of Object.entries(previous))
+          next[id] = known.selected ? { ...known, selected: false } : known
+        next[nodeId] = { ...next[nodeId], selected: true }
+        return next
+      })
+      announceSelection(store, [nodeId])
+
+      const alignViewport = (minZoom: number) => {
+        const target = flow.getNode(nodeId)
+        if (!target) return
+        const rect = wrapper.current?.getBoundingClientRect()
+        const winW = typeof window !== 'undefined' ? window.innerWidth : 1440
+        const winH = typeof window !== 'undefined' ? window.innerHeight : 900
+        const paneLeft = rect?.left ?? 0
+        const paneTop = rect?.top ?? 0
+        const rawW = rect && rect.width > 0 ? rect.width : winW
+        const rawH = rect && rect.height > 0 ? rect.height : winH
+        const paneWidth = Math.min(rawW, winW)
+        const paneHeight = Math.min(rawH, winH)
+        const visibleLeftInPane = Math.max(0, -paneLeft)
+        const visibleRightInPane = Math.min(rawW, winW - paneLeft)
+        const visibleWidth = Math.max(
+          120,
+          Math.min(paneWidth, visibleRightInPane - visibleLeftInPane),
+        )
+        const visibleTopInPane = Math.max(0, -paneTop)
+        const visibleBottomInPane = Math.min(rawH, winH - paneTop)
+        const visibleHeight = Math.max(
+          120,
+          Math.min(paneHeight, visibleBottomInPane - visibleTopInPane),
+        )
+
+        const toolbarEl = wrapper.current?.querySelector<HTMLElement>(
+          '[data-slot="selection-toolbar"]',
+        )
+        const toolbarRect = toolbarEl?.getBoundingClientRect()
+        const visiblePaneTopScreen = Math.max(0, paneTop)
+        const measuredToolbarClearance =
+          toolbarRect && toolbarRect.height > 0
+            ? Math.ceil(toolbarRect.bottom - visiblePaneTopScreen) + 12
+            : visibleWidth < 640
+              ? 204
+              : 52
+        const topInset = Math.min(
+          Math.floor(visibleHeight * 0.45),
+          Math.max(52, measuredToolbarClearance),
+        )
+
+        const domEl = wrapper.current?.querySelector<HTMLElement>(
+          `.react-flow__node[data-id="${CSS.escape(nodeId)}"]`,
+        )
+        const measuredW =
+          domEl && domEl.offsetWidth > 0
+            ? domEl.offsetWidth
+            : (target.measured?.width ?? STEP_WIDTH)
+        const measuredH =
+          domEl && domEl.offsetHeight > 0
+            ? domEl.offsetHeight
+            : (target.measured?.height ?? NODE_HEIGHT)
+
+        const nextViewport = computeFocusedViewport({
+          nodePos: target.position,
+          nodeSize: { width: measuredW, height: measuredH },
+          paneRect: {
+            left: paneLeft,
+            top: paneTop,
+            width: rawW,
+            height: rawH,
+          },
+          viewportSize: { width: winW, height: winH },
+          minZoom,
+          topInset,
+          bottomInset: 12,
+        })
+        void flow.setViewport(nextViewport, { duration: 0 })
+        if (viewId) views.setViewport(viewId, nextViewport)
+      }
+
+      // Immediately jump into working zoom (>= 0.78) so expanded faces mount without delay.
+      alignViewport(0.78)
+      // Two-stage post-expansion alignment once expanded node dimensions are measured.
+      requestAnimationFrame(() => {
+        if (focusSeqRef.current !== seq) return
+        alignViewport(0.75)
+        requestAnimationFrame(() => {
+          if (focusSeqRef.current !== seq) return
+          alignViewport(0.75)
+        })
+      })
+    },
+    [flow, store, viewId],
+  )
+
+  const openInspectorById = useCallback(
+    (nodeId: string) => {
+      const views = useScopedCanvasViews.getState()
+      if (viewId) {
+        views.setSelection(viewId, [nodeId])
+        views.setFocusedNode(viewId, nodeId)
+      }
+      setOverlay((previous) => {
+        const next: Record<string, Overlay> = {}
+        for (const [id, known] of Object.entries(previous))
+          next[id] = known.selected ? { ...known, selected: false } : known
+        next[nodeId] = { ...next[nodeId], selected: true }
+        return next
+      })
+      announceSelection(store, [nodeId])
+      setInspectorOpen(true)
+    },
+    [store, viewId],
+  )
+
   useImperativeHandle(
     canvasHandle,
     () => ({
@@ -882,35 +1010,10 @@ function Canvas({
         if (!viewId) return
         views.setOutlineMode(viewId, !views.views[viewId]?.outlineMode)
       },
-      focusNode: (nodeId: string) => {
-        setOverlay((previous) => {
-          const next: Record<string, Overlay> = {}
-          for (const [id, known] of Object.entries(previous))
-            next[id] = known.selected ? { ...known, selected: false } : known
-          next[nodeId] = { ...next[nodeId], selected: true }
-          return next
-        })
-        const target = flow.getNode(nodeId)
-        if (target) {
-          void flow.setCenter(
-            target.position.x + (target.measured?.width ?? STEP_WIDTH) / 2,
-            target.position.y + (target.measured?.height ?? NODE_HEIGHT) / 2,
-            { zoom: Math.max(flow.getZoom(), 1), duration: 220 },
-          )
-        }
-      },
-      openInspector: (nodeId: string) => {
-        setOverlay((previous) => {
-          const next: Record<string, Overlay> = {}
-          for (const [id, known] of Object.entries(previous))
-            next[id] = known.selected ? { ...known, selected: false } : known
-          next[nodeId] = { ...next[nodeId], selected: true }
-          return next
-        })
-        setInspectorOpen(true)
-      },
+      focusNode: focusNodeById,
+      openInspector: openInspectorById,
     }),
-    [flow, placeList, toFlow, viewId],
+    [flow, focusNodeById, openInspectorById, placeList, toFlow, viewId],
   )
 
   const addFilesAt = useCallback(
@@ -1035,8 +1138,20 @@ function Canvas({
         for (const next of fed)
           if (!hasRunGoing(state, next)) void state.run(next)
       },
+      focusNode: focusNodeById,
+      openInspector: openInspectorById,
     }),
-    [addHeld, edit, nodes, placeList, specFor, store, toFlow],
+    [
+      addHeld,
+      edit,
+      focusNodeById,
+      nodes,
+      openInspectorById,
+      placeList,
+      specFor,
+      store,
+      toFlow,
+    ],
   )
 
   const viewKey = world.viewKey

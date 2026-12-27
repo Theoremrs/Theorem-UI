@@ -61,7 +61,9 @@ export function paletteCategory(spec: OperatorSpec): PaletteCategory {
     family === 'spatial' ||
     family === 'cad' ||
     family === '3d' ||
-    /\b(3d|spatial|depth|reconstruct|mesh|gltf|stl|cad|rig|scene)\b/.test(text)
+    /\b(3d|spatial|depth|reconstruct|mesh|gltf|stl|cad|rig|scene|inquiry|investigat|motif|atlas|chisel|splat|rerun)\b/.test(
+      text,
+    )
   ) {
     return '3D & spatial'
   }
