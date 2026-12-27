@@ -15,6 +15,8 @@ import type {
 import { describeMove, extractBeliefDates, formatDay } from './belief-model'
 import { EpistemicStatusBadge } from './belief-status'
 import { DocumentLink } from './made-links'
+import { EvidenceSourceLink, SOURCE_LINK } from './evidence-source'
+import { Link } from '@tanstack/react-router'
 import { DetailsRow } from './twenty/details-row'
 import { SkeletonLine } from './twenty/skeleton-line'
 import { Tag } from './twenty/tag'
@@ -65,7 +67,12 @@ export function WhyPanel({ assessment }: { assessment: BeliefAssessmentView }) {
               >
                 {p.quote && <p className="text-ink">“{p.quote}”</p>}
                 <p>
-                  {p.speaker} · {p.sourceRef}
+                  {p.speaker} ·{' '}
+                  {p.source ? (
+                    <EvidenceSourceLink source={p.source} />
+                  ) : (
+                    p.sourceRef
+                  )}
                   {p.occurredAt ? ` · ${formatDay(p.occurredAt)}` : ''}
                 </p>
               </li>
@@ -124,7 +131,7 @@ export function UsesPanel({ uses }: { uses: readonly BeliefUse[] }) {
                 documentId={use.targetId}
                 className="font-medium text-ink underline underline-offset-2"
               >
-                Open draft
+                {use.title ? `Open draft: ${use.title}` : 'Open draft'}
               </DocumentLink>
             ) : (
               <span className="font-medium text-ink">
@@ -134,6 +141,28 @@ export function UsesPanel({ uses }: { uses: readonly BeliefUse[] }) {
             {use.stale && <Tag tone="ochre">Used an earlier version</Tag>}
           </div>
           <p className="text-ink-muted">{use.summary}</p>
+          {(use.threadId || use.runId) && (
+            <p className="flex gap-3">
+              {use.threadId && (
+                <Link
+                  to="/c/$threadId"
+                  params={{ threadId: use.threadId }}
+                  className={SOURCE_LINK}
+                >
+                  Open the chat
+                </Link>
+              )}
+              {use.runId && (
+                <Link
+                  to="/settings/observe/runs/$runId"
+                  params={{ runId: use.runId }}
+                  className={SOURCE_LINK}
+                >
+                  Open the run
+                </Link>
+              )}
+            </p>
+          )}
           <span className="text-[11px] text-ink-faint tabular-nums">
             Used {formatDay(use.usedAt)} · version {use.revisionUsed} of this
             belief

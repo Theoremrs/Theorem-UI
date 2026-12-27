@@ -1,5 +1,10 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
-import { buttonNamed, cleanup, click, waitFor } from '../../../test/blocks/render'
+import {
+  buttonNamed,
+  cleanup,
+  click,
+  waitFor,
+} from '../../../test/blocks/render'
 import type { BeliefActivityEntry } from '@/lib/theorem/memory'
 import type { ObjectType } from '@/components/records/contract'
 import type { CrmRecord } from './api'
@@ -42,7 +47,10 @@ function mountTimeline() {
     node_label: 'Commitment',
     fields: [],
   } as unknown as ObjectType
-  const record = { id: 'commitment:materials', values: {} } as unknown as CrmRecord
+  const record = {
+    id: 'commitment:materials',
+    values: {},
+  } as unknown as CrmRecord
   return mountWithRouter(() => (
     <MemoryIndex>
       <RecordTimeline type={type} record={record} />
@@ -50,7 +58,9 @@ function mountTimeline() {
   ))
 }
 
-const entry = (over: Partial<BeliefActivityEntry> = {}): BeliefActivityEntry => ({
+const entry = (
+  over: Partial<BeliefActivityEntry> = {},
+): BeliefActivityEntry => ({
   receiptId: 'rcpt:2',
   issueKey: 'issue:commitment:materials:due',
   holder: 'theorem',
@@ -69,12 +79,23 @@ const entry = (over: Partial<BeliefActivityEntry> = {}): BeliefActivityEntry => 
 const feed = (activity: BeliefActivityEntry[]) =>
   stubTheorem(({ url }) => {
     if (url.pathname === '/api/memory/v1/beliefs')
-      return { beliefs: [], activity, queryMeta: { branch: 'main', policyEpoch: 1 } }
+      return {
+        beliefs: [],
+        activity,
+        queryMeta: { branch: 'main', policyEpoch: 1 },
+      }
     if (url.pathname.startsWith('/api/memory/v1/explain/'))
-      return sampleAssessment({ displayValue: 'Friday, Dec 4', crmFieldRef: null })
+      return sampleAssessment({
+        displayValue: 'Friday, Dec 4',
+        crmFieldRef: null,
+      })
     if (url.pathname.endsWith('/dispatch')) return { status: 'marked_sent' }
     if (url.pathname.endsWith('/history'))
-      return { issueKey: 'issue:commitment:materials:due', episodes: [], receipts: [] }
+      return {
+        issueKey: 'issue:commitment:materials:due',
+        episodes: [],
+        receipts: [],
+      }
     return undefined
   })
 
@@ -90,19 +111,27 @@ test('a server that predates the contract shows the record changes and nothing a
   stubTheorem(() => problem(404, 'Not found'))
   const { container } = await mountTimeline()
   await waitFor(() => container.textContent.includes('You added this'))
-  expect(container.querySelector('[aria-label="Filter the timeline"]')).toBeNull()
+  expect(
+    container.querySelector('[aria-label="Filter the timeline"]'),
+  ).toBeNull()
   expect(container.querySelector('[role="alert"]')).toBeNull()
 })
 
 test('E-12: a row shows the older and the new value and opens the belief by its issue', async () => {
   const seen = feed([entry()])
   const { container } = await mountTimeline()
-  await waitFor(() => container.textContent.includes('Avery moved the due date.'))
+  await waitFor(() =>
+    container.textContent.includes('Avery moved the due date.'),
+  )
   expect(container.textContent).toContain('Wednesday, Dec 2 → Friday, Dec 4')
   await click(buttonNamed(container, 'Open belief')!)
   await waitFor(() => buttonNamed(container, 'Used in'))
   expect(
-    seen.some((r) => r.url.pathname === '/api/memory/v1/explain/issue%3Acommitment%3Amaterials%3Adue'),
+    seen.some(
+      (r) =>
+        r.url.pathname ===
+        '/api/memory/v1/explain/issue%3Acommitment%3Amaterials%3Adue',
+    ),
   ).toBe(true)
 })
 
@@ -112,18 +141,28 @@ test('E-12: a stale draft opens and is marked as sent by the person, with no ids
   await waitFor(() => buttonNamed(container, 'Mark as sent'))
   expect(container.textContent).not.toContain('draft:noor-1')
   expect(container.textContent).toContain('1 unsent draft needs review')
-  expect(container.querySelector('a[href*="draft%3Anoor-1"], a[href*="draft:noor-1"]')).not.toBeNull()
+  expect(
+    container.querySelector(
+      'a[href*="draft%3Anoor-1"], a[href*="draft:noor-1"]',
+    ),
+  ).not.toBeNull()
   await click(buttonNamed(container, 'Mark as sent')!)
   await waitFor(() => container.textContent.includes('Marked as sent'))
   const dispatch = seen.find((r) => r.url.pathname.endsWith('/dispatch'))!
   expect(dispatch.method).toBe('POST')
-  expect(dispatch.url.pathname).toBe('/api/memory/v1/drafts/draft%3Anoor-1/dispatch')
+  expect(dispatch.url.pathname).toBe(
+    '/api/memory/v1/drafts/draft%3Anoor-1/dispatch',
+  )
 })
 
 test('E-12: a draft built on an older value says why it was not marked as sent', async () => {
   stubTheorem(({ url }) =>
     url.pathname === '/api/memory/v1/beliefs'
-      ? { beliefs: [], activity: [entry()], queryMeta: { branch: 'main', policyEpoch: 1 } }
+      ? {
+          beliefs: [],
+          activity: [entry()],
+          queryMeta: { branch: 'main', policyEpoch: 1 },
+        }
       : url.pathname.endsWith('/dispatch')
         ? problem(409, 'basis superseded', 'draft_basis_stale')
         : undefined,
@@ -139,12 +178,16 @@ test('E-12: the change card in chat opens the belief by its issue even without a
   const seen = feed([])
   const { container } = await mountWithRouter(() => (
     <MemoryIndex>
-      <BeliefChangeCard entry={entry({ staleDraftIds: [], predicate: 'not_a_field_key' })} />
+      <BeliefChangeCard
+        entry={entry({ staleDraftIds: [], predicate: 'not_a_field_key' })}
+      />
     </MemoryIndex>
   ))
   await click(buttonNamed(container, 'Open belief')!)
   await waitFor(() => buttonNamed(container, 'Used in'))
-  expect(seen.some((r) => r.url.pathname.startsWith('/api/memory/v1/explain/'))).toBe(true)
+  expect(
+    seen.some((r) => r.url.pathname.startsWith('/api/memory/v1/explain/')),
+  ).toBe(true)
 })
 
 test.each([
@@ -154,7 +197,11 @@ test.each([
 ])('a %s refusal to mark a draft sent says why', async (code, words) => {
   stubTheorem(({ url }) =>
     url.pathname === '/api/memory/v1/beliefs'
-      ? { beliefs: [], activity: [entry()], queryMeta: { branch: 'main', policyEpoch: 1 } }
+      ? {
+          beliefs: [],
+          activity: [entry()],
+          queryMeta: { branch: 'main', policyEpoch: 1 },
+        }
       : url.pathname.endsWith('/dispatch')
         ? problem(422, 'Refused for another reason', code)
         : undefined,
@@ -182,7 +229,9 @@ async function pick(container: ParentNode, name: string) {
 test('the Timeline filter narrows to one kind of belief activity, asks the server for it, and groups by belief', async () => {
   const seen = feed([entry({ staleDraftIds: [] })])
   const { container } = await mountTimeline()
-  await waitFor(() => container.textContent.includes('Avery moved the due date.'))
+  await waitFor(() =>
+    container.textContent.includes('Avery moved the due date.'),
+  )
   await pick(container, 'Corrected')
   await waitFor(() =>
     seen.some((r) => r.url.searchParams.get('activityFilter') === 'corrected'),
@@ -193,7 +242,9 @@ test('the Timeline filter narrows to one kind of belief activity, asks the serve
   )
   await waitFor(() => container.querySelector('h3')?.textContent === 'Due')
   await pick(container, 'Record changes')
-  await waitFor(() => !container.textContent.includes('Avery moved the due date.'))
+  await waitFor(
+    () => !container.textContent.includes('Avery moved the due date.'),
+  )
 })
 
 test('A5: a draft already sent from an older value can be recorded as sent, once, everywhere it is listed', async () => {
@@ -217,15 +268,24 @@ test('A5: a draft already sent from an older value can be recorded as sent, once
   await click(await waitFor(() => buttonNamed(container, 'I already sent it')))
   await waitFor(() => !container.textContent.includes('unsent draft'))
   expect(container.textContent).not.toContain('Mark as sent')
-  expect(seen.filter((r) => r.url.pathname.endsWith('/dispatch')).at(-1)!.body).toMatchObject({
+  expect(
+    seen.filter((r) => r.url.pathname.endsWith('/dispatch')).at(-1)!.body,
+  ).toMatchObject({
     acknowledgeStale: true,
   })
 })
 
 test('A10: one change is one entry, joined by the revision the receipt names, never by its words', async () => {
-  feed([entry({ recordRef: 'record:Commitment/commitment:materials@9', staleDraftIds: [] })])
+  feed([
+    entry({
+      recordRef: 'record:Commitment/commitment:materials@9',
+      staleDraftIds: [],
+    }),
+  ])
   const { container } = await mountTimeline()
-  await waitFor(() => container.textContent.includes('Avery moved the due date.'))
+  await waitFor(() =>
+    container.textContent.includes('Avery moved the due date.'),
+  )
   await waitFor(() => container.textContent.includes('You added this'))
   const items = [...container.querySelectorAll('ol > li')]
   expect(items).toHaveLength(2)
@@ -236,9 +296,16 @@ test('A10: one change is one entry, joined by the revision the receipt names, ne
 })
 
 test('A10: a receipt naming another revision is its own entry', async () => {
-  feed([entry({ recordRef: 'record:Commitment/commitment:materials@12', staleDraftIds: [] })])
+  feed([
+    entry({
+      recordRef: 'record:Commitment/commitment:materials@12',
+      staleDraftIds: [],
+    }),
+  ])
   const { container } = await mountTimeline()
-  await waitFor(() => container.textContent.includes('Avery moved the due date.'))
+  await waitFor(() =>
+    container.textContent.includes('Avery moved the due date.'),
+  )
   await waitFor(() => container.textContent.includes('You added this'))
   expect(container.querySelectorAll('ol > li')).toHaveLength(3)
 })
@@ -247,7 +314,11 @@ test('A10: opening an event shows that receipt in the belief’s history', async
   const receipt = entry({ staleDraftIds: [] })
   stubTheorem(({ url }) => {
     if (url.pathname === '/api/memory/v1/beliefs')
-      return { beliefs: [], activity: [receipt], queryMeta: { branch: 'main', policyEpoch: 1 } }
+      return {
+        beliefs: [],
+        activity: [receipt],
+        queryMeta: { branch: 'main', policyEpoch: 1 },
+      }
     if (url.pathname.startsWith('/api/memory/v1/explain/'))
       return sampleAssessment({ crmFieldRef: null })
     if (url.pathname.endsWith('/history'))
@@ -256,6 +327,30 @@ test('A10: opening an event shows that receipt in the belief’s history', async
   })
   const { container } = await mountTimeline()
   await click(await waitFor(() => buttonNamed(container, 'Open belief')))
-  const marked = await waitFor(() => container.querySelector('aside [aria-current="true"]'))
+  const marked = await waitFor(() =>
+    container.querySelector('aside [aria-current="true"]'),
+  )
   expect(marked.textContent).toContain('Avery moved the due date.')
+})
+
+test('drafts listed under two events are told apart, and a field edit says it is one', async () => {
+  feed([
+    entry(),
+    entry({
+      receiptId: 'rcpt:3',
+      predicate: 'role',
+      recordedAt: '2026-11-25T14:00:00Z',
+    }),
+  ])
+  const { container } = await mountTimeline()
+  await waitFor(
+    () =>
+      container.querySelectorAll('[aria-label^="Mark as sent"]').length === 2,
+  )
+  const names = [
+    ...container.querySelectorAll('[aria-label^="Mark as sent"]'),
+  ].map((b) => b.getAttribute('aria-label'))
+  expect(new Set(names).size).toBe(2)
+  expect(names[0]).toContain('Due')
+  expect(container.textContent).toContain('Field edit')
 })

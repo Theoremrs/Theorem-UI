@@ -1,6 +1,18 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  test,
+} from 'bun:test'
 import { useRouterState } from '@tanstack/react-router'
-import { buttonNamed, cleanup, click, waitFor } from '../../../test/blocks/render'
+import {
+  buttonNamed,
+  cleanup,
+  click,
+  waitFor,
+} from '../../../test/blocks/render'
 import { byLabel, mountWithRouter, stubTheorem } from './memory-test-kit'
 import { memoryPanel } from './memory-panel'
 import { useExplorations } from './exploration-store'
@@ -45,7 +57,8 @@ test('A1b: a question is opened by an opaque id, never written into the URL, and
   await click(buttonNamed(container, 'Ask')!)
   const field = await waitFor(() => byLabel(container, 'Discovery question'))
   expect(field.value).toBe(QUESTION)
-  const href = () => decodeURIComponent(container.querySelector('output')!.textContent)
+  const href = () =>
+    decodeURIComponent(container.querySelector('output')!.textContent)
   expect(href()).toContain(ASK_ITEM_PREFIX)
   expect(href()).not.toContain('project')
   expect(Object.values(window.sessionStorage).join()).not.toContain('project')
@@ -63,10 +76,22 @@ test('A10: a source chip opens its quote, and a dependent conclusion opens by it
           answer: 'You mostly review concisely.',
           kind: 'dependency_audit',
           missingContexts: [],
-          citations: [{ evidenceId: 'E9', quote: 'Keep it short, please', occurredAt: '2026-11-18' }],
+          citations: [
+            {
+              evidenceId: 'E9',
+              quote: 'Keep it short, please',
+              occurredAt: '2026-11-18',
+            },
+          ],
           counterexamples: [],
           rivalExplanations: [],
-          dependentIssues: [{ issueKey: 'issue:x', predicate: 'review_style', outcomeWithoutScope: 'lost_support' }],
+          dependentIssues: [
+            {
+              issueKey: 'issue:x',
+              predicate: 'review_style',
+              outcomeWithoutScope: 'lost_support',
+            },
+          ],
         }
       : undefined,
   )
@@ -74,10 +99,66 @@ test('A10: a source chip opens its quote, and a dependent conclusion opens by it
   await click(buttonNamed(container, 'Ask')!)
   await waitFor(() => byLabel(container, 'Discovery question'))
   await click(buttonNamed(container.querySelector('aside')!, 'Ask')!)
-  const chip = await waitFor(() => container.querySelector('[aria-label="Sources"] button'))
+  const chip = await waitFor(() =>
+    container.querySelector('[aria-label="Sources"] button'),
+  )
   expect(container.querySelector('blockquote')).toBeNull()
   await click(chip)
-  expect(container.querySelector('blockquote')!.textContent).toContain('Keep it short, please')
+  expect(container.querySelector('blockquote')!.textContent).toContain(
+    'Keep it short, please',
+  )
   await click(buttonNamed(container, /Review style/)!)
-  await waitFor(() => decodeURIComponent(container.querySelector('output')!.textContent).includes('belief:issue:x'))
+  await waitFor(() =>
+    decodeURIComponent(container.querySelector('output')!.textContent).includes(
+      'belief:issue:x',
+    ),
+  )
+})
+
+test('a source chip does not repeat the quote, and links the chat only when the server names one', async () => {
+  stubTheorem(({ url }) =>
+    url.pathname.endsWith('/discovery/query')
+      ? {
+          answer: 'You mostly review concisely.',
+          kind: 'dependency_audit',
+          missingContexts: [],
+          citations: [
+            {
+              evidenceId: 'E9',
+              quote: 'Keep it short, please',
+              occurredAt: '2026-11-18',
+              source: { threadId: 'thread-7', label: 'Design review chat' },
+            },
+            {
+              evidenceId: 'E10',
+              quote: 'No preamble',
+              occurredAt: '2026-11-19',
+            },
+          ],
+          counterexamples: [],
+          rivalExplanations: [],
+          dependentIssues: [],
+        }
+      : undefined,
+  )
+  const { container } = await mountWithRouter(() => <Probe />, '/index')
+  await click(buttonNamed(container, 'Ask')!)
+  await waitFor(() => byLabel(container, 'Discovery question'))
+  await click(buttonNamed(container.querySelector('aside')!, 'Ask')!)
+  await waitFor(() => container.querySelector('[aria-label="Sources"] button'))
+  const [named, unnamed] = container.querySelectorAll(
+    '[aria-label="Sources"] button',
+  )
+  expect(named!.textContent).toContain('Design review chat')
+  expect(named!.textContent).not.toContain('Keep it short')
+  expect(unnamed!.textContent).toContain('Source 2')
+  await click(named!)
+  expect(container.querySelector('a[href="/c/thread-7"]')!.textContent).toBe(
+    'Design review chat',
+  )
+  await click(unnamed!)
+  expect(container.querySelector('blockquote')!.textContent).toContain(
+    'No preamble',
+  )
+  expect(container.querySelector('a[href^="/c/"]')).toBeNull()
 })

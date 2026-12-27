@@ -13,7 +13,10 @@ import { predicateWords } from './belief-panel'
 import { Tag } from './twenty/tag'
 import type { TagTone } from './twenty/tag'
 import { parseEvidence } from './proposal'
-import type { ActivityCategory, BeliefActivityEntry } from '@/lib/theorem/memory'
+import type {
+  ActivityCategory,
+  BeliefActivityEntry,
+} from '@/lib/theorem/memory'
 
 const CATEGORY_TONE: Record<ActivityCategory, TagTone> = {
   learned: 'teal',
@@ -28,7 +31,11 @@ function BeliefChangeActions({ entry }: { entry: BeliefActivityEntry }) {
   const parsedRef = entry.recordRef ? parseEvidence(entry.recordRef) : undefined
   return (
     <div className="flex flex-wrap items-center gap-2 pt-0.5">
-      <Button size="xs" variant="outline" onClick={() => openBelief(entry.issueKey)}>
+      <Button
+        size="xs"
+        variant="outline"
+        onClick={() => openBelief(entry.issueKey)}
+      >
         Open belief
       </Button>
       {parsedRef && (
@@ -68,11 +75,12 @@ export function BeliefChangeCard({ entry }: { entry: BeliefActivityEntry }) {
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-ink-muted tabular-nums">
         {entry.validFrom && <span>Applies from {entry.validFrom}</span>}
         {entry.occurredAt && <span>Occurred {entry.occurredAt}</span>}
-        {entry.affectedCount > 0 && (
-          <span>{entry.affectedCount} affected</span>
-        )}
+        {entry.affectedCount > 0 && <span>{entry.affectedCount} affected</span>}
       </div>
-      <StaleDrafts draftIds={entry.staleDraftIds} />
+      <StaleDrafts
+        draftIds={entry.staleDraftIds}
+        about={predicateWords(entry.predicate)}
+      />
       <BeliefChangeActions entry={entry} />
     </section>
   )

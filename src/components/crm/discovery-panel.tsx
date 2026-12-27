@@ -10,6 +10,7 @@ import type {
   DiscoveryDependentIssue,
   DiscoveryQueryResponse,
 } from '@/lib/theorem/memory'
+import { EvidenceSourceLink } from './evidence-source'
 import { formatDay } from './belief-model'
 import { predicateWords } from './belief-panel'
 import { useMemoryNavigate } from './navigation'
@@ -82,7 +83,7 @@ function Citations({
   return (
     <>
       <ul aria-label="Sources" className="flex flex-wrap gap-1.5">
-        {citations.map((c) => (
+        {citations.map((c, index) => (
           <li key={c.evidenceId} className="max-w-full">
             <button
               type="button"
@@ -92,6 +93,7 @@ function Citations({
                   prev === c.evidenceId ? undefined : c.evidenceId,
                 )
               }
+              // The chip names the source; what was said is behind it.
               className="max-w-full rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-focus"
             >
               <Chip
@@ -104,7 +106,7 @@ function Citations({
                   )
                 }
               >
-                “{c.quote}”
+                {c.source?.label ?? `Source ${index + 1}`}
               </Chip>
             </button>
           </li>
@@ -113,9 +115,9 @@ function Citations({
       {open && (
         <blockquote className="border-s-2 border-separator ps-2 text-ink">
           “{open.quote}”
-          {open.occurredAt && (
+          {open.source && (
             <span className="block text-ink-muted">
-              {formatDay(open.occurredAt)}
+              <EvidenceSourceLink source={open.source} />
             </span>
           )}
         </blockquote>

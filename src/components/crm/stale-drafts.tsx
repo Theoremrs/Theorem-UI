@@ -1,5 +1,9 @@
 // SOURCING: @tanstack/react-query useMutation over lib/theorem/memory markDraftSent; DocumentLink from made-links to open the saved draft; the mutation cache says which drafts were recorded as sent, so every entry that lists one agrees
-import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-query'
+import {
+  useMutation,
+  useMutationState,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { TheoremError } from '@theoremharness/sdk'
 import { AlertTriangle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -33,7 +37,17 @@ const isOutOfDate = (error: unknown) => {
   return OUT_OF_DATE.has(String((body as { code?: unknown } | undefined)?.code))
 }
 
-function StaleDraftRow({ draftId, position }: { draftId: string; position: number }) {
+function StaleDraftRow({
+  draftId,
+  position,
+  about,
+}: {
+  draftId: string
+  position: number
+  /** What changed, so a draft listed under two events is told apart. */
+  about?: string
+}) {
+  const named = about ? `draft ${position}, ${about}` : `draft ${position}`
   const queryClient = useQueryClient()
   const recorded = useSentDrafts().has(draftId)
   const online = useOnline()
@@ -54,6 +68,7 @@ function StaleDraftRow({ draftId, position }: { draftId: string; position: numbe
           className="text-xs font-medium text-ink underline underline-offset-2"
         >
           {`Open draft ${position}`}
+          {about && <span className="sr-only">, {about}</span>}
         </DocumentLink>
         {recorded ? (
           <span role="status" className="text-ink-muted">
@@ -65,7 +80,7 @@ function StaleDraftRow({ draftId, position }: { draftId: string; position: numbe
             variant="outline"
             disabled={send.isPending || !online}
             // Each draft's button is told apart, and says why it was refused.
-            aria-label={`Mark as sent: draft ${position}`}
+            aria-label={`Mark as sent: ${named}`}
             aria-describedby={send.error ? `${draftId}:refused` : undefined}
             onClick={() => send.mutate({ draftId, acknowledgeStale: false })}
           >
@@ -81,14 +96,14 @@ function StaleDraftRow({ draftId, position }: { draftId: string; position: numbe
       {isOutOfDate(send.error) && !recorded && (
         <span className="flex flex-col items-start gap-1">
           <span className="text-ink-muted">
-            If the message is already out, this records that it went with the old
-            value. Nothing is sent from here.
+            If the message is already out, this records that it went with the
+            old value. Nothing is sent from here.
           </span>
           <Button
             size="xs"
             variant="outline"
             disabled={send.isPending || !online}
-            aria-label={`I already sent draft ${position}`}
+            aria-label={`I already sent ${named}`}
             onClick={() => send.mutate({ draftId, acknowledgeStale: true })}
           >
             I already sent it
@@ -100,7 +115,13 @@ function StaleDraftRow({ draftId, position }: { draftId: string; position: numbe
 }
 
 /** Drafts written from a belief that has since changed: open one, or say it went out. */
-export function StaleDrafts({ draftIds }: { draftIds: readonly string[] }) {
+export function StaleDrafts({
+  draftIds,
+  about,
+}: {
+  draftIds: readonly string[]
+  about?: string
+}) {
   const sent = useSentDrafts()
   const alert = formatStaleDraftAlert(draftIds.filter((id) => !sent.has(id)))
   if (!draftIds.length) return null
@@ -114,7 +135,12 @@ export function StaleDrafts({ draftIds }: { draftIds: readonly string[] }) {
       )}
       <ul className="flex flex-col gap-1 ps-5">
         {draftIds.map((id, index) => (
-          <StaleDraftRow key={id} draftId={id} position={index + 1} />
+          <StaleDraftRow
+            key={id}
+            draftId={id}
+            position={index + 1}
+            about={about}
+          />
         ))}
       </ul>
     </div>

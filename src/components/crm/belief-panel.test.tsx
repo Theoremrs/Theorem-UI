@@ -117,6 +117,69 @@ test('Why and Used in read in words, open every justification, and link the draf
   expect(container.querySelector('a[href*="draft"]')).not.toBeNull()
 })
 
+test('evidence and uses link to what the server names, and stay plain text otherwise', async () => {
+  const base = sampleAssessment()
+  const use = {
+    usedAt: '2026-11-26T15:00:00Z',
+    revisionUsed: 1,
+    stale: false,
+    summary: 'Answered what was due.',
+  }
+  const belief = sampleAssessment({
+    justifications: [
+      {
+        ...base.justifications[0]!,
+        premises: [
+          {
+            ...base.justifications[0]!.premises[0]!,
+            source: { threadId: 'thread-7', label: 'Planning chat' },
+          },
+          {
+            evidenceId: 'E4',
+            originFamily: 'note',
+            sourceRef: 'mail:nov28',
+            speaker: 'Noor',
+          },
+        ],
+      },
+    ],
+    uses: [
+      {
+        ...use,
+        useId: 'u1',
+        targetKind: 'response',
+        targetId: 'response:1',
+        threadId: 'thread-9',
+        runId: 'run-3',
+      },
+      { ...use, useId: 'u2', targetKind: 'response', targetId: 'response:2' },
+      {
+        ...use,
+        useId: 'u3',
+        targetKind: 'draft',
+        targetId: 'draft:noor-1',
+        title: 'Note to Noor',
+      },
+    ],
+  })
+  stubTheorem(({ url }) =>
+    url.pathname.includes('/explain/') ? belief : undefined,
+  )
+  const { container } = await open()
+  await waitFor(() => buttonNamed(container, 'Why'))
+  await section(container, 'Why')
+  await waitFor(() => container.querySelector('a[href="/c/thread-7"]'))
+  expect(container.textContent).toContain('mail:nov28')
+  expect(container.querySelectorAll('a[href^="/c/"]')).toHaveLength(1)
+  await section(container, 'Used in')
+  await waitFor(() => container.querySelector('a[href="/c/thread-9"]'))
+  expect(
+    container.querySelector('a[href="/settings/observe/runs/run-3"]'),
+  ).not.toBeNull()
+  expect(container.querySelectorAll('a[href^="/c/response"]')).toHaveLength(0)
+  expect(container.textContent).toContain('Open draft: Note to Noor')
+})
+
 test('E-03 and E-04: "as of" a day asks for that day, says so, and History asks for the same', async () => {
   const seen = stubTheorem(({ url }) => {
     if (url.pathname.includes('/explain/')) return sampleAssessment()

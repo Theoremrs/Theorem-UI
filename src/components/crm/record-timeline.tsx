@@ -127,6 +127,8 @@ function ChangeItem({
   return (
     <li className={ITEM}>
       <div className="min-w-0 flex-1">
+        {/* Not the decision about a belief, which has its own entry. */}
+        <Tag variant="outline">Field edit</Tag>
         <ChangeWords change={change} type={type} />
         <p className="text-xs leading-5 text-ink-muted tabular-nums">
           <time dateTime={new Date(change.atMs).toISOString()}>
@@ -183,7 +185,10 @@ function ActivityItem({
           {change ? `Edited ${WHEN.format(change.atMs)} · ` : ''}
           Recorded {WHEN.format(time(entry.recordedAt))}
         </p>
-        <StaleDrafts draftIds={entry.staleDraftIds} />
+        <StaleDrafts
+          draftIds={entry.staleDraftIds}
+          about={`${predicateWords(entry.predicate)}, ${formatDay(entry.recordedAt)}`}
+        />
         <Button
           size="xs"
           variant="ghost"

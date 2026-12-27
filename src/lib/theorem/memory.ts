@@ -487,6 +487,17 @@ export interface BeliefCrmFieldRef {
   stale: boolean
 }
 
+/**
+ * Where a piece of evidence came from, naming only what this person may open.
+ * Absent until the server sends it, and for what is gone.
+ */
+export interface EvidenceSource {
+  connectionId?: string
+  recordId?: string
+  threadId?: string
+  label: string
+}
+
 export interface BeliefPremise {
   evidenceId: string
   originFamily: string
@@ -494,6 +505,7 @@ export interface BeliefPremise {
   quote?: string
   speaker: string
   occurredAt?: string
+  source?: EvidenceSource
 }
 
 export interface BeliefJustification {
@@ -517,6 +529,11 @@ export interface BeliefUse {
   revisionUsed: number
   stale: boolean
   summary: string
+  /** Where a response was given, and by which run. */
+  threadId?: string
+  runId?: string
+  /** A draft's title. */
+  title?: string
 }
 
 export interface BeliefAssessmentView {
@@ -662,6 +679,7 @@ export interface DiscoveryCitation {
   evidenceId: string
   quote: string
   occurredAt?: string
+  source?: EvidenceSource
 }
 
 export interface DiscoveryDependentIssue {

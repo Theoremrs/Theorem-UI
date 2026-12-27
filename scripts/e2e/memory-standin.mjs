@@ -112,6 +112,8 @@ const seedSources = () => [
 
 const premise = (evidenceId, speaker, sourceRef, quote, occurredAt) => ({
   evidenceId, originFamily: `family:${evidenceId}`, sourceRef, quote, speaker, occurredAt,
+  // The coming evidence source: only for what a seeded connection holds, so no link is dead.
+  ...(sourceRef === 'Claude Code session' && { source: { connectionId: 'src:standin-claude', label: 'Claude Code sessions' } }),
 })
 
 function belief(over) {
@@ -156,7 +158,7 @@ const seedBeliefs = () => [
     ],
     contradictions: [{ evidenceId: 'ev:1', kind: 'contradicts', summary: 'An earlier note said Wednesday, Dec 2.' }],
     uses: [
-      { useId: 'use:1', targetKind: 'draft', targetId: 'draft:standin-noor', usedAt: '2026-11-26T16:00:00Z', revisionUsed: 1, stale: true, summary: 'Unsent note to Noor that says Wednesday.' },
+      { useId: 'use:1', targetKind: 'draft', targetId: 'draft:standin-noor', usedAt: '2026-11-26T16:00:00Z', revisionUsed: 1, stale: true, summary: 'Unsent note to Noor that says Wednesday.', title: 'Note to Noor' },
       { useId: 'use:2', targetKind: 'response', targetId: 'response:standin', usedAt: '2026-11-26T15:00:00Z', revisionUsed: 1, stale: false, summary: 'Answered what was due this week.' },
     ],
   }),
@@ -462,7 +464,7 @@ const discover = ({ question }) => ({
   kind: /major|university|degree/i.test(question) ? 'abstain' : 'conjecture',
   coveredInterval: { start: '2026-09-01', end: '2026-12-24' },
   missingContexts: ['Sessions from before September'],
-  citations: [{ evidenceId: 'ev:9', quote: 'Keep the review short.', occurredAt: '2026-11-18' }],
+  citations: [{ evidenceId: 'ev:9', quote: 'Keep the review short.', occurredAt: '2026-11-18', source: { connectionId: 'src:standin-claude', label: 'Claude Code sessions' } }],
   counterexamples: ['A long exploratory design session on Nov 18'],
   rivalExplanations: ['A deadline that week'],
   suggestedExperiment: 'Ask for one long review and see whether it helps',
