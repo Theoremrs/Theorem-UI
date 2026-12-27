@@ -2,7 +2,7 @@
 import type { AssistantRuntime } from '@assistant-ui/react'
 import { TheoremError } from '@theoremharness/sdk'
 import { create } from 'zustand'
-import { cachedCsrfToken, subscribeSessionOwner } from './client'
+import { cachedCsrfToken, subscribeOwnerChange } from './client'
 import { closeIncognitoSession } from './memory'
 import { dismissRunInput, useRunInputs } from './run-input-store'
 import type { ForkIsolationMode } from './memory'
@@ -236,7 +236,6 @@ export function bindIncognitoExit(
 
 let heldCsrfToken: string | undefined
 let watchingLifecycle = false
-let knownOwnerKey: string | undefined
 
 /** Page close and an account change end every session held; neither can wait for an answer. */
 function endAllIncognitoSessions(keepalive: boolean): void {
@@ -256,13 +255,7 @@ function watchIncognitoLifecycle(): void {
   watchingLifecycle = true
   // The client forgets its CSRF token on this event, so the one held here is what leaves with the page.
   window.addEventListener('pagehide', () => endAllIncognitoSessions(true))
-  subscribeSessionOwner((owner) => {
-    const key = owner ? `${owner.tenantId}:${owner.principalId}` : undefined
-    if (knownOwnerKey !== undefined && key !== knownOwnerKey) {
-      endAllIncognitoSessions(false)
-    }
-    knownOwnerKey = key
-  })
+  subscribeOwnerChange(() => endAllIncognitoSessions(false))
 }
 
 function markIncognitoSessionLive(threadKey: string): void {

@@ -1,7 +1,7 @@
 // SOURCING: zustand, as ./exploration-store: what a person has open, held above the Index's desktop and phone layouts, in memory only
 import { useCallback } from 'react'
 import { create } from 'zustand'
-import { subscribeSessionOwner } from '@/lib/theorem/client'
+import { subscribeOwnerChange } from '@/lib/theorem/client'
 
 const useHeldStore = create<{ held: Readonly<Record<string, unknown>> }>(() => ({
   held: {},
@@ -50,8 +50,4 @@ export const releaseUnder = (prefix: string) =>
 export const releaseAll = () => useHeldStore.setState({ held: {} })
 
 // One person's open work is not the next one's.
-queueMicrotask(() =>
-  subscribeSessionOwner((owner) => {
-    if (!owner) releaseAll()
-  }),
-)
+queueMicrotask(() => subscribeOwnerChange(() => releaseAll()))

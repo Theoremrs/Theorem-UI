@@ -1,6 +1,6 @@
 // SOURCING: zustand, as lib/theorem/memory-session holds Incognito: the open questions about one's history, in memory only
 import { create } from 'zustand'
-import { subscribeSessionOwner } from '@/lib/theorem/client'
+import { subscribeOwnerChange } from '@/lib/theorem/client'
 import type { DiscoveryQueryResponse } from '@/lib/theorem/memory'
 
 /** A question about the person's own history, and what came back. */
@@ -41,8 +41,4 @@ export const useExplorations = create<{
 }))
 
 // One person's questions are not the next one's.
-queueMicrotask(() =>
-  subscribeSessionOwner((owner) => {
-    if (!owner) useExplorations.setState({ byId: {} })
-  }),
-)
+queueMicrotask(() => subscribeOwnerChange(() => useExplorations.setState({ byId: {} })))

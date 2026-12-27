@@ -137,6 +137,20 @@ export function subscribeSessionOwner(listener: (owner: SessionOwner | null) => 
   return () => { sessionOwnerListeners.delete(listener) }
 }
 
+/**
+ * Tells when the signed-in owner stops being who it was: another account, or
+ * nobody. What one person had open is not the next one's.
+ */
+export function subscribeOwnerChange(listener: () => void): () => void {
+  let known: string | undefined
+  return subscribeSessionOwner((owner) => {
+    const key = owner ? `${owner.tenantId}:${owner.principalId}` : undefined
+    const changed = known !== undefined && key !== known
+    known = key
+    if (changed) listener()
+  })
+}
+
 export function isCurrentBootstrap(session: Theorem.Bootstrap): boolean {
   return session === authoritativeBootstrap
 }
