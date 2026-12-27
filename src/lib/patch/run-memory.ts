@@ -62,8 +62,11 @@ export function readRunMemory(
         : undefined
       // A grant covered a request pressed in an earlier session: it never starts spending
       // by itself on reopening. The card offers Approve and run instead.
+      // Nor does it carry on to the block after it: that run would be a paid one nobody pressed
+      // in this session. The finished picture is still collected; what follows is pressed.
       if (read) {
         delete read.granted
+        delete read.continuationTargetId
         memory.pending[nodeId] = read
       }
     }

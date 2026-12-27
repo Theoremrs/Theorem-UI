@@ -184,6 +184,42 @@ describe('U3: the store remembers across a closed tab', () => {
     expect(third.getState().pendingPrograms.edit?.runId).toBe('run-4')
   })
 
+  test('X2: pictures kept before the tab closed are not offered to keep again', async () => {
+    const first = await open(ALICE)
+    first.getState().setPendingProgram('edit', { ...running, state: 'failed' })
+    expect(first.getState().claimKept('edit', 'run-1')).toBe(true)
+    expect(first.getState().claimKept('edit', 'run-1')).toBe(false)
+    first.getState().dispose()
+
+    const second = await open(ALICE)
+    expect(second.getState().pendingPrograms.edit?.state).toBe('failed')
+    expect(second.getState().claimKept('edit', 'run-1')).toBe(false)
+  })
+
+  test('X2: a restored failed run that was never kept can still be kept, once', async () => {
+    const first = await open(ALICE)
+    first.getState().setPendingProgram('edit', { ...running, state: 'failed' })
+    first.getState().dispose()
+    const second = await open(ALICE)
+    expect(second.getState().claimKept('edit', 'run-1')).toBe(true)
+    expect(second.getState().claimKept('edit', 'run-1')).toBe(false)
+  })
+
+  test('X3: nothing restored carries a continuation, so a restored run never starts the block after it', async () => {
+    const first = await open(ALICE)
+    first.getState().setPendingProgram('edit', {
+      ...running,
+      continuationTargetId: 'compare',
+    })
+    first.getState().dispose()
+    const second = await open(ALICE)
+    expect(second.getState().pendingPrograms.edit?.runId).toBe('run-1')
+    expect(second.getState().pendingPrograms.edit?.continuationTargetId).toBeUndefined()
+    // What this session pressed keeps its continuation.
+    second.getState().setPendingProgram('edit', { ...running, continuationTargetId: 'compare' })
+    expect(second.getState().pendingPrograms.edit?.continuationTargetId).toBe('compare')
+  })
+
   test('with no signed-in owner nothing is written', async () => {
     const first = await open(null)
     first.getState().setPendingProgram('edit', running)

@@ -1282,8 +1282,13 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
 
       claimKept(nodeId, runId) {
         const key = `${nodeId}:${runId}`
-        if (get().keptRuns[key]) return false
+        const pending = get().pendingPrograms[nodeId]
+        // What was kept is written on the entry, so it holds after the tab is closed too.
+        if (get().keptRuns[key] || (pending?.runId === runId && pending.kept))
+          return false
         set({ keptRuns: { ...get().keptRuns, [key]: true } })
+        if (pending?.runId === runId)
+          get().setPendingProgram(nodeId, { ...pending, kept: true })
         return true
       },
 

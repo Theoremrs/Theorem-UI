@@ -309,7 +309,12 @@ export function NodeProgramApproval({
   const failure = runFailureWords(result.data?.settlement)
   // Kept once, whichever card (block or inspector) the person presses it on.
   const keptKey = `${patchNodeId}:${runId ?? ''}`
-  const kept = usePatch((state) => Boolean(state.keptRuns[keptKey]))
+  const kept = usePatch(
+    (state) =>
+      Boolean(state.keptRuns[keptKey]) ||
+      (state.pendingPrograms[patchNodeId]?.runId === runId &&
+        state.pendingPrograms[patchNodeId]?.kept === true),
+  )
   const keep = () => {
     if (!runId || !store.getState().claimKept(patchNodeId, runId)) return
     canvas?.keep(patchNodeId, made)

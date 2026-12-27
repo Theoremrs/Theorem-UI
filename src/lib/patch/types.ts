@@ -339,6 +339,8 @@ export type PendingProgramRun = {
   outputs: Array<ProgramOutput>
   effects: Array<EffectQuote>
   granted?: boolean
+  /** The pictures a failed batch made were kept on the canvas: kept once, also after reopening. */
+  kept?: boolean
   /** Downstream patch node originally targeted for execution, to continue after adoption. */
   continuationTargetId?: string
   /** The step of a multi-step run whose picture belongs on this block. */
@@ -397,6 +399,7 @@ export function readPendingProgramRun(
       ? (record.effects as Array<EffectQuote>)
       : [],
     ...(typeof record.granted === 'boolean' ? { granted: record.granted } : {}),
+    ...(record.kept === true ? { kept: true } : {}),
     ...(typeof record.continuationTargetId === 'string'
       ? { continuationTargetId: record.continuationTargetId }
       : {}),
