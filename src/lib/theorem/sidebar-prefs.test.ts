@@ -80,6 +80,43 @@ describe('session types', () => {
 })
 
 describe('composable sidebar rowLayout persistence', () => {
+  test('a layout stored before the marks had a column of their own is still read', async () => {
+    const { readStoredRowLayout } = await import('./sidebar-prefs')
+    const { DEFAULT_SIDEBAR_ROW_LAYOUT } = await import('./thread-row-layout')
+    const first = {
+      top: [
+        'projectName',
+        { id: 'environment', form: 'wide' },
+        'spacer',
+        'outputs',
+      ],
+      middle: [{ id: 'title', form: 'truncate' }],
+      bottom: [
+        'provider',
+        { id: 'branch', form: 'wide' },
+        'subagents',
+        'spacer',
+        'time',
+      ],
+      hidden: ['projectIcon'],
+      keepLines: [],
+    }
+    // Never changed: it follows the new default.
+    expect(readStoredRowLayout(first)).toBe(DEFAULT_SIDEBAR_ROW_LAYOUT)
+    // Arranged by hand: it stays as it was, with the status its time stood for.
+    const arranged = readStoredRowLayout({ ...first, bottom: ['time'] })
+    const ids = (tokens: ReadonlyArray<{ id: string }>) => tokens.map((t) => t.id)
+    expect(ids(arranged.start)).toEqual(['status'])
+    expect(ids(arranged.top)).toEqual([
+      'projectName',
+      'environment',
+      'spacer',
+      'outputs',
+    ])
+    expect(ids(arranged.bottom)).toEqual(['time'])
+    expect(ids(arranged.hidden)).toContain('provider')
+  })
+
   test('useSidebarPrefs updates and resets rowLayout cleanly', async () => {
     const { useSidebarPrefs } = await import('./sidebar-prefs')
     const { moveSidebarRowToken, DEFAULT_SIDEBAR_ROW_LAYOUT } = await import(
@@ -99,5 +136,162 @@ describe('composable sidebar rowLayout persistence', () => {
     expect(useSidebarPrefs.getState().rowLayout).toEqual(
       DEFAULT_SIDEBAR_ROW_LAYOUT,
     )
+  })
+
+  test('isFirstRowLayout is insensitive to JSON key order and structural default checks survive reload', async () => {
+    const { readStoredRowLayout } = await import('./sidebar-prefs')
+    const {
+      DEFAULT_SIDEBAR_ROW_LAYOUT,
+      isDefaultSidebarRowLayout,
+      resolveSidebarRowLayout,
+      serializeSidebarRowLayout,
+    } = await import('./thread-row-layout')
+
+    // Reordered keys in the legacy first layout still match as untouched default.
+    const reorderedFirst = {
+      keepLines: [],
+      hidden: ['projectIcon'],
+      bottom: [
+        'provider',
+        { form: 'wide', id: 'branch' },
+        'subagents',
+        'spacer',
+        'time',
+      ],
+      middle: [{ form: 'truncate', id: 'title' }],
+      top: [
+        'projectName',
+        { form: 'wide', id: 'environment' },
+        'spacer',
+        'outputs',
+      ],
+    }
+    expect(readStoredRowLayout(reorderedFirst)).toBe(DEFAULT_SIDEBAR_ROW_LAYOUT)
+
+    // Freshly resolved clone of default layout is recognized structurally.
+    const cloned = resolveSidebarRowLayout(
+      serializeSidebarRowLayout(DEFAULT_SIDEBAR_ROW_LAYOUT),
+    )
+    expect(isDefaultSidebarRowLayout(cloned)).toBe(true)
+  })
+
+  test('synced sidebar preferences round-trip cleanly across sessions and sanitize corrupt entries', async () => {
+    const {
+      buildSyncedSidebarPrefs,
+      readSyncedSidebarPrefs,
+      sanitizeSections,
+      useSidebarPrefs,
+    } = await import('./sidebar-prefs')
+    const { moveSidebarRowToken, setSidebarRowItemShown } = await import(
+      './thread-row-layout'
+    )
+
+    // Customize everything: sections, remembered row layout, end lane, appearance, expansion state, shell slice.
+    let customLayout = moveSidebarRowToken(
+      useSidebarPrefs.getState().rowLayout,
+      'machine',
+      'end',
+      0,
+    )
+    customLayout = setSidebarRowItemShown(customLayout, 'machine', false)
+
+    useSidebarPrefs.setState({
+      pins: [{ kind: 'thread', id: 't-1' }],
+      sessionTypes: { 't-1': 'coding' },
+      customTypes: [
+        { id: 'ops', label: 'Ops', mark: 'cog-file', builtIn: false },
+      ],
+      rowLayout: customLayout,
+      sections: [
+        {
+          id: 'threads',
+          module: 'theorem.organize.threads',
+          config: { group: 'machine', sort: 'recent', limit: '8' },
+        },
+        { id: 'pinned', module: 'theorem.organize.pinned', hidden: true },
+      ],
+      knownSectionModules: [
+        'theorem.organize.open',
+        'theorem.organize.pinned',
+        'theorem.organize.threads',
+        'theorem.organize.settled',
+      ],
+      density: 'comfortable',
+      titleWeight: 'medium',
+      letterSpacing: 'normal',
+      contextThresholds: { warn: 60, critical: 85 },
+      machineLabels: { local: 'Mac Studio', hosted: 'Cloud Runner' },
+      expandedThreads: { 't-parent': false },
+      expandedLists: { 'rows:project-a': true },
+      codeTab: 'review',
+    })
+
+    const payload = buildSyncedSidebarPrefs(useSidebarPrefs.getState(), {
+      organizeOpen: { 'project:a': true, 'group:machine:local:named:Mac': false },
+      projectOrder: ['project-b', 'project-a'],
+      panelWidth: 296,
+      panelCollapsed: { chat: false, code: true },
+    })
+
+    const restored = readSyncedSidebarPrefs(JSON.parse(JSON.stringify(payload)))
+    expect(restored).toBeDefined()
+    expect(restored!.prefs.density).toBe('comfortable')
+    expect(restored!.prefs.titleWeight).toBe('medium')
+    expect(restored!.prefs.letterSpacing).toBe('normal')
+    expect(restored!.prefs.contextThresholds).toEqual({ warn: 60, critical: 85 })
+    expect(restored!.prefs.machineLabels).toEqual({
+      local: 'Mac Studio',
+      hosted: 'Cloud Runner',
+    })
+    expect(restored!.prefs.expandedThreads).toEqual({ 't-parent': false })
+    expect(restored!.prefs.expandedLists).toEqual({ 'rows:project-a': true })
+    expect(restored!.prefs.codeTab).toBe('review')
+    expect(restored!.prefs.rowLayout?.remembered?.machine?.line).toBe('end')
+    expect(restored!.shell).toEqual({
+      organizeOpen: { 'project:a': true, 'group:machine:local:named:Mac': false },
+      projectOrder: ['project-b', 'project-a'],
+      panelWidth: 296,
+      panelCollapsed: { chat: false, code: true },
+    })
+
+    // Corrupt entries in stored sections are dropped safely.
+    expect(
+      sanitizeSections([
+        null,
+        { id: '', module: 'x' },
+        { id: 'ok', module: 'm.1', hidden: true },
+        { id: 'ok', module: 'm.dup' },
+      ]),
+    ).toEqual([{ id: 'ok', module: 'm.1', hidden: true }])
+
+    // A remembered-only rowLayout counts as custom sidebar state for server sync.
+    const { hasCustomSidebarState } = await import('./sidebar-prefs')
+    useSidebarPrefs.getState().resetAllCustomization()
+    useSidebarPrefs.setState({
+      pins: [],
+      sessionTypes: {},
+      customTypes: [],
+      expandedThreads: {},
+      expandedLists: {},
+      codeTab: 'sessions',
+      rowLayout: customLayout,
+    })
+    expect(
+      hasCustomSidebarState(useSidebarPrefs.getState(), {
+        organizeOpen: {},
+        projectOrder: [],
+        panelCollapsed: {},
+      }),
+    ).toBe(true)
+
+    useSidebarPrefs.getState().resetAllCustomization()
+    useSidebarPrefs.setState({
+      pins: [],
+      sessionTypes: {},
+      customTypes: [],
+      expandedThreads: {},
+      expandedLists: {},
+      codeTab: 'sessions',
+    })
   })
 })
