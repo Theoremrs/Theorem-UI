@@ -37,6 +37,7 @@ import {
   useDelegationDock,
   useLiveDelegation,
   useSpecialistRun,
+  visibleText,
 } from '@/lib/theorem/delegations'
 import { useSpecialistAppRequests } from '@/lib/blocks/app-operations'
 import { useSpecialistPythonRequests } from '@/lib/python/operations'
@@ -743,24 +744,40 @@ const OUTCOME_LABELS = {
   closed_incomplete: 'Closed incomplete',
 } as const
 
-const ReviewCard: DataMessagePartComponent = ({ data }) => {
+export const ReviewCard: DataMessagePartComponent = ({ data }) => {
   const review = readReview(data)
   if (!review) return null
   const troubledAdmissions = review.admissions.filter((a) =>
     troubled(a.admission),
   )
+  const notCommitted = review.notCommitted ?? []
+  const roleLabels = new Map<string, string>()
+  for (const verdict of review.verdicts) {
+    const label = verdict.roleLabel?.trim()
+    if (label) roleLabels.set(verdict.delegationId, visibleText(label))
+  }
   return (
     <CollapsibleRoot
       data-slot="theorem-review-card"
       className={cn(card, liveEnter)}
     >
-      <CollapsibleTrigger className="flex items-center gap-3 p-4 text-start">
+      <CollapsibleTrigger className="flex w-full items-center gap-3 p-4 text-start">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-raised text-ink-muted">
-          <Icon.Eye className="size-5" />
+          <Icon.Eye aria-hidden="true" className="size-5" />
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-sm font-medium">
-            {OUTCOME_LABELS[review.intentOutcome]}
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-medium">
+              {OUTCOME_LABELS[review.intentOutcome]}
+            </span>
+            {notCommitted.length > 0 && (
+              <span
+                data-slot="theorem-review-uncommitted-notice"
+                className="shrink-0 rounded-sm bg-ochre-container px-1.5 py-0.5 text-[11px] font-medium text-ochre-ink"
+              >
+                Changes kept on disk without a commit
+              </span>
+            )}
           </span>
           <span className="line-clamp-2 text-sm text-ink-muted">
             {review.summary}
@@ -788,6 +805,33 @@ const ReviewCard: DataMessagePartComponent = ({ data }) => {
                 </li>
               ))}
             </ul>
+          </Section>
+        )}
+        {notCommitted.length > 0 && (
+          <Section title="Not committed">
+            <ul className="flex flex-col gap-1.5 text-sm">
+              {notCommitted.map((entry, index) => {
+                const roleLabel = roleLabels.get(entry.delegationId)
+                return (
+                  <li
+                    key={`${entry.delegationId}:${index}`}
+                    className="leading-6 break-words"
+                  >
+                    {roleLabel && (
+                      <span className="font-medium">{roleLabel}: </span>
+                    )}
+                    <span className="text-ink-muted">
+                      {visibleText(entry.reason)}
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+            <p className="text-sm">
+              These changes are still in this run's working copy on the server,
+              but they are not in a commit. Commit them there, or ask whoever
+              runs the server to.
+            </p>
           </Section>
         )}
         {troubledAdmissions.length > 0 && (

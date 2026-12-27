@@ -37,9 +37,19 @@ export type IntentPart = Theorem.IntentPart
 /** The resources a delegation adds to Theorem's reference vocabulary. */
 export type DelegationResource = Theorem.DelegationResource
 
-/** A review decision. Verdicts name the judged role once Theorem's contract carries it. */
+/** An accepted change a managed checkout kept on disk without committing. */
+export type ReviewNotCommittedEntry = {
+  delegationId: string
+  reason: string
+}
+
+/**
+ * A review decision. Verdicts name the judged role once Theorem's contract
+ * carries it, and `notCommitted` lists accepted changes kept without a commit.
+ */
 export type ReviewPart = Omit<Theorem.ReviewPart, 'verdicts'> & {
   verdicts: (Theorem.ReviewPart.Verdicts.Item & { roleLabel?: string })[]
+  notCommitted?: ReviewNotCommittedEntry[]
 }
 
 /** A context reference to a delegation or one of its changes. */
@@ -47,11 +57,38 @@ export type DelegationReference = Omit<TheoremContextReference, 'location'> & {
   location: { resource: DelegationResource; range?: TheoremRange }
 }
 
+function readNotCommitted(
+  value: unknown,
+): ReviewNotCommittedEntry[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const entries: ReviewNotCommittedEntry[] = []
+  for (const item of value) {
+    if (
+      isRecord(item) &&
+      isString(item.delegationId) &&
+      isString(item.reason)
+    ) {
+      entries.push({
+        delegationId: item.delegationId,
+        reason: item.reason,
+      })
+    }
+  }
+  return entries
+}
+
 export function readReview(data: unknown): ReviewPart | undefined {
   if (!isRecord(data)) return undefined
-  return isString(data.reviewId) && Array.isArray(data.verdicts)
-    ? (data as unknown as ReviewPart)
-    : undefined
+  if (!isString(data.reviewId) || !Array.isArray(data.verdicts))
+    return undefined
+  const review = data as unknown as ReviewPart
+  if (!('notCommitted' in data) || data.notCommitted === undefined) {
+    return review
+  }
+  return {
+    ...review,
+    notCommitted: readNotCommitted(data.notCommitted),
+  }
 }
 
 export function readIntent(data: unknown): IntentPart | undefined {
@@ -85,6 +122,21 @@ export function plainObjective(objective: string): string {
     .replace(/\s+([.,;:])/g, '$1')
     .replace(/\s{2,}/g, ' ')
     .trim()
+}
+
+const UNSAFE_DISPLAY_CHARS = /[\p{Cc}\p{Cf}\u2028\u2029]/gu
+
+/**
+ * Escapes ASCII/C1 control characters and Unicode bidi/format characters as
+ * visible `\uXXXX` sequences so diagnostic text cannot hide or reorder content.
+ */
+export function visibleText(text: string): string {
+  return text.replace(UNSAFE_DISPLAY_CHARS, (char) => {
+    const code = char.codePointAt(0)
+    if (code === undefined) return ''
+    const hex = code.toString(16).toUpperCase()
+    return code <= 0xffff ? `\\u${hex.padStart(4, '0')}` : `\\u{${hex}}`
+  })
 }
 
 /** States in which the specialist has not settled yet. */
