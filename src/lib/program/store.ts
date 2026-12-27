@@ -180,20 +180,23 @@ type ProgramDoc = {
 export const AFFORDANCE_BLOCK = 'theorem.affordance'
 
 /**
- * Choosing an affordance declares it in the program's environment, where nested programs
- * have to find it. A binding named after an affordance no node runs any more goes with it.
+ * Every affordance a node runs is declared in the program's environment: a graph made from
+ * another, as every starter's is, runs only what is declared, and nested programs look there
+ * too. A binding named after an affordance no node runs any more goes with it.
  */
 function withChosenBindings(program: ProgramDefinition): ProgramDefinition {
   const chosen = new Set(
     program.nodes.flatMap((node) =>
-      node.kind === 'stochastic' &&
-      node.block_id === AFFORDANCE_BLOCK &&
-      node.affordance_id !== AFFORDANCE_BLOCK
+      node.kind === 'stochastic' && node.affordance_id !== AFFORDANCE_BLOCK
         ? [node.affordance_id]
         : [],
     ),
   )
-  const kept = program.environment.bindings.filter(
+  // An older saved graph can come without one.
+  const environment = (
+    program as { environment?: ProgramDefinition['environment'] }
+  ).environment
+  const kept = (environment?.bindings ?? []).filter(
     (binding) =>
       binding.engine_id !== binding.affordance_id ||
       chosen.has(binding.engine_id),
@@ -204,7 +207,7 @@ function withChosenBindings(program: ProgramDefinition): ProgramDefinition {
     .map((id) => ({ engine_id: id, affordance_id: id, params: {} }))
   return {
     ...program,
-    environment: { ...program.environment, bindings: [...kept, ...added] },
+    environment: { ...environment, bindings: [...kept, ...added] },
   }
 }
 
@@ -1335,21 +1338,25 @@ export async function insertNode(
     to_node: edge.to_node === node.id ? placed.id : edge.to_node,
   }))
   useProgramDoc.setState({
-    ...edited(doc, {
-      ...doc.program,
-      nodes: [...doc.program.nodes, placed],
-      edges: [
-        ...doc.program.edges.filter(
-          (edge) =>
-            edge.id !== connect.replacing &&
-            !wires.some(
-              (next) =>
-                next.to_node === edge.to_node && next.to_port === edge.to_port,
-            ),
-        ),
-        ...wires,
-      ],
-    }),
+    ...edited(
+      doc,
+      withChosenBindings({
+        ...doc.program,
+        nodes: [...doc.program.nodes, placed],
+        edges: [
+          ...doc.program.edges.filter(
+            (edge) =>
+              edge.id !== connect.replacing &&
+              !wires.some(
+                (next) =>
+                  next.to_node === edge.to_node &&
+                  next.to_port === edge.to_port,
+              ),
+          ),
+          ...wires,
+        ],
+      }),
+    ),
     verdicts: { ...doc.verdicts, ...judged.verdicts },
     positions: { ...doc.positions, [placed.id]: at },
     selected: placed.id,

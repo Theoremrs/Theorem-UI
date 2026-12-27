@@ -178,3 +178,44 @@ describe('MM-01: Undo / Redo transaction boundaries and branch invalidation', ()
     expect(useProgramDoc.getState().program?.nodes.length).toBe(2)
   })
 })
+
+const QUICKJS_ENTRY: CatalogEntry = {
+  ...EDIT_IMAGE_ENTRY,
+  id: 'theorem.code.quickjs',
+  group: 'authoring',
+  class_name: 'QuickJS',
+  input_ports: [{ id: 'input', shape_id: 'theorem.value.v1' }],
+  output_ports: [{ id: 'output', shape_id: 'theorem.value.v1' }],
+}
+
+describe('the engines a graph declares', () => {
+  const declared = () =>
+    useProgramDoc
+      .getState()
+      .program?.environment.bindings.map((binding) => binding.engine_id)
+
+  it('follow the blocks that run them, so a graph made from a starter runs', async () => {
+    useProgramDoc.getState().open(
+      {
+        node_id: 'program-draft:test:made-from-a-starter',
+        content_id: 'sha256:rev-0',
+        program: {
+          ...baseProgram(),
+          parent_program_id: 'program:sha256:starter',
+        },
+        layout: {},
+      },
+      {},
+    )
+    await insertNode(QUICKJS_ENTRY, { x: 0, y: 0 })
+    expect(declared()).toEqual(['theorem.code.quickjs'])
+
+    // Another block goes; the cell still runs, and is still declared.
+    useProgramDoc.getState().removeNode('img-1')
+    expect(declared()).toEqual(['theorem.code.quickjs'])
+
+    const cell = useProgramDoc.getState().program?.nodes[0]?.id
+    useProgramDoc.getState().removeNode(cell!)
+    expect(declared()).toEqual([])
+  })
+})

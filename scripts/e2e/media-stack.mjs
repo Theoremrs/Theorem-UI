@@ -379,8 +379,18 @@ export async function startStandIns() {
  * the name the stand-ins are reached by. With `live` the engine is given a real provider
  * instead of the stand-ins: `live.env` goes to the engine and to no other process, and
  * `live.chat` is the catalog row (and `live.chatModel` its `provider/model`) it chats with.
+ *
+ * `env` adds to what the engine alone is given, such as where a local tool is. The object is
+ * read at each start, so a script can take a tool away and start the engine again.
  */
-export async function startStack({ name, serverPort, uiPort, chat, outbound }) {
+export async function startStack({
+  name,
+  serverPort,
+  uiPort,
+  chat,
+  outbound,
+  env = {},
+}) {
   const say = console.log
   const label = chat
     ? 'stand-in provider and chat model |'
@@ -488,7 +498,7 @@ export async function startStack({ name, serverPort, uiPort, chat, outbound }) {
     })
   }
   const startServer = async () => {
-    const server = start('server', binary, [], serverEnv)
+    const server = start('server', binary, [], { ...serverEnv, ...env })
     await answering(`http://127.0.0.1:${SERVER_PORT}/`)
     return server
   }
