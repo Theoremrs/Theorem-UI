@@ -1011,3 +1011,42 @@ fn a_rows_state_is_in_its_title_and_nothing_is_drawn_at_the_edge() {
         "a tag alone is not bold"
     );
 }
+
+#[test]
+fn an_agent_cannot_raise_the_delete_thread_question_and_the_person_can() {
+    let mut r = Rig::new(&[]);
+    r.select(PLAIN);
+    let fx = update(
+        &mut r.m,
+        Msg::Action {
+            id: ActionId::new("threads.delete"),
+            actor: Actor::Agent { run_id: "r".into() },
+        },
+    );
+    assert!(fx.is_empty());
+    assert!(matches!(
+        r.m.take_notice(),
+        Some(theorem_workbench_core::Notice::Refused(
+            theorem_workbench_core::registry::Refusal::HumanOnly { .. }
+        ))
+    ));
+    assert!(r.node("confirm").is_none());
+    // The person's next Enter opens the thread rather than confirming a delete.
+    let fx = r.key(Key::Enter);
+    assert!(!kinds(&fx).contains(&"delete"), "{fx:?}");
+
+    // In the same fixture, the person can still raise and confirm delete.
+    action(&mut r.m, "threads.focus");
+    r.select(PLAIN);
+    let fx = update(
+        &mut r.m,
+        Msg::Action {
+            id: ActionId::new("threads.delete"),
+            actor: Actor::Human,
+        },
+    );
+    assert!(fx.is_empty());
+    assert!(r.node("confirm").is_some());
+    let fx = r.key(Key::Enter);
+    assert_eq!(kinds(&fx), vec!["delete"]);
+}

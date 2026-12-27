@@ -27,6 +27,7 @@ fn action(id: &str, enabled: bool, reason: Option<String>) -> NodeAction {
         enabled,
         reason: if enabled { None } else { reason },
         title: None,
+        human_only: false,
     }
 }
 

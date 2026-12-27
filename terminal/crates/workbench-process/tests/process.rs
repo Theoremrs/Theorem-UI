@@ -1083,18 +1083,30 @@ fn closing_the_pane_detaches_with_the_claim_and_never_ends() {
 }
 
 #[test]
-fn ending_asks_first_and_only_a_person_confirms() {
+fn ending_asks_first_and_only_a_person_asks_or_confirms() {
     let mut r = rig();
     r.live();
-    let act = |r: &mut Rig| {
+    let act = |r: &mut Rig, actor: Actor| {
         r.send(Msg::Action {
             id: ActionId::new("shell.end"),
-            actor: Actor::Agent { run_id: "r".into() },
+            actor,
         })
     };
-    // An agent asking only raises the question.
-    assert!(act(&mut r).is_empty());
-    assert!(act(&mut r).is_empty());
+    // An agent is refused human_only and raises no end question,
+    // so the person's next Enter does not end the process.
+    assert!(act(&mut r, Actor::Agent { run_id: "r".into() }).is_empty());
+    assert!(matches!(
+        r.m.take_notice(),
+        Some(theorem_workbench_core::Notice::Refused(
+            theorem_workbench_core::registry::Refusal::HumanOnly { .. }
+        ))
+    ));
+    assert!(!r.screen().contains("End process s1?"));
+    let fx = r.key(Key::Enter);
+    assert!(!kinds(&fx).contains(&"end"), "{fx:?}");
+
+    // In the same fixture, the person asks, cancels with Esc, then asks and confirms.
+    assert!(act(&mut r, Actor::Human).is_empty());
     assert!(r.screen().contains("End process s1?"));
     assert!(
         r.valid_tree()
@@ -1106,7 +1118,7 @@ fn ending_asks_first_and_only_a_person_confirms() {
     assert!(r.key(Key::Esc).is_empty());
     assert!(!r.screen().contains("End process s1?"));
     // A person asks, then confirms.
-    assert!(act(&mut r).is_empty());
+    assert!(act(&mut r, Actor::Human).is_empty());
     let fx = r.typed("y");
     assert_eq!(kinds(&fx), ["end"]);
     assert!(r.typed("n").is_empty(), "the program no longer takes keys");
@@ -1572,7 +1584,7 @@ fn the_screen_text_is_bounded_by_the_core() {
 // ---- actions ---------------------------------------------------------------------
 
 #[test]
-fn the_pane_registers_its_workflows_and_only_the_confirmation_is_human_only() {
+fn the_pane_registers_its_workflows_and_marks_human_only_actions() {
     let registry = {
         let mut reg = builtin::registry();
         extend_registry(&mut reg).unwrap();
@@ -1582,6 +1594,9 @@ fn the_pane_registers_its_workflows_and_only_the_confirmation_is_human_only() {
         assert!(registry.action(&ActionId::new(id)).is_some(), "{id}");
     }
     let human = |id: &str| registry.action(&ActionId::new(id)).unwrap().1.human_only;
+    assert!(human("shell.choose"));
+    assert!(human("shell.profiles"));
+    assert!(human("shell.end"));
     assert!(human("shell.end.confirm"));
     assert!(!human("shell.attach"));
     assert!(registry.action(&ActionId::new("shell.observe")).is_none());
@@ -1618,6 +1633,8 @@ fn an_agent_cannot_confirm_the_end_and_a_person_can_only_after_it_was_asked() {
     // Nothing asked yet: even a person's confirm emits nothing.
     assert!(act(&mut r, "shell.end.confirm", Actor::Human).is_empty());
     assert!(act(&mut r, "shell.end", agent.clone()).is_empty());
+    assert!(!r.screen().contains("End process s1?"));
+    assert!(act(&mut r, "shell.end", Actor::Human).is_empty());
     assert!(
         act(&mut r, "shell.end.confirm", agent).is_empty(),
         "refused for a model"

@@ -689,7 +689,8 @@ impl Panel for EditorPanel {
                 self.place_follow();
             }
             PanelMsg::Composition(event) => self.on_composition(event),
-            // Focus and the terminal's messages mean nothing to a document; the
+            PanelMsg::Focus(false) => self.compose(None),
+            // The terminal's messages mean nothing to a document; the
             // core adds messages over time, so the rest are ignored the same way.
             _ => {}
         }

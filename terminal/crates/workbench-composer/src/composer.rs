@@ -245,6 +245,13 @@ impl Composer {
         self.window_focused = focused;
     }
 
+    /// Drop any unfinished IME preedit without committing it (used when focus
+    /// leaves the composer so a composition cannot stay stuck).
+    pub fn cancel_composition(&mut self) {
+        self.preedit = None;
+        self.composing_early = None;
+    }
+
     pub fn set_reduced_motion(&mut self, reduced: bool) {
         self.reduced_motion = reduced;
     }

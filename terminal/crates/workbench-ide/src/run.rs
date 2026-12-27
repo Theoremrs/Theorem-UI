@@ -14,9 +14,9 @@
 //! only where the host left escape sequences in the text, and `ansi-to-tui` turns those into
 //! styles.
 //!
-//! Stopping is two steps. `run.stop` asks, and only `run.stop-confirm` (a human-only action,
-//! as discard is in Changes) sends the stop. Closing the panel sends nothing: the run lives
-//! in the host and the panel is only a view of it.
+//! Stopping is two steps. Both `run.stop` (which asks) and `run.stop-confirm` (which sends
+//! the stop) are human-only, as discard is in Changes. Closing the panel sends nothing: the
+//! run lives in the host and the panel is only a view of it.
 
 use std::collections::BTreeMap;
 
@@ -1009,6 +1009,7 @@ impl RunPanel {
             enabled: reason.is_none(),
             reason,
             title: None,
+            human_only: false,
         };
         let start = if !self.can_start {
             Some(self.unavailable_start())
@@ -1738,8 +1739,9 @@ pub(crate) fn kind() -> PanelKind {
     PanelKind::new(KIND)
 }
 
-/// The registry entries. Starting and polling are `Start`; stopping is a `Destroy` that asks,
-/// and its confirmation is human-only, so an agent can request a stop and never approve it.
+/// The registry entries. Starting and polling are `Start`; stopping asks first and both asking
+/// and confirming are human-only, so an agent cannot plant a question the person's next Enter
+/// would answer, nor approve it.
 pub(crate) fn descriptors() -> Vec<ActionDescriptor> {
     let local =
         |id: &str, title: &str| ActionDescriptor::local(id, title).requires(READ_CAPABILITY);
@@ -1750,7 +1752,8 @@ pub(crate) fn descriptors() -> Vec<ActionDescriptor> {
             .emits(EffectKind::RunStart),
         ActionDescriptor::new(actions::STOP, "Ask to stop the run", ActionIntent::Destroy)
             .requires(START_CAPABILITY)
-            .emits(EffectKind::RunStop),
+            .emits(EffectKind::RunStop)
+            .human_only(),
         ActionDescriptor::new(
             actions::STOP_CONFIRM,
             "Confirm the question the panel asked: stop the run",

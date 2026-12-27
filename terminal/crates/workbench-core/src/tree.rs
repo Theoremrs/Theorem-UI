@@ -126,6 +126,7 @@ pub fn semantics(model: &Model) -> SemanticTree {
                 enabled,
                 reason: (!enabled).then(|| "Already in that state".to_owned()),
                 title: None,
+                human_only: false,
             })
             .collect();
         root.children.push(node.id.clone());
@@ -314,6 +315,7 @@ fn group_nodes(model: &Model, group: &GroupFrame, cx: &ViewCtx, out: &mut Vec<No
                 enabled: true,
                 reason: None,
                 title: Some(label.to_owned()),
+                human_only: false,
             }];
             toolbar.children.push(button.id.clone());
             out.push(button);
@@ -372,7 +374,11 @@ fn title_actions(model: &Model, nodes: &mut [Node]) {
     use crate::presentation::{ACTION_PRESENTATION, ACTION_PRESENTATION_NEXT, PRESENTATION_USE};
     for node in nodes.iter_mut() {
         let name = node.name.clone();
-        for action in node.actions.iter_mut().filter(|a| a.title.is_none()) {
+        for action in &mut node.actions {
+            action.human_only = model.is_human_only_action(&action.id);
+            if action.title.is_some() {
+                continue;
+            }
             let id = action.id.as_str();
             let from =
                 |prefix: &str, verb: &str| id.starts_with(prefix).then(|| format!("{verb} {name}"));
@@ -406,6 +412,7 @@ fn tab_actions(panel: &PanelInstanceId) -> Vec<NodeAction> {
             enabled: true,
             reason: None,
             title: None,
+            human_only: false,
         })
         .collect()
 }
@@ -433,12 +440,14 @@ fn describe_presentation(model: &Model, panel: &PanelInstanceId, node: &mut Node
         enabled: another,
         reason: (!another).then(|| "No other presentation can show this document.".to_owned()),
         title: None,
+        human_only: false,
     });
     node.actions.push(NodeAction {
         id: ActionId::new(ACTION_PRESENTATION_NEXT),
         enabled: another,
         reason: (!another).then(|| "No other presentation can show this document.".to_owned()),
         title: None,
+        human_only: false,
     });
     for e in &entries {
         let (enabled, reason) = match (&e.availability, e.current) {
@@ -451,6 +460,7 @@ fn describe_presentation(model: &Model, panel: &PanelInstanceId, node: &mut Node
             enabled,
             reason,
             title: None,
+            human_only: false,
         });
     }
 }

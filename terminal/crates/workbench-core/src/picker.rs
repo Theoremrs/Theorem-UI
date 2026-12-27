@@ -85,6 +85,8 @@ pub enum PickerMsg {
     Open,
     /// Show the picker without taking the keyboard.
     Rest,
+    /// Show the picker's More tools page without taking the keyboard.
+    RestMore,
     /// A resting picker takes the keyboard (its chord, a click, focus moving
     /// to it). Nothing when it is not resting.
     Take,
@@ -563,6 +565,13 @@ impl Picker {
                 self.reset();
                 self.open = true;
                 self.resting = true;
+                PickerOutcome::Nothing
+            }
+            PickerMsg::RestMore => {
+                self.reset();
+                self.open = true;
+                self.resting = true;
+                self.page = Page::More;
                 PickerOutcome::Nothing
             }
             PickerMsg::Take => {

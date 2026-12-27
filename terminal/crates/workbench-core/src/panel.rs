@@ -488,6 +488,11 @@ pub enum PanelMsg {
     },
     /// One frame. Work that was deferred from a silent message starts here.
     Tick,
+    /// Who asked to open this newly created panel when it was not the person.
+    /// Arrives on a silent `Ctx` right after construction so a panel whose
+    /// first open or attach waits for `Tick` can emit it with `Ctx::emit_as`
+    /// once and then drop the opener.
+    OpenedBy(Actor),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -519,6 +524,7 @@ pub struct Ctx<'a> {
     pub(crate) ids: &'a mut EffectIds,
     pub(crate) in_flight: &'a mut InFlight,
     pub(crate) origins: &'a mut BTreeMap<EffectId, PanelInstanceId>,
+    pub(crate) origin_actors: &'a mut BTreeMap<EffectId, Actor>,
     pub(crate) queues: &'a mut SourceQueues,
     pub(crate) mode: Mode,
     pub(crate) workspace: &'a WorkspaceIdentity,
@@ -527,7 +533,7 @@ pub struct Ctx<'a> {
     pub(crate) actor: &'a Actor,
     pub(crate) args: &'a crate::agent::ActionArgs,
     pub(crate) effects: Vec<Effect>,
-    pub(crate) opens: Vec<OpenTarget>,
+    pub(crate) opens: Vec<(OpenTarget, Actor)>,
     pub(crate) references: Vec<SourceReference>,
     pub(crate) switches: Vec<(String, String)>,
     pub(crate) close: bool,
@@ -558,10 +564,17 @@ impl Ctx<'_> {
     /// effect; the new panel loads on its own first `Tick`. Ignored on a silent
     /// `Ctx` and while a view is closing.
     pub fn open(&mut self, target: OpenTarget) {
+        let actor = self.actor.clone();
+        self.open_as(actor, target);
+    }
+
+    /// As [`Ctx::open`], attributed to `actor` instead of this call's actor
+    /// (for a panel opening a target after an earlier agent action settled).
+    pub fn open_as(&mut self, actor: Actor, target: OpenTarget) {
         if matches!(self.mode, Mode::Silent | Mode::Forbid(_)) {
             return;
         }
-        self.opens.push(target);
+        self.opens.push((target, actor));
     }
 
     /// Add `reference` to the draft of the conversation of this workspace (the
@@ -657,6 +670,7 @@ impl Ctx<'_> {
             return Err(EmitError::InFlightFull(full));
         }
         self.origins.insert(effect.id, self.panel.clone());
+        self.origin_actors.insert(effect.id, effect.actor.clone());
         let id = effect.id;
         self.effects.push(effect);
         Ok(id)

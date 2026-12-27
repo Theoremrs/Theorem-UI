@@ -10,4 +10,8 @@ export type NodeAction = { id: ActionId, enabled: boolean, reason?: string,
  * registry's descriptor or, for an action the core makes up per panel,
  * from the node it is on. Absent only for an id nothing can name.
  */
-title?: string, };
+title?: string, 
+/**
+ * True when only a person may run this action; agents are refused.
+ */
+humanOnly?: boolean, };

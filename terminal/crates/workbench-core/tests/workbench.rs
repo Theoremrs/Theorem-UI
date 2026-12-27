@@ -319,6 +319,7 @@ impl Panel for TestPanel {
                 enabled: false,
                 reason: Some(HOSTILE.to_owned()),
                 title: Some(HOSTILE.to_owned()),
+                human_only: false,
             }];
             nodes[0].children.push(bad.id.clone());
             nodes.push(bad);
@@ -4972,7 +4973,7 @@ fn rename_and_delete_act_on_the_highlighted_saved_layout_and_delete_asks_once() 
 }
 
 #[test]
-fn an_agent_can_raise_the_delete_question_and_cannot_answer_it() {
+fn an_agent_cannot_raise_the_delete_layout_question_and_the_person_can() {
     let asked = || {
         let (mut m, _) = new_model();
         action(&mut m, "note.open");
@@ -4991,26 +4992,71 @@ fn an_agent_can_raise_the_delete_question_and_cannot_answer_it() {
         action(m, "workbench.layouts");
         layout_rows(m).contains(&"Prose".to_owned())
     };
-    let m = asked();
-    let rows: Vec<ActionId> = m
-        .picker()
-        .rows(m.registry(), m.capabilities(), m.pinned())
-        .into_iter()
-        .map(|r| r.action)
-        .collect();
-    // Naming any row, or asking again, answers nothing.
-    for answer in rows.into_iter().chain([delete()]) {
-        let mut m = asked();
-        agent(&mut m, delete());
-        assert!(m.picker().reason().unwrap().contains("Delete \"Prose\""));
-        agent(&mut m, answer.clone());
-        assert!(kept(&mut m), "{answer:?}");
-    }
-    // The person's Enter is what answers, so the fixture can delete.
+    // An agent is refused human_only and raises no confirmation question,
+    // so the person's next Enter does not delete the layout.
     let mut m = asked();
+    while m.take_notice().is_some() {}
+    let fx = agent(&mut m, delete());
+    assert!(fx.is_empty());
+    assert!(matches!(
+        m.take_notice(),
+        Some(Notice::Refused(Refusal::HumanOnly { .. }))
+    ));
+    assert_eq!(m.picker().reason(), None);
+    let fx = key(&mut m, Key::Enter, Mods::NONE);
+    assert!(fx.is_empty());
+    assert!(kept(&mut m));
+
+    // In the same fixture, the person can still raise the question and answer with Enter.
+    let at = layout_rows(&m).iter().position(|t| t == "Prose").unwrap();
+    select_row(&mut m, at);
     action(&mut m, "picker.layout.delete");
+    assert!(m.picker().reason().unwrap().contains("Delete \"Prose\""));
     key(&mut m, Key::Enter, Mods::NONE);
     assert!(!kept(&mut m));
+}
+
+#[test]
+fn an_agent_cannot_rename_a_saved_layout_and_the_person_can() {
+    let (mut m, _) = new_model();
+    action(&mut m, "note.open");
+    action(&mut m, "workbench.layout.save");
+    for c in "Prose".chars() {
+        key(&mut m, Key::Char(c), Mods::NONE);
+    }
+    key(&mut m, Key::Enter, Mods::NONE);
+    action(&mut m, "workbench.layouts");
+    let at = layout_rows(&m).iter().position(|t| t == "Prose").unwrap();
+    select_row(&mut m, at);
+    while m.take_notice().is_some() {}
+
+    // Pre-registry layout rename is refused human_only for an agent and opens no prompt.
+    let fx = update(
+        &mut m,
+        Msg::Action {
+            id: ActionId::new("picker.layout.rename"),
+            actor: Actor::Agent { run_id: "r".into() },
+        },
+    );
+    assert!(fx.is_empty());
+    assert!(matches!(
+        m.take_notice(),
+        Some(Notice::Refused(Refusal::HumanOnly { .. }))
+    ));
+    assert_eq!(m.picker().naming(), None);
+
+    // In the same fixture, the person can still open the rename prompt and rename it.
+    action(&mut m, "picker.layout.rename");
+    assert!(m.picker().naming().is_some());
+    for _ in 0.."Prose".len() {
+        key(&mut m, Key::Backspace, Mods::NONE);
+    }
+    for c in "Notes".chars() {
+        key(&mut m, Key::Char(c), Mods::NONE);
+    }
+    key(&mut m, Key::Enter, Mods::NONE);
+    assert!(layout_rows(&m).contains(&"Notes".to_owned()));
+    assert!(!layout_rows(&m).contains(&"Prose".to_owned()));
 }
 
 #[test]
@@ -5442,6 +5488,8 @@ fn a_reset_ends_with_the_conversation_focused_and_the_picker_resting() {
     );
     assert!(m.picker().is_resting() || !m.picker().is_open());
     assert_eq!(focused_kind(&m).as_deref(), Some("theo"));
+    // Startup Arrangement(Load) / LayoutLoaded must never start a key hold.
+    assert!(!m.keys_held());
     // A chord in the key table runs rather than going to the picker.
     key(&mut m, Key::Char('e'), Mods::CTRL | Mods::ALT);
     assert!(!m.picker().holds_keys());
@@ -7750,4 +7798,233 @@ fn a_device_copy_is_never_kept_over_the_account() {
     );
     action(&mut m, "note.open");
     assert!(layout_saves(&ticks(&mut m, LAYOUT_LOOK_TICKS * 3)).is_empty());
+}
+
+#[test]
+fn on_completion_passes_parent_actor_to_follow_up_effects_and_holds_keys() {
+    struct ChainPanel {
+        step: u8,
+    }
+    impl Panel for ChainPanel {
+        fn update(&mut self, msg: PanelMsg, cx: &mut Ctx) {
+            match msg {
+                PanelMsg::Action(id) if id.as_str() == "chain.start" => {
+                    self.step = 1;
+                    let _ = cx.emit(|id| {
+                        Effect::new(
+                            id,
+                            ResourceRef::None,
+                            EffectBody::FilesList(theorem_workbench_core::effect::FilesPath {
+                                path: "step-1".into(),
+                            }),
+                        )
+                    });
+                }
+                PanelMsg::Completion(_) if self.step == 1 => {
+                    self.step = 2;
+                    let _ = cx.emit(|id| {
+                        Effect::new(
+                            id,
+                            ResourceRef::None,
+                            EffectBody::FilesList(theorem_workbench_core::effect::FilesPath {
+                                path: "step-2".into(),
+                            }),
+                        )
+                    });
+                }
+                PanelMsg::Completion(_) if self.step == 2 => {
+                    self.step = 3;
+                    cx.open(OpenTarget::File {
+                        workspace: "w".into(),
+                        path: "opened.rs".into(),
+                    });
+                }
+                _ => {}
+            }
+        }
+        fn view(&self, _: Rect, _: &mut Buffer, _: &ViewCtx) {}
+        fn semantics(&self, _: Rect, _: &ViewCtx) -> Vec<Node> {
+            vec![]
+        }
+        fn serialize(&self) -> Value {
+            Value::Null
+        }
+    }
+
+    let make_model = || {
+        let mut reg = builtin::registry();
+        reg.register(descriptor(
+            "chain",
+            ResourceKind::None,
+            vec![
+                ActionDescriptor::new("chain.open", "Open Chain", ActionIntent::Open),
+                ActionDescriptor::new("chain.start", "Start Chain", ActionIntent::Start)
+                    .emits(EffectKind::FilesList),
+            ],
+        ))
+        .unwrap();
+        reg.register(descriptor(
+            "target",
+            ResourceKind::Document,
+            vec![ActionDescriptor::new(
+                "target.open",
+                "Open Target",
+                ActionIntent::Open,
+            )],
+        ))
+        .unwrap();
+        let mut factories = PanelFactories::new();
+        factories.register("chain", |_, _| Box::new(ChainPanel { step: 0 }));
+        let log: Shared = Rc::default();
+        let l = log.clone();
+        factories.register("target", move |state, _| {
+            Box::new(TestPanel::new("target", state, l.clone()))
+        });
+        factories.register_opener("target", |t| matches!(t, OpenTarget::File { .. }));
+        let (keys, issues) = KeyTable::build(&reg, Platform::Other, &Overrides::default());
+        assert!(issues.is_empty(), "{issues:?}");
+        let (dock, _) = Dock::from_preset(DockConfig::default(), Preset::Default);
+        let mut m = Model::new(reg, factories, keys, Capabilities::of(ALL_CAPS), dock);
+        action(&mut m, "chain.open");
+        m
+    };
+
+    // Agent run: on_completion passes Actor::Agent into cx.emit, and the
+    // follow-up completion holds keys when it opens and focuses the target panel.
+    let agent = Actor::Agent {
+        run_id: "run-chain".into(),
+    };
+    let mut m = make_model();
+    let fx1 = send(
+        &mut m,
+        Msg::Action {
+            id: ActionId::new("chain.start"),
+            actor: agent.clone(),
+        },
+    );
+    assert_eq!(fx1.len(), 1);
+    assert_eq!(fx1[0].actor, agent);
+    let fx2 = send(
+        &mut m,
+        Msg::Completion(Completion::new(
+            fx1[0].id,
+            fx1[0].resource.clone(),
+            Outcome::Accepted,
+        )),
+    );
+    assert_eq!(fx2.len(), 1, "first completion emits follow-up effect");
+    assert_eq!(
+        fx2[0].actor, agent,
+        "follow-up effect emitted inside on_completion must inherit the parent actor"
+    );
+    assert!(!m.keys_held(), "focus has not moved yet");
+    let _ = send(
+        &mut m,
+        Msg::Completion(Completion::new(
+            fx2[0].id,
+            fx2[0].resource.clone(),
+            Outcome::Accepted,
+        )),
+    );
+    assert!(
+        m.keys_held(),
+        "second-hop completion moving focus must start a key hold"
+    );
+
+    // Person control: both hops carry Actor::Human and never hold keys.
+    let mut m = make_model();
+    let fx1 = send(
+        &mut m,
+        Msg::Action {
+            id: ActionId::new("chain.start"),
+            actor: Actor::Human,
+        },
+    );
+    assert_eq!(fx1[0].actor, Actor::Human);
+    let fx2 = send(
+        &mut m,
+        Msg::Completion(Completion::new(
+            fx1[0].id,
+            fx1[0].resource.clone(),
+            Outcome::Accepted,
+        )),
+    );
+    assert_eq!(fx2[0].actor, Actor::Human);
+    let _ = send(
+        &mut m,
+        Msg::Completion(Completion::new(
+            fx2[0].id,
+            fx2[0].resource.clone(),
+            Outcome::Accepted,
+        )),
+    );
+    assert!(!m.keys_held());
+}
+
+#[test]
+fn restore_and_account_change_clear_key_hold_and_stale_composition() {
+    use theorem_workbench_core::panel::Composition;
+
+    let setup_held = || {
+        let (mut m, log) = new_model();
+        action(&mut m, "note.open");
+        action(&mut m, "chat.open");
+        let saved = m.document();
+        let _ = send(
+            &mut m,
+            Msg::Action {
+                id: ActionId::new("note.open"),
+                actor: Actor::Agent {
+                    run_id: "r-clear".into(),
+                },
+            },
+        );
+        assert!(
+            m.keys_held(),
+            "agent open starts hold and ignores composition"
+        );
+        log.borrow_mut().msgs.clear();
+        (m, log, saved)
+    };
+
+    // 1. Model::restore clears both keys_held and ignore_composition.
+    {
+        let (mut m, log, saved) = setup_held();
+        m.restore(saved).unwrap();
+        assert!(!m.keys_held(), "Model::restore must clear keys_held");
+        let _ = send(
+            &mut m,
+            Msg::Composition(Composition::Update { text: "ok".into() }),
+        );
+        assert!(
+            log.borrow()
+                .msgs
+                .iter()
+                .any(|(_, msg)| matches!(msg, PanelMsg::Composition(Composition::Update { .. }))),
+            "Model::restore must clear ignore_composition"
+        );
+    }
+
+    // 2. HostMessage::AccountChanged clears both keys_held and ignore_composition.
+    {
+        let (mut m, log, _) = setup_held();
+        let _ = send(
+            &mut m,
+            Msg::Host(HostMessage::AccountChanged {
+                account: "acct-2".into(),
+            }),
+        );
+        assert!(!m.keys_held(), "AccountChanged must clear keys_held");
+        let _ = send(
+            &mut m,
+            Msg::Composition(Composition::Update { text: "ok".into() }),
+        );
+        assert!(
+            log.borrow()
+                .msgs
+                .iter()
+                .any(|(_, msg)| matches!(msg, PanelMsg::Composition(Composition::Update { .. }))),
+            "AccountChanged must clear ignore_composition"
+        );
+    }
 }

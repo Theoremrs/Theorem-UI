@@ -73,7 +73,8 @@ pub fn actions() -> Vec<ActionDescriptor> {
         // Open the profile/session chooser deliberately from an existing terminal.
         ActionDescriptor::new("shell.profiles", "Change profile / Attach session", Start)
             .emits(EffectKind::TerminalDetach)
-            .emits(EffectKind::TerminalAbandonOpen),
+            .emits(EffectKind::TerminalAbandonOpen)
+            .human_only(),
         // The selected session row of the chooser.
         ActionDescriptor::new("shell.attach", "Attach to session", Create)
             .emits(EffectKind::TerminalAttach),
@@ -84,8 +85,8 @@ pub fn actions() -> Vec<ActionDescriptor> {
         ActionDescriptor::new("shell.resend", "Resend unconfirmed input", Start)
             .emits(EffectKind::TerminalInput)
             .emits(EffectKind::TerminalAgentInput),
-        // `shell.end` only asks; this confirms, and a model-origin request is
-        // refused whatever it names.
+        // Both `shell.end` (which asks) and `shell.end.confirm` (which confirms)
+        // are human-only, so a model-origin request is refused for either.
         ActionDescriptor::new("shell.end.confirm", "Confirm end process", Destroy)
             .emits(EffectKind::TerminalEnd)
             .human_only(),

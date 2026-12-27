@@ -671,14 +671,19 @@ fn an_agent_may_switch_presentation_it_is_not_a_mutation() {
     let (mut m, _) = model();
     let id = open_text(&mut m);
     let catalog = m.registry().agent_catalog(m.capabilities());
-    for action in ["panel.presentation", "panel.presentation.next"] {
-        let entry = catalog
+    // The modal presentation chooser is human-only; direct cycling stays in the agent catalog.
+    assert!(
+        catalog
             .iter()
-            .find(|e| e.action.as_str() == action)
-            .unwrap_or_else(|| panic!("{action} is in the agent's catalog"));
-        assert!(!entry.human_only);
-        assert!(entry.availability.is_available());
-    }
+            .all(|e| e.action.as_str() != "panel.presentation"),
+        "panel.presentation is human-only"
+    );
+    let entry = catalog
+        .iter()
+        .find(|e| e.action.as_str() == "panel.presentation.next")
+        .expect("panel.presentation.next is in the agent's catalog");
+    assert!(!entry.human_only);
+    assert!(entry.availability.is_available());
     m.capture_notices();
     let effects = act_as(&mut m, "panel.presentation.next", agent(), Some(&id));
     assert!(

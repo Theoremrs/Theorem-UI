@@ -580,6 +580,11 @@ impl Panel for MarkdownPanel {
             PanelMsg::Text(text) => self.on_text(&text),
             PanelMsg::Paste(text) => self.on_paste(&text),
             PanelMsg::Composition(event) => self.on_composition(event),
+            PanelMsg::Focus(false) => {
+                if let Some(d) = self.doc_mut() {
+                    d.preedit = None;
+                }
+            }
             PanelMsg::Pointer(p) => self.on_pointer(p, cx),
             PanelMsg::Completion(c) => self.on_completion(c, false, cx),
             PanelMsg::Cached(c) => self.on_completion(c, true, cx),

@@ -394,6 +394,8 @@ pub struct Model {
     pub(crate) in_flight: InFlight,
     /// The panel that emitted each pending effect.
     pub(crate) origins: BTreeMap<EffectId, PanelInstanceId>,
+    /// The actor whose work emitted each pending effect.
+    pub(crate) origin_actors: BTreeMap<EffectId, crate::ids::Actor>,
     /// The panel that started each search whose pages are still arriving.
     pub(crate) searches: BTreeMap<String, PanelInstanceId>,
     pub(crate) retained: Retained,
@@ -489,6 +491,16 @@ pub struct Model {
     pub(crate) queue_notices: bool,
     /// Every notice raised while an agent entry runs, for its answer.
     pub(crate) captured: Option<Vec<Notice>>,
+    /// True while person keyboard input is paused after something other than
+    /// the person moved which pane or picker has the keyboard.
+    pub(crate) keys_held: bool,
+    /// Ignore IME composition updates and ends until the next `Composition::Start`,
+    /// set whenever a hold starts so a half-finished composition cannot commit or
+    /// stick after focus moves.
+    pub(crate) ignore_composition: bool,
+    /// Set during one `update` call when a deferred agent `Ctx::open_as` opened
+    /// or focused a panel (for example after an admitted terminal appears).
+    pub(crate) agent_opened: bool,
     pub(crate) dirty: bool,
 }
 
@@ -524,6 +536,7 @@ impl Model {
             ids: EffectIds::default(),
             in_flight: InFlight::new(IN_FLIGHT_LIMIT),
             origins: BTreeMap::new(),
+            origin_actors: BTreeMap::new(),
             searches: BTreeMap::new(),
             retained: Retained::default(),
             queues: SourceQueues::new(QueueLimits::default()),
@@ -570,10 +583,47 @@ impl Model {
             transient_ttl: 0,
             queue_notices: true,
             captured: None,
+            keys_held: false,
+            ignore_composition: false,
+            agent_opened: false,
             dirty: true,
         };
         model.sync_shortcuts();
         model
+    }
+
+    /// True while person keyboard input is paused after something other than
+    /// the person changed which pane or picker receives keys. Time never ends
+    /// the hold; the person clicks, moves focus themselves, or presses plain Esc.
+    pub fn keys_held(&self) -> bool {
+        self.keys_held
+    }
+
+    pub(crate) fn hold_keys(&mut self) {
+        self.keys_held = true;
+        self.ignore_composition = true;
+        self.dirty = true;
+    }
+
+    pub(crate) fn clear_key_hold(&mut self) {
+        if self.keys_held {
+            self.keys_held = false;
+            self.dirty = true;
+        }
+    }
+
+    /// Whether `id` is refused for agents (either in the registry or before it).
+    pub fn is_human_only_action(&self, id: &ActionId) -> bool {
+        let name = id.as_str();
+        name.starts_with(crate::builtin::ACTION_THEO_QUEUE)
+            || matches!(
+                name,
+                crate::picker::LAYOUT_DELETE | crate::picker::LAYOUT_RENAME
+            )
+            || self
+                .registry
+                .action(id)
+                .is_some_and(|(_, descriptor)| descriptor.human_only)
     }
 
     pub fn dock(&self) -> &Dock {
@@ -1369,6 +1419,9 @@ impl Model {
         self.panels = panels;
         self.in_flight = InFlight::new(IN_FLIGHT_LIMIT);
         self.origins.clear();
+        self.origin_actors.clear();
+        self.keys_held = false;
+        self.ignore_composition = false;
         self.searches.clear();
         self.drag = None;
         self.capture = None;

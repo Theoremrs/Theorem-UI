@@ -50,18 +50,54 @@ use crate::results::SearchState;
 use crate::stale::{Binding, Stale, Verdict, judge};
 use keybinds::{Key, KeyInput, Mods};
 
+/// Who currently receives the person's keyboard input. Compared before and
+/// after non-person messages so a focus or picker change holds keys until the
+/// person takes them back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct KeyTarget {
+    group: GroupId,
+    panel: Option<PanelInstanceId>,
+    picker_holds_keys: bool,
+    picker_target: Option<(crate::picker::Page, Option<ActionId>)>,
+}
+
+impl KeyTarget {
+    fn of(model: &Model) -> Self {
+        let focus = model.focus();
+        let picker_holds_keys = model.picker.holds_keys();
+        let picker_target = picker_holds_keys.then(|| {
+            let rows = model
+                .picker
+                .rows(&model.registry, &model.caps, &model.pinned);
+            let selected = rows.get(model.picker.selected()).map(|r| r.action.clone());
+            (model.picker.page(), selected)
+        });
+        Self {
+            group: focus.group,
+            panel: focus.panel,
+            picker_holds_keys,
+            picker_target,
+        }
+    }
+
+    fn has_recipient(&self) -> bool {
+        self.panel.is_some() || self.picker_holds_keys
+    }
+}
+
 /// Apply `msg` and return the effects the host must perform.
 pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
     let tick = matches!(msg, Msg::Tick);
-    // The person moving somewhere themselves pauses Follow the agent: a key,
-    // click, dock move, picker choice or action of theirs that changes which
-    // panel has the keyboard. Typing in the focused panel does not, and
-    // nothing an agent or the host does can.
-    let by_person = matches!(
+    let is_key_input = matches!(
         msg,
-        Msg::Key(_)
-            | Msg::Pointer(_)
-            | Msg::Dock(_)
+        Msg::Key(_) | Msg::KeyRepeat(_) | Msg::Text(_) | Msg::Paste(_) | Msg::Composition(_)
+    );
+    let ends_hold = matches!(
+        msg,
+        Msg::Pointer(Pointer {
+            kind: PointerKind::Down(_),
+            ..
+        }) | Msg::Dock(_)
             | Msg::Picker(_)
             | Msg::Action {
                 actor: Actor::Human,
@@ -75,10 +111,59 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
                 actor: Actor::Human,
                 ..
             }
+    ) || matches!(
+        msg,
+        Msg::Arrangement(ref m) if !matches!(m, crate::arrangement::ArrangementMsg::Load)
     );
+    // The person moving somewhere themselves pauses Follow the agent: a key,
+    // click, dock move, picker choice or action of theirs that changes which
+    // panel has the keyboard. Typing in the focused panel does not, and
+    // nothing an agent or the host does can.
+    let by_person = is_key_input || ends_hold || matches!(msg, Msg::Pointer(_));
+
+    match &msg {
+        Msg::Composition(event) => {
+            if model.keys_held() {
+                return vec![];
+            }
+            if matches!(event, crate::panel::Composition::Start) {
+                model.ignore_composition = false;
+            } else if model.ignore_composition {
+                return vec![];
+            }
+        }
+        Msg::Key(key) if model.keys_held() => {
+            if key.key() == Key::Esc && key.mods().is_empty() {
+                model.clear_key_hold();
+            }
+            return vec![];
+        }
+        Msg::KeyRepeat(_) | Msg::Text(_) | Msg::Paste(_) if model.keys_held() => {
+            return vec![];
+        }
+        _ if ends_hold => {
+            model.clear_key_hold();
+        }
+        _ => {}
+    }
+
+    let can_start_hold = match &msg {
+        Msg::Action { actor, .. } | Msg::ActionOn { actor, .. } | Msg::ActionWith { actor, .. } => {
+            !actor.is_human()
+        }
+        Msg::Completion(completion) => model
+            .origin_actors
+            .get(&completion.effect)
+            .is_some_and(|actor| !actor.is_human()),
+        _ => false,
+    };
+    let may_open_for_agent = matches!(msg, Msg::Host(HostMessage::TerminalSessions { .. }));
+
+    model.agent_opened = false;
+    let before_target = (can_start_hold || may_open_for_agent).then(|| KeyTarget::of(model));
     let held = by_person.then(|| (model.dock.focused(), model.focus_owner()));
     let effects = match msg {
-        Msg::Key(key) => model.on_key(key),
+        Msg::Key(key) | Msg::KeyRepeat(key) => model.on_key(key),
         Msg::Pointer(p) => model.on_pointer(p),
         Msg::Text(text) => model.on_text(text, false),
         Msg::Paste(text) => model.on_text(text, true),
@@ -157,7 +242,15 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
         model.follow.on = false;
         model.dirty = true;
     }
-    model.settle();
+    model.settle_for(by_person);
+    if let Some(before) = before_target
+        && (can_start_hold || model.agent_opened)
+    {
+        let after = KeyTarget::of(model);
+        if after != before && after.has_recipient() {
+            model.hold_keys();
+        }
+    }
     if !tick {
         model.dirty = true;
     }
@@ -187,7 +280,7 @@ pub struct TerminalView {
 /// What a call into a panel left behind.
 pub(crate) struct CtxOut {
     pub(crate) effects: Vec<Effect>,
-    pub(crate) opens: Vec<OpenTarget>,
+    pub(crate) opens: Vec<(OpenTarget, Actor)>,
     pub(crate) references: Vec<SourceReference>,
     pub(crate) switches: Vec<(String, String)>,
     pub(crate) close: bool,
@@ -219,6 +312,7 @@ impl Model {
             ids: &mut self.ids,
             in_flight: &mut self.in_flight,
             origins: &mut self.origins,
+            origin_actors: &mut self.origin_actors,
             queues: &mut self.queues,
             mode,
             workspace: &self.workspace,
@@ -288,7 +382,7 @@ impl Model {
         }
         let mut effects = out.effects;
         if self.surface_mode == SurfaceMode::SinglePanel {
-            for target in out.opens {
+            for (target, _) in out.opens {
                 self.host_events.push(HostEvent::Open(target));
             }
             for reference in out.references {
@@ -303,8 +397,14 @@ impl Model {
             }
             return effects;
         }
-        for target in out.opens {
-            self.open_target(target);
+        for (target, actor) in out.opens {
+            let prev = std::mem::replace(&mut self.acting, actor);
+            let was_agent = !self.acting.is_human();
+            let opened = self.open_target(target);
+            self.acting = prev;
+            if opened && was_agent {
+                self.agent_opened = true;
+            }
         }
         for reference in out.references {
             self.deliver_reference(id, reference);
@@ -434,6 +534,10 @@ impl Model {
     /// Re-solve the dock and tell panels what changed around them: their body,
     /// and whether they own the keyboard. Neither can start work.
     pub(crate) fn settle(&mut self) {
+        self.settle_for(true);
+    }
+
+    fn settle_for(&mut self, wake_picker: bool) {
         if self.surface_mode == SurfaceMode::SinglePanel {
             self.announce_workspace();
             self.announce_motion();
@@ -491,7 +595,9 @@ impl Model {
         self.replay_diagnostics();
         self.replay_retained();
         self.sync_tab_titles();
-        self.follow_focus_for_picker();
+        if wake_picker {
+            self.follow_focus_for_picker();
+        }
         self.picker.set_layouts(self.arrangements());
         self.picker.clamp(&self.registry, &self.caps, &self.pinned);
         let Some(vp) = self.viewport else {
@@ -535,7 +641,9 @@ impl Model {
             });
         }
 
-        let desired = self.window_focused.then(|| self.focus_owner()).flatten();
+        let desired = (self.window_focused && !self.picker.holds_keys())
+            .then(|| self.focus_owner())
+            .flatten();
         if desired != self.announced_focus {
             if let Some(old) = self.announced_focus.take() {
                 self.call(&old, Mode::Silent, |p, cx| {
@@ -1109,6 +1217,18 @@ impl Model {
             self.notify(Notice::Refused(Refusal::HumanOnly { action: id, actor }));
             return vec![];
         }
+        // Renaming or deleting a saved layout opens a prompt or confirmation
+        // that the person's next keystrokes answer; handled before the
+        // registry, so refuse agents here too.
+        if !actor.is_human()
+            && matches!(
+                id.as_str(),
+                crate::picker::LAYOUT_DELETE | crate::picker::LAYOUT_RENAME
+            )
+        {
+            self.notify(Notice::Refused(Refusal::HumanOnly { action: id, actor }));
+            return vec![];
+        }
         // A delegation row of the conversation: the panel that shows it opens
         // the changes panel, for a person's Enter and an agent's action alike.
         // So do the conversation view's own actions on its blocks and activity level.
@@ -1150,7 +1270,12 @@ impl Model {
             }
         };
         if kind.as_str() == PICKER_KIND {
-            return self.picker_msg(PickerMsg::Open);
+            let msg = match (actor.is_human(), id.as_str()) {
+                (true, _) => PickerMsg::Open,
+                (false, crate::picker::MORE_TOOLS) => PickerMsg::RestMore,
+                (false, _) => PickerMsg::Rest,
+            };
+            return self.picker_msg(msg);
         }
         if kind.as_str() == crate::panels::WORKBENCH_KIND {
             return self.workbench_action(id.as_str(), on);
@@ -1647,7 +1772,16 @@ impl Model {
             Placement::Tools => dock::Role::Tools,
         });
         let (panel, available) = self.build_panel(kind, version, state);
-        self.place_panel(kind, version, &title, panel, available, role)
+        let opened = self.place_panel(kind, version, &title, panel, available, role);
+        if let Some(id) = &opened
+            && !self.acting.is_human()
+        {
+            let actor = self.acting.clone();
+            let _ = self.call(id, Mode::Silent, |p, cx| {
+                p.update(PanelMsg::OpenedBy(actor), cx)
+            });
+        }
+        opened
     }
 
     fn place_panel(
@@ -1920,7 +2054,7 @@ impl Model {
         if single && !self.chooser_admits(&msg) {
             return vec![];
         }
-        let resting = msg == PickerMsg::Rest;
+        let resting = matches!(msg, PickerMsg::Rest | PickerMsg::RestMore);
         let opening = resting || msg == PickerMsg::Open;
         if opening {
             self.note_focus_before_picker();
@@ -2082,6 +2216,8 @@ impl Model {
         if self.panels.contains_key(&id) {
             let r = self.dock.focus_panel(&Self::dock_id(&id));
             self.dock_result(r);
+        } else {
+            self.before_picker = None;
         }
     }
 
@@ -2197,6 +2333,8 @@ impl Model {
             }
         });
         self.origins.retain(|e, _| self.in_flight.is_pending(*e));
+        self.origin_actors
+            .retain(|e, _| self.in_flight.is_pending(*e));
         self.searches.retain(|_, panel| panel != id);
         if destroy {
             self.retained.forget(&resource);
@@ -2428,10 +2566,11 @@ impl Model {
                     );
                 }
             };
-            // The kind's own availability, as its opener would be refused.
+            // The kind's own availability (capabilities), independent of the
+            // interactive chooser itself being human-only.
             if let Err(refusal) =
                 self.registry
-                    .resolve(&ActionId::new(opener), &self.acting, &self.caps)
+                    .resolve(&ActionId::new(opener), &Actor::Human, &self.caps)
             {
                 self.notify(Notice::Refused(refusal));
                 return vec![];
@@ -2443,7 +2582,7 @@ impl Model {
             // The new panel is told the workspace, the retained session and
             // thread lists and its size now, as the end of this update would,
             // so it acts knowing what the host offers and where.
-            self.settle();
+            self.settle_for(self.acting.is_human());
             let effects = self.call(&panel, Mode::Normal, |p, cx| {
                 p.update(PanelMsg::Action(id), cx)
             });
@@ -2972,11 +3111,19 @@ impl Model {
         if self.dock.maximized().is_some() {
             self.dock.unmaximize();
         }
+        let resting = !self.acting.is_human();
+        if resting {
+            self.note_focus_before_picker();
+        }
         match self.dock.split_empty(group, side, Some(role)) {
             Ok(id) => {
                 let r = self.dock.focus_group(id);
                 self.dock_result(r);
-                self.picker_msg(PickerMsg::Open)
+                self.picker_msg(if resting {
+                    PickerMsg::Rest
+                } else {
+                    PickerMsg::Open
+                })
             }
             Err(e) => {
                 self.notify(Notice::Dock(e));
@@ -3116,6 +3263,10 @@ impl Model {
             return effects;
         }
         let origin = self.origins.remove(&completion.effect);
+        let origin_actor = self
+            .origin_actors
+            .remove(&completion.effect)
+            .unwrap_or(Actor::Human);
         let verdict = match origin.as_ref().and_then(|id| self.panels.get(id)) {
             Some(entry) => self.in_flight.settle(&entry.binding(), &completion),
             None => {
@@ -3139,7 +3290,10 @@ impl Model {
                 if let Some(CompletionPayload::SearchStarted(started)) = &completion.payload {
                     self.searches.insert(started.id.clone(), id.clone());
                 }
-                self.send(&id, PanelMsg::Completion(completion))
+                let prev_acting = std::mem::replace(&mut self.acting, origin_actor);
+                let effects = self.send(&id, PanelMsg::Completion(completion));
+                self.acting = prev_acting;
+                effects
             }
             (Verdict::CacheOnly, Some(id)) => {
                 self.counters.cached += 1;
@@ -3249,6 +3403,9 @@ impl Model {
         }
         let waiting = self.in_flight.take_all();
         let origins = std::mem::take(&mut self.origins);
+        self.origin_actors.clear();
+        self.keys_held = false;
+        self.ignore_composition = false;
         for (effect, pending) in waiting {
             let Some(panel) = origins.get(&effect).cloned() else {
                 continue;

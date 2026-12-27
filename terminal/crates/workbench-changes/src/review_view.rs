@@ -516,6 +516,7 @@ impl Changes {
                 enabled: true,
                 reason: None,
                 title: None,
+                human_only: false,
             }];
             root.children.push(refresh.id.clone());
             nodes.push(refresh);

@@ -5,6 +5,7 @@ import { persist } from 'zustand/middleware'
 import type {
   Attachment,
   Companion,
+  Placement,
   PlacementChoice,
 } from '@/components/workbench/placement'
 import type { NoteOrder } from '@/lib/theorem/note-order'
@@ -79,6 +80,17 @@ type ShellState = {
    * decides (components/workbench/placement.ts).
    */
   workbench: PlacementChoice | undefined
+  /**
+   * Whether the latest workbench open came from an agent request rather than
+   * the person. Not persisted: keeps the workbench from taking browser focus
+   * on mount when opened by an agent.
+   */
+  workbenchOpenedByAgent: boolean
+  /**
+   * Monotonic counter incremented only when `openWorkbenchForAgent` transitions
+   * the workbench from closed/unset to open. Not persisted.
+   */
+  workbenchAgentOpenSeq: number
   /** Whether the workbench beside or under the conversation is a drawer over it or part of the screen (Settings, Appearance). */
   workbenchAttachment: Attachment
   /** The docked placement last used, which a toggle reopens. */
@@ -136,6 +148,8 @@ type ShellState = {
   setProjectOrder: (order: readonly string[]) => void
   /** Puts the workbench somewhere, or closes it; a docked placement becomes the one a toggle reopens. */
   setWorkbench: (choice: PlacementChoice) => void
+  /** Shows the workbench for an agent request without taking browser focus on mount. */
+  openWorkbenchForAgent: (choice: Placement) => void
   setWorkbenchAttachment: (attachment: Attachment) => void
   setTerminalHeight: (height: number) => void
   setTerminalThread: (projectId: string, threadId: string | undefined) => void
@@ -249,6 +263,8 @@ export const useShell = create<ShellState>()(
       organizeOpen: {},
       projectOrder: [],
       workbench: undefined,
+      workbenchOpenedByAgent: false,
+      workbenchAgentOpenSeq: 0,
       workbenchAttachment: 'drawer',
       lastCompanion: 'side',
       terminalHeight: 0.42,
@@ -287,13 +303,31 @@ export const useShell = create<ShellState>()(
       setIdeFilesHeight: (ideFilesHeight) => set({ ideFilesHeight }),
       setProjectOrder: (projectOrder) => set({ projectOrder }),
       setWorkbench: (workbench) =>
-        set(
-          workbench === 'side' || workbench === 'bottom'
-            ? { workbench, lastCompanion: workbench, sideDrawer: undefined }
-            : workbench === 'full'
-              ? { workbench, sideDrawer: undefined }
-              : { workbench },
-        ),
+        set(() => {
+          const base = { workbench, workbenchOpenedByAgent: false }
+          if (workbench === 'side' || workbench === 'bottom') {
+            return { ...base, lastCompanion: workbench, sideDrawer: undefined }
+          }
+          return workbench === 'full'
+            ? { ...base, sideDrawer: undefined }
+            : base
+        }),
+      openWorkbenchForAgent: (workbench) =>
+        set((s) => {
+          const wasClosed =
+            s.workbench === undefined || s.workbench === 'closed'
+          const next = {
+            workbench,
+            workbenchOpenedByAgent: wasClosed ? true : s.workbenchOpenedByAgent,
+            workbenchAgentOpenSeq: wasClosed
+              ? s.workbenchAgentOpenSeq + 1
+              : s.workbenchAgentOpenSeq,
+            sideDrawer: undefined,
+          }
+          return workbench === 'side' || workbench === 'bottom'
+            ? { ...next, lastCompanion: workbench }
+            : next
+        }),
       setWorkbenchAttachment: (workbenchAttachment) =>
         set({ workbenchAttachment }),
       setTerminalHeight: (terminalHeight) => set({ terminalHeight }),

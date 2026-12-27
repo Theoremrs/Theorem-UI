@@ -3645,7 +3645,13 @@ impl Panel for TheoPanel {
             // the person's own `@` insertion makes, at the draft's caret. The
             // keyboard stays where it is; the pane says what happened.
             PanelMsg::Reference(reference) => self.refer(reference),
-            PanelMsg::Focus(focused) => self.composer.borrow_mut().set_window_focused(focused),
+            PanelMsg::Focus(focused) => {
+                let mut composer = self.composer.borrow_mut();
+                composer.set_window_focused(focused);
+                if !focused {
+                    composer.cancel_composition();
+                }
+            }
             PanelMsg::Pointer(p) => self.on_pointer(p, cx),
             PanelMsg::Completion(c) => {
                 if let Some(project) = self.cancelled_side_chats.remove(&c.effect) {
@@ -4119,6 +4125,7 @@ impl Panel for TheoPanel {
                         enabled: true,
                         reason: None,
                         title: None,
+                        human_only: false,
                     }];
                 }
                 chooser.children.push(item.id.clone());
@@ -4205,6 +4212,7 @@ impl Panel for TheoPanel {
                 enabled: true,
                 reason: None,
                 title: Some(title.to_owned()),
+                human_only: false,
             };
             let blocks: Vec<_> = session
                 .blocks
@@ -4414,6 +4422,7 @@ impl Panel for TheoPanel {
                     enabled: true,
                     reason: None,
                     title: None,
+                    human_only: false,
                 }];
                 group.children.push(item.id.clone());
                 nodes.push(item);
@@ -4472,6 +4481,7 @@ impl Panel for TheoPanel {
                 enabled,
                 reason: (!enabled).then(|| why.to_owned()),
                 title: None,
+                human_only: false,
             }];
             node.state.disabled = !enabled;
             node
@@ -4528,6 +4538,7 @@ impl Panel for TheoPanel {
                 enabled: *l != level,
                 reason: (*l == level).then(|| "This is the level shown".to_owned()),
                 title: Some(format!("Show {}", l.word())),
+                human_only: false,
             }));
         if let Some(area) = Some(session.level_area).filter(|a| a.width > 0) {
             activity.rect = Some(theorem_workbench_core::semantics::CellRect::of(area));
@@ -4659,6 +4670,7 @@ impl Panel for TheoPanel {
                         enabled: true,
                         reason: None,
                         title: Some("Send it again".to_owned()),
+                        human_only: false,
                     });
                 }
                 item.actions.push(NodeAction {
@@ -4666,6 +4678,7 @@ impl Panel for TheoPanel {
                     enabled: row.removes(),
                     reason: (!row.removes()).then(|| "The owner holds it for the run".to_owned()),
                     title: Some("Remove it".to_owned()),
+                    human_only: false,
                 });
                 list.children.push(item.id.clone());
                 nodes.push(item);
@@ -4716,6 +4729,7 @@ impl Panel for TheoPanel {
                     enabled,
                     reason: (!enabled).then(|| why.to_owned()),
                     title: Some(title.to_owned()),
+                    human_only: false,
                 };
                 match item {
                     FooterItem::Effort => {

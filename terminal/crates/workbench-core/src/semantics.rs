@@ -131,6 +131,10 @@ pub struct NodeAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub title: Option<String>,
+    /// True when only a person may run this action; agents are refused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub human_only: bool,
 }
 
 /// The selection inside a text node's `text`, in UTF-16 code units: the unit

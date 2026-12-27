@@ -506,6 +506,7 @@ impl DiagnosticsPanel {
             enabled: reason.is_none(),
             reason,
             title: None,
+            human_only: false,
         };
         vec![
             item(actions::FILTER_ALL, None),
@@ -697,6 +698,7 @@ impl DiagnosticsPanel {
                 enabled: true,
                 reason: None,
                 title: None,
+                human_only: false,
             }];
             root.children.push(node.id.clone());
             out.push(node);
@@ -766,6 +768,7 @@ impl DiagnosticsPanel {
                     enabled: true,
                     reason: None,
                     title: None,
+                    human_only: false,
                 }];
             }
             list.children.push(node.id.clone());

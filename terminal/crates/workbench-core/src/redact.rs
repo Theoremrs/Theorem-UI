@@ -223,6 +223,7 @@ impl fmt::Debug for PickerMsg {
         match self {
             Self::Open => f.write_str("Open"),
             Self::Rest => f.write_str("Rest"),
+            Self::RestMore => f.write_str("RestMore"),
             Self::Take => f.write_str("Take"),
             Self::Back => f.write_str("Back"),
             Self::Close => f.write_str("Close"),
@@ -262,6 +263,7 @@ impl fmt::Debug for Msg {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Key(key) => f.debug_tuple("Key").field(&KeyShape(key)).finish(),
+            Self::KeyRepeat(key) => f.debug_tuple("KeyRepeat").field(&KeyShape(key)).finish(),
             Self::Pointer(p) => f.debug_tuple("Pointer").field(p).finish(),
             Self::Text(text) => f.debug_tuple("Text").field(&Size(text.len())).finish(),
             Self::Paste(text) => f.debug_tuple("Paste").field(&Size(text.len())).finish(),
@@ -372,6 +374,7 @@ impl fmt::Debug for PanelMsg {
                 .field("column", column)
                 .finish(),
             Self::Tick => f.write_str("Tick"),
+            Self::OpenedBy(actor) => f.debug_tuple("OpenedBy").field(actor).finish(),
         }
     }
 }

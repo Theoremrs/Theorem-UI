@@ -650,16 +650,65 @@ fn discard_asks_first_and_sends_nothing_until_confirmed() {
 }
 
 #[test]
-fn the_registered_discard_asks_and_the_confirm_action_is_human_only() {
+fn the_registered_discard_asks_and_both_ask_and_confirm_are_human_only() {
     let mut rig = loaded();
     rig.key(Key::Down);
     assert!(rig.action(actions::DISCARD, agent()).is_empty());
+    assert!(matches!(
+        rig.m.take_notice(),
+        Some(theorem_workbench_core::Notice::Refused(
+            theorem_workbench_core::registry::Refusal::HumanOnly { .. }
+        ))
+    ));
+    assert!(rig.model().confirm_pending().is_none());
+    // The person's next Enter does not confirm a discard.
+    let fx = rig.key(Key::Enter);
+    assert!(!names(&fx).contains(&"discard"), "{fx:?}");
+    // In the same fixture, the person can still ask and confirm.
+    assert!(rig.action(actions::DISCARD, Actor::Human).is_empty());
     assert!(rig.model().confirm_pending().is_some());
-    // An agent cannot answer for the person.
+    // An agent cannot answer for the person either.
     assert!(rig.action(actions::CONFIRM, agent()).is_empty());
     assert!(rig.model().confirm_pending().is_some());
     let fx = rig.action(actions::CONFIRM, Actor::Human);
     once(&fx, "discard");
+}
+
+#[test]
+fn an_agent_cannot_raise_restore_confirmation_and_the_person_can() {
+    let mut rig = loaded();
+    rig.key(Key::Down);
+    // Person discards README.md and gets a restore point while the file is still edited.
+    assert!(rig.action(actions::DISCARD, Actor::Human).is_empty());
+    let fx = rig.action(actions::CONFIRM, Actor::Human);
+    once(&fx, "discard");
+    let mut done = Completion::new(fx[0].id, fx[0].resource.clone(), Outcome::Accepted);
+    done.payload = Some(CompletionPayload::ScmDiscarded(
+        theorem_workbench_core::completion::ScmDiscarded {
+            path: "README.md".into(),
+            restore_id: "r1".into(),
+            state: None,
+        },
+    ));
+    rig.send(Msg::Completion(done));
+
+    // An agent is refused human_only and raises no confirmation.
+    assert!(rig.action(actions::RESTORE, agent()).is_empty());
+    assert!(matches!(
+        rig.m.take_notice(),
+        Some(theorem_workbench_core::Notice::Refused(
+            theorem_workbench_core::registry::Refusal::HumanOnly { .. }
+        ))
+    ));
+    assert!(rig.model().confirm_pending().is_none());
+    let fx = rig.key(Key::Enter);
+    assert!(!names(&fx).contains(&"restore"), "{fx:?}");
+
+    // In the same fixture, the person can still ask and confirm restore.
+    assert!(rig.action(actions::RESTORE, Actor::Human).is_empty());
+    assert!(rig.model().confirm_pending().is_some());
+    let fx = rig.key(Key::Enter);
+    once(&fx, "restore");
 }
 
 // ---- stale answers ----------------------------------------------------------------
@@ -1122,9 +1171,20 @@ fn the_actions_are_in_the_catalog_with_a_reason_when_unavailable() {
     let with = registry.agent_catalog(&Capabilities::of(CAPS_AMEND));
     let without = registry.agent_catalog(&Capabilities::of(["files"]));
     for id in &ids {
-        // `changes.confirm` is human-only: an agent's catalog does not list it.
-        if id == actions::CONFIRM {
-            assert!(with.iter().all(|e| e.action.as_str() != id));
+        // Confirmation-raising, confirming, and prompt-only actions are
+        // human-only: an agent's catalog omits them.
+        if matches!(
+            id.as_str(),
+            actions::CONFIRM
+                | actions::DISCARD
+                | actions::RESTORE
+                | actions::TAKE_OURS
+                | actions::TAKE_THEIRS
+                | actions::SWITCH_BRANCH
+                | actions::CREATE_BRANCH
+                | actions::MERGE
+        ) {
+            assert!(with.iter().all(|e| e.action.as_str() != id), "{id}");
             continue;
         }
         let on = with
@@ -2159,16 +2219,29 @@ fn e_opens_the_conflicted_file_in_the_editor_from_the_list_and_from_the_view() {
 }
 
 #[test]
-fn the_conflict_actions_are_registered_and_an_agent_cannot_confirm_a_side() {
-    let mut rig = conflicted();
-    open_sides(&mut rig, sides(true));
-    assert!(rig.action(actions::TAKE_OURS, agent()).is_empty());
-    assert!(rig.model().confirm_pending().is_some());
-    // The question is answered by a person only.
-    assert!(rig.action(actions::CONFIRM, agent()).is_empty());
-    assert!(rig.model().confirm_pending().is_some());
-    let fx = rig.action(actions::CONFIRM, Actor::Human);
-    once(&fx, "resolve");
+fn the_conflict_actions_are_registered_and_an_agent_cannot_ask_or_confirm_a_side() {
+    for action in [actions::TAKE_OURS, actions::TAKE_THEIRS] {
+        let mut rig = conflicted();
+        open_sides(&mut rig, sides(true));
+        assert!(rig.action(action, agent()).is_empty());
+        assert!(matches!(
+            rig.m.take_notice(),
+            Some(theorem_workbench_core::Notice::Refused(
+                theorem_workbench_core::registry::Refusal::HumanOnly { .. }
+            ))
+        ));
+        assert!(rig.model().confirm_pending().is_none());
+        let fx = rig.key(Key::Enter);
+        assert!(!names(&fx).contains(&"resolve"), "{action}: {fx:?}");
+        // In the same fixture, the person can ask and confirm.
+        assert!(rig.action(action, Actor::Human).is_empty());
+        assert!(rig.model().confirm_pending().is_some());
+        // The question is answered by a person only.
+        assert!(rig.action(actions::CONFIRM, agent()).is_empty());
+        assert!(rig.model().confirm_pending().is_some());
+        let fx = rig.action(actions::CONFIRM, Actor::Human);
+        once(&fx, "resolve");
+    }
 }
 
 #[test]
@@ -3494,7 +3567,7 @@ fn the_commit_subject_publishes_its_text_and_caret_in_utf16_units_of_the_escaped
 #[test]
 fn the_branch_name_prompt_publishes_the_typed_name_as_its_text_not_its_description() {
     let mut rig = loaded();
-    rig.action(actions::CREATE_BRANCH, agent());
+    rig.action(actions::CREATE_BRANCH, Actor::Human);
     rig.typed("topic\u{1F600}");
     let n = node_ending(&rig, "/branch");
     assert_eq!(n.role, theorem_workbench_core::semantics::Role::TextBox);

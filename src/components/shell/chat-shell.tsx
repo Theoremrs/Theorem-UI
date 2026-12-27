@@ -37,6 +37,7 @@ import {
   useWorkbenchPlacement,
   useWorkbenchShortcut,
 } from '@/components/workbench/use-workbench-placement'
+import { WORKBENCH_LABEL } from '@/components/workbench/label'
 import { WorkbenchDock } from '@/components/workbench/workbench-dock'
 import { ThreadListPrimitive } from '@assistant-ui/react'
 import { TooltipIconButton } from '@/components/assistant-ui/elements/tooltip-icon-button'
@@ -61,7 +62,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { CSSProperties, Ref } from 'react'
+import type { ComponentType, CSSProperties, Ref } from 'react'
 
 import { ActivityView } from '@/components/activity/activity-view'
 import { useActivityView } from '@/lib/workbench/activity/arrangement'
@@ -796,41 +797,145 @@ function DesktopShell(route: DockRoute) {
             />
           )}
         </div>
-        {workbenchMounted && (
-          <WorkbenchDock
-            placement={activityOpen && !full ? undefined : requestedPlacement}
-            frame={frame}
-            activityHost={activitySlot?.host}
-            activityShown={activitySlot?.shown}
-          >
-            {({ shown, companion, immersive }) => (
-              <div className="flex h-full min-h-0 flex-col">
-                {!activitySlot && <WorkspaceOriginHeader />}
-                <div className="min-h-0 flex-1">
-                  <Suspense
-                    fallback={
-                      <p role="status" className="p-3 text-sm">
-                        Opening workspace…
-                      </p>
-                    }
-                  >
-                    <Workbench
-                      key={route.projectId}
-                      projectId={route.projectId}
-                      shown={shown}
-                      companion={companion}
-                      immersive={immersive}
-                      focusOnMount={!activitySlot}
-                    />
-                  </Suspense>
-                </div>
-              </div>
-            )}
-          </WorkbenchDock>
-        )}
+        <ShellWorkbenchHost
+          mounted={workbenchMounted}
+          projectId={route.projectId}
+          placement={activityOpen && !full ? undefined : requestedPlacement}
+          frame={frame}
+          activitySlot={activitySlot}
+        />
       </div>
       <NavigationDrawer open={drawerOpen} onOpenChange={setDrawerOpen} />
     </div>
+  )
+}
+
+/**
+ * Announces once after a closed -> opened-by-an-agent transition commits its
+ * mounted workbench view. Closing Activity or changing placement while already
+ * open never re-announces the same transition.
+ */
+function MountedSignal({
+  seq,
+  suppressed,
+  onAnnounce,
+}: {
+  seq: number
+  suppressed: boolean
+  onAnnounce?: (seq: number, suppressed: boolean) => void
+}) {
+  useEffect(() => {
+    onAnnounce?.(seq, suppressed)
+  }, [onAnnounce, seq, suppressed])
+  return null
+}
+
+/**
+ * Keeps one empty polite live region in the shell from initial render so a
+ * screen reader already tracks it before the workbench mounts on its first
+ * open, then fills one announcement after the workbench view has mounted.
+ */
+export function ShellWorkbenchHost({
+  mounted,
+  projectId,
+  placement,
+  frame,
+  activitySlot = null,
+  WorkbenchView = Workbench,
+}: {
+  mounted: boolean
+  projectId: string
+  placement: ReturnType<typeof useWorkbenchPlacement>['requestedPlacement']
+  frame: HTMLElement | null
+  activitySlot?: { host: HTMLDivElement; shown: boolean } | null
+  WorkbenchView?: ComponentType<{
+    projectId: string
+    shown?: boolean
+    companion?: boolean
+    immersive?: boolean
+    focusOnMount?: boolean
+  }>
+}) {
+  const workbenchOpenedByAgent = useShell((s) => s.workbenchOpenedByAgent)
+  const workbenchAgentOpenSeq = useShell((s) => s.workbenchAgentOpenSeq)
+  const [liveState, setLiveState] = useState({ seenSeq: 0, announcedSeq: 0 })
+  const handleAnnounce = useCallback((seq: number, suppressed: boolean) => {
+    if (seq === 0) {
+      setLiveState((prev) =>
+        prev.announcedSeq === 0
+          ? prev
+          : { seenSeq: prev.seenSeq, announcedSeq: 0 },
+      )
+      return
+    }
+    setLiveState((prev) => {
+      if (suppressed) {
+        const seenSeq = Math.max(prev.seenSeq, seq)
+        return prev.seenSeq === seenSeq && prev.announcedSeq === 0
+          ? prev
+          : { seenSeq, announcedSeq: 0 }
+      }
+      return seq > prev.seenSeq ? { seenSeq: seq, announcedSeq: seq } : prev
+    })
+  }, [])
+  const announcement =
+    mounted &&
+    placement !== undefined &&
+    !activitySlot &&
+    workbenchOpenedByAgent &&
+    liveState.announcedSeq === workbenchAgentOpenSeq &&
+    workbenchAgentOpenSeq > 0
+      ? `${WORKBENCH_LABEL} opened by agent.`
+      : ''
+  return (
+    <>
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="sr-only"
+      >
+        {announcement}
+      </div>
+      {mounted && (
+        <WorkbenchDock
+          placement={placement}
+          frame={frame}
+          activityHost={activitySlot?.host}
+          activityShown={activitySlot?.shown}
+        >
+          {({ shown, companion, immersive }) => (
+            <div className="flex h-full min-h-0 flex-col">
+              {!activitySlot && <WorkspaceOriginHeader />}
+              <div className="min-h-0 flex-1">
+                <Suspense
+                  fallback={<p className="p-3 text-sm">Opening workspace…</p>}
+                >
+                  <WorkbenchView
+                    key={projectId}
+                    projectId={projectId}
+                    shown={shown}
+                    companion={companion}
+                    immersive={immersive}
+                    focusOnMount={!activitySlot && !workbenchOpenedByAgent}
+                  />
+                  <MountedSignal
+                    seq={
+                      (placement !== undefined || activitySlot) &&
+                      workbenchOpenedByAgent
+                        ? workbenchAgentOpenSeq
+                        : 0
+                    }
+                    suppressed={Boolean(activitySlot)}
+                    onAnnounce={handleAnnounce}
+                  />
+                </Suspense>
+              </div>
+            </div>
+          )}
+        </WorkbenchDock>
+      )}
+    </>
   )
 }
 /** Rail, panel, conversation and artifacts. Mounted inside TheoremRuntimeProvider. */

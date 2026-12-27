@@ -7,8 +7,9 @@
 //! or the agent. An action that starts work is `Start`, `Create` or `Destroy` and names
 //! the effect it produces; the core delivers it to the panel as `PanelMsg::Action`, and
 //! the panel decides (a discard asks first; a branch name is asked for in a prompt). The
-//! `changes.confirm` action answers that question and is `human_only`, so an agent can
-//! ask for a discard and never approve one.
+//! confirmation-raising actions (`changes.discard`, `changes.restore`, `changes.takeOurs`,
+//! `changes.takeTheirs`) and `changes.confirm` are all `human_only`, so an agent cannot
+//! raise a confirmation that the person's next Enter would answer, nor approve one.
 
 use theorem_workbench_core::effect::EffectKind;
 use theorem_workbench_core::ids::PanelKind;
@@ -46,10 +47,13 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
         start(id::UNSTAGE, "Unstage the selected files", ScmUnstage),
         start(id::STAGE_ALL, "Stage all changes", ScmStage),
         start(id::UNSTAGE_ALL, "Unstage all changes", ScmUnstage),
-        // Asks first; nothing is discarded until `changes.confirm`.
+        // Asks first; nothing is discarded until `changes.confirm`. Both asking and
+        // confirming are human-only so an agent cannot plant a question the person's
+        // next Enter would answer.
         ActionDescriptor::new(id::DISCARD, "Discard the selected changes", Destroy)
             .requires(CAPABILITY)
-            .emits(ScmDiscard),
+            .emits(ScmDiscard)
+            .human_only(),
         ActionDescriptor::new(
             id::CONFIRM,
             "Confirm the question the panel asked (a discard, a restore or a side taken)",
@@ -60,11 +64,14 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
         .emits(ScmResolve)
         .emits(ScmRestore)
         .human_only(),
+        // Asks first when the file has edits; human-only so an agent cannot plant a
+        // confirmation or overwrite edits over a discarded change.
         start(
             id::RESTORE,
             "Bring back the last discarded change",
             ScmRestore,
-        ),
+        )
+        .human_only(),
         start(id::COMMIT, "Commit what is staged", ScmCommit),
         start(id::COMMIT_ALL, "Stage all changes and commit", ScmStage),
         // The host must offer `scm.commit.amend`; the registry says so when it does not.
@@ -101,21 +108,24 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             "Show both sides of the selected conflicted file",
             ScmConflict,
         ),
-        // These two ask first; nothing is taken until `changes.confirm`.
+        // These two ask first; nothing is taken until `changes.confirm`. Both are
+        // human-only so an agent cannot plant a question the person's next Enter answers.
         ActionDescriptor::new(
             id::TAKE_OURS,
             "Take our side of the conflicted file",
             Destroy,
         )
         .requires(CAPABILITY)
-        .emits(ScmResolve),
+        .emits(ScmResolve)
+        .human_only(),
         ActionDescriptor::new(
             id::TAKE_THEIRS,
             "Take their side of the conflicted file",
             Destroy,
         )
         .requires(CAPABILITY)
-        .emits(ScmResolve),
+        .emits(ScmResolve)
+        .human_only(),
         // Merging by hand is done in the editor.
         ActionDescriptor::new(
             id::EDIT_CONFLICT,
@@ -168,12 +178,14 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
         start(id::FETCH, "Fetch from the remote", ScmFetch),
         start(id::PUSH, "Push to the remote", ScmPush),
         // These three ask for the branch name in a prompt, which lists the branches the
-        // owner reports (`scmBranches`) as the name is typed.
-        start(id::SWITCH_BRANCH, "Switch branch", ScmBranch),
+        // owner reports (`scmBranches`) as the name is typed. They exist to collect the
+        // person's next keystrokes, so they are human-only.
+        start(id::SWITCH_BRANCH, "Switch branch", ScmBranch).human_only(),
         ActionDescriptor::new(id::CREATE_BRANCH, "Create a branch", Create)
             .requires(CAPABILITY)
-            .emits(ScmBranch),
-        start(id::MERGE, "Merge a branch into this one", ScmMerge),
+            .emits(ScmBranch)
+            .human_only(),
+        start(id::MERGE, "Merge a branch into this one", ScmMerge).human_only(),
     ]
 }
 

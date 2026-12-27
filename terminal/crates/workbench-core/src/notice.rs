@@ -102,16 +102,30 @@ pub(crate) fn describe(notice: &Notice) -> Option<(String, NoticeSeverity)> {
         Notice::Refused(Refusal::UnknownAction(id)) => {
             (format!("There is no action \"{}\".", id.as_str()), Error)
         }
-        Notice::Refused(Refusal::HumanOnly { action, actor }) => (
-            match actor {
-                Actor::Human => format!("\"{}\" is for a person to do.", action.as_str()),
-                Actor::Agent { run_id } => format!(
-                    "\"{}\" is for a person to do. Agent run {run_id} asked for it.",
-                    action.as_str()
-                ),
-            },
-            Warning,
-        ),
+        Notice::Refused(Refusal::HumanOnly { action, actor }) => {
+            let id = action.as_str();
+            let instead = match id {
+                "shell.choose" | "shell.profiles" => {
+                    " Use `shell.new` to open a default shell, or ask the person in your reply."
+                }
+                "side-chat.choose" | "side-chat.create" => {
+                    " Use `code.start` to start a coding side chat, or ask the person in your reply."
+                }
+                "panel.presentation" => {
+                    " Use `panel.presentation.next` or `panel.presentation.use:<kind>`, or ask the person in your reply."
+                }
+                _ => " Ask the person in your reply instead.",
+            };
+            (
+                match actor {
+                    Actor::Human => format!("\"{id}\" is for a person to do."),
+                    Actor::Agent { run_id } => format!(
+                        "\"{id}\" is for a person to do. Agent run {run_id} asked for it.{instead}"
+                    ),
+                },
+                Warning,
+            )
+        }
         Notice::Dock(error) => (error.to_string(), Warning),
         Notice::NoPanel(id) => (
             format!("Open a panel for \"{}\" first.", id.as_str()),
@@ -183,6 +197,14 @@ impl Model {
     /// ([`crate::view`]) and names it in the semantic tree, so a host draws no
     /// notice of its own.
     pub fn notice_line(&self) -> Option<NoticeLine> {
+        if self.keys_held() {
+            return Some(NoticeLine {
+                text: "Another pane has the keyboard now. Click or press Esc to type here."
+                    .to_owned(),
+                severity: NoticeSeverity::Warning,
+                persistent: false,
+            });
+        }
         self.transient.clone().or_else(|| {
             self.layout_is_device_copy().then(|| NoticeLine {
                 text: DEVICE_COPY.to_owned(),

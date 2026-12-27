@@ -746,8 +746,30 @@ impl Core {
         editor_first: bool,
         tweak: impl FnOnce(&mut PanelFactories),
     ) -> Self {
-        let registry = registry();
-        let (keys, _issues) = KeyTable::build(&registry, platform, &Overrides::default());
+        #[cfg(test)]
+        let (registry, keys) = if platform == Platform::Other {
+            static OTHER_DEFAULTS: std::sync::OnceLock<(
+                theorem_workbench_core::registry::Registry,
+                KeyTable,
+            )> = std::sync::OnceLock::new();
+            OTHER_DEFAULTS
+                .get_or_init(|| {
+                    let reg = registry();
+                    let (k, _) = KeyTable::build(&reg, Platform::Other, &Overrides::default());
+                    (reg, k)
+                })
+                .clone()
+        } else {
+            let reg = registry();
+            let (k, _) = KeyTable::build(&reg, platform, &Overrides::default());
+            (reg, k)
+        };
+        #[cfg(not(test))]
+        let (registry, keys) = {
+            let reg = registry();
+            let (k, _) = KeyTable::build(&reg, platform, &Overrides::default());
+            (reg, k)
+        };
         let (dock, _regions) = Dock::from_preset(DockConfig::default(), Preset::Default);
         let conversations = Directory::default();
         let cabinet = CabinetLink::default();
@@ -920,18 +942,41 @@ impl Core {
         reported: Option<KeyInput>,
         positional: Option<KeyInput>,
     ) -> (bool, Vec<Effect>) {
+        self.press_with_repeat(reported, positional, false)
+    }
+
+    fn press_with_repeat(
+        &mut self,
+        reported: Option<KeyInput>,
+        positional: Option<KeyInput>,
+        repeat: bool,
+    ) -> (bool, Vec<Effect>) {
+        let key_msg = |input| {
+            if repeat {
+                Msg::KeyRepeat(input)
+            } else {
+                Msg::Key(input)
+            }
+        };
         if let Some(chord) = positional
             && self.model.takes_chord(&chord)
         {
-            return (true, self.update(Msg::Key(chord)));
+            return (true, self.update(key_msg(chord)));
         }
         match reported {
-            Some(input) => self.reported_key(input),
+            Some(input) => self.reported_key(input, repeat),
             None => (false, vec![]),
         }
     }
 
-    fn reported_key(&mut self, input: KeyInput) -> (bool, Vec<Effect>) {
+    fn reported_key(&mut self, input: KeyInput, repeat: bool) -> (bool, Vec<Effect>) {
+        let key_msg = |k| {
+            if repeat {
+                Msg::KeyRepeat(k)
+            } else {
+                Msg::Key(k)
+            }
+        };
         let focus = self.model.focus();
         let owner = focus.panel.as_ref();
         let text_entry = owner
@@ -939,7 +984,7 @@ impl Core {
             .is_some_and(|panel| panel.text_entry());
         let resolved = self.model.resolve_key_action(&input, owner).is_some();
         if focus.modal || resolved {
-            return (true, self.update(Msg::Key(input)));
+            return (true, self.update(key_msg(input)));
         }
         if is_bare_printable(&input) && text_entry {
             return (false, vec![]);
@@ -947,7 +992,7 @@ impl Core {
         let chord = input
             .mods()
             .intersects(Mods::CTRL | Mods::ALT | Mods::CMD | Mods::WIN);
-        (!chord, self.update(Msg::Key(input)))
+        (!chord, self.update(key_msg(input)))
     }
 
     /// The grid was rebuilt blank: the next frame draws everything.
@@ -1414,10 +1459,11 @@ impl WorkbenchHandle {
     pub fn key(&self, event: KeyboardEvent) -> bool {
         let platform = self.core.borrow().platform;
         let mods = Modifiers::of(&event).mods(platform);
+        let repeat = event.repeat();
         let (reported, positional) = key_inputs(&event.key(), &event.code(), mods, platform);
         let (consumed, effects, host_events) = {
             let mut core = self.core.borrow_mut();
-            let (consumed, effects) = core.press(reported, positional);
+            let (consumed, effects) = core.press_with_repeat(reported, positional, repeat);
             let host_events = core.model.take_host_events();
             (consumed, effects, host_events)
         };
@@ -4082,16 +4128,15 @@ mod tests {
     #[test]
     fn an_accepted_agent_action_changes_the_model_as_the_key_does() {
         let (mut by_key, mut by_agent) = (core(), core());
-        let chord = chord_of(&by_key, "picker.open");
+        let chord = chord_of(&by_key, "workbench.maximize");
         by_key.key(chord);
-        let (said, effects) = agent_json(&mut by_agent, "picker.open", "run-1", None);
+        let (said, effects) = agent_json(&mut by_agent, "workbench.maximize", "run-1", None);
         assert_eq!(
             said,
             json!({"outcome": "accepted", "effects": 0, "notices": []})
         );
         assert!(effects.is_empty());
         assert_eq!(state(&by_agent), state(&by_key));
-        assert!(by_agent.model.focus().modal, "the picker is open");
     }
 
     #[test]
@@ -4227,7 +4272,8 @@ mod tests {
         );
         assert_eq!(state(&by_agent).0, state(&by_click).0);
 
-        // The picker's own actions: an agent opens it, pins a tool and steps back.
+        // The picker's own actions: an agent opens it at rest (never holding keys),
+        // can still run a row's action, pin a tool and step back.
         let mut core = ide_core();
         agent_json(&mut core, "picker.open", "r", None);
         core.step(AREA, CELL, Theme::plain());
@@ -4238,13 +4284,15 @@ mod tests {
             .find(|n| n.id.as_str().ends_with("/row-0"))
             .and_then(|n| n.actions.first().map(|a| a.id.as_str().to_owned()))
             .expect("the first row offers its action");
-        assert!(core.model.focus().modal);
-        let (said, _) = agent_json(&mut core, &row, "r", None);
-        assert_eq!(said["outcome"], "accepted", "{said}");
+        assert!(core.model.picker().is_open());
+        assert!(core.model.picker().is_resting());
         assert!(
             !core.model.focus().modal,
-            "choosing the row closes the picker as a click does"
+            "an agent-opened picker rests and does not hold the person's keys"
         );
+        let (said, _) = agent_json(&mut core, &row, "r", None);
+        assert_eq!(said["outcome"], "accepted", "{said}");
+        assert!(!core.model.focus().modal);
         agent_json(&mut core, "picker.open", "r", None);
         core.step(AREA, CELL, Theme::plain());
         let (said, _) = agent_json(&mut core, "picker.toggle-pin", "r", None);
@@ -4279,8 +4327,35 @@ mod tests {
             "approval.allow",
             "approval.deny",
             "changes.confirm",
+            "changes.discard",
+            "changes.restore",
+            "changes.takeOurs",
+            "changes.takeTheirs",
+            "changes.switchBranch",
+            "changes.createBranch",
+            "changes.merge",
+            "document.rename",
+            "document.complete",
+            "page.new",
+            "page.create",
+            "panel.rename",
+            "panel.presentation",
+            "picker.layout.delete",
+            "picker.layout.rename",
+            "shell.choose",
+            "shell.profiles",
+            "shell.end",
             "shell.end.confirm",
+            "side-chat.choose",
+            "theo.model",
+            "run.stop",
             "run.stop-confirm",
+            "threads.delete",
+            "threads.menu",
+            "threads.rename",
+            "threads.tag",
+            "workbench.layouts",
+            "workbench.layout.save",
         ] {
             let mut c = ide_core();
             let before = state(&c).0;
@@ -5355,6 +5430,3091 @@ mod tests {
                 .iter()
                 .any(|e| e.kind() == EffectKind::TerminalEnd),
             "teardown must detach, never kill the PTY"
+        );
+    }
+
+    #[test]
+    fn an_agent_opening_the_picker_or_splitting_leaves_it_resting_and_not_holding_keys() {
+        use theorem_workbench_core::EffectBody;
+        let group_id = || {
+            let mut c = ide_core();
+            c.update(Msg::Immersive(true));
+            c.step(AREA, CELL, Theme::plain());
+            semantics(&c.model)
+                .nodes
+                .iter()
+                .flat_map(|n| n.actions.iter())
+                .find_map(|a| a.id.as_str().strip_prefix("pane.split.right."))
+                .expect("immersive pane offers pane.split.right.<group>")
+                .to_owned()
+        };
+        let gid = group_id();
+        let split_right_node = format!("pane.split.right.{gid}");
+        let split_down_node = format!("pane.split.down.{gid}");
+        for action in [
+            "picker.open",
+            "picker.more",
+            "workbench.split.right",
+            "workbench.split.down",
+            split_right_node.as_str(),
+            split_down_node.as_str(),
+        ] {
+            let mut c = ide_core();
+            let before_focus = c.model.focus().panel;
+            let (said, _) = agent_json(&mut c, action, "run-r", None);
+            assert_eq!(said["outcome"], "accepted", "{action}: {said}");
+            c.step(AREA, CELL, Theme::plain());
+            // Routine ticks must never wake an agent-opened resting picker.
+            c.update(Msg::Tick);
+            assert!(
+                c.model.picker().is_open(),
+                "{action}: picker should be open"
+            );
+            assert!(
+                c.model.picker().is_resting(),
+                "{action}: agent-opened picker must stay resting after ticks"
+            );
+            assert!(
+                !c.model.focus().modal,
+                "{action}: agent-opened picker must not hold keys after ticks"
+            );
+            assert_eq!(
+                c.model.focus().panel,
+                before_focus,
+                "{action}: keyboard focus stays off the resting picker"
+            );
+            let (_, enter_fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+            assert!(
+                !enter_fx
+                    .iter()
+                    .any(|e| matches!(e.body, EffectBody::TerminalOpen(_))),
+                "{action}: Enter must not trigger row 0 of a resting picker: {enter_fx:?}"
+            );
+        }
+
+        // Focusing an agent-opened resting picker tab and ticking must never
+        // wake it into modal (only person input may wake a resting picker).
+        {
+            let mut c = ide_core();
+            let (said, _) = agent_json(&mut c, "picker.open", "run-rest", None);
+            assert_eq!(said["outcome"], "accepted");
+            let picker_id = c
+                .model
+                .panel_ids()
+                .find(|(_, k)| k.as_str() == "picker")
+                .map(|(id, _)| id.as_str().to_owned())
+                .expect("picker panel is open");
+            let _ = agent_json(&mut c, &format!("tab.focus.{picker_id}"), "run-rest", None);
+            c.update(Msg::Tick);
+            assert!(
+                c.model.picker().is_resting(),
+                "resting picker must not wake on agent focus or Msg::Tick"
+            );
+            assert!(
+                !c.model.focus().modal,
+                "resting picker must not hold keys after Msg::Tick"
+            );
+        }
+
+        // For the person, picker.open and workbench.split.right still hold keys.
+        for human_action in ["picker.open", "workbench.split.right"] {
+            let mut c = ide_core();
+            let (out, _) = c.person_act(human_action, None);
+            assert_eq!(
+                serde_json::to_value(&out).unwrap()["outcome"],
+                "accepted",
+                "{human_action}"
+            );
+            c.step(AREA, CELL, Theme::plain());
+            assert!(
+                c.model.focus().modal && !c.model.picker().is_resting(),
+                "{human_action}: person still gets the modal picker"
+            );
+        }
+    }
+
+    // ---- shared keyboard-hold fixtures ----
+
+    fn hold_core_with_fx() -> (Core, Vec<Effect>) {
+        let mut c = core();
+        let all_caps = [
+            "files",
+            "files.write",
+            "files.delete",
+            "environment",
+            "documents",
+            "language",
+            "search.query",
+            "search.replace",
+            "diagnostics.subscribe",
+            "run.start",
+            "run.subscribe",
+            "run.list",
+            "run.stop",
+            "conversation",
+            "conversation.side",
+            "conversation.model",
+            "scm",
+            "scm.stage",
+            "scm.commit",
+            "scm.branch",
+            "scm.discard",
+            "threads",
+            "threads.create",
+            "threads.rename",
+            "threads.archive",
+            "threads.delete",
+            "threads.pin",
+            "threads.tags",
+            "threads.unread",
+            "threads.retitle",
+            "threads.markdown",
+            "terminal",
+            "terminal.native",
+            "terminal.admit",
+            "terminal.end",
+            "artifacts",
+            "layouts",
+            "layouts.write",
+        ];
+        granted(&mut c, &all_caps);
+        let mut fx = c.update(Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "w".into(),
+            environment: Some("e".into()),
+        }));
+        fx.extend(c.step(AREA, CELL, Theme::plain()).effects);
+        fx.extend(c.update(Msg::Tick));
+        (c, fx)
+    }
+
+    fn hold_core() -> Core {
+        hold_core_with_fx().0
+    }
+
+    fn panel_id_of(c: &Core, kind: &str) -> String {
+        c.model
+            .panel_ids()
+            .find(|(_, k)| k.as_str() == kind)
+            .map(|(id, _)| id.as_str().to_owned())
+            .unwrap_or_else(|| panic!("expected mounted panel of kind {kind}"))
+    }
+
+    fn press_char(c: &mut Core, ch: char) -> Vec<Effect> {
+        let (_, mut fx) = c.key(KeyInput::new(Key::Char(ch), Mods::empty()));
+        fx.extend(c.update(Msg::Text(ch.to_string())));
+        fx
+    }
+
+    fn click_to_release(c: &mut Core) {
+        use theorem_workbench_core::msg::Pointer;
+        use theorem_workbench_core::panel::{Button, PointerKind};
+        c.step(AREA, CELL, Theme::plain());
+        let tree = semantics(&c.model);
+        let tab_id = if c.model.picker().holds_keys() {
+            c.model
+                .panel_ids()
+                .find(|(_, k)| k.as_str() == "picker")
+                .map(|(id, _)| format!("tab:{}", id.as_str()))
+        } else {
+            c.model.focus().panel.map(|p| format!("tab:{}", p.as_str()))
+        };
+        let (x, y) = tab_id
+            .as_deref()
+            .and_then(|id| {
+                tree.nodes.iter().find_map(|n| {
+                    let r = n.rect?;
+                    (n.id.as_str() == id && r.width > 0 && r.height > 0).then_some((r.x, r.y))
+                })
+            })
+            .unwrap_or_else(|| panic!("expected tab rect for {tab_id:?}"));
+        c.update(Msg::Pointer(Pointer {
+            kind: PointerKind::Down(Button::Left),
+            x,
+            y,
+            mods: Mods::empty(),
+            clicks: 1,
+        }));
+    }
+
+    fn panel_body_point(c: &Core, id: &str) -> (u16, u16) {
+        let mut buf = ratatui::buffer::Buffer::empty(AREA);
+        view(&c.model, AREA, &mut buf, &c.theme);
+        let tree = semantics(&c.model);
+        let prefix = format!("{id}/");
+        tree.nodes
+            .iter()
+            .find_map(|n| {
+                let r = n.rect?;
+                ((n.id.as_str() == id || n.id.as_str().starts_with(&prefix))
+                    && r.width > 0
+                    && r.height > 0)
+                    .then_some((r.x + 1, r.y + 1))
+            })
+            .unwrap_or_else(|| panic!("expected body rect for panel {id}"))
+    }
+
+    fn send_theo_snapshot(c: &mut Core, rev: u64, with_approval: bool, with_failed_queue: bool) {
+        let mut snap = json!({
+            "conversationId": "t1",
+            "loading": false,
+            "messages": [],
+            "run": {"state": if with_approval { "waiting_approval" } else { "idle" }},
+            "queued": [],
+            "revision": rev
+        });
+        if with_approval {
+            snap["approval"] = json!({
+                "approvalId": format!("ap-{rev}"),
+                "toolCallId": format!("tc-{rev}"),
+                "toolName": "bash",
+                "summary": "run rm -rf /tmp/demo"
+            });
+        }
+        if with_failed_queue {
+            snap["queued"] = json!([{
+                "queueId": "q-1",
+                "body": "retry me",
+                "status": "failed",
+                "reason": "connection lost"
+            }]);
+        }
+        c.update(Msg::Host(HostMessage::ConversationSnapshot {
+            resource: theorem_workbench_core::ResourceRef::Conversation {
+                project: "p1".into(),
+                thread: "t1".into(),
+            },
+            revision: theorem_workbench_core::Revision::Seq(rev),
+            conversation_id: "t1".into(),
+            snapshot: snap.to_string(),
+        }));
+    }
+
+    fn send_threads_listing(c: &mut Core, id: &str, title: &str) {
+        use theorem_workbench_core::threads::ThreadListing;
+        let listing: ThreadListing = serde_json::from_value(json!({
+            "projects": [{"id": "pa", "name": "Atlas"}],
+            "threads": [{
+                "id": id,
+                "title": title,
+                "projectIds": ["pa"],
+                "lastMessageMs": 1_800_000_000_000_i64,
+                "createdMs": 1_799_999_000_000_i64,
+                "delegations": []
+            }],
+            "open": {"projectId": "pa", "threadId": id},
+            "asOfMs": 1_800_000_000_000_i64
+        }))
+        .unwrap();
+        c.update(Msg::Host(HostMessage::ThreadsChanged { listing }));
+        c.step(AREA, CELL, Theme::plain());
+    }
+
+    fn open_doc_panel(c: &mut Core, path: &str, text: &str) {
+        use theorem_workbench_core::completion::{CompletionPayload, DocumentOpened};
+        use theorem_workbench_core::{Completion, EffectBody, Outcome, Revision};
+        assert!(c.model.reveal_file("w".into(), path.into(), None, None));
+        let fx = c.update(Msg::Tick);
+        let open = fx
+            .iter()
+            .find(|e| matches!(e.body, EffectBody::DocumentOpen(_)))
+            .expect("doc emits DocumentOpen");
+        let mut done = Completion::new(open.id, open.resource.clone(), Outcome::Accepted);
+        done.payload = Some(CompletionPayload::DocumentOpened(DocumentOpened {
+            text: text.into(),
+            revision: Revision::Seq(1),
+            saved_revision: Some(Revision::Seq(1)),
+            dirty: false,
+            read_only: None,
+            pending: vec![],
+        }));
+        c.update(Msg::Completion(done));
+        c.step(AREA, CELL, Theme::plain());
+    }
+
+    fn open_changes_with_file(c: &mut Core, init_fx: &[Effect], path: &str) {
+        use theorem_workbench_core::completion::{CompletionPayload, ScmChange, ScmStatus};
+        use theorem_workbench_core::{Completion, EffectBody, Outcome};
+        c.person_act("changes.open", None);
+        let mut fx = init_fx.to_vec();
+        fx.extend(c.step(AREA, CELL, Theme::plain()).effects);
+        fx.extend(c.update(Msg::Tick));
+        let status = fx
+            .iter()
+            .find(|e| matches!(e.body, EffectBody::ScmStatus))
+            .expect("changes emits ScmStatus");
+        let mut done = Completion::new(status.id, status.resource.clone(), Outcome::Accepted);
+        done.payload = Some(CompletionPayload::Scm(ScmStatus {
+            branch: Some("main".into()),
+            head: Some("abc1234".into()),
+            changes: vec![ScmChange {
+                path: path.into(),
+                index: " ".into(),
+                worktree: "M".into(),
+                original_path: None,
+                conflict: false,
+            }],
+            state: None,
+        }));
+        c.update(Msg::Completion(done));
+        c.step(AREA, CELL, Theme::plain());
+    }
+
+    fn deliver_terminal_opened(c: &mut Core, fx: &[Effect], session: &str) -> Vec<Effect> {
+        use theorem_workbench_core::completion::{CompletionPayload, TerminalOpened};
+        use theorem_workbench_core::effect::TerminalBackend;
+        use theorem_workbench_core::{Completion, EffectBody, Outcome};
+        if let Some(attach) = fx.iter().find(|e| {
+            matches!(
+                e.body,
+                EffectBody::TerminalAttach(_) | EffectBody::TerminalOpen(_)
+            )
+        }) {
+            let mut done = Completion::new(attach.id, attach.resource.clone(), Outcome::Accepted);
+            done.payload = Some(CompletionPayload::Terminal(TerminalOpened {
+                session: session.into(),
+                cols: 80,
+                rows: 24,
+                backend: TerminalBackend::Native,
+                stream_epoch: Some(format!("se-{session}")),
+                epoch: 1,
+                program: 1,
+                origin: Some("launched".into()),
+                process_owned_by: Some("host".into()),
+                attachment: None,
+            }));
+            return c.update(Msg::Completion(done));
+        }
+        vec![]
+    }
+
+    fn make_shell_profile() -> theorem_workbench_core::host::TerminalProfileInfo {
+        theorem_workbench_core::host::TerminalProfileInfo {
+            id: "shell".into(),
+            label: "Shell".into(),
+            backend: theorem_workbench_core::effect::TerminalBackend::Native,
+            argv: None,
+            available: true,
+            unavailable_reason: None,
+        }
+    }
+
+    fn make_terminal_session_in(
+        workspace: &str,
+        session: &str,
+        admitted: bool,
+    ) -> theorem_workbench_core::host::TerminalSessionInfo {
+        serde_json::from_value(json!({
+            "session": session,
+            "profile": "shell",
+            "backend": "native",
+            "workspace": workspace,
+            "state": "running",
+            "admitted": admitted
+        }))
+        .unwrap()
+    }
+
+    fn make_terminal_session(
+        session: &str,
+        admitted: bool,
+    ) -> theorem_workbench_core::host::TerminalSessionInfo {
+        make_terminal_session_in("w", session, admitted)
+    }
+
+    fn load_saved_layout(c: &mut Core, name: &str, document: Value) {
+        use theorem_workbench_core::arrangement::ArrangementMsg;
+        use theorem_workbench_core::completion::{
+            CompletionPayload, LayoutDocument, LayoutLoaded, LayoutSource,
+        };
+        use theorem_workbench_core::{Completion, EffectBody, Outcome, Revision};
+        let current = c.model.document().to_string();
+        let named_layouts = json!({
+            "schema": "theorem.workbench.arrangements",
+            "version": 1,
+            "items": [{"name": name, "document": document}]
+        })
+        .to_string();
+        let fx = c.update(Msg::Arrangement(ArrangementMsg::Load));
+        if let Some(load) = fx.iter().find(|e| matches!(e.body, EffectBody::LayoutLoad)) {
+            let mut done = Completion::new(load.id, load.resource.clone(), Outcome::Accepted);
+            done.payload = Some(CompletionPayload::LayoutLoaded(LayoutLoaded {
+                source: LayoutSource::Account,
+                revision: Revision::Seq(1),
+                document: Some(LayoutDocument {
+                    current,
+                    named_layouts,
+                }),
+            }));
+            c.update(Msg::Completion(done));
+        }
+    }
+
+    #[test]
+    fn agent_focus_change_holds_keys_until_click_esc_or_person_focus_and_never_expires() {
+        use theorem_workbench_core::{EffectBody, NoticeSeverity};
+
+        const HOLD_NOTICE: &str =
+            "Another pane has the keyboard now. Click or press Esc to type here.";
+
+        let mut c = hold_core();
+        send_theo_snapshot(&mut c, 1, true, false);
+        c.person_act("threads.focus", None);
+        send_threads_listing(&mut c, "t-del", "Keep me");
+        let theo = panel_id_of(&c, "theo");
+        let threads = panel_id_of(&c, "threads");
+
+        // 1. Agent moves focus onto Theo -> hold starts with one warning notice (shown over
+        // any existing transient notice) and never expires.
+        c.person_act("workbench.layout.default", None);
+        assert!(
+            c.model.notice_line().is_some_and(|n| n.text != HOLD_NOTICE),
+            "setup produces a transient notice before hold starts"
+        );
+        let (said, _) = agent_json(&mut c, "theo.focus", "run-hold", Some(&theo));
+        assert_eq!(said["outcome"], "accepted", "{said}");
+        assert!(c.model.keys_held());
+        let line = c.model.notice_line().expect("hold raises warning notice");
+        assert_eq!(line.severity, NoticeSeverity::Warning);
+        assert_eq!(line.text, HOLD_NOTICE);
+        for _ in 0..600 {
+            c.update(Msg::Tick);
+        }
+        assert!(c.model.keys_held(), "time must never end a key hold");
+        assert!(c.key(KeyInput::new(Key::Enter, Mods::empty())).1.is_empty());
+        let (_, repeat_esc_fx) =
+            c.press_with_repeat(Some(KeyInput::new(Key::Esc, Mods::empty())), None, true);
+        assert!(repeat_esc_fx.is_empty());
+        assert!(
+            c.model.keys_held(),
+            "repeated Esc must be dropped and must not end the hold"
+        );
+        for mods in [Mods::SHIFT, Mods::CTRL, Mods::ALT] {
+            let (_, mod_esc_fx) = c.key(KeyInput::new(Key::Esc, mods));
+            assert!(mod_esc_fx.is_empty());
+            assert!(
+                c.model.keys_held(),
+                "modified Esc ({mods:?}) must not end the hold"
+            );
+        }
+        c.update(Msg::Pointer(theorem_workbench_core::Pointer {
+            kind: theorem_workbench_core::PointerKind::Move,
+            x: 10,
+            y: 10,
+            mods: Mods::empty(),
+            clicks: 0,
+        }));
+        assert!(c.model.keys_held(), "pointer hover must not end the hold");
+        c.update(Msg::Pointer(theorem_workbench_core::Pointer {
+            kind: theorem_workbench_core::PointerKind::Wheel { dx: 0, dy: 1 },
+            x: 10,
+            y: 10,
+            mods: Mods::empty(),
+            clicks: 0,
+        }));
+        assert!(c.model.keys_held(), "pointer wheel must not end the hold");
+        assert!(c.update(Msg::Text("y".into())).is_empty());
+        assert!(c.update(Msg::Paste("pasted".into())).is_empty());
+        assert!(c.model.keys_held());
+
+        // 2. Plain Esc ends the hold without forwarding Esc (notice gone, approval stays open).
+        assert!(c.key(KeyInput::new(Key::Esc, Mods::empty())).1.is_empty());
+        assert!(!c.model.keys_held());
+        assert!(
+            c.model.notice_line().is_none(),
+            "hold notice must be gone after Esc"
+        );
+        let allow_fx = press_char(&mut c, 'y');
+        assert!(
+            allow_fx
+                .iter()
+                .any(|e| matches!(e.body, EffectBody::ConversationApproval(_))),
+            "after Esc ends the hold, y answers the approval: {allow_fx:?}"
+        );
+
+        // 3. Click release on Threads delete confirmation (pre-release keys_held & Enter dropped).
+        c.person_act("threads.focus", None);
+        c.key(KeyInput::new(Key::Down, Mods::empty()));
+        c.person_act("threads.delete", Some(&threads));
+        c.person_act("theo.focus", None);
+        let (said, _) = agent_json(&mut c, "threads.focus", "run-click", Some(&threads));
+        assert_eq!(said["outcome"], "accepted", "{said}");
+        assert!(c.model.keys_held());
+        assert_eq!(
+            c.model.notice_line().map(|n| n.text),
+            Some(HOLD_NOTICE.to_owned())
+        );
+        assert!(c.key(KeyInput::new(Key::Enter, Mods::empty())).1.is_empty());
+        click_to_release(&mut c);
+        assert!(!c.model.keys_held());
+        assert!(
+            c.model.notice_line().is_none(),
+            "hold notice must be gone after click"
+        );
+        let (_, del_fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+        assert!(
+            del_fx
+                .iter()
+                .any(|e| matches!(e.body, EffectBody::ThreadsDelete(_)))
+        );
+
+        // 4. Person focus action release (pre-release keys_held & Enter dropped).
+        send_threads_listing(&mut c, "t-del2", "Keep me too");
+        c.key(KeyInput::new(Key::Down, Mods::empty()));
+        c.person_act("threads.delete", Some(&threads));
+        c.person_act("theo.focus", None);
+        let (said, _) = agent_json(&mut c, "threads.focus", "run-pfocus", Some(&threads));
+        assert_eq!(said["outcome"], "accepted", "{said}");
+        assert!(c.model.keys_held());
+        assert!(c.key(KeyInput::new(Key::Enter, Mods::empty())).1.is_empty());
+        c.person_act("threads.focus", None);
+        assert!(!c.model.keys_held());
+        let (_, del_fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+        assert!(
+            del_fx
+                .iter()
+                .any(|e| matches!(e.body, EffectBody::ThreadsDelete(_)))
+        );
+
+        // 5. Person asks the agent for a terminal, presses Esc once, then types freely.
+        c.update(Msg::Host(HostMessage::TerminalSessions {
+            workspace: "w".into(),
+            profiles: vec![make_shell_profile()],
+            sessions: vec![],
+            adoption: None,
+        }));
+        let (said, _) = agent_json(&mut c, "shell.new", "run-term", None);
+        assert_eq!(said["outcome"], "accepted", "{said}");
+        let tick_fx = c.update(Msg::Tick);
+        deliver_terminal_opened(&mut c, &tick_fx, "s-hand");
+        let shell_id = c.model.focus().panel.clone().unwrap().as_str().to_owned();
+        assert!(c.model.keys_held());
+        assert!(press_char(&mut c, 'l').is_empty(), "held before Esc");
+        c.key(KeyInput::new(Key::Esc, Mods::empty()));
+        assert!(!c.model.keys_held());
+        let typed = press_char(&mut c, 'l');
+        assert!(
+            typed
+                .iter()
+                .any(|e| matches!(e.body, EffectBody::TerminalInput(_))),
+            "typing works right after one Esc: {typed:?}"
+        );
+
+        // 6. Agent acts several times in a row without moving focus: person is not held again
+        // until the target actually changes.
+        let (said1, _) = agent_json(&mut c, &format!("tab.focus.{shell_id}"), "run-seq-1", None);
+        assert_eq!(said1["outcome"], "accepted", "{said1}");
+        assert!(
+            !c.model.keys_held(),
+            "same-target agent action must not re-hold after person released"
+        );
+        let (said2, _) = agent_json(&mut c, "shell.resend", "run-seq-2", Some(&shell_id));
+        assert_eq!(said2["outcome"], "accepted", "{said2}");
+        assert!(!c.model.keys_held());
+        assert!(
+            press_char(&mut c, 's')
+                .iter()
+                .any(|e| matches!(e.body, EffectBody::TerminalInput(_)))
+        );
+        let (said3, _) = agent_json(&mut c, "theo.focus", "run-seq-3", Some(&theo));
+        assert_eq!(said3["outcome"], "accepted", "{said3}");
+        assert!(c.model.keys_held());
+    }
+
+    #[test]
+    fn person_initiated_async_opens_keep_all_eleven_typed_characters_while_agent_completions_hold()
+    {
+        use theorem_workbench_core::completion::{CompletionPayload, DocumentOpened};
+        use theorem_workbench_core::threads::ThreadCreated;
+        use theorem_workbench_core::{Completion, EffectBody, Outcome, Revision};
+
+        let type_eleven = |c: &mut Core| -> Vec<Effect> {
+            let mut fx = Vec::new();
+            for ch in "hello world".chars() {
+                fx.extend(c.update(Msg::Text(ch.to_string())));
+                fx.extend(c.update(Msg::Tick));
+            }
+            fx
+        };
+
+        // 1. Person page.create keeps 11/11 typed characters.
+        {
+            let mut c = hold_core();
+            open_doc_panel(&mut c, "src/a.rs", "fn a() {}\n");
+            c.person_act("page.create", None);
+            c.update(Msg::Text("src/new.rs".into()));
+            let (_, create_fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+            let create = create_fx
+                .iter()
+                .find(|e| matches!(e.body, EffectBody::DocumentCreate(_)))
+                .expect("page.create emits DocumentCreate");
+            c.update(Msg::Completion(Completion::new(
+                create.id,
+                create.resource.clone(),
+                Outcome::Accepted,
+            )));
+            assert!(!c.model.keys_held());
+            let new_open_fx = c.update(Msg::Tick);
+            let new_open = new_open_fx
+                .iter()
+                .find(|e| matches!(e.body, EffectBody::DocumentOpen(_)))
+                .expect("new page emits DocumentOpen");
+            let mut edits_fx = type_eleven(&mut c);
+            let mut new_opened =
+                Completion::new(new_open.id, new_open.resource.clone(), Outcome::Accepted);
+            new_opened.payload = Some(CompletionPayload::DocumentOpened(DocumentOpened {
+                text: String::new(),
+                revision: Revision::Seq(1),
+                saved_revision: Some(Revision::Seq(1)),
+                dirty: false,
+                read_only: None,
+                pending: vec![],
+            }));
+            edits_fx.extend(c.update(Msg::Completion(new_opened)));
+            edits_fx.extend(c.update(Msg::Tick));
+            let typed_text: String = edits_fx
+                .iter()
+                .filter_map(|e| match &e.body {
+                    EffectBody::DocumentEdit(edit) => Some(
+                        edit.edits
+                            .iter()
+                            .map(|op| op.insert.as_str())
+                            .collect::<String>(),
+                    ),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(typed_text, "hello world");
+        }
+
+        // 2. threads.new: person keeps 11/11 chars; agent completion holds.
+        for by_agent in [false, true] {
+            let mut c = hold_core();
+            c.person_act("threads.focus", None);
+            send_threads_listing(&mut c, "t-1", "Existing");
+            let mut fx = if by_agent {
+                let threads_id = panel_id_of(&c, "threads");
+                let (said, fx) = agent_json(&mut c, "threads.new", "run-th", Some(&threads_id));
+                assert_eq!(said["outcome"], "accepted", "{said}");
+                fx
+            } else {
+                c.person_act("threads.new", None).1
+            };
+            fx.extend(c.update(Msg::Tick));
+            let created = fx
+                .iter()
+                .find(|e| matches!(e.body, EffectBody::ThreadsCreate(_)))
+                .expect("threads.new emits ThreadsCreate");
+            let mut done = Completion::new(created.id, created.resource.clone(), Outcome::Accepted);
+            done.payload = Some(CompletionPayload::ThreadCreated(ThreadCreated {
+                project_id: "pa".into(),
+                thread_id: "t-2".into(),
+            }));
+            c.update(Msg::Completion(done));
+            assert_eq!(c.model.keys_held(), by_agent);
+            if !by_agent {
+                c.person_act("theo.focus", None);
+                type_eleven(&mut c);
+                c.step(AREA, CELL, Theme::plain());
+                assert!(drawn(&c).contains("hello world"));
+            }
+        }
+
+        // 3. Person admits an already-admitted terminal or reopens an existing terminal -> no hold.
+        {
+            let mut c = hold_core();
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![],
+                adoption: None,
+            }));
+            let (_, mut fx1) = c.person_act("shell.new", None);
+            fx1.extend(c.update(Msg::Tick));
+            deliver_terminal_opened(&mut c, &fx1, "s-dup");
+            let (_, mut fx2) = c.person_act("shell.new", None);
+            fx2.extend(c.update(Msg::Tick));
+            deliver_terminal_opened(&mut c, &fx2, "s-dup");
+            assert!(!c.model.keys_held());
+            let typed = type_eleven(&mut c);
+            let inputs = typed
+                .iter()
+                .filter(|e| matches!(e.body, EffectBody::TerminalInput(_)))
+                .count();
+            assert_eq!(inputs, 11);
+        }
+    }
+
+    #[test]
+    fn composition_preedit_drops_on_focus_change_and_ignores_stale_events_after_hold() {
+        use theorem_workbench_core::panel::Composition;
+
+        // 1. TheoPanel drops unfinished preedit on focus change and ignores stale updates after hold.
+        {
+            let mut c = hold_core();
+            c.person_act("theo.focus", None);
+            c.update(Msg::Composition(Composition::Start));
+            c.update(Msg::Composition(Composition::Update {
+                text: "nihon".into(),
+            }));
+            c.step(AREA, CELL, Theme::plain());
+            assert!(drawn(&c).contains("nihon"));
+            let (said, _) = agent_json(&mut c, "threads.focus", "run-ime", None);
+            assert_eq!(said["outcome"], "accepted", "{said}");
+            assert!(c.model.keys_held());
+            c.update(Msg::Composition(Composition::Update {
+                text: "nihongo".into(),
+            }));
+            c.update(Msg::Composition(Composition::End {
+                text: "日本語".into(),
+            }));
+            c.key(KeyInput::new(Key::Esc, Mods::empty()));
+            c.person_act("theo.focus", None);
+            c.step(AREA, CELL, Theme::plain());
+            let after_drop = drawn(&c);
+            assert!(!after_drop.contains("nihon") && !after_drop.contains("日本語"));
+            c.update(Msg::Composition(Composition::End {
+                text: "stale".into(),
+            }));
+            c.step(AREA, CELL, Theme::plain());
+            assert!(!drawn(&c).contains("stale"));
+            c.update(Msg::Composition(Composition::Start));
+            c.update(Msg::Composition(Composition::End {
+                text: "fresh".into(),
+            }));
+            c.step(AREA, CELL, Theme::plain());
+            assert!(drawn(&c).contains("fresh"));
+        }
+
+        // 1b. A composition running when the hold starts is dropped through its End even if
+        // no composition event arrives while the hold is active.
+        {
+            let mut c = hold_core();
+            c.person_act("theo.focus", None);
+            c.update(Msg::Composition(Composition::Start));
+            c.update(Msg::Composition(Composition::Update {
+                text: "midway".into(),
+            }));
+            let (said, _) = agent_json(&mut c, "threads.focus", "run-ime-silent", None);
+            assert_eq!(said["outcome"], "accepted", "{said}");
+            assert!(c.model.keys_held());
+            // Release immediately with no mid-hold composition events.
+            c.key(KeyInput::new(Key::Esc, Mods::empty()));
+            c.person_act("theo.focus", None);
+            c.update(Msg::Composition(Composition::End {
+                text: "leaked".into(),
+            }));
+            c.step(AREA, CELL, Theme::plain());
+            let after_end = drawn(&c);
+            assert!(
+                !after_end.contains("midway") && !after_end.contains("leaked"),
+                "interrupted composition End must be dropped even with nothing during hold"
+            );
+            c.update(Msg::Composition(Composition::Start));
+            c.update(Msg::Composition(Composition::End {
+                text: "clean".into(),
+            }));
+            c.step(AREA, CELL, Theme::plain());
+            assert!(drawn(&c).contains("clean"));
+        }
+
+        // 2. EditorPanel and MarkdownPanel drop unfinished preedit when focus leaves.
+        for (path, preedit, focus_back) in [
+            ("src/ime.rs", "preedit_ed", "document.focus"),
+            ("notes/ime.md", "preedit_md", "markdown.focus"),
+        ] {
+            let mut c = hold_core();
+            open_doc_panel(&mut c, path, "hello");
+            if path.ends_with(".md") {
+                c.person_act("markdown.source", None);
+            }
+            c.update(Msg::Composition(Composition::Start));
+            c.update(Msg::Composition(Composition::Update {
+                text: preedit.into(),
+            }));
+            c.step(AREA, CELL, Theme::plain());
+            assert!(drawn(&c).contains(preedit));
+            c.person_act("theo.focus", None);
+            c.person_act(focus_back, None);
+            c.step(AREA, CELL, Theme::plain());
+            assert!(
+                !drawn(&c).contains(preedit),
+                "{path} preedit must be dropped on focus loss"
+            );
+        }
+    }
+
+    #[test]
+    fn deferred_agent_shell_open_and_admit_attach_preserve_agent_actor_and_hold_keys() {
+        use theorem_workbench_core::{
+            Actor, Completion, EffectBody, Outcome, Pointer, PointerKind,
+        };
+
+        // 1. Agent shell.new defers TerminalOpen (autoStart) to Tick; passive hover, wheel,
+        // and unrelated keys over the new pane before Tick must NOT erase pending_opener.
+        {
+            let mut c = hold_core();
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![],
+                adoption: None,
+            }));
+            let (_, mut fx) = c.person_act("shell.new", None);
+            fx.extend(c.update(Msg::Tick));
+            deliver_terminal_opened(&mut c, &fx, "s-confirm");
+            let t1 = c.model.focus().panel.clone().unwrap().as_str().to_owned();
+            c.person_act("shell.end", Some(&t1));
+            c.person_act("changes.open", None);
+            c.step(AREA, CELL, Theme::plain());
+
+            let (said, sync_fx) = agent_json(&mut c, "shell.new", "run-auto", None);
+            assert_eq!(said["outcome"], "accepted", "{said}");
+            assert!(sync_fx.is_empty());
+            c.key(KeyInput::new(Key::Esc, Mods::empty()));
+            assert!(!c.model.keys_held());
+            let new_shell = c.model.focus().panel.clone().unwrap().as_str().to_owned();
+            let (px, py) = panel_body_point(&c, &new_shell);
+            c.update(Msg::Pointer(Pointer {
+                kind: PointerKind::Move,
+                x: px,
+                y: py,
+                mods: Mods::empty(),
+                clicks: 0,
+            }));
+            c.update(Msg::Pointer(Pointer {
+                kind: PointerKind::Wheel { dx: 0, dy: 1 },
+                x: px,
+                y: py,
+                mods: Mods::empty(),
+                clicks: 0,
+            }));
+            c.key(KeyInput::new(Key::Down, Mods::empty()));
+
+            let tick_fx = c.update(Msg::Tick);
+            let open = tick_fx
+                .iter()
+                .find(|e| matches!(e.body, EffectBody::TerminalOpen(_)))
+                .expect("autoStart emits TerminalOpen on Tick");
+            assert_eq!(
+                open.actor,
+                Actor::Agent {
+                    run_id: "run-auto".into()
+                },
+                "pending_opener must survive hover, wheel, and unrelated keys"
+            );
+            deliver_terminal_opened(&mut c, &tick_fx, "s-confirm");
+            assert_eq!(
+                c.model.focus().panel.as_ref().map(|p| p.as_str()),
+                Some(t1.as_str())
+            );
+            assert!(c.model.keys_held());
+            let (_, enter_fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+            assert!(
+                !enter_fx
+                    .iter()
+                    .any(|e| matches!(e.body, EffectBody::TerminalEnd))
+            );
+            click_to_release(&mut c);
+            let (_, enter_after) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+            assert!(
+                enter_after
+                    .iter()
+                    .any(|e| matches!(e.body, EffectBody::TerminalEnd))
+            );
+        }
+
+        // 2. Stage::Restoring (agent threads.admit): hover preserves pending_opener; Esc cancels it.
+        for cancel_by_esc in [false, true] {
+            let mut c = hold_core();
+            c.person_act("threads.focus", None);
+            send_threads_listing(&mut c, "t-1", "Existing");
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![make_terminal_session("s-fresh-admit", false)],
+                adoption: None,
+            }));
+            c.step(AREA, CELL, Theme::plain());
+            c.key(KeyInput::new(Key::End, Mods::empty()));
+            let threads_id = panel_id_of(&c, "threads");
+            let (said, mut fx) =
+                agent_json(&mut c, "threads.admit", "run-admit-tick", Some(&threads_id));
+            assert_eq!(said["outcome"], "accepted", "{said}");
+            fx.extend(c.update(Msg::Tick));
+            let admit = fx
+                .iter()
+                .find(|e| matches!(e.body, EffectBody::TerminalAdmit(_)))
+                .expect("threads.admit emits TerminalAdmit");
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![make_terminal_session("s-fresh-admit", true)],
+                adoption: None,
+            }));
+            c.update(Msg::Completion(Completion::new(
+                admit.id,
+                admit.resource.clone(),
+                Outcome::Accepted,
+            )));
+            let shell = c.model.focus().panel.clone().unwrap().as_str().to_owned();
+            let (px, py) = panel_body_point(&c, &shell);
+            c.update(Msg::Pointer(Pointer {
+                kind: PointerKind::Move,
+                x: px,
+                y: py,
+                mods: Mods::empty(),
+                clicks: 0,
+            }));
+            if cancel_by_esc {
+                c.key(KeyInput::new(Key::Esc, Mods::empty()));
+                c.key(KeyInput::new(Key::Esc, Mods::empty()));
+                let (_, person_fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+                let start = person_fx
+                    .iter()
+                    .find(|e| {
+                        matches!(
+                            e.body,
+                            EffectBody::TerminalOpen(_) | EffectBody::TerminalAttach(_)
+                        )
+                    })
+                    .expect("person chooser Enter emits start/attach");
+                assert_eq!(start.actor, Actor::Human);
+            } else {
+                let tick_fx = c.update(Msg::Tick);
+                let attach = tick_fx
+                    .iter()
+                    .find(|e| matches!(e.body, EffectBody::TerminalAttach(_)))
+                    .expect("Stage::Restoring emits TerminalAttach on Tick");
+                assert_eq!(
+                    attach.actor,
+                    Actor::Agent {
+                        run_id: "run-admit-tick".into()
+                    }
+                );
+            }
+        }
+
+        // 3. Opener is used once and dropped; person replacing before Tick or retrying uses Human.
+        for replace_before_tick in [false, true] {
+            let mut c = hold_core();
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![],
+                adoption: None,
+            }));
+            let (said, _) = agent_json(&mut c, "shell.new", "run-once", None);
+            assert_eq!(said["outcome"], "accepted", "{said}");
+            if replace_before_tick {
+                c.key(KeyInput::new(Key::Esc, Mods::empty()));
+                let (_, person_fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+                let open = person_fx
+                    .iter()
+                    .find(|e| matches!(e.body, EffectBody::TerminalOpen(_)))
+                    .expect("person Enter starts shell");
+                assert_eq!(open.actor, Actor::Human);
+            } else {
+                let tick_fx = c.update(Msg::Tick);
+                let open = tick_fx
+                    .iter()
+                    .find(|e| matches!(e.body, EffectBody::TerminalOpen(_)))
+                    .expect("first open");
+                assert_eq!(
+                    open.actor,
+                    Actor::Agent {
+                        run_id: "run-once".into()
+                    }
+                );
+                c.update(Msg::Completion(Completion::new(
+                    open.id,
+                    open.resource.clone(),
+                    Outcome::Failed {
+                        reason: "boom".into(),
+                    },
+                )));
+                click_to_release(&mut c);
+                let (_, retry_fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+                let retry = retry_fx
+                    .iter()
+                    .find(|e| matches!(e.body, EffectBody::TerminalOpen(_)))
+                    .expect("person retry emits TerminalOpen");
+                assert_eq!(retry.actor, Actor::Human);
+            }
+        }
+
+        // 4. Workspace switch or account switch before the first Tick clears auto_start and
+        // pending_opener so no shell starts in the new workspace/account.
+        for switch_account in [false, true] {
+            let mut c = hold_core();
+            c.update(Msg::Host(HostMessage::AccountChanged {
+                account: "acct-1".into(),
+            }));
+            c.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: "w".into(),
+                environment: Some("e".into()),
+            }));
+            let (said, sync_fx) = agent_json(&mut c, "shell.new", "run-ws-switch", None);
+            assert_eq!(said["outcome"], "accepted", "{said}");
+            assert!(sync_fx.is_empty());
+            let mut after_switch_fx = Vec::new();
+            if switch_account {
+                after_switch_fx.extend(c.update(Msg::Host(HostMessage::AccountChanged {
+                    account: "acct-2".into(),
+                })));
+            }
+            after_switch_fx.extend(c.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: "w2".into(),
+                environment: Some("e".into()),
+            })));
+            after_switch_fx.extend(c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w2".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![],
+                adoption: None,
+            })));
+            after_switch_fx.extend(c.update(Msg::Tick));
+            assert!(
+                !after_switch_fx
+                    .iter()
+                    .any(|e| matches!(e.body, EffectBody::TerminalOpen(_))),
+                "switch_account={switch_account}: no shell may auto-start after switch: {after_switch_fx:?}"
+            );
+        }
+
+        // 5. Account change before any workspace is named drops pending auto_start and
+        // pending_opener (both direct a1->a2 and signed-out in between a1->""->a2), while the
+        // first naming of an account from empty keeps them.
+        for sign_out_in_between in [false, true] {
+            let mut c = core();
+            granted(&mut c, &["terminal", "terminal.native", "environment"]);
+            c.update(Msg::Host(HostMessage::AccountChanged {
+                account: "a1".into(),
+            }));
+            let (said, sync_fx) = agent_json(&mut c, "shell.new", "run-pre-ws-acct", None);
+            assert_eq!(said["outcome"], "accepted", "{said}");
+            assert!(sync_fx.is_empty());
+            let mut after_fx = Vec::new();
+            if sign_out_in_between {
+                after_fx.extend(c.update(Msg::Host(HostMessage::AccountChanged {
+                    account: String::new(),
+                })));
+            }
+            after_fx.extend(c.update(Msg::Host(HostMessage::AccountChanged {
+                account: "a2".into(),
+            })));
+            after_fx.extend(c.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: "w2".into(),
+                environment: None,
+            })));
+            after_fx.extend(c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w2".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![],
+                adoption: None,
+            })));
+            after_fx.extend(c.update(Msg::Tick));
+            assert!(
+                !after_fx
+                    .iter()
+                    .any(|e| matches!(e.body, EffectBody::TerminalOpen(_))),
+                "sign_out={sign_out_in_between}: account change before workspace must drop pending start: {after_fx:?}"
+            );
+        }
+        {
+            let mut c = core();
+            granted(&mut c, &["terminal", "terminal.native", "environment"]);
+            let (said, sync_fx) = agent_json(&mut c, "shell.new", "run-first-acct", None);
+            assert_eq!(said["outcome"], "accepted", "{said}");
+            assert!(sync_fx.is_empty());
+            let mut fx = Vec::new();
+            fx.extend(c.update(Msg::Host(HostMessage::AccountChanged {
+                account: "a1".into(),
+            })));
+            fx.extend(c.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: "w1".into(),
+                environment: Some("e1".into()),
+            })));
+            fx.extend(c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w1".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![],
+                adoption: None,
+            })));
+            fx.extend(c.update(Msg::Tick));
+            let opens: Vec<_> = fx
+                .iter()
+                .filter(|e| matches!(e.body, EffectBody::TerminalOpen(_)))
+                .collect();
+            assert_eq!(
+                opens.len(),
+                1,
+                "first account naming from empty must keep pending start: {fx:?}"
+            );
+            assert_eq!(
+                opens[0].actor,
+                Actor::Agent {
+                    run_id: "run-first-acct".into()
+                }
+            );
+        }
+
+        // 6. Same account and workspace gaining its first environment (None -> Some) while
+        // Choosing preserves auto_start and pending_opener for both person and agent; other
+        // transitions (Some -> None, Some(e1) -> Some(e2), workspace change, account change)
+        // still drop it.
+        for by_agent in [false, true] {
+            let mut c = core();
+            granted(&mut c, &["terminal", "terminal.native", "environment"]);
+            c.update(Msg::Host(HostMessage::AccountChanged {
+                account: "a1".into(),
+            }));
+            c.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: "w".into(),
+                environment: None,
+            }));
+            if by_agent {
+                let (said, sync_fx) = agent_json(&mut c, "shell.new", "run-env-first", None);
+                assert_eq!(said["outcome"], "accepted", "{said}");
+                assert!(sync_fx.is_empty());
+                assert!(
+                    c.model.keys_held(),
+                    "agent shell.new holds keys when focusing the new shell"
+                );
+            } else {
+                let (_, sync_fx) = c.person_act("shell.new", None);
+                assert!(sync_fx.is_empty());
+                assert!(!c.model.keys_held());
+            }
+            let mut fx = Vec::new();
+            fx.extend(c.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: "w".into(),
+                environment: Some("e1".into()),
+            })));
+            fx.extend(c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![],
+                adoption: None,
+            })));
+            fx.extend(c.update(Msg::Tick));
+            let opens: Vec<_> = fx
+                .iter()
+                .filter(|e| matches!(e.body, EffectBody::TerminalOpen(_)))
+                .collect();
+            assert_eq!(
+                opens.len(),
+                1,
+                "by_agent={by_agent}: None -> Some on same workspace must keep pending start: {fx:?}"
+            );
+            assert_eq!(
+                opens[0].actor,
+                if by_agent {
+                    Actor::Agent {
+                        run_id: "run-env-first".into(),
+                    }
+                } else {
+                    Actor::Human
+                }
+            );
+            assert_eq!(c.model.keys_held(), by_agent);
+        }
+        for (label, start_env, next_acct, next_ws, next_env) in [
+            ("some_to_none", Some("e1"), "a1", "w", None),
+            ("e1_to_e2", Some("e1"), "a1", "w", Some("e2")),
+            ("ws_change", None, "a1", "w2", Some("e1")),
+            ("acct_change_same_ws", None, "a2", "w", Some("e1")),
+        ] {
+            let mut c = core();
+            granted(&mut c, &["terminal", "terminal.native", "environment"]);
+            c.update(Msg::Host(HostMessage::AccountChanged {
+                account: "a1".into(),
+            }));
+            c.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: "w".into(),
+                environment: start_env.map(str::to_owned),
+            }));
+            let (said, sync_fx) = agent_json(&mut c, "shell.new", "run-drop-env", None);
+            assert_eq!(said["outcome"], "accepted", "{label}: {said}");
+            assert!(sync_fx.is_empty());
+            let mut fx = Vec::new();
+            if next_acct != "a1" {
+                fx.extend(c.update(Msg::Host(HostMessage::AccountChanged {
+                    account: next_acct.into(),
+                })));
+            }
+            fx.extend(c.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: next_ws.into(),
+                environment: next_env.map(str::to_owned),
+            })));
+            fx.extend(c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: next_ws.into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![],
+                adoption: None,
+            })));
+            fx.extend(c.update(Msg::Tick));
+            assert!(
+                !fx.iter()
+                    .any(|e| matches!(e.body, EffectBody::TerminalOpen(_))),
+                "{label}: transition must still drop pending auto_start: {fx:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn threads_admitting_clears_on_account_workspace_change_prunes_gone_and_person_replaces_agent()
+    {
+        use theorem_workbench_core::{Actor, Completion, EffectBody, Outcome};
+
+        let start_admit = |c: &mut Core, session: &str, agent_run: Option<&str>| {
+            c.update(Msg::Host(HostMessage::AccountChanged {
+                account: "acct-1".into(),
+            }));
+            c.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: "w".into(),
+                environment: Some("e".into()),
+            }));
+            c.person_act("threads.focus", None);
+            send_threads_listing(c, "t-1", "Existing");
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![make_terminal_session(session, false)],
+                adoption: None,
+            }));
+            c.step(AREA, CELL, Theme::plain());
+            c.key(KeyInput::new(Key::End, Mods::empty()));
+            let mut fx = match agent_run {
+                Some(run_id) => {
+                    let threads_id = panel_id_of(c, "threads");
+                    let (said, fx) = agent_json(c, "threads.admit", run_id, Some(&threads_id));
+                    assert_eq!(said["outcome"], "accepted", "{said}");
+                    fx
+                }
+                None => c.key(KeyInput::new(Key::Enter, Mods::empty())).1,
+            };
+            fx.extend(c.update(Msg::Tick));
+            let admit = fx
+                .iter()
+                .find(|e| matches!(e.body, EffectBody::TerminalAdmit(_)))
+                .expect("emits TerminalAdmit");
+            c.update(Msg::Completion(Completion::new(
+                admit.id,
+                admit.resource.clone(),
+                Outcome::Accepted,
+            )));
+            if c.model.keys_held() {
+                c.key(KeyInput::new(Key::Esc, Mods::empty()));
+            }
+        };
+
+        // 1. Account + workspace change clears pending admitting (even if account 2 uses the
+        // same workspace name "w").
+        for next_ws in ["w2", "w"] {
+            let mut c = hold_core();
+            start_admit(&mut c, "s-stale", Some("run-acct1"));
+            c.update(Msg::Host(HostMessage::AccountChanged {
+                account: "acct-2".into(),
+            }));
+            c.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: next_ws.into(),
+                environment: Some("e".into()),
+            }));
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: next_ws.into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![make_terminal_session_in(next_ws, "s-stale", true)],
+                adoption: None,
+            }));
+            let fx = c.update(Msg::Tick);
+            assert!(!c.model.keys_held());
+            assert!(
+                !fx.iter()
+                    .any(|e| matches!(e.body, EffectBody::TerminalAttach(_)))
+            );
+        }
+
+        // 2. Session disappearing from TerminalSessions prunes admitting.
+        {
+            let mut c = hold_core();
+            start_admit(&mut c, "s-gone", Some("run-gone"));
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![],
+                adoption: None,
+            }));
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![make_terminal_session("s-gone", true)],
+                adoption: None,
+            }));
+            let fx = c.update(Msg::Tick);
+            assert!(!c.model.keys_held());
+            assert!(
+                !fx.iter()
+                    .any(|e| matches!(e.body, EffectBody::TerminalAttach(_)))
+            );
+        }
+
+        // 3. Same session id in another workspace does not match workspace "w".
+        {
+            let mut c = hold_core();
+            start_admit(&mut c, "s-ws", Some("run-ws"));
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w-other".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![
+                    make_terminal_session("s-ws", false),
+                    make_terminal_session_in("w-other", "s-ws", true),
+                ],
+                adoption: None,
+            }));
+            let fx = c.update(Msg::Tick);
+            assert!(!c.model.keys_held());
+            assert!(
+                !fx.iter()
+                    .any(|e| matches!(e.body, EffectBody::TerminalAttach(_)))
+            );
+        }
+
+        // 4. Person admits same session after agent started admitting it -> replaces agent actor.
+        {
+            let mut c = hold_core();
+            start_admit(&mut c, "s-takeover", Some("run-agent"));
+            let (_, mut fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+            fx.extend(c.update(Msg::Tick));
+            let admit = fx
+                .iter()
+                .find(|e| matches!(e.body, EffectBody::TerminalAdmit(_)))
+                .expect("person Enter emits TerminalAdmit");
+            c.update(Msg::Completion(Completion::new(
+                admit.id,
+                admit.resource.clone(),
+                Outcome::Accepted,
+            )));
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![make_terminal_session("s-takeover", true)],
+                adoption: None,
+            }));
+            assert!(!c.model.keys_held());
+            let tick_fx = c.update(Msg::Tick);
+            let attach = tick_fx
+                .iter()
+                .find(|e| matches!(e.body, EffectBody::TerminalAttach(_)))
+                .expect("attaches terminal");
+            assert_eq!(attach.actor, Actor::Human);
+        }
+
+        // 5. Pure person deferred admit control: TerminalSessions opens without holding keys,
+        // and contrast with agent deferred admit which DOES hold keys.
+        for agent_run in [None, Some("run-def-agent")] {
+            let mut c = hold_core();
+            start_admit(&mut c, "s-def-ctl", agent_run);
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![make_terminal_session("s-def-ctl", true)],
+                adoption: None,
+            }));
+            assert_eq!(
+                c.model.keys_held(),
+                agent_run.is_some(),
+                "deferred TerminalSessions admit hold must match actor ({agent_run:?})"
+            );
+            let tick_fx = c.update(Msg::Tick);
+            let attach = tick_fx
+                .iter()
+                .find(|e| matches!(e.body, EffectBody::TerminalAttach(_)))
+                .expect("attaches terminal");
+            assert_eq!(
+                attach.actor,
+                match agent_run {
+                    Some(id) => Actor::Agent { run_id: id.into() },
+                    None => Actor::Human,
+                }
+            );
+        }
+
+        let setup_unadmitted = |session: &str| -> Core {
+            let mut c = hold_core();
+            c.update(Msg::Host(HostMessage::AccountChanged {
+                account: "acct-1".into(),
+            }));
+            c.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: "w".into(),
+                environment: Some("e".into()),
+            }));
+            c.person_act("threads.focus", None);
+            send_threads_listing(&mut c, "t-1", "Existing");
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![make_terminal_session(session, false)],
+                adoption: None,
+            }));
+            c.step(AREA, CELL, Theme::plain());
+            c.key(KeyInput::new(Key::End, Mods::empty()));
+            c
+        };
+        let find_admit = |fx: &[Effect]| {
+            fx.iter()
+                .find(|e| matches!(e.body, EffectBody::TerminalAdmit(_)))
+                .cloned()
+                .expect("emits TerminalAdmit")
+        };
+
+        // 6A (order 5A): Human and agent both in flight; Human Accepted first, Agent Accepted
+        // second must NOT downgrade Human to Agent.
+        {
+            let mut c = setup_unadmitted("s-5a");
+            let threads_id = panel_id_of(&c, "threads");
+            let (_, mut h_fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+            h_fx.extend(c.update(Msg::Tick));
+            let h_admit = find_admit(&h_fx);
+            let (said, mut a_fx) = agent_json(&mut c, "threads.admit", "run-5a", Some(&threads_id));
+            assert_eq!(said["outcome"], "accepted", "{said}");
+            a_fx.extend(c.update(Msg::Tick));
+            let a_admit = find_admit(&a_fx);
+            c.update(Msg::Completion(Completion::new(
+                h_admit.id,
+                h_admit.resource.clone(),
+                Outcome::Accepted,
+            )));
+            c.update(Msg::Completion(Completion::new(
+                a_admit.id,
+                a_admit.resource.clone(),
+                Outcome::Accepted,
+            )));
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![make_terminal_session("s-5a", true)],
+                adoption: None,
+            }));
+            assert!(!c.model.keys_held(), "5A: human claim must not hold keys");
+            let tick_fx = c.update(Msg::Tick);
+            let attach = tick_fx
+                .iter()
+                .find(|e| matches!(e.body, EffectBody::TerminalAttach(_)))
+                .expect("5A attaches");
+            assert_eq!(attach.actor, Actor::Human);
+        }
+
+        // 6B (order 5B): Agent admit is in flight; person presses Enter while in flight;
+        // Agent Accepted arrives first -> opens as Human.
+        {
+            let mut c = setup_unadmitted("s-5b");
+            let threads_id = panel_id_of(&c, "threads");
+            let (said, mut a_fx) = agent_json(&mut c, "threads.admit", "run-5b", Some(&threads_id));
+            assert_eq!(said["outcome"], "accepted", "{said}");
+            a_fx.extend(c.update(Msg::Tick));
+            let a_admit = find_admit(&a_fx);
+            let (_, mut h_fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+            h_fx.extend(c.update(Msg::Tick));
+            let _h_admit = find_admit(&h_fx);
+            c.update(Msg::Completion(Completion::new(
+                a_admit.id,
+                a_admit.resource.clone(),
+                Outcome::Accepted,
+            )));
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![make_terminal_session("s-5b", true)],
+                adoption: None,
+            }));
+            assert!(!c.model.keys_held(), "5B: human takeover must not hold");
+            let tick_fx = c.update(Msg::Tick);
+            let attach = tick_fx
+                .iter()
+                .find(|e| matches!(e.body, EffectBody::TerminalAttach(_)))
+                .expect("5B attaches");
+            assert_eq!(attach.actor, Actor::Human);
+        }
+
+        // 6C (order 5C): Both in flight; agent Failed either after Human Accepted or while
+        // Human admit is still pending must NOT wipe the person's claim.
+        for fail_before_human_accept in [false, true] {
+            let mut c = setup_unadmitted("s-5c");
+            let threads_id = panel_id_of(&c, "threads");
+            let (said, mut a_fx) = agent_json(&mut c, "threads.admit", "run-5c", Some(&threads_id));
+            assert_eq!(said["outcome"], "accepted", "{said}");
+            a_fx.extend(c.update(Msg::Tick));
+            let a_admit = find_admit(&a_fx);
+            let (_, mut h_fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+            h_fx.extend(c.update(Msg::Tick));
+            let h_admit = find_admit(&h_fx);
+            if fail_before_human_accept {
+                c.update(Msg::Completion(Completion::new(
+                    a_admit.id,
+                    a_admit.resource.clone(),
+                    Outcome::Failed {
+                        reason: "nope".into(),
+                    },
+                )));
+                c.update(Msg::Completion(Completion::new(
+                    h_admit.id,
+                    h_admit.resource.clone(),
+                    Outcome::Accepted,
+                )));
+            } else {
+                c.update(Msg::Completion(Completion::new(
+                    h_admit.id,
+                    h_admit.resource.clone(),
+                    Outcome::Accepted,
+                )));
+                c.update(Msg::Completion(Completion::new(
+                    a_admit.id,
+                    a_admit.resource.clone(),
+                    Outcome::Failed {
+                        reason: "nope".into(),
+                    },
+                )));
+            }
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![make_terminal_session("s-5c", true)],
+                adoption: None,
+            }));
+            assert!(!c.model.keys_held());
+            let tick_fx = c.update(Msg::Tick);
+            let attach = tick_fx
+                .iter()
+                .find(|e| matches!(e.body, EffectBody::TerminalAttach(_)))
+                .expect("5C human admit still opens");
+            assert_eq!(attach.actor, Actor::Human);
+        }
+
+        // 6D (order 5D): Session disappears while agent admit is in flight; late Accepted must
+        // NOT re-insert the claim, and a later admitted session must not auto-open.
+        {
+            let mut c = setup_unadmitted("s-5d");
+            let threads_id = panel_id_of(&c, "threads");
+            let (said, mut a_fx) = agent_json(&mut c, "threads.admit", "run-5d", Some(&threads_id));
+            assert_eq!(said["outcome"], "accepted", "{said}");
+            a_fx.extend(c.update(Msg::Tick));
+            let a_admit = find_admit(&a_fx);
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![],
+                adoption: None,
+            }));
+            c.update(Msg::Completion(Completion::new(
+                a_admit.id,
+                a_admit.resource.clone(),
+                Outcome::Accepted,
+            )));
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![make_terminal_session("s-5d", true)],
+                adoption: None,
+            }));
+            let tick_fx = c.update(Msg::Tick);
+            assert!(!c.model.keys_held(), "5D: pruned admit must not hold keys");
+            assert!(
+                !tick_fx
+                    .iter()
+                    .any(|e| matches!(e.body, EffectBody::TerminalAttach(_))),
+                "5D: pruned admit must not auto-open: {tick_fx:?}"
+            );
+        }
+
+        // 6E: Session list arrives as admitted before Completion(Accepted) -> opens once, never
+        // twice.
+        {
+            let mut c = setup_unadmitted("s-5e");
+            let threads_id = panel_id_of(&c, "threads");
+            let (said, mut a_fx) = agent_json(&mut c, "threads.admit", "run-5e", Some(&threads_id));
+            assert_eq!(said["outcome"], "accepted", "{said}");
+            a_fx.extend(c.update(Msg::Tick));
+            let a_admit = find_admit(&a_fx);
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![make_terminal_session("s-5e", true)],
+                adoption: None,
+            }));
+            assert!(c.model.keys_held());
+            let shells_after_list = c
+                .model
+                .panel_ids()
+                .filter(|(_, k)| k.as_str() == "shell")
+                .count();
+            assert_eq!(shells_after_list, 1, "list opens the session once");
+            c.update(Msg::Completion(Completion::new(
+                a_admit.id,
+                a_admit.resource.clone(),
+                Outcome::Accepted,
+            )));
+            let shells_after_done = c
+                .model
+                .panel_ids()
+                .filter(|(_, k)| k.as_str() == "shell")
+                .count();
+            assert_eq!(
+                shells_after_done, 1,
+                "completion after list must not open a second shell"
+            );
+            let tick_fx = c.update(Msg::Tick);
+            let attaches: Vec<_> = tick_fx
+                .iter()
+                .filter(|e| matches!(e.body, EffectBody::TerminalAttach(_)))
+                .collect();
+            assert_eq!(attaches.len(), 1);
+            assert_eq!(
+                attaches[0].actor,
+                Actor::Agent {
+                    run_id: "run-5e".into()
+                }
+            );
+        }
+
+        // 6F: When `try_send` returns false on `threads.admit` (e.g., in-flight table full),
+        // no admit claim is inserted and a later admitted session list does not auto-open it.
+        {
+            let mut c = setup_unadmitted("s-full");
+            let threads_id = panel_id_of(&c, "threads");
+            for _ in 0..theorem_workbench_core::model::IN_FLIGHT_LIMIT {
+                let _ = c.person_act("threads.new", Some(&threads_id));
+            }
+            let (_, admit_fx) = agent_json(&mut c, "threads.admit", "run-full", Some(&threads_id));
+            assert!(
+                !admit_fx
+                    .iter()
+                    .any(|e| matches!(e.body, EffectBody::TerminalAdmit(_))),
+                "full in-flight table must refuse emitting TerminalAdmit: {admit_fx:?}"
+            );
+            if c.model.keys_held() {
+                c.key(KeyInput::new(Key::Esc, Mods::empty()));
+            }
+            c.update(Msg::Host(HostMessage::TerminalSessions {
+                workspace: "w".into(),
+                profiles: vec![make_shell_profile()],
+                sessions: vec![make_terminal_session("s-full", true)],
+                adoption: None,
+            }));
+            let tick_fx = c.update(Msg::Tick);
+            assert!(
+                !c.model.keys_held(),
+                "failed try_send must not leave a claim that holds keys"
+            );
+            assert!(
+                !tick_fx
+                    .iter()
+                    .any(|e| matches!(e.body, EffectBody::TerminalAttach(_))),
+                "failed try_send must not insert a claim that auto-opens later: {tick_fx:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_registered_panel_type_blocks_enter_while_held_and_works_after_click() {
+        use std::collections::BTreeSet;
+        use theorem_workbench_core::completion::{
+            CompletionPayload, DelegationChange, DelegationChangeKind, DelegationChangeList,
+            FileEntry, FileKind, FileListing, RunStarted, SearchStarted,
+        };
+        use theorem_workbench_core::draft::ModelChoice;
+        use theorem_workbench_core::host::HostMessage;
+        use theorem_workbench_core::results::{
+            FindingAt, MatchRange, Position, Range, ReadAt, RunState, SearchRow, SearchState,
+            Severity, SpanEncoding,
+        };
+        use theorem_workbench_core::{Completion, EffectBody, Outcome, ResourceRef, Revision};
+
+        struct PanelCase {
+            kind: &'static str,
+            label: &'static str,
+            setup: fn() -> Core,
+            focus_back: Option<fn(&mut Core)>,
+            did_effect: fn(&Core, &[Effect], &str, &str) -> bool,
+            key: Key,
+        }
+
+        let cases: Vec<PanelCase> = vec![
+            // 1. Theo: modal model chooser (`Popup::Models`)
+            PanelCase {
+                kind: "theo",
+                label: "theo model chooser",
+                key: Key::Enter,
+                setup: || {
+                    let mut c = hold_core();
+                    send_theo_snapshot(&mut c, 1, false, false);
+                    c.update(Msg::Tick);
+                    c.update(Msg::Host(HostMessage::ConversationModels {
+                        resource: ResourceRef::Conversation {
+                            project: "p1".into(),
+                            thread: "t1".into(),
+                        },
+                        conversation_id: "t1".into(),
+                        models: vec![
+                            ModelChoice {
+                                model_ref: "m/one".into(),
+                                label: "One".into(),
+                                context_tokens: Some(200_000),
+                            },
+                            ModelChoice {
+                                model_ref: "m/two".into(),
+                                label: "Two".into(),
+                                context_tokens: Some(200_000),
+                            },
+                        ],
+                        selected: Some("m/one".into()),
+                        effort: None,
+                        efforts: vec![],
+                    }));
+                    c.person_act("theo.focus", None);
+                    let theo = panel_id_of(&c, "theo");
+                    c.person_act("theo.model", Some(&theo));
+                    c.key(KeyInput::new(Key::Down, Mods::empty()));
+                    c.person_act("threads.focus", None);
+                    c
+                },
+                focus_back: None,
+                did_effect: |_, fx, _, _| {
+                    fx.iter()
+                        .any(|e| matches!(e.body, EffectBody::ConversationSetModel(_)))
+                },
+            },
+            // 2. Side chat: unbound chooser
+            PanelCase {
+                kind: "side-chat",
+                label: "side-chat unbound chooser",
+                key: Key::Enter,
+                setup: || {
+                    let mut c = hold_core();
+                    send_theo_snapshot(&mut c, 1, false, false);
+                    c.person_act("side-chat.choose", None);
+                    c.step(AREA, CELL, Theme::plain());
+                    c.person_act("threads.focus", None);
+                    c
+                },
+                focus_back: None,
+                did_effect: |_, fx, _, _| {
+                    fx.iter()
+                        .any(|e| matches!(e.body, EffectBody::ConversationSideChat(_)))
+                },
+            },
+            // 3a. Shell: Stage::Choosing
+            PanelCase {
+                kind: "shell",
+                label: "shell chooser",
+                key: Key::Enter,
+                setup: || {
+                    let mut c = hold_core();
+                    c.update(Msg::Host(HostMessage::TerminalSessions {
+                        workspace: "w".into(),
+                        profiles: vec![make_shell_profile()],
+                        sessions: vec![],
+                        adoption: None,
+                    }));
+                    c.person_act("shell.choose", None);
+                    c.person_act("threads.focus", None);
+                    c
+                },
+                focus_back: None,
+                did_effect: |_, fx, _, _| {
+                    fx.iter()
+                        .any(|e| matches!(e.body, EffectBody::TerminalOpen(_)))
+                },
+            },
+            // 3b. Shell: Stage::Failed
+            PanelCase {
+                kind: "shell",
+                label: "shell failed retry",
+                key: Key::Enter,
+                setup: || {
+                    let mut c = hold_core();
+                    c.update(Msg::Host(HostMessage::TerminalSessions {
+                        workspace: "w".into(),
+                        profiles: vec![make_shell_profile()],
+                        sessions: vec![],
+                        adoption: None,
+                    }));
+                    let (_, mut fx) = c.person_act("shell.new", None);
+                    fx.extend(c.update(Msg::Tick));
+                    let open = fx
+                        .iter()
+                        .find(|e| matches!(e.body, EffectBody::TerminalOpen(_)))
+                        .unwrap();
+                    c.update(Msg::Completion(Completion::new(
+                        open.id,
+                        open.resource.clone(),
+                        Outcome::Failed {
+                            reason: "spawn failed".into(),
+                        },
+                    )));
+                    c.person_act("threads.focus", None);
+                    c
+                },
+                focus_back: None,
+                did_effect: |_, fx, _, _| {
+                    fx.iter()
+                        .any(|e| matches!(e.body, EffectBody::TerminalOpen(_)))
+                },
+            },
+            // 4. Document: Find/Replace `in_replace`
+            PanelCase {
+                kind: "document",
+                label: "document replace field",
+                key: Key::Enter,
+                setup: || {
+                    let mut c = hold_core();
+                    open_doc_panel(&mut c, "src/lib.rs", "let foo = 1;\n");
+                    let doc = panel_id_of(&c, "document");
+                    c.person_act("document.replace", Some(&doc));
+                    c.update(Msg::Text("foo".into()));
+                    c.key(KeyInput::new(Key::Tab, Mods::empty()));
+                    c.update(Msg::Text("bar".into()));
+                    c.person_act("threads.focus", None);
+                    c
+                },
+                focus_back: None,
+                did_effect: |_, fx, before, after| {
+                    fx.iter()
+                        .any(|e| matches!(e.body, EffectBody::DocumentEdit(_)))
+                        || (before != after && after.contains("bar"))
+                },
+            },
+            // 5. Changes: discard confirmation
+            PanelCase {
+                kind: "changes",
+                label: "changes discard confirm",
+                key: Key::Enter,
+                setup: || {
+                    let (mut c, init_fx) = hold_core_with_fx();
+                    open_changes_with_file(&mut c, &init_fx, "src/lib.rs");
+                    let ch = panel_id_of(&c, "changes");
+                    c.person_act("changes.discard", Some(&ch));
+                    c.person_act("threads.focus", None);
+                    c
+                },
+                focus_back: None,
+                did_effect: |_, fx, _, _| {
+                    fx.iter()
+                        .any(|e| matches!(e.body, EffectBody::ScmDiscard(_)))
+                },
+            },
+            // 6. Threads: delete confirmation
+            PanelCase {
+                kind: "threads",
+                label: "threads delete confirm",
+                key: Key::Enter,
+                setup: || {
+                    let mut c = hold_core();
+                    c.person_act("threads.focus", None);
+                    send_threads_listing(&mut c, "t-del", "Keep");
+                    c.key(KeyInput::new(Key::Down, Mods::empty()));
+                    let th = panel_id_of(&c, "threads");
+                    c.person_act("threads.delete", Some(&th));
+                    c.person_act("theo.focus", None);
+                    c
+                },
+                focus_back: None,
+                did_effect: |_, fx, _, _| {
+                    fx.iter()
+                        .any(|e| matches!(e.body, EffectBody::ThreadsDelete(_)))
+                },
+            },
+            // 7. Files: delete confirmation
+            PanelCase {
+                kind: "files",
+                label: "files delete confirm",
+                key: Key::Enter,
+                setup: || {
+                    let (mut c, mut fx) = hold_core_with_fx();
+                    c.person_act("files.focus", None);
+                    fx.extend(c.step(AREA, CELL, Theme::plain()).effects);
+                    fx.extend(c.update(Msg::Tick));
+                    let list = fx
+                        .iter()
+                        .find(|e| matches!(e.body, EffectBody::FilesList(_)))
+                        .unwrap();
+                    let mut done =
+                        Completion::new(list.id, list.resource.clone(), Outcome::Accepted);
+                    done.payload = Some(CompletionPayload::Files(FileListing {
+                        entries: vec![FileEntry::new("keep.txt", FileKind::File)],
+                        partial: false,
+                    }));
+                    c.update(Msg::Completion(done));
+                    c.key(KeyInput::new(Key::Down, Mods::empty()));
+                    c.key(KeyInput::new(Key::Delete, Mods::empty()));
+                    c.person_act("threads.focus", None);
+                    c
+                },
+                focus_back: None,
+                did_effect: |_, fx, _, _| {
+                    fx.iter()
+                        .any(|e| matches!(e.body, EffectBody::FilesDelete(_)))
+                },
+            },
+            // 8. Run output: stop confirmation
+            PanelCase {
+                kind: "run-output",
+                label: "run-output stop confirm",
+                key: Key::Enter,
+                setup: || {
+                    let mut c = hold_core();
+                    c.person_act("run-output.open", None);
+                    c.step(AREA, CELL, Theme::plain());
+                    c.update(Msg::Text("tests".into()));
+                    let (_, fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+                    let start = fx
+                        .iter()
+                        .find(|e| matches!(e.body, EffectBody::RunStart(_)))
+                        .unwrap();
+                    let mut done =
+                        Completion::new(start.id, start.resource.clone(), Outcome::Accepted);
+                    done.payload = Some(CompletionPayload::RunStarted(RunStarted {
+                        handle: "h-1".into(),
+                    }));
+                    let poll_fx = c.update(Msg::Completion(done));
+                    let poll = poll_fx
+                        .iter()
+                        .find(|e| matches!(e.body, EffectBody::RunPoll(_)))
+                        .unwrap();
+                    let mut polled =
+                        Completion::new(poll.id, poll.resource.clone(), Outcome::Accepted);
+                    polled.payload = Some(CompletionPayload::RunState(RunState {
+                        handle: "h-1".into(),
+                        state: "running".into(),
+                        exit_code: None,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        read_at: ReadAt {
+                            workspace_id: "w".into(),
+                            version: None,
+                            epoch: None,
+                            generation: 1,
+                        },
+                    }));
+                    c.update(Msg::Completion(polled));
+                    c.person_act("run.stop", None);
+                    c.person_act("threads.focus", None);
+                    c
+                },
+                focus_back: None,
+                did_effect: |_, fx, _, _| {
+                    fx.iter().any(|e| matches!(e.body, EffectBody::RunStop(_)))
+                },
+            },
+            // 9. Search: replace confirmation
+            PanelCase {
+                kind: "search",
+                label: "search replace confirm",
+                key: Key::Enter,
+                setup: || {
+                    let mut c = hold_core();
+                    c.person_act("search.open", None);
+                    c.step(AREA, CELL, Theme::plain());
+                    c.update(Msg::Text("foo".into()));
+                    let (_, fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+                    let q = fx
+                        .iter()
+                        .find(|e| matches!(e.body, EffectBody::SearchQuery(_)))
+                        .unwrap();
+                    let mut started = Completion::new(q.id, q.resource.clone(), Outcome::Accepted);
+                    started.payload = Some(CompletionPayload::SearchStarted(SearchStarted {
+                        id: "sq-1".into(),
+                    }));
+                    c.update(Msg::Completion(started));
+                    c.update(Msg::Host(HostMessage::SearchPage {
+                        id: "sq-1".into(),
+                        rows: vec![SearchRow {
+                            path: "src/lib.rs".into(),
+                            line: 1,
+                            text: "foo".into(),
+                            matches: vec![MatchRange { start: 0, end: 3 }],
+                            text_offset: None,
+                        }],
+                        skipped: 0,
+                        state: SearchState::Complete,
+                        end: None,
+                        encoding: SpanEncoding::Utf8Bytes,
+                        read_at: ReadAt {
+                            workspace_id: "w".into(),
+                            version: None,
+                            epoch: None,
+                            generation: 1,
+                        },
+                    }));
+                    c.person_act("search.replaceAll", None);
+                    c.person_act("threads.focus", None);
+                    c
+                },
+                focus_back: None,
+                did_effect: |_, fx, _, _| {
+                    fx.iter()
+                        .any(|e| matches!(e.body, EffectBody::DocumentOpen(_)))
+                },
+            },
+            // 10. Picker: layout delete confirmation
+            PanelCase {
+                kind: "picker",
+                label: "picker layout delete confirm",
+                key: Key::Enter,
+                setup: || {
+                    let mut c = hold_core();
+                    c.person_act("workbench.layout.save", None);
+                    for ch in "Prose".chars() {
+                        c.key(KeyInput::new(Key::Char(ch), Mods::empty()));
+                    }
+                    c.key(KeyInput::new(Key::Enter, Mods::empty()));
+                    c.person_act("workbench.layouts", None);
+                    for _ in 0..8 {
+                        let view = c.model.picker().view(
+                            c.model.registry(),
+                            c.model.capabilities(),
+                            c.model.pinned(),
+                        );
+                        if view
+                            .rows
+                            .get(view.selected)
+                            .is_some_and(|r| r.title == "Prose")
+                        {
+                            break;
+                        }
+                        c.key(KeyInput::new(Key::Down, Mods::empty()));
+                    }
+                    c.person_act("picker.layout.delete", None);
+                    c
+                },
+                focus_back: Some(|c| {
+                    let theo = panel_id_of(c, "theo");
+                    let _ = agent_json(c, &format!("tab.focus.{theo}"), "run-pick-refocus", None);
+                }),
+                did_effect: |c, _, _, _| {
+                    !c.model
+                        .picker()
+                        .view(c.model.registry(), c.model.capabilities(), c.model.pinned())
+                        .rows
+                        .iter()
+                        .any(|r| r.title == "Prose")
+                },
+            },
+            // 11. Markdown: failed open retry
+            PanelCase {
+                kind: "markdown",
+                label: "markdown failed open retry",
+                key: Key::Enter,
+                setup: || {
+                    let mut c = hold_core();
+                    assert!(
+                        c.model
+                            .reveal_file("w".into(), "notes/fail.md".into(), None, None)
+                    );
+                    let fx = c.update(Msg::Tick);
+                    let open = fx
+                        .iter()
+                        .find(|e| matches!(e.body, EffectBody::DocumentOpen(_)))
+                        .unwrap();
+                    c.update(Msg::Completion(Completion::new(
+                        open.id,
+                        open.resource.clone(),
+                        Outcome::Failed {
+                            reason: "offline".into(),
+                        },
+                    )));
+                    c.person_act("threads.focus", None);
+                    c
+                },
+                focus_back: None,
+                did_effect: |_, fx, _, _| {
+                    fx.iter()
+                        .any(|e| matches!(e.body, EffectBody::DocumentOpen(_)))
+                },
+            },
+            // 12. Delegation: open changed file diff on Enter
+            PanelCase {
+                kind: "delegation",
+                label: "delegation open diff entry",
+                key: Key::Enter,
+                setup: || {
+                    let mut c = hold_core();
+                    c.person_act("threads.focus", None);
+                    let listing: theorem_workbench_core::threads::ThreadListing =
+                        serde_json::from_value(json!({
+                            "projects": [{"id": "pa", "name": "Atlas"}],
+                            "threads": [{
+                                "id": "t1",
+                                "title": "Main",
+                                "projectIds": ["pa"],
+                                "lastMessageMs": 1_800_000_000_000_i64,
+                                "createdMs": 1_799_999_000_000_i64,
+                                "delegations": [{
+                                    "id": "del-1",
+                                    "runId": "run-del",
+                                    "label": "Patch"
+                                }]
+                            }],
+                            "open": {"projectId": "pa", "threadId": "t1"},
+                            "asOfMs": 1_800_000_000_000_i64
+                        }))
+                        .unwrap();
+                    c.update(Msg::Host(HostMessage::ThreadsChanged { listing }));
+                    c.key(KeyInput::new(Key::Down, Mods::empty()));
+                    c.key(KeyInput::new(Key::Right, Mods::empty()));
+                    c.key(KeyInput::new(Key::Down, Mods::empty()));
+                    let (_, mut fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+                    fx.extend(c.update(Msg::Tick));
+                    if let Some(list) = fx
+                        .iter()
+                        .find(|e| matches!(e.body, EffectBody::DelegationChanges(_)))
+                    {
+                        let mut done =
+                            Completion::new(list.id, list.resource.clone(), Outcome::Accepted);
+                        done.payload =
+                            Some(CompletionPayload::DelegationChanges(DelegationChangeList {
+                                changes: vec![DelegationChange {
+                                    path: "src/lib.rs".into(),
+                                    change: DelegationChangeKind::Modify,
+                                    binary: false,
+                                    has_before: true,
+                                    has_after: true,
+                                }],
+                            }));
+                        c.update(Msg::Completion(done));
+                    }
+                    c.person_act("threads.focus", None);
+                    c
+                },
+                focus_back: None,
+                did_effect: |_, fx, before, after| {
+                    fx.iter()
+                        .any(|e| matches!(e.body, EffectBody::DelegationContent(_)))
+                        || before != after
+                },
+            },
+            // 13. Diagnostics: Enter opens selected finding
+            PanelCase {
+                kind: "diagnostics",
+                label: "diagnostics open finding",
+                key: Key::Enter,
+                setup: || {
+                    let mut c = hold_core();
+                    c.person_act("diagnostics.open", None);
+                    c.update(Msg::Host(HostMessage::DiagnosticsSet {
+                        path: "src/lib.rs".into(),
+                        revision: Revision::Seq(1),
+                        encoding: SpanEncoding::Utf16CodeUnits,
+                        findings: vec![FindingAt {
+                            range: Range {
+                                start: Position {
+                                    line: 0,
+                                    character: 0,
+                                },
+                                end: Position {
+                                    line: 0,
+                                    character: 3,
+                                },
+                            },
+                            severity: Severity::Error,
+                            message: "boom".into(),
+                            source: Some("rustc".into()),
+                            code: None,
+                        }],
+                    }));
+                    c.person_act("threads.focus", None);
+                    c
+                },
+                focus_back: None,
+                did_effect: |_, fx, _, _| {
+                    fx.iter()
+                        .any(|e| matches!(e.body, EffectBody::DocumentOpen(_)))
+                },
+            },
+            // 14. Cabinet: Enter opens selected artifact card
+            PanelCase {
+                kind: "cabinet",
+                label: "cabinet open card",
+                key: Key::Enter,
+                setup: || {
+                    let mut c = hold_core();
+                    c.cabinet
+                        .set_view(
+                            "p1",
+                            &json!({
+                                "title": "Gallery",
+                                "scope": "All",
+                                "count": "01 objects",
+                                "preferenceLabel": "Default",
+                                "filters": [{"id": "all", "label": "All"}],
+                                "filter": "all",
+                                "query": "",
+                                "targetPx": 24,
+                                "entries": [{
+                                    "key": "a",
+                                    "revision": "1",
+                                    "title": "notes.md",
+                                    "meta": "Document",
+                                    "description": "Notes.",
+                                    "state": "ready"
+                                }]
+                            })
+                            .to_string(),
+                        )
+                        .unwrap();
+                    c.person_act("cabinet.open", None);
+                    c.step(AREA, CELL, Theme::plain());
+                    c.person_act("threads.focus", None);
+                    c
+                },
+                focus_back: None,
+                did_effect: |c, _, before, after| {
+                    before != after || c.cabinet.take_actions() != "[]"
+                },
+            },
+            // 15. Studio: Fractal Explorer (Enter has no binding; test Enter dropped and `p`
+            // palette switch blocked while held and working after click)
+            PanelCase {
+                kind: "studio",
+                label: "studio palette key",
+                key: Key::Char('p'),
+                setup: || {
+                    let mut c = hold_core();
+                    c.person_act("studio.open", None);
+                    c.step(AREA, CELL, Theme::plain());
+                    c.person_act("threads.focus", None);
+                    c
+                },
+                focus_back: None,
+                did_effect: |_, _, before, after| before != after,
+            },
+        ];
+
+        // Exhaustiveness check: every registered panel type must appear in `cases`.
+        let expected_kinds: BTreeSet<String> = {
+            let reg = registry();
+            let factories = factories_with(&Directory::default(), &CabinetLink::default(), false);
+            reg.panels()
+                .iter()
+                .map(|p| p.kind.as_str().to_owned())
+                .filter(|k| {
+                    k == theorem_workbench_core::panels::PICKER_KIND
+                        || factories.has(&PanelKind::new(k.as_str()))
+                })
+                .collect()
+        };
+        let covered_kinds: BTreeSet<String> = cases.iter().map(|c| c.kind.to_owned()).collect();
+        assert_eq!(
+            covered_kinds, expected_kinds,
+            "every registered panel type must be covered in the keyboard-hold table"
+        );
+
+        for case in &cases {
+            let mut c = (case.setup)();
+            match case.focus_back {
+                Some(refocus) => refocus(&mut c),
+                None => {
+                    let id = panel_id_of(&c, case.kind);
+                    let (said, _) = agent_json(&mut c, &format!("tab.focus.{id}"), "run-tbl", None);
+                    assert_eq!(said["outcome"], "accepted", "{}: {said}", case.label);
+                }
+            }
+            assert!(
+                c.model.keys_held(),
+                "{}: agent focus must hold keys",
+                case.label
+            );
+            // 600 ticks (~10 s at 60 fps): time never ends the hold.
+            for _ in 0..600 {
+                c.update(Msg::Tick);
+            }
+            assert!(
+                c.model.keys_held(),
+                "{}: hold must still be active after 600 ticks",
+                case.label
+            );
+
+            c.step(AREA, CELL, Theme::plain());
+            let before_held = drawn(&c);
+            let mut fx_held = c.key(KeyInput::new(Key::Enter, Mods::empty())).1;
+            if case.key != Key::Enter {
+                fx_held.extend(c.key(KeyInput::new(case.key, Mods::empty())).1);
+            }
+            fx_held.extend(c.update(Msg::Tick));
+            c.step(AREA, CELL, Theme::plain());
+            let after_held = drawn(&c);
+            assert!(
+                !(case.did_effect)(&c, &fx_held, &before_held, &after_held),
+                "{}: key must do nothing while held (fx={fx_held:?})",
+                case.label
+            );
+
+            click_to_release(&mut c);
+            assert!(!c.model.keys_held(), "{}: click must end hold", case.label);
+            c.step(AREA, CELL, Theme::plain());
+            let before_after = drawn(&c);
+            let (_, mut fx_after) = c.key(KeyInput::new(case.key, Mods::empty()));
+            fx_after.extend(c.update(Msg::Tick));
+            c.step(AREA, CELL, Theme::plain());
+            let after_after = drawn(&c);
+            assert!(
+                (case.did_effect)(&c, &fx_after, &before_after, &after_after),
+                "{}: positive control after click must take effect (fx={fx_after:?})",
+                case.label
+            );
+        }
+    }
+
+    #[test]
+    fn model_apply_keeps_active_picker_visible_drops_resting_and_deduplicates_picker_tabs() {
+        let picker_is_visible = |c: &Core| -> bool {
+            let Some((pid, _)) = c.model.panel_ids().find(|(_, k)| k.as_str() == "picker") else {
+                return false;
+            };
+            let dock_id = theorem_workbench_dock::PanelId(pid.as_str().to_owned());
+            c.model
+                .dock()
+                .find_panel(&dock_id)
+                .and_then(|g| c.model.dock().group(g))
+                .and_then(|g| g.active())
+                .is_some_and(|tab| tab.panel == dock_id)
+        };
+        let picker_count = |c: &Core| -> usize {
+            c.model
+                .panel_ids()
+                .filter(|(_, k)| k.as_str() == "picker")
+                .count()
+        };
+
+        // 1. Active modal Picker + workbench.layout.default keeps tab visible and usable.
+        {
+            let (mut c, init_fx) = hold_core_with_fx();
+            open_changes_with_file(&mut c, &init_fx, "src/lib.rs");
+            c.person_act("picker.open", None);
+            c.step(AREA, CELL, Theme::plain());
+            assert!(c.model.picker().holds_keys() && picker_is_visible(&c));
+
+            let (said, _) = agent_json(&mut c, "workbench.layout.default", "run-lay", None);
+            assert_eq!(said["outcome"], "accepted", "{said}");
+            assert_eq!(picker_count(&c), 1);
+            assert!(c.model.picker().holds_keys() && picker_is_visible(&c));
+            if c.model.keys_held() {
+                click_to_release(&mut c);
+            }
+            c.key(KeyInput::new(Key::Esc, Mods::empty()));
+            assert!(!c.model.picker().is_open());
+        }
+
+        // 2. Resting Picker + workbench.layout.default drops tab cleanly and closes picker.
+        {
+            let (mut c, init_fx) = hold_core_with_fx();
+            open_changes_with_file(&mut c, &init_fx, "src/lib.rs");
+            let (said, _) = agent_json(&mut c, "picker.open", "run-rest", None);
+            assert_eq!(said["outcome"], "accepted", "{said}");
+            assert!(c.model.picker().is_resting() && picker_count(&c) == 1);
+
+            let (said, _) = agent_json(&mut c, "workbench.layout.default", "run-lay2", None);
+            assert_eq!(said["outcome"], "accepted", "{said}");
+            assert_eq!(picker_count(&c), 0);
+            assert!(!c.model.picker().is_open());
+        }
+
+        // 3. Saved layout without picker while active modal Picker + unclaimed panel are open.
+        {
+            let mut c = hold_core();
+            let saved_without_picker = c.model.document();
+            open_doc_panel(&mut c, "src/unclaimed.rs", "fn main() {}");
+            load_saved_layout(&mut c, "SavedNoPicker", saved_without_picker);
+            c.person_act("picker.open", None);
+            assert!(c.model.picker().holds_keys());
+            c.update(Msg::Arrangement(
+                theorem_workbench_core::arrangement::ArrangementMsg::Apply {
+                    name: "SavedNoPicker".into(),
+                },
+            ));
+            assert_eq!(picker_count(&c), 1);
+            assert!(c.model.picker().holds_keys() && picker_is_visible(&c));
+        }
+
+        // 4. tab.focus.<changes> while modal Picker is open, then workbench.layout.default.
+        {
+            let (mut c, init_fx) = hold_core_with_fx();
+            open_changes_with_file(&mut c, &init_fx, "src/lib.rs");
+            let changes = panel_id_of(&c, "changes");
+            c.person_act("picker.open", None);
+            assert!(c.model.picker().holds_keys());
+            let _ = agent_json(&mut c, &format!("tab.focus.{changes}"), "run-tf", None);
+            let (said, _) = agent_json(&mut c, "workbench.layout.default", "run-ld", None);
+            assert_eq!(said["outcome"], "accepted", "{said}");
+            assert_eq!(picker_count(&c), 1);
+            assert!(c.model.picker().holds_keys() && picker_is_visible(&c));
+        }
+
+        // 5. Saved layout containing two picker tabs deduplicates to one picker tab.
+        {
+            let mut c = hold_core();
+            c.person_act("picker.open", None);
+            let mut doc = c.model.document();
+            let groups = doc["dock"]["groups"]
+                .as_object_mut()
+                .expect("dock.groups object");
+            let first = groups.values_mut().next().expect("at least one group");
+            let tabs = first["tabs"].as_array_mut().expect("group tabs array");
+            tabs.push(json!({
+                "panel": "p-dup-picker",
+                "kind": { "name": "picker", "version": 1 },
+                "title": "Tools",
+                "view_state": null
+            }));
+            let doc_pickers: usize = doc["dock"]["groups"]
+                .as_object()
+                .unwrap()
+                .values()
+                .flat_map(|g| g["tabs"].as_array().unwrap().iter())
+                .filter(|t| t["kind"]["name"] == "picker")
+                .count();
+            assert_eq!(doc_pickers, 2, "saved layout starts with two picker tabs");
+            load_saved_layout(&mut c, "TwoPickers", doc);
+            c.update(Msg::Arrangement(
+                theorem_workbench_core::arrangement::ArrangementMsg::Apply {
+                    name: "TwoPickers".into(),
+                },
+            ));
+            assert_eq!(picker_count(&c), 1);
+        }
+
+        // 6. On both wide and narrow (Principal) viewports, applying a layout that focuses
+        // Main (and drops the pane before_picker pointed at) keeps the active Picker drawn,
+        // focused, and receiving keys; closing the Picker lands focus on a live panel in the
+        // new layout.
+        for (label, area) in [
+            ("wide", Rect::new(0, 0, 120, 36)),
+            ("narrow", Rect::new(0, 0, 60, 24)),
+        ] {
+            let mut c = hold_core();
+            // Build a saved layout whose Tools group holds both Changes and Picker while
+            // Main (Theo) has dock focus, and whose panel IDs replace the live ones so the
+            // pre-apply `before_picker` pane does not exist after apply.
+            c.person_act("changes.open", None);
+            c.person_act("picker.open", None);
+            c.person_act("theo.focus", None);
+            let mut saved_main_focus = c.model.document();
+            let old_doc = serde_json::to_string(&saved_main_focus).unwrap();
+            saved_main_focus = serde_json::from_str(
+                &old_doc
+                    .replace("\"p-", "\"saved-p-")
+                    .replace("\"panel\":\"", "\"panel\":\"saved-"),
+            )
+            .unwrap();
+            load_saved_layout(&mut c, "MainOnly", saved_main_focus);
+
+            c.person_act("threads.focus", None);
+            c.person_act("picker.open", None);
+            assert!(c.model.picker().holds_keys());
+
+            c.update(Msg::Arrangement(
+                theorem_workbench_core::arrangement::ArrangementMsg::Apply {
+                    name: "MainOnly".into(),
+                },
+            ));
+            c.step(area, CELL, Theme::plain());
+
+            let picker_id = panel_id_of(&c, "picker");
+            assert!(
+                c.model.picker().holds_keys(),
+                "{label}: picker must still hold keys"
+            );
+            assert!(
+                picker_is_visible(&c),
+                "{label}: picker must be active tab of its group"
+            );
+            assert_eq!(
+                c.model.focus().panel.as_ref().map(|p| p.as_str()),
+                Some(picker_id.as_str()),
+                "{label}: picker's group must keep dock focus"
+            );
+            let rendered = drawn(&c);
+            assert!(
+                rendered.contains("Filter") || rendered.contains("Tools"),
+                "{label}: picker must actually be drawn on screen: {rendered}"
+            );
+            assert_eq!(c.model.picker().filter(), "");
+            c.key(KeyInput::new(Key::Char('a'), Mods::empty()));
+            assert_eq!(
+                c.model.picker().filter(),
+                "a",
+                "{label}: picker must receive typed keys"
+            );
+
+            // Closing the Picker (first Esc clears filter, second closes) must put focus on
+            // a live non-picker panel in the new layout.
+            c.key(KeyInput::new(Key::Esc, Mods::empty()));
+            c.key(KeyInput::new(Key::Esc, Mods::empty()));
+            assert!(!c.model.picker().is_open(), "{label}: Esc closes picker");
+            let landed = c
+                .model
+                .focus()
+                .panel
+                .clone()
+                .expect("{label}: focus must land on a live panel after closing picker");
+            assert!(
+                c.model
+                    .panel_ids()
+                    .any(|(id, k)| id == &landed && k.as_str() != "picker"),
+                "{label}: focus {landed:?} must land on a live panel in the new layout"
+            );
+        }
+    }
+
+    #[test]
+    fn changes_toggle_view_remains_open_to_agents_and_exposes_stage_controls() {
+        let (mut c, init_fx) = hold_core_with_fx();
+        open_changes_with_file(&mut c, &init_fx, "src/lib.rs");
+        let changes_id = panel_id_of(&c, "changes");
+
+        let (said, _) = agent_json(&mut c, "changes.toggleView", "run-view", Some(&changes_id));
+        assert_eq!(said["outcome"], "accepted", "{said}");
+        c.step(AREA, CELL, Theme::plain());
+        let ids: Vec<String> = semantics(&c.model)
+            .nodes
+            .into_iter()
+            .map(|n| n.id.as_str().to_owned())
+            .collect();
+        assert!(
+            ids.iter().any(|id| id.contains("/commit/")),
+            "Stage view commit controls must be visible after changes.toggleView: {ids:?}"
+        );
+    }
+
+    #[test]
+    fn appearance_actions_are_human_only_and_refusals_and_tree_guide_agents() {
+        let mut c = hold_core();
+        let theo = panel_id_of(&c, "theo");
+
+        for (action, panel) in [
+            ("workbench.appearance", None),
+            ("panel.appearance", Some(theo.as_str())),
+        ] {
+            let (said, _) = agent_json(&mut c, action, "run-app", panel);
+            assert_eq!(said["outcome"], "refused", "{action}: {said}");
+            assert_eq!(said["code"], "human_only", "{action}: {said}");
+            assert!(
+                said["reason"]
+                    .as_str()
+                    .is_some_and(|r| r.contains("ask the person") || r.contains("Ask the person")),
+                "{action}: {said}"
+            );
+            assert_eq!(c.model.take_appearance_request(), None);
+        }
+        let (out, _) = c.person_act("workbench.appearance", None);
+        assert_eq!(serde_json::to_value(&out).unwrap()["outcome"], "accepted");
+        assert!(c.model.take_appearance_request().is_some());
+
+        for (action, expected_alt) in [
+            ("shell.choose", "shell.new"),
+            ("shell.profiles", "shell.new"),
+            ("side-chat.choose", "code.start"),
+            ("side-chat.create", "code.start"),
+            ("panel.presentation", "panel.presentation.next"),
+            ("threads.delete", "Ask the person in your reply"),
+        ] {
+            let (said, _) = agent_json(&mut c, action, "run-alt", None);
+            assert_eq!(said["outcome"], "refused", "{action}: {said}");
+            assert_eq!(said["code"], "human_only", "{action}: {said}");
+            assert!(
+                said["reason"]
+                    .as_str()
+                    .is_some_and(|r| r.contains(expected_alt)),
+                "{action}: expected '{expected_alt}' in {said}"
+            );
+        }
+
+        send_theo_snapshot(&mut c, 1, true, false);
+        c.step(AREA, CELL, Theme::plain());
+        let tree_json = serde_json::to_value(semantics(&c.model)).unwrap();
+        let all_actions: Vec<&Value> = tree_json["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|n| n["actions"].as_array().unwrap().iter())
+            .collect();
+        let allow = all_actions
+            .iter()
+            .find(|a| a["id"] == "approval.allow")
+            .expect("approval.allow is in the tree");
+        assert_eq!(allow["humanOnly"], true);
+        let tab_focus = all_actions
+            .iter()
+            .find(|a| {
+                a["id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("tab.focus."))
+            })
+            .expect("tab.focus.* is in the tree");
+        assert!(tab_focus.get("humanOnly").is_none());
+    }
+
+    fn assert_sweep_state(
+        state_name: &str,
+        make_state: &dyn Fn() -> Core,
+        positive_control: &dyn Fn(&mut Core),
+    ) {
+        use std::collections::BTreeSet;
+
+        const READ_ONLY_EFFECTS: &[&str] = &["ScmDiff", "ScmConflict", "FilesList", "ThreadsList"];
+
+        {
+            let mut control = make_state();
+            positive_control(&mut control);
+        }
+
+        let probe = make_state();
+        let catalog: Vec<(String, String)> =
+            serde_json::from_str::<Vec<Value>>(&probe.agent_catalog())
+                .unwrap()
+                .into_iter()
+                .map(|entry| {
+                    (
+                        entry["action"].as_str().unwrap().to_owned(),
+                        entry["panel"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect();
+        assert!(!catalog.is_empty());
+
+        #[derive(Clone, Copy)]
+        enum Keys {
+            Enter,
+            Y,
+            XThenEnter,
+        }
+        let press_keys = |c: &mut Core, seq: Keys| -> Vec<String> {
+            let mut fx = match seq {
+                Keys::Enter => c.key(KeyInput::new(Key::Enter, Mods::empty())).1,
+                Keys::Y => press_char(c, 'y'),
+                Keys::XThenEnter => {
+                    let mut kfx = press_char(c, 'x');
+                    kfx.extend(c.key(KeyInput::new(Key::Enter, Mods::empty())).1);
+                    kfx
+                }
+            };
+            fx.extend(c.update(Msg::Tick));
+            fx.into_iter().map(|e| format!("{:?}", e.kind())).collect()
+        };
+
+        let baselines = [
+            (
+                "Enter",
+                Keys::Enter,
+                press_keys(&mut make_state(), Keys::Enter),
+            ),
+            ("y", Keys::Y, press_keys(&mut make_state(), Keys::Y)),
+            (
+                "x+Enter",
+                Keys::XThenEnter,
+                press_keys(&mut make_state(), Keys::XThenEnter),
+            ),
+        ];
+
+        let focused_panel = probe.model.focus().panel.map(|p| p.as_str().to_owned());
+        let mut by_kind: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::new();
+        for (id, kind) in probe.model.panel_ids() {
+            by_kind
+                .entry(kind.as_str().to_owned())
+                .or_insert_with(|| id.as_str().to_owned());
+        }
+        let mut targets: BTreeSet<(String, Option<String>)> = BTreeSet::new();
+        for (action, kind) in &catalog {
+            targets.insert((action.clone(), None));
+            if let Some(panel) = by_kind.get(kind).or(focused_panel.as_ref()) {
+                targets.insert((action.clone(), Some(panel.clone())));
+            }
+        }
+        for node in &semantics(&probe.model).nodes {
+            let node_panel = node
+                .id
+                .as_str()
+                .split_once('/')
+                .map(|(p, _)| p.to_owned())
+                .filter(|p| {
+                    probe
+                        .model
+                        .panel(&theorem_workbench_core::PanelInstanceId::new(p))
+                        .is_some()
+                })
+                .or_else(|| focused_panel.clone());
+            for act in &node.actions {
+                let id = act.id.as_str().to_owned();
+                targets.insert((id.clone(), None));
+                if let Some(panel) = &node_panel {
+                    targets.insert((id, Some(panel.clone())));
+                }
+            }
+        }
+
+        let mut mismatches = Vec::new();
+        for (action, panel) in targets {
+            for (key_label, seq, baseline) in &baselines {
+                let mut c = make_state();
+                let _ = agent_json(&mut c, &action, "run-sweep", panel.as_deref());
+                let _ = c.update(Msg::Tick);
+                let got = press_keys(&mut c, *seq);
+                let extra: Vec<&String> = got
+                    .iter()
+                    .filter(|k| !baseline.contains(k) && !READ_ONLY_EFFECTS.contains(&k.as_str()))
+                    .collect();
+                if !extra.is_empty() {
+                    mismatches.push(format!(
+                        "state={state_name} action={action} panel={panel:?} key={key_label}: extra={extra:?} (got={got:?}, baseline={baseline:?})"
+                    ));
+                }
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "sweep({state_name}) found {} mismatches:\n{}",
+            mismatches.len(),
+            mismatches.join("\n")
+        );
+    }
+
+    #[test]
+    fn every_agent_catalog_action_leaves_the_persons_enter_and_y_harmless_bound_shell() {
+        use theorem_workbench_core::EffectBody;
+        assert_sweep_state(
+            "bound_shell",
+            &|| {
+                let mut c = hold_core();
+                c.update(Msg::Host(HostMessage::TerminalSessions {
+                    workspace: "w".into(),
+                    profiles: vec![make_shell_profile()],
+                    sessions: vec![],
+                    adoption: None,
+                }));
+                let (_, mut fx) = c.person_act("shell.new", None);
+                fx.extend(c.update(Msg::Tick));
+                deliver_terminal_opened(&mut c, &fx, "s-sweep");
+                c.step(AREA, CELL, Theme::plain());
+                c
+            },
+            &|c| {
+                let id = panel_id_of(c, "shell");
+                c.person_act("shell.end", Some(&id));
+                let (_, fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+                assert!(fx.iter().any(|e| matches!(e.body, EffectBody::TerminalEnd)));
+            },
+        );
+    }
+
+    #[test]
+    fn every_agent_catalog_action_leaves_the_persons_enter_and_y_harmless_document() {
+        use theorem_workbench_core::EffectBody;
+        assert_sweep_state(
+            "document",
+            &|| {
+                let mut c = hold_core();
+                open_doc_panel(&mut c, "src/lib.rs", "fn alpha() {\n    let beta = 1;\n}\n");
+                for _ in 0..3 {
+                    c.key(KeyInput::new(Key::Right, Mods::empty()));
+                }
+                c
+            },
+            &|c| {
+                let id = panel_id_of(c, "document");
+                c.person_act("document.rename", Some(&id));
+                c.update(Msg::Text("x".into()));
+                let (_, mut fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+                fx.extend(c.update(Msg::Tick));
+                assert!(
+                    fx.iter()
+                        .any(|e| matches!(e.body, EffectBody::LanguageRename(_))),
+                    "positive control: person submits LanguageRename: {fx:?}"
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn every_agent_catalog_action_leaves_the_persons_enter_and_y_harmless_approval_other_pane() {
+        use theorem_workbench_core::EffectBody;
+        assert_sweep_state(
+            "approval_other_pane",
+            &|| {
+                let mut c = hold_core();
+                send_theo_snapshot(&mut c, 1, true, false);
+                c.person_act("threads.focus", None);
+                c.step(AREA, CELL, Theme::plain());
+                c
+            },
+            &|c| {
+                c.person_act("theo.focus", None);
+                let fx = press_char(c, 'y');
+                assert!(
+                    fx.iter()
+                        .any(|e| matches!(e.body, EffectBody::ConversationApproval(_)))
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn every_agent_catalog_action_leaves_the_persons_enter_and_y_harmless_threads_delete() {
+        use theorem_workbench_core::EffectBody;
+        assert_sweep_state(
+            "threads_delete",
+            &|| {
+                let mut c = hold_core();
+                c.person_act("threads.focus", None);
+                send_threads_listing(&mut c, "t-1", "Keep");
+                c.key(KeyInput::new(Key::Down, Mods::empty()));
+                c.person_act("threads.delete", None);
+                c.person_act("changes.open", None);
+                c.update(Msg::Tick);
+                c
+            },
+            &|c| {
+                c.person_act("threads.focus", None);
+                let (_, fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+                assert!(
+                    fx.iter()
+                        .any(|e| matches!(e.body, EffectBody::ThreadsDelete(_))),
+                    "positive control: person confirms ThreadsDelete: {fx:?}"
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn every_agent_catalog_action_leaves_the_persons_enter_and_y_harmless_changes() {
+        use theorem_workbench_core::EffectBody;
+        assert_sweep_state(
+            "changes",
+            &|| {
+                let (mut c, init_fx) = hold_core_with_fx();
+                open_changes_with_file(&mut c, &init_fx, "src/lib.rs");
+                c
+            },
+            &|c| {
+                let id = panel_id_of(c, "changes");
+                c.person_act("changes.discard", Some(&id));
+                let (_, fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+                assert!(
+                    fx.iter()
+                        .any(|e| matches!(e.body, EffectBody::ScmDiscard(_)))
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn every_agent_catalog_action_leaves_the_persons_enter_and_y_harmless_running_run() {
+        use theorem_workbench_core::completion::{CompletionPayload, RunStarted};
+        use theorem_workbench_core::results::{ReadAt, RunState};
+        use theorem_workbench_core::{Completion, EffectBody, Outcome};
+        assert_sweep_state(
+            "running_run",
+            &|| {
+                let mut c = hold_core();
+                c.person_act("run-output.open", None);
+                c.step(AREA, CELL, Theme::plain());
+                c.update(Msg::Text("tests".into()));
+                let (_, fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+                let start = fx
+                    .iter()
+                    .find(|e| matches!(e.body, EffectBody::RunStart(_)))
+                    .unwrap();
+                let mut done = Completion::new(start.id, start.resource.clone(), Outcome::Accepted);
+                done.payload = Some(CompletionPayload::RunStarted(RunStarted {
+                    handle: "h-sw".into(),
+                }));
+                let poll_fx = c.update(Msg::Completion(done));
+                let poll = poll_fx
+                    .iter()
+                    .find(|e| matches!(e.body, EffectBody::RunPoll(_)))
+                    .unwrap();
+                let mut polled = Completion::new(poll.id, poll.resource.clone(), Outcome::Accepted);
+                polled.payload = Some(CompletionPayload::RunState(RunState {
+                    handle: "h-sw".into(),
+                    state: "running".into(),
+                    exit_code: None,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    read_at: ReadAt {
+                        workspace_id: "w".into(),
+                        version: None,
+                        epoch: None,
+                        generation: 1,
+                    },
+                }));
+                c.update(Msg::Completion(polled));
+                c.step(AREA, CELL, Theme::plain());
+                c
+            },
+            &|c| {
+                let id = panel_id_of(c, "run-output");
+                c.person_act("run.stop", Some(&id));
+                let (_, fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+                assert!(fx.iter().any(|e| matches!(e.body, EffectBody::RunStop(_))));
+            },
+        );
+    }
+
+    #[test]
+    fn every_agent_catalog_action_leaves_the_persons_enter_and_y_harmless_changes_conflict() {
+        use theorem_workbench_core::completion::{
+            CompletionPayload, ConflictSides, ScmChange, ScmStatus,
+        };
+        use theorem_workbench_core::{Completion, EffectBody, Outcome};
+        assert_sweep_state(
+            "changes_conflict",
+            &|| {
+                let (mut c, mut fx) = hold_core_with_fx();
+                c.person_act("changes.open", None);
+                fx.extend(c.step(AREA, CELL, Theme::plain()).effects);
+                fx.extend(c.update(Msg::Tick));
+                let status = fx
+                    .iter()
+                    .find(|e| matches!(e.body, EffectBody::ScmStatus))
+                    .unwrap();
+                let mut done =
+                    Completion::new(status.id, status.resource.clone(), Outcome::Accepted);
+                done.payload = Some(CompletionPayload::Scm(ScmStatus {
+                    branch: Some("main".into()),
+                    head: Some("abc".into()),
+                    changes: vec![ScmChange {
+                        path: "src/conflict.rs".into(),
+                        index: "U".into(),
+                        worktree: "U".into(),
+                        original_path: None,
+                        conflict: true,
+                    }],
+                    state: None,
+                }));
+                c.update(Msg::Completion(done));
+                c.update(Msg::Tick);
+                let (_, mut open_fx) = c.person_act("changes.openConflict", None);
+                open_fx.extend(c.update(Msg::Tick));
+                let req = open_fx
+                    .iter()
+                    .find(|e| matches!(e.body, EffectBody::ScmConflict(_)))
+                    .expect("changes.openConflict emits ScmConflict");
+                let mut c_done = Completion::new(req.id, req.resource.clone(), Outcome::Accepted);
+                c_done.payload = Some(CompletionPayload::ScmConflict(ConflictSides {
+                    path: "src/conflict.rs".into(),
+                    conflict: true,
+                    binary: false,
+                    base: Some("base\n".into()),
+                    ours: Some("ours\n".into()),
+                    theirs: Some("theirs\n".into()),
+                }));
+                c.update(Msg::Completion(c_done));
+                c.step(AREA, CELL, Theme::plain());
+                c
+            },
+            &|c| {
+                let id = panel_id_of(c, "changes");
+                c.person_act("changes.takeOurs", Some(&id));
+                let (_, fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+                assert!(
+                    fx.iter()
+                        .any(|e| matches!(e.body, EffectBody::ScmResolve(_)))
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn every_agent_catalog_action_leaves_the_persons_enter_and_y_harmless_layouts_page() {
+        use theorem_workbench_core::completion::{CompletionPayload, LayoutSaved};
+        use theorem_workbench_core::{Completion, EffectBody, Outcome, Revision};
+        assert_sweep_state(
+            "layouts_page",
+            &|| {
+                let mut c = hold_core();
+                c.person_act("workbench.layout.save", None);
+                c.update(Msg::Text("Prose".into()));
+                let (_, fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+                if let Some(save) = fx
+                    .iter()
+                    .find(|e| matches!(e.body, EffectBody::LayoutSave(_)))
+                {
+                    let mut done =
+                        Completion::new(save.id, save.resource.clone(), Outcome::Accepted);
+                    done.payload = Some(CompletionPayload::LayoutSaved(LayoutSaved {
+                        revision: Revision::Seq(1),
+                    }));
+                    c.update(Msg::Completion(done));
+                }
+                c.person_act("workbench.layouts", None);
+                let target = c
+                    .model
+                    .picker()
+                    .rows(c.model.registry(), c.model.capabilities(), c.model.pinned())
+                    .iter()
+                    .position(|r| r.title == "Prose")
+                    .expect("saved layout Prose is listed");
+                for _ in 0..32 {
+                    let at = c.model.picker().selected();
+                    if at == target {
+                        break;
+                    }
+                    let k = if target < at {
+                        Key::Up
+                    } else if target - at >= 2 {
+                        Key::Down
+                    } else {
+                        Key::Right
+                    };
+                    c.key(KeyInput::new(k, Mods::empty()));
+                    if c.model.picker().selected() == at {
+                        c.key(KeyInput::new(Key::Down, Mods::empty()));
+                    }
+                }
+                assert_eq!(c.model.picker().selected(), target);
+                c.update(Msg::Tick);
+                c
+            },
+            &|c| {
+                c.person_act("picker.layout.delete", None);
+                let (_, fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+                assert!(
+                    fx.iter()
+                        .any(|e| matches!(e.body, EffectBody::LayoutSave(_)))
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn every_agent_catalog_action_leaves_the_persons_enter_and_y_harmless_approval_no_safe_pane() {
+        use theorem_workbench_core::EffectBody;
+        assert_sweep_state(
+            "approval_no_safe_pane",
+            &|| {
+                let mut c = hold_core();
+                send_theo_snapshot(&mut c, 1, true, false);
+                let to_close: Vec<String> = c
+                    .model
+                    .panel_ids()
+                    .filter(|(_, k)| k.as_str() != "theo")
+                    .map(|(id, _)| id.as_str().to_owned())
+                    .collect();
+                for id in to_close {
+                    c.person_act(&format!("tab.close.{id}"), None);
+                }
+                c.person_act("picker.open", None);
+                c.update(Msg::Tick);
+                c
+            },
+            &|c| {
+                c.person_act("picker.back", None);
+                let fx = press_char(c, 'n');
+                assert!(
+                    fx.iter()
+                        .any(|e| matches!(e.body, EffectBody::ConversationApproval(_))),
+                    "positive control: person answers ConversationApproval: {fx:?}"
+                );
+            },
         );
     }
 }

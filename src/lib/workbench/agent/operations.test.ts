@@ -4,6 +4,7 @@ import type { Theorem } from '@theoremharness/sdk'
 import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
 import { useFaceStage } from '@/lib/face/store'
 import { useKitStage } from '@/lib/kit/stage'
+import { useShell } from '@/components/shell/shell-state'
 import { clientSurfaceTurnOptions } from '@/lib/theorem/client-surface'
 import {
   MAX_READ_BYTES,
@@ -11,6 +12,7 @@ import {
   WORKBENCH_OPERATIONS,
   WORKBENCH_READ,
   answerWorkbenchRequest,
+  isPersonTypingOutsideWorkbench,
   resetWorkbenchRequests,
   serveWorkbenchRequests,
   workbenchRequestsOf,
@@ -516,6 +518,81 @@ describe('a workbench that is not on screen', () => {
     )
     expect(answer.outcome).toBe('rejected')
     expect(opened).toEqual([])
+  })
+
+  test('workbench.open marks the shell as agent-opened so mount does not steal focus', async () => {
+    const previous = useShell.getState()
+    const { handle } = fakeHandle()
+    const stop = useShell.subscribe((state) => {
+      if (state.workbench === 'side') setWorkbenchHandle(handle)
+    })
+    try {
+      useShell.getState().setWorkbench('closed')
+      expect(useShell.getState().workbenchOpenedByAgent).toBe(false)
+      const answer = await answerWorkbenchRequest(
+        request(WORKBENCH_ACT, { action: 'workbench.open', placement: 'side' }),
+      )
+      expect(answer.outcome).toBe('applied')
+      expect(useShell.getState().workbench).toBe('side')
+      expect(useShell.getState().workbenchOpenedByAgent).toBe(true)
+      // A person opening the workbench resets the flag so normal focus applies.
+      useShell.getState().setWorkbench('bottom')
+      expect(useShell.getState().workbenchOpenedByAgent).toBe(false)
+    } finally {
+      stop()
+      useShell.setState(previous, true)
+    }
+  })
+
+  test('workbench.open refuses full screen while focus is on a real button outside the workbench', async () => {
+    const opened: string[] = []
+    const outsideButton = document.createElement('button')
+    outsideButton.type = 'button'
+    outsideButton.textContent = 'Allow'
+    const wbHost = document.createElement('div')
+    wbHost.setAttribute('data-terminal-type', '')
+    const insideButton = document.createElement('button')
+    insideButton.type = 'button'
+    insideButton.textContent = 'Inside'
+    wbHost.append(insideButton)
+    document.body.append(outsideButton, wbHost)
+    try {
+      outsideButton.focus()
+      expect(document.activeElement).toBe(outsideButton)
+      expect(isPersonTypingOutsideWorkbench()).toBe(true)
+
+      const answer = await answerWorkbenchRequest(
+        request(WORKBENCH_ACT, { action: 'workbench.open', placement: 'full' }),
+        {
+          open: (placement) => opened.push(placement),
+        },
+      )
+      expect(answer.outcome).toBe('rejected')
+      expect(answer.reason).toContain('outside the workbench')
+      expect(opened).toEqual([])
+
+      // Companion placement still opens without hiding the focused button.
+      const side = await answerWorkbenchRequest(
+        request(WORKBENCH_ACT, { action: 'workbench.open', placement: 'side' }),
+        {
+          open: (placement) => {
+            opened.push(placement)
+            setWorkbenchHandle(fakeHandle().handle)
+          },
+        },
+      )
+      expect(side.outcome).toBe('applied')
+      expect(opened).toEqual(['side'])
+
+      // Focus on a button inside the workbench does not block full screen.
+      insideButton.focus()
+      expect(document.activeElement).toBe(insideButton)
+      expect(isPersonTypingOutsideWorkbench()).toBe(false)
+    } finally {
+      outsideButton.remove()
+      wbHost.remove()
+      document.body.focus()
+    }
   })
 
   test('any other action opens it beside the conversation first, then runs there', async () => {

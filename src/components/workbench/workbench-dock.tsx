@@ -509,6 +509,8 @@ export function WorkbenchDock({
       <div
         id={regionId}
         ref={region}
+        role="region"
+        aria-label={WORKBENCH_LABEL}
         data-cdf-surface="terminal-hosts"
         data-workbench-placement={drawn ?? 'closed'}
         data-workbench-requested-placement={placement ?? 'closed'}

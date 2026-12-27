@@ -577,11 +577,25 @@ impl Bound {
     // ---- attach ---------------------------------------------------------
 
     pub(crate) fn attach(&mut self, cx: &mut Ctx, purpose: Purpose, from_offset: u64) -> bool {
+        self.attach_as(cx, None, purpose, from_offset)
+    }
+
+    pub(crate) fn attach_as(
+        &mut self,
+        cx: &mut Ctx,
+        actor: Option<Actor>,
+        purpose: Purpose,
+        from_offset: u64,
+    ) -> bool {
         let body = EffectBody::TerminalAttach(TerminalAttach {
             from_offset,
             attachment: self.attachment.clone(),
         });
-        match self.emit(cx, body) {
+        let sent = match actor {
+            Some(actor) => self.emit_as(cx, actor, body),
+            None => self.emit(cx, body),
+        };
+        match sent {
             Ok(effect) => {
                 self.attaches.insert(effect, purpose);
                 true
