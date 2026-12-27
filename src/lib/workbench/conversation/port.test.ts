@@ -1300,4 +1300,109 @@ describe('agent-opened side chat marks', () => {
     expect(stored).not.toContain(`side-${MAX_AGENT_SIDE_CHATS + 15}`)
     bounded.stop?.()
   })
+
+  test('falls back to in-memory marks when storage writes throw while still refusing person-opened chats', async () => {
+    const base = makeStorage()
+    const throwingWriteStorage = {
+      ...base,
+      get length() {
+        return base.length
+      },
+      setItem: () => {
+        throw new Error('QuotaExceededError')
+      },
+    }
+    const agent = { type: 'agent' as const, runId: 'r-quota' }
+    let next = 0
+    const ids = ['side-agent-quota', 'side-person-quota']
+    const p = makePort({
+      account: 'acct-quota',
+      storage: throwingWriteStorage,
+      nextId: () => ids[next++] ?? 'extra',
+    })
+
+    await p.openSide({ scope: 'fresh', codingAgent: true }, agent)
+    await p.openSide({ scope: 'fresh' })
+
+    // First and follow-up agent sends both succeed via the in-memory fallback.
+    expect((await p.sendSide('side-agent-quota', 'first', agent)).outcome).toBe(
+      'accepted',
+    )
+    expect(
+      (await p.sendSide('side-agent-quota', 'second', agent)).outcome,
+    ).toBe('accepted')
+    expect(p.lastSnapshotFor('side-agent-quota')?.codingAgent).toBe(true)
+
+    // Person-opened side chats remain refused even with the in-memory fallback active.
+    expect(await p.sendSide('side-person-quota', 'nope', agent)).toMatchObject({
+      outcome: 'refused',
+      code: 'unavailable',
+    })
+    expect(p.lastSnapshotFor('side-person-quota')?.codingAgent).toBe(false)
+
+    // Clearing marks clears the in-memory fallback too.
+    p.port.clearStoredMarks()
+    expect(
+      await p.sendSide('side-agent-quota', 'after clear', agent),
+    ).toMatchObject({ outcome: 'refused', code: 'unavailable' })
+    p.stop?.()
+  })
+
+  test('storage clear clears pending code.start opens and tolerates getItem throwing in storage events', async () => {
+    const base = makeStorage()
+    let throwOnGet = false
+    const storage = {
+      ...base,
+      get length() {
+        return base.length
+      },
+      getItem: (k: string) => {
+        if (throwOnGet) throw new Error('SecurityError')
+        return base.getItem(k)
+      },
+    }
+    const agent = { type: 'agent' as const, runId: 'r-pending-clear' }
+    const key = `${AGENT_SIDE_CHATS_KEY_PREFIX}acct-pending`
+    let next = 0
+    const ids = ['side-pending-1', 'side-person-pending', 'side-pending-2']
+    const p = makePort({
+      account: 'acct-pending',
+      storage,
+      nextId: () => ids[next++] ?? 'extra',
+    })
+
+    // 1. Pending code.start before its first send is cleared on a storage clear event.
+    await p.openSide({ scope: 'fresh', codingAgent: true }, agent)
+    await p.openSide({ scope: 'fresh' })
+    expect(p.lastSnapshotFor('side-pending-1')?.codingAgent).toBe(true)
+
+    const clearEvent = new Event('storage') as StorageEvent
+    Object.defineProperty(clearEvent, 'key', { value: key })
+    window.dispatchEvent(clearEvent)
+
+    expect(p.lastSnapshotFor('side-pending-1')?.codingAgent).toBe(false)
+    expect(
+      await p.sendSide('side-pending-1', 'after storage clear', agent),
+    ).toMatchObject({ outcome: 'refused', code: 'unavailable' })
+    expect(
+      await p.sendSide('side-person-pending', 'nope', agent),
+    ).toMatchObject({ outcome: 'refused', code: 'unavailable' })
+
+    // 2. If storage.getItem throws inside a storage event, the listener does not
+    // throw, clears pending code.start opens, and refreshes open snapshots.
+    await p.openSide({ scope: 'fresh', codingAgent: true }, agent)
+    expect(p.lastSnapshotFor('side-pending-2')?.codingAgent).toBe(true)
+    throwOnGet = true
+    const throwEvent = new Event('storage') as StorageEvent
+    Object.defineProperty(throwEvent, 'key', { value: key })
+    expect(() => window.dispatchEvent(throwEvent)).not.toThrow()
+    expect(p.lastSnapshotFor('side-pending-2')?.codingAgent).toBe(false)
+    expect(
+      await p.sendSide('side-pending-2', 'after throwing storage event', agent),
+    ).toMatchObject({ outcome: 'refused', code: 'unavailable' })
+    expect(
+      await p.sendSide('side-person-pending', 'still nope', agent),
+    ).toMatchObject({ outcome: 'refused', code: 'unavailable' })
+    p.stop?.()
+  })
 })

@@ -145,12 +145,13 @@ export function createConversationPort({
   const pendingCodeStarts = new Set<string>()
   const mainId = () => conversation.snapshot().conversationId
   const listeners = new Set<(message: HostMessage) => void>()
-  /** Fallback in-memory list when no account or storage is available. */
+  /** Fallback in-memory list when no account or storage is available or writable. */
   let memoryAgentChats: string[] = []
+  let storageWritable = true
   const storageKey = account ? agentSideChatsKey(account) : undefined
 
   const readAgentChats = (): string[] => {
-    if (!storageKey || !storage) return memoryAgentChats
+    if (!storageKey || !storage || !storageWritable) return memoryAgentChats
     try {
       const raw = storage.getItem(storageKey)
       if (!raw) return []
@@ -178,8 +179,10 @@ export function createConversationPort({
     try {
       if (trimmed.length) storage.setItem(storageKey, JSON.stringify(trimmed))
       else storage.removeItem(storageKey)
+      storageWritable = true
     } catch {
-      // Storage disabled, full, or unavailable.
+      // Storage disabled, full, or unavailable: keep marks in memory for this session.
+      storageWritable = false
     }
   }
 
@@ -243,6 +246,7 @@ export function createConversationPort({
     clearStoredMarks: () => {
       pendingCodeStarts.clear()
       memoryAgentChats = []
+      storageWritable = true
       if (account) clearAgentSideChats(account, storage)
       emitOpenSideSnapshots()
     },
@@ -545,8 +549,17 @@ export function createConversationPort({
       )
       const onStorage = (event: StorageEvent) => {
         if (event.key !== null && event.key !== storageKey) return
-        if (storageKey && !storage?.getItem(storageKey))
+        let cleared = false
+        try {
+          cleared = Boolean(storageKey && !storage?.getItem(storageKey))
+        } catch {
+          cleared = true
+        }
+        if (cleared) {
           pendingCodeStarts.clear()
+          memoryAgentChats = []
+          storageWritable = true
+        }
         emitOpenSideSnapshots()
       }
       const listeningStorage =
