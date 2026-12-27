@@ -16,7 +16,12 @@ import { endIncognito, isPrivateThread, useIncognitoMode } from './memory-sessio
 import { TheoremRuntimeProvider, createHistoryAdapter, retrySavedSend } from './runtime'
 import { submitRunInput, useRunInputs, retryRunInput } from './run-input-store'
 
-const SEQUENCES = Number(process.env.INCOGNITO_SEQUENCES ?? 1000)
+/*
+ * An ordinary `bun test` runs 80 sequences from the fixed seed, a few seconds'
+ * worth; that seed already fails at 1539923aa, the commit before the gate, in
+ * its 51st sequence. `bun run test:incognito` runs 1,000.
+ */
+const SEQUENCES = Number(process.env.INCOGNITO_SEQUENCES ?? 80)
 const SEED = Number(process.env.INCOGNITO_SEED ?? 0x5eed)
 const PRIVATE = 'zzpriv'
 
@@ -467,7 +472,7 @@ test(`${SEQUENCES} random orders of actions never write a private word as an ord
   }
   expect(violations).toEqual([])
   // Private words did reach the server, as private turns.
-  if (SEQUENCES >= 100) {
+  if (SEQUENCES >= 80) {
     expect([...sent].sort()).toEqual(['normal', 'private'])
     expect(privateTurns).toBeGreaterThan(SEQUENCES / 10)
   }
