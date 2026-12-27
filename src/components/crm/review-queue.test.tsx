@@ -187,12 +187,16 @@ test('E-01: "Changed on" needs a date and is sent as a change on that day', asyn
   const dialog = await dialogSaying('until that day')
   expect(buttonNamed(dialog, 'Changed on')!.disabled).toBe(true)
   await enter(byLabel(dialog, 'Changed on date')!, '2026-12-04')
+  // The server takes no change without the value it changed to.
+  expect(buttonNamed(dialog, 'Changed on')!.disabled).toBe(true)
+  await enter(byLabel(dialog, 'New value')!, 'Rust')
   await click(buttonNamed(dialog, 'Changed on')!)
   await waitFor(() => decisions(seen).length === 1)
   expect(decisions(seen)[0]!.body).toMatchObject({
     action: 'changed_on',
     effectiveFrom: '2026-12-04',
     effectiveMode: 'rescheduled',
+    newValue: 'Rust',
     expectedRevision: 4,
   })
 })

@@ -542,3 +542,74 @@ test('a belief the server no longer has is said to be gone, without its key', as
   )
   expect(container.textContent).not.toContain('identity:abc')
 })
+
+test('an accepted value with no question and no field can still be corrected, and taken back', async () => {
+  const seen = stubTheorem(({ url }) =>
+    url.pathname.includes('/explain/')
+      ? sampleAssessment({ crmFieldRef: null })
+      : url.pathname.endsWith('/reviews')
+        ? { items: [] }
+        : url.pathname.endsWith('/decide')
+          ? { receipt: RECEIPT, assessment: sampleAssessment({ crmFieldRef: null, revision: 8 }) }
+          : undefined,
+  )
+  const { container } = await open()
+  await waitFor(() => buttonNamed(container, 'Correct'))
+  await click(buttonNamed(container, 'Correct')!)
+  await enter(byLabel(container, 'Edit belief value') as HTMLInputElement, 'Monday')
+  await click(buttonNamed(container, 'Save edit')!)
+  await waitFor(() => seen.some((r) => r.url.pathname.endsWith('/decide')))
+  expect(seen.find((r) => r.url.pathname.endsWith('/decide'))!.body).toMatchObject({
+    action: 'edit',
+    effectiveMode: 'correction',
+    newValue: 'Monday',
+    expectedRevision: 7,
+  })
+  await waitFor(() => !!buttonNamed(document.body, 'Undo'))
+})
+
+test('a value a record holds, or one read as of a past day, offers no correction here', async () => {
+  stubTheorem(({ url }) =>
+    url.pathname.includes('/explain/')
+      ? sampleAssessment()
+      : url.pathname.endsWith('/reviews')
+        ? { items: [] }
+        : undefined,
+  )
+  const { container } = await open()
+  await waitFor(() => container.textContent.includes('Friday, Dec 4'))
+  expect(buttonNamed(container, 'Correct')).toBeUndefined()
+})
+
+test('Changed on asks what it changed to, and sends both', async () => {
+  const seen = stubTheorem(({ url }) =>
+    url.pathname.includes('/explain/')
+      ? sampleAssessment({ crmFieldRef: null })
+      : url.pathname.endsWith('/reviews')
+        ? { items: [] }
+        : url.pathname.endsWith('/decide')
+          ? { receipt: RECEIPT }
+        : undefined,
+  )
+  const { container } = await open()
+  await waitFor(() => container.textContent.includes('Friday, Dec 4'))
+  await click(byLabel(container, 'More') as HTMLElement)
+  await click(
+    await waitFor(() =>
+      [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent === 'Changed on…'),
+    ),
+  )
+  await waitFor(() => !!byLabel(document.body, 'Changed on date'))
+  const confirm = () => buttonNamed(document.body, 'Changed on') as HTMLButtonElement
+  await enter(byLabel(document.body, 'Changed on date') as HTMLInputElement, '2026-12-01')
+  expect(confirm().disabled).toBe(true)
+  await enter(byLabel(document.body, 'New value') as HTMLInputElement, 'Monday')
+  await click(confirm())
+  await waitFor(() => seen.some((r) => r.url.pathname.endsWith('/decide')))
+  expect(seen.find((r) => r.url.pathname.endsWith('/decide'))!.body).toMatchObject({
+    action: 'changed_on',
+    effectiveFrom: '2026-12-01',
+    effectiveMode: 'rescheduled',
+    newValue: 'Monday',
+  })
+})

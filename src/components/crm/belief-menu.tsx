@@ -78,12 +78,16 @@ function ConfirmChange({
   asking,
   day,
   onDay,
+  next,
+  onNext,
   onDone,
 }: {
   assessment: BeliefAssessmentView
   asking: (typeof ACTIONS)[number]
   day: string
   onDay: (day: string) => void
+  next: string
+  onNext: (value: string) => void
   onDone: () => void
 }) {
   const decide = useDecide()
@@ -99,7 +103,7 @@ function ConfirmChange({
         },
         action: asking.action,
         allowPersonalization: false,
-        ...(needsDay ? { effectiveFrom: day } : {}),
+        ...(needsDay ? { effectiveFrom: day, newValue: next.trim() } : {}),
       },
       { onSuccess: onDone },
     )
@@ -122,6 +126,15 @@ function ConfirmChange({
           onChange={(event) => onDay(event.target.value)}
         />
       )}
+      {needsDay && (
+        <Input
+          size="sm"
+          aria-label="New value"
+          placeholder="New value"
+          value={next}
+          onChange={(event) => onNext(event.target.value)}
+        />
+      )}
       <OfflineNote />
       <DecisionError error={decide.error} />
       <DialogFooter>
@@ -130,7 +143,7 @@ function ConfirmChange({
         </Button>
         <Button
           variant="destructive"
-          disabled={!online || decide.isPending || (needsDay && !day)}
+          disabled={!online || decide.isPending || (needsDay && (!day || !next.trim()))}
           onClick={confirm}
         >
           {asking.label}
@@ -148,6 +161,9 @@ export function BeliefMenu({
   const { tryWithout } = useMemoryNavigate()
   const [asking, setAsking] = useState<(typeof ACTIONS)[number]>()
   const [day, setDay] = useState('')
+  const [next, setNext] = useState('')
+  // A record's value changes in its field, which then asks about the change.
+  const actions = ACTIONS.filter((item) => !(item.needsDay && assessment.crmFieldRef))
   return (
     <>
       <Menu>
@@ -171,11 +187,12 @@ export function BeliefMenu({
             Try without this…
           </MenuItem>
           <MenuSeparator />
-          {ACTIONS.map((item) => (
+          {actions.map((item) => (
             <MenuItem
               key={item.action}
               onClick={() => {
                 setDay('')
+                setNext('')
                 setAsking(item)
               }}
             >
@@ -194,6 +211,8 @@ export function BeliefMenu({
             asking={asking}
             day={day}
             onDay={setDay}
+            next={next}
+            onNext={setNext}
             onDone={() => setAsking(undefined)}
           />
         )}

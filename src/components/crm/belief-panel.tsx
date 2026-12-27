@@ -37,7 +37,7 @@ import { DateRows, HistoryPanel, UsesPanel, WhyPanel } from './belief-sections'
 import { EpistemicStatusBadge } from './belief-status'
 import { hold, useHeld } from './held-state'
 import { RecordLink } from './context-manifest-part'
-import { ReviewAnswer } from './review-decisions'
+import { CorrectValue, ReviewAnswer } from './review-decisions'
 import { useReviews } from './review-view'
 import { SidePanel } from './side-panel'
 import { DetailsRow } from './twenty/details-row'
@@ -283,7 +283,9 @@ function usePanelBelief(issueKey: string, asked: Open) {
         loading: !now && explained.isPending,
       }
   const retry = () => void (day ? then.refetch() : explained.refetch())
-  return { now, question, cutoff, retry, ...read }
+  // Whether no question is open is only known once the questions have been read.
+  const asking = reviews.isPending
+  return { now, question, asking, cutoff, retry, ...read }
 }
 
 type PanelBelief = ReturnType<typeof usePanelBelief>
@@ -531,6 +533,9 @@ export function BeliefPanel({
       <Shown belief={belief} day={day} />
       <AwaitingProcessor />
       <OpenQuestion item={present ? question : undefined} />
+      {present && now && !question && !belief.asking && !now.crmFieldRef && (
+        <CorrectValue key={now.revision} assessment={now} />
+      )}
       {now && (
         <Sections
           issueKey={issueKey}

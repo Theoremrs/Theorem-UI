@@ -251,6 +251,43 @@ function EditAnswer({
   )
 }
 
+/**
+ * A new value for something already accepted, when no question is open and no
+ * record field holds it. The past value was wrong; Undo takes it back.
+ */
+export function CorrectValue({ assessment }: { assessment: Answered['currentAssessment'] }) {
+  const decide = useDecide()
+  const online = useOnline()
+  const [editing, setEditing] = useState(false)
+  return (
+    <div className="flex flex-col items-start gap-2 px-4 pb-3 text-xs">
+      {editing ? (
+        <EditAnswer
+          initial={assessment.displayValue}
+          busy={decide.isPending || !online}
+          onSave={(newValue) => {
+            setEditing(false)
+            clearReceipts()
+            decide.mutate({
+              item: { issueKey: assessment.issueKey, currentAssessment: assessment },
+              action: 'edit',
+              allowPersonalization: false,
+              newValue,
+            })
+          }}
+          onCancel={() => setEditing(false)}
+        />
+      ) : (
+        <Button size="xs" variant="outline" disabled={!online} onClick={() => setEditing(true)}>
+          Correct
+        </Button>
+      )}
+      <OfflineNote />
+      <DecisionError error={decide.error} />
+    </div>
+  )
+}
+
 /** Every way to answer one question. */
 export function ReviewAnswer({ item }: { item: ReviewQueueItem }) {
   const decide = useDecide()
