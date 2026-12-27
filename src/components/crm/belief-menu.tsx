@@ -18,7 +18,13 @@ import type {
 } from '@/lib/theorem/memory'
 import { FORGET_EXPLANATION } from './belief-model'
 import { useMemoryNavigate } from './navigation'
-import { DecisionError, clearReceipts, useDecide } from './review-decisions'
+import {
+  DecisionError,
+  OfflineNote,
+  clearReceipts,
+  useDecide,
+} from './review-decisions'
+import { useOnline } from './use-online'
 
 const ACTIONS: ReadonlyArray<{
   action: BeliefDecisionAction
@@ -62,6 +68,7 @@ export function BeliefMenu({
 }) {
   const { tryWithout } = useMemoryNavigate()
   const decide = useDecide()
+  const online = useOnline()
   const [asking, setAsking] = useState<(typeof ACTIONS)[number]>()
   const [day, setDay] = useState('')
   return (
@@ -121,6 +128,7 @@ export function BeliefMenu({
               onChange={(event) => setDay(event.target.value)}
             />
           )}
+          <OfflineNote />
           <DecisionError error={decide.error} />
           <DialogFooter>
             <Button variant="ghost" onClick={() => setAsking(undefined)}>
@@ -128,7 +136,7 @@ export function BeliefMenu({
             </Button>
             <Button
               variant="destructive"
-              disabled={decide.isPending || (asking?.needsDay && !day)}
+              disabled={!online || decide.isPending || (asking?.needsDay && !day)}
               onClick={() => {
                 clearReceipts()
                 decide.mutate(

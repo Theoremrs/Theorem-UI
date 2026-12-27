@@ -34,7 +34,7 @@ import {
 } from './belief-model'
 import { DateRows, HistoryPanel, UsesPanel, WhyPanel } from './belief-sections'
 import { EpistemicStatusBadge } from './belief-status'
-import { useHeld } from './held-state'
+import { hold, useHeld } from './held-state'
 import { RecordLink } from './context-manifest-part'
 import { ReviewAnswer } from './review-decisions'
 import { useReviews } from './review-view'
@@ -63,12 +63,22 @@ interface Open {
   day: string
   reading: Reading
   sections: readonly string[]
+  /** The history entry the panel was opened from. */
+  receiptId?: string
 }
 
 const CLOSED: Open = { day: '', reading: 'then', sections: [] }
 
 /** The key the panel's open state is held under. */
 export const beliefHeldKey = (issueKey: string) => `belief:${issueKey}`
+
+/** Has the panel open on the history entry a Timeline event names. */
+export const openOnReceipt = (issueKey: string, receiptId: string) =>
+  hold<Open>(beliefHeldKey(issueKey), {
+    ...CLOSED,
+    sections: ['History'],
+    receiptId,
+  })
 
 /** The whole of the chosen local day, read as asked. */
 const cutoffFor = (day: string, reading: Reading): BeliefHistoryParams => {
@@ -251,7 +261,8 @@ function usePanelBelief(issueKey: string, asked: Open) {
         error: explained.error,
         loading: !now && explained.isPending,
       }
-  return { now, question, cutoff, ...read }
+  const retry = () => void (day ? then.refetch() : explained.refetch())
+  return { now, question, cutoff, retry, ...read }
 }
 
 type PanelBelief = ReturnType<typeof usePanelBelief>
@@ -261,11 +272,13 @@ function PanelNotices({
   cutoff,
   error,
   onNow,
+  onRetry,
 }: {
   day: string
   cutoff: BeliefHistoryParams
   error: unknown
   onNow: () => void
+  onRetry: () => void
 }) {
   const online = useOnline()
   return (
@@ -288,7 +301,14 @@ function PanelNotices({
         </InlineBanner>
       )}
       {Boolean(error) && (
-        <InlineBanner tone="error">
+        <InlineBanner
+          tone="error"
+          action={
+            <Button size="xs" variant="outline" onClick={onRetry}>
+              Try again
+            </Button>
+          }
+        >
           Could not load this belief: {describeError(error)}
         </InlineBanner>
       )}
@@ -403,7 +423,11 @@ function Sections({
           </div>
         )}
         {shown && <DateRows assessment={shown} />}
-        <HistoryPanel issueKey={issueKey} cutoff={cutoff} />
+        <HistoryPanel
+          issueKey={issueKey}
+          cutoff={cutoff}
+          focus={asked.receiptId}
+        />
       </Section>
       <Section {...section('Used in')}>
         <UsesPanel uses={shown?.uses ?? []} />
@@ -443,6 +467,7 @@ export function BeliefPanel({
         cutoff={cutoff}
         error={error}
         onNow={() => change({ day: '' })}
+        onRetry={belief.retry}
       />
       <Shown belief={belief} day={day} />
       <AwaitingProcessor />

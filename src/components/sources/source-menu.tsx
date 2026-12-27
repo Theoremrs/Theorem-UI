@@ -24,7 +24,7 @@ import type {
 } from '@/lib/theorem/memory'
 import { describeControlOutcome } from './model'
 import type { useSourceActions } from './source-actions'
-import { CAN_SYNC } from './source-status'
+import { COMMANDS } from './source-status'
 
 type Asked = 'disconnect' | 'stop_using' | 'remove_imported_data'
 
@@ -104,19 +104,24 @@ export function SourceMenu({
   label: string
   fileOnly: boolean
   actions: ReturnType<typeof useSourceActions>
-  /** What a change to the source did, in words. */
-  onOutcome: (words: string) => void
+  /** What a change to the source did, in words, and what it could not take. */
+  onOutcome: (words: string, surviving: readonly string[]) => void
 }) {
   const { openSources, openReview, tryWithout } = useMemoryNavigate()
   const [asked, setAsked] = useState<Asked>()
   const busy = actions.sync.isPending || actions.control.isPending
+  const can = COMMANDS[source.status]
   const send = async (command: SourceControlCommand, retain?: boolean) => {
     setAsked(undefined)
     // A refusal is shown by the view that owns `actions`.
     const res = await actions.control
       .mutateAsync({ source, command, retainAllowedHistory: retain })
       .catch(() => undefined)
-    if (res) onOutcome(describeControlOutcome(command, res))
+    if (res)
+      onOutcome(
+        describeControlOutcome(command, res),
+        res.survivingIndependentRecords ?? [],
+      )
   }
   return (
     <>
@@ -133,18 +138,18 @@ export function SourceMenu({
           }
         />
         <MenuPopup align="end">
-          <MenuItem
-            disabled={busy || !CAN_SYNC.has(source.status)}
-            onClick={() => actions.sync.mutate(source)}
-          >
-            Sync now
-          </MenuItem>
+          {can.has('sync') && (
+            <MenuItem disabled={busy} onClick={() => actions.sync.mutate(source)}>
+              Sync now
+            </MenuItem>
+          )}
           {fileOnly && (
             <MenuItem onClick={() => openSources(`newer:${source.id}`)}>
               Import a newer export
             </MenuItem>
           )}
-          <MenuItem onClick={openReview}>Review assumptions</MenuItem>
+          {/* The review list cannot be narrowed to one source. */}
+          <MenuItem onClick={openReview}>Review all questions</MenuItem>
           <MenuItem
             onClick={() =>
               void tryWithout({
@@ -156,21 +161,24 @@ export function SourceMenu({
           >
             Try without this source…
           </MenuItem>
-          <MenuSeparator />
-          {source.status === 'paused' ? (
+          {can.size > 0 && <MenuSeparator />}
+          {can.has('resume') && (
             <MenuItem disabled={busy} onClick={() => void send('resume')}>
               Resume
             </MenuItem>
-          ) : (
+          )}
+          {can.has('pause') && (
             <MenuItem disabled={busy} onClick={() => void send('pause')}>
               Pause
             </MenuItem>
           )}
-          {(Object.keys(QUESTIONS) as Asked[]).map((key) => (
-            <MenuItem key={key} disabled={busy} onClick={() => setAsked(key)}>
-              {QUESTIONS[key].title}…
-            </MenuItem>
-          ))}
+          {(Object.keys(QUESTIONS) as Asked[])
+            .filter((key) => can.has(key))
+            .map((key) => (
+              <MenuItem key={key} disabled={busy} onClick={() => setAsked(key)}>
+                {QUESTIONS[key].title}…
+              </MenuItem>
+            ))}
         </MenuPopup>
       </Menu>
       <AskDialog

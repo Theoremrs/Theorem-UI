@@ -2,6 +2,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { useOnline } from './use-online'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Input } from '@/components/coss/input'
 import { Button } from '@/components/ui/button'
@@ -12,6 +13,7 @@ import type {
 } from '@/lib/theorem/memory'
 import { describeDecisionError } from './belief-model'
 import { reviewToasts } from './undo-toasts'
+import { hasStatus } from '@/lib/theorem/client'
 
 export const REVIEWS_KEY = ['theorem', 'memory', 'reviews'] as const
 
@@ -97,6 +99,13 @@ export type Decision = DecideOptions & {
 export function useDecide() {
   const queryClient = useQueryClient()
   return useMutation({
+    // A decision is never queued for later: offline it fails, and says so.
+    networkMode: 'always',
+    // Access that was withdrawn changes what may be shown at all.
+    onError: (error) => {
+      if (hasStatus(error, 403, 422))
+        void queryClient.invalidateQueries({ queryKey: ['theorem', 'memory'] })
+    },
     mutationFn: ({
       item,
       action,
@@ -137,11 +146,33 @@ export function useDecide() {
   })
 }
 
+/** Why an answer did not go through, with a way to read the question again. */
 export function DecisionError({ error }: { error: unknown }) {
+  const queryClient = useQueryClient()
   if (!error) return null
   return (
-    <p role="alert" className="text-xs text-error-ink">
-      {describeDecisionError(error)}
+    <span className="flex flex-wrap items-center gap-1.5 text-xs">
+      <span role="alert" className="whitespace-normal text-error-ink">
+        {describeDecisionError(error)}
+      </span>
+      <Button
+        size="xs"
+        variant="outline"
+        onClick={() =>
+          void queryClient.invalidateQueries({ queryKey: ['theorem', 'memory'] })
+        }
+      >
+        Refresh
+      </Button>
+    </span>
+  )
+}
+
+/** Said wherever an answer is off because there is nobody to send it to. */
+export function OfflineNote() {
+  return useOnline() ? null : (
+    <p role="status" className="text-xs text-ochre-ink">
+      Answers are off until you reconnect.
     </p>
   )
 }
@@ -200,7 +231,8 @@ export function ReviewAnswer({ item }: { item: ReviewQueueItem }) {
   const decide = useDecide()
   const [allowPersonalization, setAllowPersonalization] = useState(false)
   const [editing, setEditing] = useState(false)
-  const busy = decide.isPending
+  const online = useOnline()
+  const busy = decide.isPending || !online
 
   const answer: Answer = (action, opts = {}) => {
     clearReceipts()
@@ -254,6 +286,7 @@ export function ReviewAnswer({ item }: { item: ReviewQueueItem }) {
         Use my answer when suggesting in future turns
       </label>
 
+      <OfflineNote />
       <DecisionError error={decide.error} />
     </div>
   )

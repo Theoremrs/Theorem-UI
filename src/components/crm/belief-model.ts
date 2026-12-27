@@ -334,9 +334,11 @@ export function formatBeliefValue(value: unknown): string {
 
 /** The answer to a refused decision, in words a person would use. */
 export function describeDecisionError(error: unknown): string {
-  if (error instanceof TheoremError && error.statusCode === 409) {
-    return 'This changed since you opened it. Close it, open it again and try again.'
-  }
+  const status = error instanceof TheoremError ? error.statusCode : undefined
+  if (status === 409)
+    return 'This changed since you read it. Refresh to see it now.'
+  if (status === 403 || status === 422)
+    return `${describeError(error)}. Nothing was saved.`
   return describeError(error)
 }
 

@@ -29,11 +29,11 @@ import {
   formatBeliefValue,
   formatDay,
 } from './belief-model'
-import { predicateWords } from './belief-panel'
+import { openOnReceipt, predicateWords } from './belief-panel'
 import { useCrmScope } from './context'
 import { actorName, changeLines, revisionStep } from './model'
 import { useMemoryNavigate } from './navigation'
-import { originText } from './proposal'
+import { originText, parseEvidence } from './proposal'
 import { useRecordChanges } from './queries'
 import { crmErrorText } from './record-fields'
 import { StaleDrafts } from './stale-drafts'
@@ -75,7 +75,8 @@ const filterLabel = (filter: Filter) =>
 const ITEM =
   'relative flex gap-3 pb-4 ps-4 before:absolute before:top-1.5 before:left-0 before:size-1.5 before:rounded-full before:bg-ink-faint after:absolute after:top-4 after:bottom-0 after:left-[2.5px] after:w-px after:bg-separator last:after:hidden'
 
-function ChangeItem({
+/** What one edit of the record says, and where it came from. */
+function ChangeWords({
   change,
   type,
 }: {
@@ -87,33 +88,47 @@ function ChangeItem({
     change.kind === 'updated'
       ? changeLines(change, type, titleOf, life?.actor)
       : []
+  return (
+    <>
+      {lines.length ? (
+        lines.map((line) => (
+          <p key={line.fieldKey} className="text-[13px] leading-5 text-ink">
+            {line.text}
+          </p>
+        ))
+      ) : (
+        <p className="text-[13px] leading-5 text-ink">
+          {actorName(change.actor, life?.actor)} {VERB[change.kind]}
+        </p>
+      )}
+      {change.origin && (
+        <p className="text-xs leading-5 text-ink-muted">
+          {originText(change.origin)}{' '}
+          <Link
+            to="/c/$threadId"
+            params={{ threadId: change.origin.threadId }}
+            className="rounded-sm font-medium text-ink underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            See the conversation
+          </Link>
+        </p>
+      )}
+    </>
+  )
+}
+
+function ChangeItem({
+  change,
+  type,
+}: {
+  change: RecordChange
+  type: ObjectType
+}) {
   const step = revisionStep(change)
   return (
     <li className={ITEM}>
       <div className="min-w-0 flex-1">
-        {lines.length ? (
-          lines.map((line) => (
-            <p key={line.fieldKey} className="text-[13px] leading-5 text-ink">
-              {line.text}
-            </p>
-          ))
-        ) : (
-          <p className="text-[13px] leading-5 text-ink">
-            {actorName(change.actor, life?.actor)} {VERB[change.kind]}
-          </p>
-        )}
-        {change.origin && (
-          <p className="text-xs leading-5 text-ink-muted">
-            {originText(change.origin)}{' '}
-            <Link
-              to="/c/$threadId"
-              params={{ threadId: change.origin.threadId }}
-              className="rounded-sm font-medium text-ink underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-focus"
-            >
-              See the conversation
-            </Link>
-          </p>
-        )}
+        <ChangeWords change={change} type={type} />
         <p className="text-xs leading-5 text-ink-muted tabular-nums">
           <time dateTime={new Date(change.atMs).toISOString()}>
             {WHEN.format(change.atMs)}
@@ -125,7 +140,16 @@ function ChangeItem({
   )
 }
 
-function ActivityItem({ entry }: { entry: BeliefActivityEntry }) {
+function ActivityItem({
+  entry,
+  change,
+  type,
+}: {
+  entry: BeliefActivityEntry
+  /** The record's edit this receipt is the other half of. */
+  change?: RecordChange
+  type: ObjectType
+}) {
   const { openBelief } = useMemoryNavigate()
   const changed =
     entry.priorValue !== undefined || entry.nextValue !== undefined
@@ -146,6 +170,11 @@ function ActivityItem({ entry }: { entry: BeliefActivityEntry }) {
           )}
         </div>
         <p className="text-[13px] leading-5 text-ink">{entry.summary}</p>
+        {change && (
+          <div>
+            <ChangeWords change={change} type={type} />
+          </div>
+        )}
         {changed && (
           <p className="text-xs text-ink-muted">
             {formatBeliefValue(entry.priorValue)} →{' '}
@@ -154,13 +183,17 @@ function ActivityItem({ entry }: { entry: BeliefActivityEntry }) {
         )}
         <p className="text-xs leading-5 text-ink-muted tabular-nums">
           {entry.occurredAt ? `Occurred ${formatDay(entry.occurredAt)} · ` : ''}
+          {change ? `Edited ${WHEN.format(change.atMs)} · ` : ''}
           Recorded {WHEN.format(time(entry.recordedAt))}
         </p>
         <StaleDrafts draftIds={entry.staleDraftIds} />
         <Button
           size="xs"
           variant="ghost"
-          onClick={() => openBelief(entry.issueKey)}
+          onClick={() => {
+            openOnReceipt(entry.issueKey, entry.receiptId)
+            openBelief(entry.issueKey)
+          }}
         >
           Open belief
         </Button>
@@ -191,20 +224,55 @@ function Failure({
 
 const time = (iso: string) => Date.parse(iso) || 0
 
+/**
+ * The record edit each receipt is about, by the revision its record reference
+ * names. An edit is claimed once, and a use of a belief edits nothing.
+ */
+function joined(
+  changes: readonly RecordChange[],
+  activity: readonly BeliefActivityEntry[],
+) {
+  const edits = new Map<string, RecordChange>()
+  const claimed = new Set<string>()
+  for (const entry of activity) {
+    if (entry.category === 'used' || !entry.recordRef) continue
+    const ref = parseEvidence(entry.recordRef)
+    const change = changes.find(
+      (c) =>
+        c.recordId === ref?.recordId &&
+        c.revision !== null &&
+        c.revision === ref.revision &&
+        !claimed.has(c.id),
+    )
+    if (!change) continue
+    claimed.add(change.id)
+    edits.set(entry.receiptId, change)
+  }
+  return { edits, alone: changes.filter((change) => !claimed.has(change.id)) }
+}
+
 /** Changes and belief activity as one list, newest first. */
 function merged(
   changes: readonly RecordChange[],
   activity: readonly BeliefActivityEntry[],
   type: ObjectType,
 ) {
+  const { edits, alone } = joined(changes, activity)
   return [
-    ...changes.map((change) => ({
+    ...alone.map((change) => ({
       at: change.atMs,
       node: <ChangeItem key={change.id} change={change} type={type} />,
     })),
     ...activity.map((entry) => ({
       at: time(entry.recordedAt),
-      node: <ActivityItem key={entry.receiptId} entry={entry} />,
+      node: (
+        <ActivityItem
+          key={entry.receiptId}
+          entry={entry}
+          change={edits.get(entry.receiptId)}
+          type={type}
+        />
+      ),
     })),
   ]
     .sort((a, b) => b.at - a.at)
@@ -265,6 +333,10 @@ function ByBelief({
   changes: readonly RecordChange[]
   type: ObjectType
 }) {
+  const { edits, alone } = joined(
+    changes,
+    groups.flatMap((group) => group.entries),
+  )
   return (
     <div className="flex flex-col gap-3 px-4 py-3">
       {groups.map((group) => (
@@ -274,18 +346,23 @@ function ByBelief({
           </h3>
           <ol className="flex flex-col">
             {group.entries.map((entry) => (
-              <ActivityItem key={entry.receiptId} entry={entry} />
+              <ActivityItem
+                key={entry.receiptId}
+                entry={entry}
+                change={edits.get(entry.receiptId)}
+                type={type}
+              />
             ))}
           </ol>
         </section>
       ))}
-      {changes.length > 0 && (
+      {alone.length > 0 && (
         <section>
           <h3 className="pb-2 text-xs font-medium text-ink-muted">
             Record changes
           </h3>
           <ol className="flex flex-col">
-            {changes.map((change) => (
+            {alone.map((change) => (
               <ChangeItem key={change.id} change={change} type={type} />
             ))}
           </ol>

@@ -50,6 +50,7 @@ import type {
   MemoryForkView,
 } from '@/lib/theorem/memory'
 import { useActiveMemoryFork } from '@/lib/theorem/memory-session'
+import { useOnline } from './use-online'
 import { describeIsolationMode } from './belief-model'
 import { predicateWords } from './belief-panel'
 import { release, useHeld } from './held-state'
@@ -580,6 +581,7 @@ function useApplyEdits(
   const queryClient = useQueryClient()
   const selected = rows.filter((row) => row.issueKey in edits)
   return useMutation({
+    networkMode: 'always',
     mutationFn: () =>
       applyMemoryFork(fork.forkId, {
         expectedParentVersion: fork.baseGraphVersion,
@@ -679,7 +681,8 @@ function ForkOutcomeView({
       return { ...prev, [item.issueKey]: startingValue(compare!, item) }
     })
 
-  const canApply = canApplyEdits(rows, edits)
+  const online = useOnline()
+  const canApply = online && canApplyEdits(rows, edits)
 
   const error = compareQuery.error ?? applyMut.error ?? discardMut.error
   const gone = isGone(compareQuery.error) || isGone(discardMut.error)

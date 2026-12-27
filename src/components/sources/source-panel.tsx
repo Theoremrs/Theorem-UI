@@ -30,6 +30,12 @@ import {
 } from './source-actions'
 import { SourceMenu } from './source-menu'
 import { SourceStatusTag } from './source-status'
+import { SurvivingRecords } from './surviving-records'
+
+interface Outcome {
+  words: string
+  surviving: readonly string[]
+}
 
 function SourceErrorList({
   errors,
@@ -154,8 +160,8 @@ function CoverageGaps({ gaps }: { gaps: SourceConnectionView['gaps'] }) {
   )
 }
 
-function LastRun({ sourceId }: { sourceId: string }) {
-  const run = useSourceRun(sourceId)
+function LastRun({ source }: { source: SourceConnectionView }) {
+  const run = useSourceRun(source.id, source.lastRunId)
   if (run.error)
     return (
       <p role="alert" className="text-error-ink">
@@ -170,15 +176,16 @@ function ChangeLines({
   outcome,
   error,
 }: {
-  outcome: string | null
+  outcome: Outcome | null
   error: unknown
 }) {
   return (
     <>
       {outcome && (
-        <p role="status" className="text-ink">
-          {outcome}
-        </p>
+        <div role="status" className="flex flex-col gap-1 text-ink">
+          <p>{outcome.words}</p>
+          <SurvivingRecords records={outcome.surviving} />
+        </div>
       )}
       {Boolean(error) && (
         <p role="alert" className="text-error-ink">
@@ -200,7 +207,7 @@ function SourceBody({
   label: string
   fileOnly: boolean
   actions: ReturnType<typeof useSourceActions>
-  outcome: string | null
+  outcome: Outcome | null
 }) {
   const { sync, control } = actions
   return (
@@ -213,7 +220,7 @@ function SourceBody({
         onRetry={() => control.mutate({ source, command: 'retry' })}
       />
       <CoverageGaps gaps={source.gaps} />
-      <LastRun sourceId={source.id} />
+      <LastRun source={source} />
       {fileOnly && (
         <p className="text-ink-muted">
           New material arrives only as another export.
@@ -267,12 +274,16 @@ export function SourcePanel({
 }) {
   const { sources, found } = useNamedSource(connectionId)
   const actions = useSourceActions()
-  const [outcome, setOutcome] = useState<string | null>(null)
+  const [outcome, setOutcome] = useState<Outcome | null>(null)
   return (
     <SidePanel
       actions={
         found && (
-          <SourceMenu {...found} actions={actions} onOutcome={setOutcome} />
+          <SourceMenu
+            {...found}
+            actions={actions}
+            onOutcome={(words, surviving) => setOutcome({ words, surviving })}
+          />
         )
       }
       kind="Source"

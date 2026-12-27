@@ -126,7 +126,13 @@ export function QuickSearch({ scope }: { scope: Scope }) {
       />
       {q && (
         <div className="flex flex-col pt-1">
-          <Row onClick={() => memory.ask(q)}>
+          <Row
+            onClick={() => {
+              memory.ask(q)
+              // The question is in the panel now; the search does not repeat it.
+              setText('')
+            }}
+          >
             Ask about your history
           </Row>
           {items.map((item) => (

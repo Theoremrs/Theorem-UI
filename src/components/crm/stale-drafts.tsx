@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { markDraftSent } from '@/lib/theorem/memory'
 import { describeDispatchError, formatStaleDraftAlert } from './belief-model'
 import { DocumentLink } from './made-links'
+import { useOnline } from './use-online'
 
 const SENT_KEY = ['theorem', 'draft-sent'] as const
 
@@ -35,7 +36,9 @@ const isOutOfDate = (error: unknown) => {
 function StaleDraftRow({ draftId, position }: { draftId: string; position: number }) {
   const queryClient = useQueryClient()
   const recorded = useSentDrafts().has(draftId)
+  const online = useOnline()
   const send = useMutation({
+    networkMode: 'always',
     mutationKey: SENT_KEY,
     gcTime: Infinity,
     mutationFn: ({ acknowledgeStale }: Dispatch) =>
@@ -60,7 +63,7 @@ function StaleDraftRow({ draftId, position }: { draftId: string; position: numbe
           <Button
             size="xs"
             variant="outline"
-            disabled={send.isPending}
+            disabled={send.isPending || !online}
             onClick={() => send.mutate({ draftId, acknowledgeStale: false })}
           >
             Mark as sent
@@ -81,7 +84,7 @@ function StaleDraftRow({ draftId, position }: { draftId: string; position: numbe
           <Button
             size="xs"
             variant="outline"
-            disabled={send.isPending}
+            disabled={send.isPending || !online}
             onClick={() => send.mutate({ draftId, acknowledgeStale: true })}
           >
             I already sent it

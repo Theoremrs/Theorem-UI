@@ -27,6 +27,10 @@ export function useHeld<T>(key: string, initial: T) {
   return [stored === undefined ? initial : stored, set] as const
 }
 
+/** Sets what a component elsewhere will open with. */
+export const hold = <T,>(key: string, value: T) =>
+  useHeldStore.setState(({ held }) => ({ held: { ...held, [key]: value } }))
+
 /** What has been closed, or thrown away, is not brought back. */
 export const release = (...keys: string[]) =>
   useHeldStore.setState(({ held }) => ({

@@ -1,3 +1,5 @@
+import { onlineManager } from '@tanstack/react-query'
+import { act } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { buttonNamed, cleanup, click, waitFor } from '../../../test/blocks/render'
 import type { BeliefActivityEntry, ReviewQueueItem } from '@/lib/theorem/memory'
@@ -129,7 +131,7 @@ test('E-05: a refused decision is shown, and a decision carries the belief revis
   await waitFor(() => container.querySelector('[role="alert"]'))
   expect(decisions(seen)[0]!.body).toMatchObject({ action: 'confirm', expectedRevision: 4 })
   expect(container.querySelector('[role="alert"]')!.textContent).toContain(
-    'changed since you opened it',
+    'changed since you read it',
   )
 })
 
@@ -155,7 +157,7 @@ test('E-06: Undo sends a revert of that receipt, never a skip or an edit, and cl
   expect(container.textContent).not.toContain('rcpt:1')
 
   await click(buttonNamed(document.body, 'Undo')!)
-  await waitFor(() => document.body.textContent.includes('changed since you opened it'))
+  await waitFor(() => document.body.textContent.includes('changed since you read it'))
   expect(decisions(seen)[1]!.body).toMatchObject({
     action: 'revert',
     revertsReceiptId: 'rcpt:1',
@@ -334,4 +336,62 @@ test('an answer picked in the row is sent, and the question leaves the table and
   await waitFor(() => container.textContent.includes('Quiet day'))
   expect(decisions(seen)[0]!.body).toMatchObject({ action: 'dislike' })
   expect(buttonNamed(panel(container), 'Skip')).toBeUndefined()
+})
+
+test('A13: offline, answers are off and say why, and nothing is sent later', async () => {
+  const seen = stubTheorem(({ url }) =>
+    url.pathname === '/api/memory/v1/reviews'
+      ? { items: [item('issue:a', 'Prefer A?')] }
+      : undefined,
+  )
+  const { container } = await mountReview()
+  await waitFor(() => buttonNamed(container, /^Yes/))
+  await act(async () => onlineManager.setOnline(false))
+  expect(buttonNamed(container, /^Yes/)!.disabled).toBe(true)
+  expect(container.textContent).toContain('Answers are off until you reconnect')
+  await click(buttonNamed(container, /^Yes/)!)
+  await act(async () => onlineManager.setOnline(true))
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  expect(decisions(seen)).toHaveLength(0)
+})
+
+test.each([
+  [403, undefined, 1],
+  [403, 'csrf_token_refused', 2],
+])('A13: a %d with code %s is sent %d time(s)', async (status, code, times) => {
+  const seen = stubTheorem(({ url }) =>
+    url.pathname === '/api/memory/v1/reviews'
+      ? { items: [item('issue:a', 'Prefer A?')] }
+      : url.pathname.endsWith('/decide')
+        ? problem(status, 'Refused here', code)
+        : undefined,
+  )
+  const { container } = await mountReview()
+  await click(await waitFor(() => buttonNamed(container, /^Yes/)))
+  await waitFor(() => container.querySelector('[role="alert"]'))
+  expect(decisions(seen)).toHaveLength(times)
+})
+
+test('A13: a refused answer is said on its own row, with a way to read it again', async () => {
+  let reads = 0
+  stubTheorem(({ url }) => {
+    if (url.pathname === '/api/memory/v1/reviews') {
+      reads += 1
+      return { items: [item('issue:a', 'Prefer A?'), item('issue:b', 'Prefer B?')] }
+    }
+    return url.pathname.endsWith('/decide')
+      ? problem(409, 'revision_conflict', 'stale_revision')
+      : undefined
+  })
+  const { container } = await mountReview()
+  await waitFor(() => container.querySelector('[aria-label="Select Prefer B?"]'))
+  const rowOf = (name: string) =>
+    container.querySelector(`[aria-label="Select ${name}"]`)!.closest('tr')!
+  await click(rowOf('Prefer B?').querySelector('[aria-label="Yes: Prefer B?"]')!)
+  await waitFor(() => rowOf('Prefer B?').querySelector('[role="alert"]'))
+  expect(rowOf('Prefer B?').textContent).toContain('This changed since you read it')
+  expect(rowOf('Prefer A?').querySelector('[role="alert"]')).toBeNull()
+  const before = reads
+  await click(buttonNamed(rowOf('Prefer B?'), 'Refresh')!)
+  await waitFor(() => reads > before)
 })

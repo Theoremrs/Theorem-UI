@@ -6,6 +6,7 @@ import {
   AtSign,
   Calendar,
   CircleDot,
+  Cpu,
   CloudOff,
   Download,
   Filter,
@@ -53,6 +54,8 @@ import {
   useSourceRun,
   useSources,
 } from './source-actions'
+import { describeLocation } from './model'
+import { SurvivingRecords } from './surviving-records'
 import { SourceMenu } from './source-menu'
 import { SourceSetupFlow } from './source-setup'
 import { SourceStatusTag } from './source-status'
@@ -105,8 +108,8 @@ function Arriving({
   sourceId: string
   onDone: () => void
 }) {
-  const run = useSourceRun(sourceId)
   const source = useSources().data?.find((s) => s.id === sourceId)
+  const run = useSourceRun(sourceId, source?.lastRunId)
   return (
     <OnboardingCard
       {...STEPS.arrive}
@@ -241,10 +244,19 @@ const covers = (source: SourceConnectionView) => {
     : 'Nothing yet'
 }
 
+/** A run still going, said in the row; one that cannot be read, said too. */
+function RunState({ source }: { source: SourceConnectionView }) {
+  const run = useSourceRun(source.id, source.lastRunId)
+  if (run.error)
+    return <span className="truncate text-xs text-error-ink">Run log unavailable</span>
+  if (!run.data || run.data.completed) return null
+  return <span className="text-xs text-ink-muted">Reading now</span>
+}
+
 function useColumns(
   adapters: readonly SourceAdapterView[],
   actions: ReturnType<typeof useSourceActions>,
-  onOutcome: (words: string) => void,
+  onOutcome: (words: string, surviving: readonly string[]) => void,
 ) {
   const { openSource } = useMemoryNavigate()
   const adapterOf = (s: SourceConnectionView) =>
@@ -288,6 +300,7 @@ function useColumns(
       cell: (s) => (
         <span className="flex items-center gap-1.5">
           <SourceStatusTag status={s.status} />
+          <RunState source={s} />
           {s.actionableErrors.length > 0 && (
             <span className="truncate text-xs text-error-ink">
               {s.actionableErrors[0]!.message}
@@ -309,6 +322,30 @@ function useColumns(
       ),
     },
     {
+      key: 'next',
+      label: 'Next check',
+      icon: Calendar,
+      width: 130,
+      sort: (s) => s.nextCheckAt ?? '',
+      cell: (s) => (
+        <span className="text-ink-muted tabular-nums">
+          {s.nextCheckAt ? formatDay(s.nextCheckAt) : 'None set'}
+        </span>
+      ),
+    },
+    {
+      key: 'location',
+      label: 'Read on',
+      icon: Cpu,
+      width: 150,
+      sort: (s) => s.processingLocation,
+      cell: (s) => (
+        <span className="truncate text-ink-muted">
+          {describeLocation(s.processingLocation)}
+        </span>
+      ),
+    },
+    {
       key: 'covers',
       label: 'Covers',
       icon: Calendar,
@@ -321,8 +358,8 @@ function useColumns(
       ),
     },
     {
-      key: 'new',
-      label: 'New',
+      key: 'filed',
+      label: 'Filed',
       icon: Inbox,
       width: 80,
       sort: (s) => s.counts.filed,
@@ -390,7 +427,7 @@ function Notices({
 }: {
   /** The list is of one person's sources. */
   narrowed: boolean
-  outcome: string | undefined
+  outcome: { words: string; surviving: readonly string[] } | undefined
   error: unknown
 }) {
   const online = useOnline()
@@ -414,7 +451,12 @@ function Notices({
           Showing one person’s sources
         </InlineBanner>
       )}
-      {outcome && <InlineBanner>{outcome}</InlineBanner>}
+      {outcome && (
+        <InlineBanner>
+          {outcome.words}
+          <SurvivingRecords records={outcome.surviving} />
+        </InlineBanner>
+      )}
       {Boolean(error) && (
         <InlineBanner tone="error">{describeError(error)}</InlineBanner>
       )}
@@ -429,19 +471,21 @@ function ListFailure({
   error: unknown
   onRetry: () => void
 }) {
+  // Asking again cannot help a server that has no such thing.
+  const absent = isNotServed(error)
   return (
     <div className="px-3 py-3">
       <InlineBanner
         tone="error"
         action={
-          <Button size="xs" variant="outline" onClick={onRetry}>
-            Try again
-          </Button>
+          absent ? undefined : (
+            <Button size="xs" variant="outline" onClick={onRetry}>
+              Try again
+            </Button>
+          )
         }
       >
-        {isNotServed(error)
-          ? 'Native memory sources are not served by this Theorem build yet.'
-          : describeError(error)}
+        {absent ? 'This server does not support imports.' : describeError(error)}
       </InlineBanner>
     </div>
   )
@@ -489,7 +533,7 @@ function SourceList({
   adapters: readonly SourceAdapterView[]
   actions: ReturnType<typeof useSourceActions>
   options: ReactNode
-  onOutcome: (words: string) => void
+  onOutcome: (words: string, surviving: readonly string[]) => void
 }) {
   const columns = useColumns(adapters, actions, onOutcome)
   const openId = useCrmPanelItem('source:')
@@ -548,7 +592,11 @@ export function SourcesView({ request = '' }: { request?: string }) {
     'sources:archive',
     undefined,
   )
-  const [outcome, setOutcome] = useHeld<string | undefined>('sources:outcome', undefined)
+  const [outcome, setOutcome] = useHeld<
+    { words: string; surviving: readonly string[] } | undefined
+  >('sources:outcome', undefined)
+  const noteOutcome = (words: string, surviving: readonly string[]) =>
+    setOutcome({ words, surviving })
   const cards = useAdding(request, sources)
   const { adding } = cards
 
@@ -583,7 +631,7 @@ export function SourcesView({ request = '' }: { request?: string }) {
         rows={sources.data}
         adapters={adapters.data?.adapters ?? []}
         actions={actions}
-        onOutcome={setOutcome}
+        onOutcome={noteOutcome}
         options={
           <SourceOptions
             onArchive={setArchive}
@@ -600,7 +648,7 @@ export function SourcesView({ request = '' }: { request?: string }) {
       className="flex h-full min-w-0 flex-col bg-background"
     >
       <PageHeader icon={<FolderInput aria-hidden />} title="Sources">
-        {!adding && (
+        {!adding && !isNotServed(sources.error) && (
           <Button size="sm" onClick={() => openSources('coding_history')}>
             <Plus aria-hidden />
             Add source

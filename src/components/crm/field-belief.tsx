@@ -6,7 +6,13 @@ import { Input } from '@/components/coss/input'
 import { Button } from '@/components/ui/button'
 import type { BeliefAssessmentView } from '@/lib/theorem/memory'
 import { describeDraftsAffected, fieldMark } from './belief-model'
-import { DecisionError, clearReceipts, useDecide } from './review-decisions'
+import {
+  DecisionError,
+  OfflineNote,
+  clearReceipts,
+  useDecide,
+} from './review-decisions'
+import { useOnline } from './use-online'
 
 /** A saved correction waiting to be told whether the past was wrong. */
 interface Question {
@@ -85,6 +91,7 @@ export function CorrectionQuestion({
   const key = keyOf(recordId, fieldKey)
   const question = useFieldQuestions((s) => s.asked[key])
   const decide = useDecide()
+  const online = useOnline()
   const [changedOn, setChangedOn] = useState('')
   const [drafts, setDrafts] = useState<string>()
   if (!question)
@@ -142,7 +149,7 @@ export function CorrectionQuestion({
         size="xs"
         variant="outline"
         className="self-start"
-        disabled={decide.isPending}
+        disabled={decide.isPending || !online}
         onClick={() => answer('edit')}
       >
         It was always this
@@ -151,7 +158,7 @@ export function CorrectionQuestion({
         <Button
           size="xs"
           variant="outline"
-          disabled={!changedOn || decide.isPending}
+          disabled={!changedOn || decide.isPending || !online}
           onClick={() => answer('changed_on', { effectiveFrom: changedOn })}
         >
           It changed on
@@ -165,6 +172,7 @@ export function CorrectionQuestion({
           onChange={(event) => setChangedOn(event.target.value)}
         />
       </div>
+      <OfflineNote />
       <DecisionError error={decide.error} />
     </div>
   )

@@ -1,5 +1,6 @@
 // SOURCING: SPEC §6.2 open Discovery inquiry over lib/theorem/memory, asked from the Index's own search field and answered in its side panel (./side-panel); @tanstack/react-query; the ported Twenty Tag
 import { useMutation } from '@tanstack/react-query'
+import { useState } from 'react'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Input } from '@/components/coss/input'
 import { Button } from '@/components/ui/button'
@@ -10,6 +11,8 @@ import type {
   DiscoveryQueryResponse,
 } from '@/lib/theorem/memory'
 import { formatDay } from './belief-model'
+import { predicateWords } from './belief-panel'
+import { useMemoryNavigate } from './navigation'
 import { NEW_EXPLORATION, useExplorations } from './exploration-store'
 import { SidePanel } from './side-panel'
 import { Chip } from './twenty/chip'
@@ -38,6 +41,7 @@ function DependentIssuesList({
 }: {
   issues: readonly DiscoveryDependentIssue[] | undefined
 }) {
+  const { openBelief } = useMemoryNavigate()
   if (!issues?.length) return null
   return (
     <div className="flex flex-col gap-1 border-t border-separator pt-2">
@@ -50,13 +54,73 @@ function DependentIssuesList({
               key={dep.issueKey}
               className="flex flex-wrap items-center gap-2 text-ink-muted"
             >
-              <span className="font-medium text-ink">{dep.predicate}</span>
+              <button
+                type="button"
+                onClick={() => openBelief(dep.issueKey)}
+                className="rounded-sm font-medium text-ink underline-offset-2 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+              >
+                {predicateWords(dep.predicate)}
+              </button>
               <Tag tone={meta.tone}>{meta.label}</Tag>
             </li>
           )
         })}
       </ul>
     </div>
+  )
+}
+
+/** The answer's sources as chips; choosing one shows what it said. */
+function Citations({
+  citations,
+}: {
+  citations: DiscoveryQueryResponse['citations']
+}) {
+  const [openId, setOpenId] = useState<string>()
+  const open = citations.find((c) => c.evidenceId === openId)
+  if (!citations.length) return null
+  return (
+    <>
+      <ul aria-label="Sources" className="flex flex-wrap gap-1.5">
+        {citations.map((c) => (
+          <li key={c.evidenceId} className="max-w-full">
+            <button
+              type="button"
+              aria-expanded={c.evidenceId === openId}
+              onClick={() =>
+                setOpenId((prev) =>
+                  prev === c.evidenceId ? undefined : c.evidenceId,
+                )
+              }
+              className="max-w-full rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-focus"
+            >
+              <Chip
+                variant="outline"
+                endElement={
+                  c.occurredAt && (
+                    <span className="shrink-0 text-ink-muted tabular-nums">
+                      {formatDay(c.occurredAt)}
+                    </span>
+                  )
+                }
+              >
+                “{c.quote}”
+              </Chip>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {open && (
+        <blockquote className="border-s-2 border-separator ps-2 text-ink">
+          “{open.quote}”
+          {open.occurredAt && (
+            <span className="block text-ink-muted">
+              {formatDay(open.occurredAt)}
+            </span>
+          )}
+        </blockquote>
+      )}
+    </>
   )
 }
 
@@ -78,27 +142,7 @@ function DiscoveryResultView({ result }: { result: DiscoveryQueryResponse }) {
           Missing contexts: {result.missingContexts.join(', ')}
         </p>
       )}
-      {result.citations.length > 0 && (
-        <ul aria-label="Sources" className="flex flex-wrap gap-1.5">
-          {result.citations.map((c) => (
-            <li key={c.evidenceId} className="max-w-full">
-              <Chip
-                variant="outline"
-                title={c.quote}
-                endElement={
-                  c.occurredAt && (
-                    <span className="shrink-0 text-ink-muted tabular-nums">
-                      {formatDay(c.occurredAt)}
-                    </span>
-                  )
-                }
-              >
-                “{c.quote}”
-              </Chip>
-            </li>
-          ))}
-        </ul>
-      )}
+      <Citations citations={result.citations} />
       {result.counterexamples.length > 0 && (
         <div className="text-ink-muted">
           <span className="font-medium text-ink">Counterexamples: </span>

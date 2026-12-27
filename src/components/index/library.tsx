@@ -278,7 +278,14 @@ const SearchField = defineComponent({
         />
         {/* The same field takes a question about the person themselves. */}
         {host.scope.kind === 'home' && question && !host.preview && (
-          <Button size="xs" variant="ghost" onClick={() => memory.ask(question)}>
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => {
+              memory.ask(question)
+              setDraft('')
+            }}
+          >
             Ask about your history
           </Button>
         )}

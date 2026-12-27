@@ -1,5 +1,7 @@
 // SOURCING: native wire contract in docs/plans/theorem-memory-and-discovery-1.0/api-contract.md, over lib/theorem/passthrough (theoremJson) and lib/theorem/client (mutate) with idempotent operationId / Idempotency-Key binding
+import { TheoremError } from '@theoremharness/sdk'
 import { mutate } from './client'
+import type { MutationHeaders } from './client'
 import { theoremJson } from './passthrough'
 
 const MEMORY_API = '/api/memory/v1'
@@ -19,6 +21,19 @@ function withQuery(
   const qs = search.toString()
   return qs ? `${path}?${qs}` : path
 }
+
+const CSRF_REFUSALS = new Set(['csrf_token_required', 'csrf_token_refused'])
+
+/**
+ * A memory command goes again only when the server named its CSRF token as the
+ * trouble. Any other 403 is an answer: access was refused, and asking twice
+ * would not make it granted.
+ */
+const memoryMutate = <T,>(run: (headers: MutationHeaders) => Promise<T>) =>
+  mutate(run, undefined, undefined, (error) => {
+    const body = error instanceof TheoremError ? error.body : undefined
+    return CSRF_REFUSALS.has(String((body as { code?: unknown } | undefined)?.code))
+  })
 
 /**
  * Operation ids of requests that have not succeeded yet, keyed by route and
@@ -41,7 +56,7 @@ async function postIdempotent<TReq extends { operationId?: string }, TRes>(
     pendingOperations.get(digest!) ??
     crypto.randomUUID()
   if (digest) pendingOperations.set(digest, operationId)
-  const response = await mutate((headers) =>
+  const response = await memoryMutate((headers) =>
     theoremJson<TRes>(path, {
       method: 'POST',
       headers: { ...headers, 'Idempotency-Key': operationId },
@@ -54,7 +69,7 @@ async function postIdempotent<TReq extends { operationId?: string }, TRes>(
 
 function postJson<TReq, TRes>(path: string): (request: TReq) => Promise<TRes> {
   return (request) =>
-    mutate((headers) =>
+    memoryMutate((headers) =>
       theoremJson<TRes>(path, { method: 'POST', headers, body: request }),
     )
 }
@@ -227,6 +242,8 @@ export interface SourceConnectionView {
   processingLocation: string
   counts: SourceStageCounts
   actionableErrors: SourceActionableError[]
+  /** The last run, so its progress can be followed after a reload. */
+  lastRunId?: string
 }
 
 export interface SourceConnectResponse {
@@ -743,7 +760,7 @@ export const applyMemoryFork = postByIdIdempotentRoute<
 export function discardMemoryFork(
   forkId: string,
 ): Promise<DiscardMemoryForkResponse> {
-  return mutate((headers) =>
+  return memoryMutate((headers) =>
     theoremJson<DiscardMemoryForkResponse>(
       `${MEMORY_API}/forks/${encodeURIComponent(forkId)}`,
       { method: 'DELETE', headers },
@@ -842,7 +859,7 @@ export function closeIncognitoSession(
       headers: options.csrfToken ? { 'X-CSRF-Token': options.csrfToken } : {},
     })
   }
-  return mutate((headers) => theoremJson(path, { method: 'DELETE', headers }))
+  return memoryMutate((headers) => theoremJson(path, { method: 'DELETE', headers }))
 }
 
 export interface DraftDispatchResponse {
@@ -879,7 +896,7 @@ export const getMemorySettings = () =>
 export const putMemorySettings = (settings: {
   generativeModelsDisabled: boolean
 }) =>
-  mutate((headers) =>
+  memoryMutate((headers) =>
     theoremJson<Partial<MemorySettings>>(`${MEMORY_API}/settings`, {
       method: 'PUT',
       headers,

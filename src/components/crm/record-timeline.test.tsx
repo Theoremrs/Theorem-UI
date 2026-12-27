@@ -73,6 +73,8 @@ const feed = (activity: BeliefActivityEntry[]) =>
     if (url.pathname.startsWith('/api/memory/v1/explain/'))
       return sampleAssessment({ displayValue: 'Friday, Dec 4', crmFieldRef: null })
     if (url.pathname.endsWith('/dispatch')) return { status: 'marked_sent' }
+    if (url.pathname.endsWith('/history'))
+      return { issueKey: 'issue:commitment:materials:due', episodes: [], receipts: [] }
     return undefined
   })
 
@@ -219,4 +221,42 @@ test('A5: a draft already sent from an older value can be recorded as sent, once
   expect(seen.filter((r) => r.url.pathname.endsWith('/dispatch')).at(-1)!.body).toMatchObject({
     acknowledgeStale: true,
   })
+})
+
+test('A10: one change is one entry, joined by the revision the receipt names, never by its words', async () => {
+  feed([entry({ recordRef: 'record:Commitment/commitment:materials@9', staleDraftIds: [] })])
+  const { container } = await mountTimeline()
+  await waitFor(() => container.textContent.includes('Avery moved the due date.'))
+  await waitFor(() => container.textContent.includes('You added this'))
+  const items = [...container.querySelectorAll('ol > li')]
+  expect(items).toHaveLength(2)
+  const joined = items.find((item) => item.textContent.includes('Avery moved'))!
+  expect(joined.textContent).toContain('You changed')
+  expect(joined.textContent).toContain('Edited')
+  expect(joined.textContent).toContain('Recorded')
+})
+
+test('A10: a receipt naming another revision is its own entry', async () => {
+  feed([entry({ recordRef: 'record:Commitment/commitment:materials@12', staleDraftIds: [] })])
+  const { container } = await mountTimeline()
+  await waitFor(() => container.textContent.includes('Avery moved the due date.'))
+  await waitFor(() => container.textContent.includes('You added this'))
+  expect(container.querySelectorAll('ol > li')).toHaveLength(3)
+})
+
+test('A10: opening an event shows that receipt in the belief’s history', async () => {
+  const receipt = entry({ staleDraftIds: [] })
+  stubTheorem(({ url }) => {
+    if (url.pathname === '/api/memory/v1/beliefs')
+      return { beliefs: [], activity: [receipt], queryMeta: { branch: 'main', policyEpoch: 1 } }
+    if (url.pathname.startsWith('/api/memory/v1/explain/'))
+      return sampleAssessment({ crmFieldRef: null })
+    if (url.pathname.endsWith('/history'))
+      return { issueKey: receipt.issueKey, episodes: [], receipts: [receipt] }
+    return undefined
+  })
+  const { container } = await mountTimeline()
+  await click(await waitFor(() => buttonNamed(container, 'Open belief')))
+  const marked = await waitFor(() => container.querySelector('aside [aria-current="true"]'))
+  expect(marked.textContent).toContain('Avery moved the due date.')
 })

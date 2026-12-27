@@ -161,7 +161,7 @@ test('E-01: a refused answer says so in plain words and keeps the question', asy
   await waitFor(() => container.querySelector('[aria-label="Why Due"]'))
   await correct(container)
   await click(buttonNamed(container, 'It was always this')!)
-  await waitFor(() => container.textContent.includes('changed since you opened it'))
+  await waitFor(() => container.textContent.includes('changed since you read it'))
   expect(buttonNamed(container, 'It was always this')).toBeDefined()
 })
 

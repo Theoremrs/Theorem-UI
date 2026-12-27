@@ -496,7 +496,7 @@ test('the Sources view blocks local-only transfer when local processor is unavai
     return Response.json({})
   }) as typeof fetch
 
-  const { container } = await mountSources('coding_history')
+  const { container } = await mountSources('full_history')
   await next(container)
   await waitFor(() =>
     container.textContent.includes('cannot read files on your computer'),

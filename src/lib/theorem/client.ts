@@ -210,6 +210,8 @@ export async function mutate<T>(
   run: (headers: MutationHeaders) => Promise<T>,
   guard?: MutationGuard,
   verifiedSession?: Theorem.Bootstrap,
+  /** Which refusals are worth a fresh session and one more try. */
+  refreshable: (error: unknown) => boolean = (error) => hasStatus(error, 403),
 ): Promise<T> {
   const key = crypto.randomUUID()
   const checkCurrent = () => {
@@ -234,7 +236,7 @@ export async function mutate<T>(
   const session = verifiedSession ?? await bootstrap()
   const result = await dispatch(session).catch((error: unknown) => {
     // Only a refusal from the dispatch itself can trigger a retry.
-    if (!hasStatus(error, 403)) throw error
+    if (!refreshable(error)) throw error
     checkSession(session)
     return bootstrap(true).then(dispatch)
   })

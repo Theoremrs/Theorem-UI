@@ -15,6 +15,7 @@ import {
   problem,
   stubTheorem,
 } from '../crm/memory-test-kit'
+import type { SourceStatus } from '@/lib/theorem/memory'
 import type { StubbedRequest } from '../crm/memory-test-kit'
 import type { SourceConnectionView } from '@/lib/theorem/memory'
 
@@ -162,6 +163,9 @@ test('E-10: the choices are the adapters the server lists, and an unavailable on
   expect(radio(container, 'Claude Code sessions')!.disabled).toBe(true)
   expect(container.textContent).toContain('Not reachable from a hosted server')
   expect(container.textContent).not.toContain('cursor-desktop')
+  // With nothing to run, the card waits; a full history has an export to upload.
+  expect(buttonNamed(container, 'Next')!.disabled).toBe(true)
+  await click(buttonNamed(container, /Bring my full history/)!)
   // A hosted server says so plainly, offers the ways on and sends nothing.
   await next(container)
   await waitFor(() => container.textContent.includes(HOSTED))
@@ -283,22 +287,104 @@ test('E-15: stopping use and removing data ask first, and stopped sources cannot
   }
 })
 
-test.each(['disconnected', 'stopped', 'erasing', 'paused'] as const)(
-  'E-15: a %s source cannot sync',
-  async (status) => {
-    connected([source({ status })])
-    const { container } = await mount()
-    await click(
-      await waitFor(() => container.querySelector('[aria-label^="Actions for"]')),
-    )
-    const sync = await waitFor(() =>
-      [...document.querySelectorAll('[role="menuitem"]')].find(
-        (node) => node.textContent === 'Sync now',
-      ),
-    )
-    expect(sync.getAttribute('aria-disabled')).toBe('true')
-  },
-)
+/** The commands a source's menu offers, out of those that change it. */
+async function commands(status: SourceStatus) {
+  connected([source({ status })])
+  const { container } = await mount()
+  await click(
+    await waitFor(() => container.querySelector('[aria-label^="Actions for"]')),
+  )
+  await waitFor(() => document.querySelector('[role="menuitem"]'))
+  const changing = ['Sync now', 'Pause', 'Resume', 'Disconnect…', 'Stop using…', 'Remove imported data…']
+  return [...document.querySelectorAll('[role="menuitem"]')]
+    .map((node) => node.textContent)
+    .filter((name) => changing.includes(name))
+}
+
+test.each<[SourceStatus, string[]]>([
+  ['active', ['Sync now', 'Pause', 'Disconnect…', 'Stop using…', 'Remove imported data…']],
+  ['paused', ['Resume', 'Disconnect…', 'Stop using…', 'Remove imported data…']],
+  ['disconnected', ['Stop using…', 'Remove imported data…']],
+  ['stopped', ['Remove imported data…']],
+  ['erasing', []],
+])('A11: a %s source offers only what can still be done to it', async (status, offered) => {
+  expect(await commands(status)).toEqual(offered)
+})
+
+test('A11: the row says Filed, when it is next checked, where it is read and that a run is going', async () => {
+  stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/sources/adapters')) return adapters(false)
+    if (url.pathname.endsWith('/sources'))
+      return { sources: [source({ lastRunId: 'run:9', nextCheckAt: '2026-12-30T00:00:00Z', processingLocation: 'hosted' })] }
+    if (url.pathname.includes('/runs/'))
+      return { runId: 'run:9', completed: false, events: [] }
+    return undefined
+  })
+  const { container } = await mount()
+  await waitFor(() => container.textContent.includes('Reading now'))
+  expect(container.textContent).toContain('Filed')
+  expect(container.textContent).not.toContain('New')
+  expect(container.textContent).toContain('Dec 30, 2026')
+  expect(container.textContent).toContain('Hosted workspace')
+})
+
+test('A11: removing imported data names the records that other sources still support', async () => {
+  stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/sources/adapters')) return adapters(false)
+    if (url.pathname.endsWith('/sources')) return { sources: [source()] }
+    if (url.pathname.endsWith('/control'))
+      return { connection: source(), erasureScheduled: true, survivingIndependentRecords: ['record:Commitment/commitment:materials'] }
+    return undefined
+  })
+  const { container } = await mount()
+  await fromMenu(container, 'Remove imported data…')
+  await dialogButton('Yes, remove it')
+  const kept = await waitFor(() => container.querySelector('[aria-label="Records that remain"]'))
+  expect(kept.textContent).toContain('commitment')
+})
+
+test('A11: review from a source says it reviews everything', async () => {
+  connected([source()])
+  const { container } = await mount()
+  await click(await waitFor(() => container.querySelector('[aria-label^="Actions for"]')))
+  await waitFor(() => document.querySelector('[role="menuitem"]'))
+  const names = [...document.querySelectorAll('[role="menuitem"]')].map((n) => n.textContent)
+  expect(names).toContain('Review all questions')
+  expect(names).not.toContain('Review assumptions')
+})
+
+test('A11: with no reader to run, Next waits and the file path is named', async () => {
+  stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/sources/adapters'))
+      return { localProcessorAvailable: false, adapters: [{ id: 'codex', label: 'Codex sessions', kind: 'coding', transport: 'live', available: false, unavailableReason: 'This server cannot read your computer.' }] }
+    if (url.pathname.endsWith('/sources')) return { sources: [] }
+    return undefined
+  })
+  const { container } = await mount()
+  await waitFor(() => container.textContent.includes('This server cannot read your computer.'))
+  expect(buttonNamed(container, 'Next')!.disabled).toBe(true)
+  expect(container.textContent).toContain('upload an export')
+})
+
+test('A11: a server without sources says so and offers no adding', async () => {
+  stubTheorem(() => problem(404, 'Not found'))
+  const { container } = await mount()
+  await waitFor(() => container.textContent.includes('does not support imports'))
+  expect(buttonNamed(container, 'Add source')).toBeUndefined()
+  expect(buttonNamed(container, 'Try again')).toBeUndefined()
+})
+
+test('A11: a paired computer is offered only when one is paired', async () => {
+  stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/sources/adapters')) return adapters(true)
+    if (url.pathname.endsWith('/sources')) return { sources: [] }
+    return undefined
+  })
+  const { container } = await mount()
+  await next(container)
+  await waitFor(() => container.textContent.includes('This computer'))
+  expect(container.textContent).not.toContain('Paired local device')
+})
 
 test('E-05: a sync whose run log cannot be read says so', async () => {
   connected([source()])

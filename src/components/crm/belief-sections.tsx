@@ -139,7 +139,8 @@ export function UsesPanel({ uses }: { uses: readonly BeliefUse[] }) {
           </div>
           <p className="text-ink-muted">{use.summary}</p>
           <span className="text-[11px] text-ink-faint tabular-nums">
-            Used {formatDay(use.usedAt)}
+            Used {formatDay(use.usedAt)} · version {use.revisionUsed} of this
+            belief
           </span>
         </li>
       ))}
@@ -147,11 +148,21 @@ export function UsesPanel({ uses }: { uses: readonly BeliefUse[] }) {
   )
 }
 
-function ReceiptLine({ receipt }: { receipt: BeliefActivityEntry }) {
+function ReceiptLine({
+  receipt,
+  focused,
+}: {
+  receipt: BeliefActivityEntry
+  /** The panel was opened from this entry. */
+  focused: boolean
+}) {
   const changed =
     receipt.priorValue !== undefined || receipt.nextValue !== undefined
   return (
-    <li className="flex flex-col gap-0.5 border-b border-separator pb-2 last:border-b-0">
+    <li
+      aria-current={focused || undefined}
+      className="flex flex-col gap-0.5 border-b border-separator pb-2 last:border-b-0 aria-current:rounded-md aria-current:bg-selected aria-current:px-2 aria-current:py-1.5"
+    >
       <span className="font-medium text-ink">{receipt.summary}</span>
       {changed && (
         <span className="text-ink-muted">
@@ -169,9 +180,11 @@ function ReceiptLine({ receipt }: { receipt: BeliefActivityEntry }) {
 export function HistoryPanel({
   issueKey,
   cutoff,
+  focus,
 }: {
   issueKey: string
   cutoff: BeliefHistoryParams
+  focus?: string
 }) {
   const historyQuery = useQuery({
     queryKey: ['theorem', 'memory', 'belief-history', issueKey, cutoff],
@@ -182,9 +195,18 @@ export function HistoryPanel({
     return <SkeletonLine label="Loading belief history" />
   if (historyQuery.error) {
     return (
-      <p role="alert" className="text-xs text-error-ink">
-        Could not load belief history: {describeError(historyQuery.error)}
-      </p>
+      <div className="flex flex-col items-start gap-1.5">
+        <p role="alert" className="text-xs text-error-ink">
+          Could not load belief history: {describeError(historyQuery.error)}
+        </p>
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => void historyQuery.refetch()}
+        >
+          Try again
+        </Button>
+      </div>
     )
   }
   const { episodes, receipts } = historyQuery.data
@@ -218,7 +240,11 @@ export function HistoryPanel({
       {receipts.length > 0 && (
         <ol className="flex flex-col gap-2">
           {receipts.map((receipt) => (
-            <ReceiptLine key={receipt.receiptId} receipt={receipt} />
+            <ReceiptLine
+              key={receipt.receiptId}
+              receipt={receipt}
+              focused={receipt.receiptId === focus}
+            />
           ))}
         </ol>
       )}

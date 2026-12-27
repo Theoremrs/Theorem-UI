@@ -287,3 +287,39 @@ test('A7: a change of width keeps the day and the open sections; closing forgets
   await waitFor(() => buttonNamed(fresh.container, 'History'))
   expect(byLabel(fresh.container, 'As of')).toBeNull()
 })
+
+test('A10: a failed history can be tried again where it failed', async () => {
+  let fails = true
+  stubTheorem(({ url }) =>
+    url.pathname.includes('/explain/')
+      ? sampleAssessment()
+      : url.pathname.endsWith('/history')
+        ? fails
+          ? problem(503, 'History store unavailable')
+          : { issueKey: ISSUE, episodes: [], receipts: [RECEIPT] }
+        : undefined,
+  )
+  const { container } = await open()
+  await waitFor(() => buttonNamed(container, 'History'))
+  await section(container, 'History')
+  await waitFor(() => container.textContent.includes('History store unavailable'))
+  fails = false
+  await click(buttonNamed(container, 'Try again')!)
+  await waitFor(() => container.textContent.includes('Due date changed.'))
+})
+
+test('A10: a failed explanation can be tried again in the panel', async () => {
+  let fails = true
+  stubTheorem(({ url }) =>
+    url.pathname.includes('/explain/')
+      ? fails
+        ? problem(503, 'Belief store unavailable')
+        : sampleAssessment()
+      : undefined,
+  )
+  const { container } = await open()
+  await waitFor(() => container.textContent.includes('Belief store unavailable'))
+  fails = false
+  await click(buttonNamed(container, 'Try again')!)
+  await waitFor(() => container.textContent.includes('Friday, Dec 4'))
+})

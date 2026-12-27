@@ -623,7 +623,18 @@ function BringStep({
             chosen={chosen}
             onChoose={onChoose}
           />
-          <Button size="sm" className="self-center" onClick={onNext}>
+          {!offered.some((adapter) => adapter.available) && (
+            <p role="status" className="text-xs text-ink-muted">
+              Nothing here can be read by this server. Run Theorem on your own
+              computer, or choose your full history and upload an export.
+            </p>
+          )}
+          <Button
+            size="sm"
+            className="self-center"
+            disabled={!offered.some((adapter) => adapter.available)}
+            onClick={onNext}
+          >
             Next
           </Button>
         </>

@@ -69,6 +69,10 @@ export function ReviewView() {
   // A question answered elsewhere is no longer among the marked.
   const marked = items.filter((item) => selected.has(item.issueKey))
 
+  const unable = decide.isPending || !online
+  // The question a refusal was about, so it is said on that row.
+  const refused = decide.error ? decide.variables?.item.issueKey : undefined
+
   const answer = (item: ReviewQueueItem, action: BeliefDecisionAction) => {
     clearReceipts()
     decide.mutate({ item, action, allowPersonalization: false })
@@ -83,13 +87,16 @@ export function ReviewView() {
       text: (item) => item.prompt,
       sort: (item) => item.prompt,
       cell: (item) => (
-        <button
-          type="button"
-          onClick={() => openBelief(item.issueKey)}
-          className="max-w-full truncate rounded-sm text-start font-medium text-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-focus"
-        >
-          {item.prompt}
-        </button>
+        <span className="flex min-w-0 flex-col items-start gap-1">
+          <button
+            type="button"
+            onClick={() => openBelief(item.issueKey)}
+            className="max-w-full truncate rounded-sm text-start font-medium text-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            {item.prompt}
+          </button>
+          {refused === item.issueKey && <DecisionError error={decide.error} />}
+        </span>
       ),
     },
     {
@@ -150,7 +157,8 @@ export function ReviewView() {
           <Button
             size="xs"
             variant="outline"
-            disabled={decide.isPending}
+            disabled={unable}
+            aria-label={`Yes: ${item.prompt}`}
             onClick={() => answer(item, 'confirm')}
           >
             Yes
@@ -171,7 +179,7 @@ export function ReviewView() {
               {ANSWERS.map(([action, label]) => (
                 <MenuItem
                   key={action}
-                  disabled={decide.isPending}
+                  disabled={unable}
                   onClick={() => answer(item, action)}
                 >
                   {label}
@@ -214,7 +222,7 @@ export function ReviewView() {
           <>
             <Button
               size="sm"
-              disabled={decide.isPending}
+              disabled={unable}
               onClick={() => void batch('confirm')}
             >
               Confirm selected ({marked.length})
@@ -222,7 +230,7 @@ export function ReviewView() {
             <Button
               size="sm"
               variant="ghost"
-              disabled={decide.isPending}
+              disabled={unable}
               onClick={() => void batch('skip')}
             >
               <Zap aria-hidden />
@@ -234,10 +242,10 @@ export function ReviewView() {
       <div className="flex shrink-0 flex-col gap-1 px-3 py-1 empty:hidden">
         {!online && (
           <InlineBanner icon={<CloudOff />} tone="attention">
-            You are offline. Showing what was read last.
+            You are offline. Showing what was read last. Answers are off until
+            you reconnect.
           </InlineBanner>
         )}
-        <DecisionError error={decide.error} />
       </div>
       {reviews.isPending ? (
         <div className="px-3 py-3">

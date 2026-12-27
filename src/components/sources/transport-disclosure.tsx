@@ -98,7 +98,10 @@ export function TransportDisclosure({
       </div>
 
       <div className="flex flex-col gap-1">
-        {TRANSPORT_OPTIONS.map((option) => {
+        {/* A paired computer is a choice only once there is one. */}
+        {TRANSPORT_OPTIONS.filter(
+          (option) => option.mode !== 'paired_device' || pairing,
+        ).map((option) => {
           const active = mode === option.mode
           return (
             <button

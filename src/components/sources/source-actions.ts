@@ -73,9 +73,10 @@ export function useSourceActions() {
 }
 
 /** Follows a source's last run until its records have durable outcomes. */
-export function useSourceRun(sourceId: string) {
+export function useSourceRun(sourceId: string, lastRunId?: string) {
   const queryClient = useQueryClient()
-  const runId = useSourceRuns((s) => s.runs[sourceId])
+  // One started from this page is newer than the one the list was read with.
+  const runId = useSourceRuns((s) => s.runs[sourceId]) ?? lastRunId
   const run = useQuery({
     queryKey: ['theorem', 'memory', 'source-run', runId],
     queryFn: () => observeSourceRun(runId!, 0),
