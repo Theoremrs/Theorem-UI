@@ -177,7 +177,7 @@ export function DecisionError({
 }) {
   const queryClient = useQueryClient()
   if (!error) return null
-  if (about?.currentAssessment.crmFieldRef && isRecordConflict(error))
+  if (about && isRecordConflict(error))
     return (
       <ConflictQuestion about={about} id={id} onDone={onDone ?? (() => {})} />
     )

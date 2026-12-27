@@ -166,3 +166,34 @@ test('a record asked to correct a field opens its editor with the keyboard in it
   })
   expect(container.contains(input)).toBe(true)
 })
+
+test('a conflict on a value no record holds shows what it says now and takes either', async () => {
+  const unbound: ReviewQueueItem = {
+    ...fact,
+    currentAssessment: sampleAssessment({
+      issueKey: 'issue:role',
+      predicate: 'role',
+      displayValue: 'Runs the glaze workshop',
+      crmFieldRef: null,
+    }),
+  }
+  const seen = stubTheorem(({ url }) => {
+    if (url.pathname === '/api/memory/v1/reviews') return { items: [unbound] }
+    if (url.pathname.includes('/explain/'))
+      return sampleAssessment({ issueKey: 'issue:role', revision: 11, value: 'Glaze lead', displayValue: 'Glaze lead', crmFieldRef: null })
+    if (url.pathname.endsWith('/decide'))
+      return seen.filter((r) => r.url.pathname.endsWith('/decide')).length === 1
+        ? problem(409, 'The belief changed', 'belief_revision_conflict')
+        : { receipt: { receiptId: 'r1', issueKey: 'issue:role', summary: 'Saved' } }
+    return undefined
+  })
+  const { container } = await mountWithRouter(() => <MemoryIndex view="default:review" />)
+  await click(await waitFor(() => container.querySelector('[aria-label^="Yes:"]')))
+  const now = await waitFor(() => buttonNamed(container, '“Glaze lead” is right'))
+  expect(buttonNamed(container, '“Runs the glaze workshop” is right')).toBeDefined()
+  await click(now)
+  const decided = () => seen.filter((r) => r.url.pathname.endsWith('/decide'))
+  await waitFor(() => decided().length === 2)
+  // Answered against the belief as it is now, not the one first asked about.
+  expect(decided()[1]!.body).toMatchObject({ action: 'edit', newValue: 'Glaze lead', expectedRevision: 11 })
+})

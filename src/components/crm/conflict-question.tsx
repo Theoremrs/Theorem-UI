@@ -1,5 +1,7 @@
 // SOURCING: SPEC contract "Confirm can conflict": the record's field, read again (./queries useCrmRecord), beside the value the person answered about; decided by ./review-decisions
+import { useQuery } from '@tanstack/react-query'
 import { useDataModel } from '@/components/records/queries'
+import { explainTarget } from '@/lib/theorem/memory'
 import { Button } from '@/components/ui/button'
 import { formatBeliefValue } from './belief-model'
 import { crmTypes, typeByName } from './model'
@@ -9,8 +11,9 @@ import { DecisionError, useDecide } from './review-decisions'
 import { useOnline } from './use-online'
 
 /**
- * The record moved on after the question was drawn: both values, and the
- * question again. Either answer is sent as a correction.
+ * What the answer was about has moved on, whether a record's field holds it or
+ * only the belief does: both values, and the question again. Either answer is
+ * sent as a correction.
  */
 export function ConflictQuestion({
   about,
@@ -21,18 +24,34 @@ export function ConflictQuestion({
   id?: string
   onDone: () => void
 }) {
-  const { currentAssessment } = about
-  const ref = currentAssessment.crmFieldRef!
-  const type = typeByName(crmTypes(useDataModel().data), ref.objectType)
-  const record = useCrmRecord(type, ref.recordId)
+  const { currentAssessment, issueKey } = about
+  const ref = currentAssessment.crmFieldRef
+  const type = typeByName(crmTypes(useDataModel().data), ref?.objectType ?? '')
+  const record = useCrmRecord(type, ref?.recordId ?? '')
+  // Without a field, the belief itself says what it holds now.
+  const belief = useQuery({
+    queryKey: ['theorem', 'memory', 'explain', issueKey],
+    queryFn: () => explainTarget(issueKey),
+    enabled: !ref,
+    refetchOnMount: 'always',
+    retry: false,
+  })
   const decide = useDecide()
   const online = useOnline()
   const asked = currentAssessment.displayValue
-  const held = record.data?.values[ref.field]
-  const now = held === undefined ? undefined : formatBeliefValue(held)
+  const current = !ref && belief.isFetchedAfterMount ? belief.data : undefined
+  const held = ref ? record.data?.values[ref.field] : current?.value
+  const now = ref
+    ? held === undefined
+      ? undefined
+      : formatBeliefValue(held)
+    : current?.displayValue
+  // A field's correction is checked against the record; a belief's own, against
+  // the revision just read.
+  const item = current ? { issueKey, currentAssessment: current } : about
   const choose = (newValue: unknown) =>
     decide.mutate(
-      { item: about, action: 'edit', newValue, allowPersonalization: false },
+      { item, action: 'edit', newValue, allowPersonalization: false },
       { onSuccess: onDone },
     )
   // One button where both read the same; each sends the value itself.
@@ -46,9 +65,11 @@ export function ConflictQuestion({
     <span className="flex flex-col items-start gap-1 text-xs">
       <span id={id} role="alert" className="whitespace-normal text-ink">
         You answered about “{asked}”.{' '}
-        {now === undefined
-          ? 'Reading what the record says now…'
-          : `The record now says “${now}”. Which is right?`}
+        {belief.error
+          ? 'What it says now could not be read.'
+          : now === undefined
+            ? `Reading what ${ref ? 'the record' : 'Theorem'} says now…`
+            : `${ref ? 'The record' : 'Theorem'} now says “${now}”. Which is right?`}
       </span>
       {now !== undefined && (
         <span className="flex flex-wrap gap-1.5">
