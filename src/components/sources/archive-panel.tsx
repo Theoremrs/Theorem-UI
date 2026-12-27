@@ -72,6 +72,16 @@ function ExportReadyCard({ exported }: { exported: ArchiveExportResponse }) {
             : 'References only'}
         </Badge>
       </div>
+      {exported.restorableHere === false && (
+        <p className="text-ochre-ink">
+          This file is larger than the{' '}
+          {exported.limitBytes === undefined
+            ? 'limit'
+            : prettyBytes(exported.limitBytes)}{' '}
+          this server takes back. It can be restored on a Theorem on your own
+          computer.
+        </p>
+      )}
       {exported.manifest.offlineUnreconstructableRefs.length > 0 && (
         <p className="text-ochre-ink">
           {counted(

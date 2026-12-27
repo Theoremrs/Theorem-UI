@@ -356,6 +356,18 @@ test('the restore check calls each account by the name the server gives it', asy
   expect(container.textContent).not.toContain('0 exclusions')
 })
 
+test('an export this server could not take back says so, with its limit', async () => {
+  stubTheorem(({ url }) =>
+    url.pathname.endsWith('/archive/export')
+      ? { archiveBase64: BASE64, manifest, restorableHere: false, limitBytes: 64 * 1024 * 1024 }
+      : undefined,
+  )
+  const { container } = await mountWithRouter(() => <ArchiveSections />)
+  await click(buttonNamed(container, 'Export memory')!)
+  await waitFor(() => buttonNamed(container, 'Download archive'))
+  expect(container.textContent).toContain('larger than the 67.1 MB this server takes back')
+})
+
 test('changing the passphrase drops the preview and its confirmation', async () => {
   stubTheorem(({ url }) =>
     url.pathname.endsWith('/archive/preview') ? staged : undefined,

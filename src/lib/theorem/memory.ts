@@ -909,6 +909,9 @@ export interface ArchiveManifest {
 export interface ArchiveExportResponse {
   archiveBase64: string
   manifest: ArchiveManifest
+  /** Whether this server's limit would let the file back in. */
+  restorableHere?: boolean
+  limitBytes?: number
 }
 
 export interface ArchivePreviewRequest {
