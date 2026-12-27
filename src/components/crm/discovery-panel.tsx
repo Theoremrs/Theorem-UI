@@ -1,6 +1,5 @@
 // SOURCING: SPEC §6.2 open Discovery inquiry over lib/theorem/memory, asked from the Index's own search field and answered in its side panel (./side-panel); @tanstack/react-query; the ported Twenty Tag
 import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Input } from '@/components/coss/input'
 import { Button } from '@/components/ui/button'
@@ -11,6 +10,7 @@ import type {
   DiscoveryQueryResponse,
 } from '@/lib/theorem/memory'
 import { formatDay } from './belief-model'
+import { NEW_EXPLORATION, useExplorations } from './exploration-store'
 import { SidePanel } from './side-panel'
 import { Chip } from './twenty/chip'
 import { Tag } from './twenty/tag'
@@ -121,19 +121,21 @@ function DiscoveryResultView({ result }: { result: DiscoveryQueryResponse }) {
 }
 
 export function DiscoveryPanel({
-  question: asked,
+  explorationId,
   projectId,
   onClose,
   className,
 }: {
-  question: string
+  explorationId: string
   projectId?: string
   onClose: () => void
   className?: string
 }) {
-  const [question, setQuestion] = useState(asked)
-  const [temporary, setTemporary] = useState(true)
-  const [result, setResult] = useState<DiscoveryQueryResponse | null>(null)
+  const { question, temporary, result } = useExplorations(
+    (state) => state.byId[explorationId] ?? NEW_EXPLORATION,
+  )
+  const change = (patch: Partial<typeof NEW_EXPLORATION>) =>
+    useExplorations.getState().update(explorationId, patch)
   const query = useMutation({
     mutationFn: () =>
       runDiscoveryQuery({
@@ -141,7 +143,7 @@ export function DiscoveryPanel({
         projectId,
         temporaryExploration: temporary,
       }),
-    onSuccess: setResult,
+    onSuccess: (answer) => change({ result: answer }),
   })
   return (
     <SidePanel
@@ -164,7 +166,7 @@ export function DiscoveryPanel({
             aria-label="Discovery question"
             className="min-w-56 flex-1"
             value={question}
-            onChange={(e) => setQuestion(e.target.value)}
+            onChange={(e) => change({ question: e.target.value })}
           />
           <Button
             size="sm"
@@ -177,7 +179,7 @@ export function DiscoveryPanel({
         <label className="flex items-center gap-2 text-ink-muted">
           <Checkbox
             checked={temporary}
-            onCheckedChange={(v) => setTemporary(v === true)}
+            onCheckedChange={(v) => change({ temporary: v === true })}
           />
           Keep this exploration temporary (do not store insight automatically)
         </label>

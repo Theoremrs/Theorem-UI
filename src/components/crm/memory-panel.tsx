@@ -8,6 +8,7 @@ import {
 import { SourcePanel } from '@/components/sources/source-panel'
 import { BeliefPanel } from './belief-panel'
 import { DiscoveryPanel } from './discovery-panel'
+import { useExplorations } from './exploration-store'
 
 /** Whether the id names a belief, a source or a question. */
 export const isMemoryItem = (item: string) =>
@@ -43,13 +44,16 @@ export function memoryPanel(
         className={className}
       />
     )
-  const question = after(ASK_ITEM_PREFIX)
-  if (question)
+  const exploration = after(ASK_ITEM_PREFIX)
+  if (exploration)
     return (
       <DiscoveryPanel
         key={item}
-        question={question}
-        onClose={onClose}
+        explorationId={exploration}
+        onClose={() => {
+          useExplorations.getState().forget(exploration)
+          onClose()
+        }}
         className={className}
       />
     )

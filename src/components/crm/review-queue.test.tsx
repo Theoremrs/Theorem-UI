@@ -10,6 +10,7 @@ import {
   sampleAssessment,
   stubTheorem,
 } from './memory-test-kit'
+import { useExplorations } from './exploration-store'
 import type { StubbedRequest } from './memory-test-kit'
 
 const page = (
@@ -56,7 +57,8 @@ const receipt = (over: Partial<BeliefActivityEntry> = {}): BeliefActivityEntry =
 
 const mountReview = (path?: string) =>
   mountWithRouter(() => <MemoryIndex view="default:review" />, path)
-const askAt = (question: string) => `/index?item=ask:${encodeURIComponent(question)}`
+const askAt = (question: string) =>
+  `/index?item=ask:${useExplorations.getState().start(question)}`
 const panel = (container: HTMLElement) =>
   container.querySelector('aside') as HTMLElement
 /** Opens the question beside the table, where every way to answer it is. */

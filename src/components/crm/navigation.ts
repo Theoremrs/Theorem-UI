@@ -1,6 +1,7 @@
 // SOURCING: the Index's place (components/index/navigation): the CRM lives in the Index, so a type's table is the Index view `default:records:<name>`, a record's page is `default:record:<name>/<id>`, and the record previewed beside a table is the Index's open item `record:<name>/<id>`; the table's filter and sort are the place's too, so Back and reload return to the same view. Opening a record is observed as the Index observes any item
 import { useSearch } from '@tanstack/react-router'
 import { useMemo } from 'react'
+import { useExplorations } from './exploration-store'
 import { subjectRef } from './without'
 import type { WithoutSubject } from './without'
 import {
@@ -120,7 +121,9 @@ export function useMemoryNavigate() {
       openSource: (connectionId: string) =>
         navigate.openItem(`${SOURCE_ITEM_PREFIX}${connectionId}`),
       ask: (question: string) =>
-        navigate.openItem(`${ASK_ITEM_PREFIX}${question}`),
+        navigate.openItem(
+          `${ASK_ITEM_PREFIX}${useExplorations.getState().start(question)}`,
+        ),
       openReview: () =>
         navigate.openView(REVIEW_VIEW_ID, HOME, { closeItem: true }),
       openSources: (preset?: string) =>

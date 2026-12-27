@@ -1,4 +1,5 @@
 // SOURCING: the thread list's search field (ThreadListSearch), ui/dialog over Base UI Dialog (new collection), Base UI Popover + Switch (what Theorem may change by itself), @tanstack/react-query hooks in ./queries for collections, views, search and policy
+import { useMemoryNavigate } from '@/components/crm/navigation'
 import { Popover } from '@base-ui/react/popover'
 import { Switch } from '@base-ui/react/switch'
 import { useEffect, useRef, useState } from 'react'
@@ -30,7 +31,6 @@ import { useInboxUnread, useWorkViews } from '@/components/work/queries'
 import { parseWorkView, workViewId } from '@/components/work/route'
 import { useWorkAvailable } from '@/components/work/settings'
 import {
-  ASK_ITEM_PREFIX,
   ATLAS_VIEW_ID,
   DATA_MODEL_VIEW_ID,
   SUGGESTED_LINKS_VIEW_ID,
@@ -113,6 +113,7 @@ export function QuickSearch({ scope }: { scope: Scope }) {
     q ? { kind: 'items', query: { q, limit: 6 } } : undefined,
   )
   const navigate = useIndexNavigate()
+  const memory = useMemoryNavigate()
   const items = found.data?.kind === 'items' ? found.data.items : []
 
   return (
@@ -125,7 +126,7 @@ export function QuickSearch({ scope }: { scope: Scope }) {
       />
       {q && (
         <div className="flex flex-col pt-1">
-          <Row onClick={() => navigate.openItem(`${ASK_ITEM_PREFIX}${q}`)}>
+          <Row onClick={() => memory.ask(q)}>
             Ask about your history
           </Row>
           {items.map((item) => (
