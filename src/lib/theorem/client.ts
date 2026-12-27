@@ -45,7 +45,11 @@ export async function recoverPendingSend(
     {},
     { abortSignal, timeoutInSeconds: 30, maxRetries: 0 },
   )
-  if (owner && (session.tenantId !== owner.tenantId || session.principalId !== owner.principalId)) {
+  if (
+    owner &&
+    (session.tenantId !== owner.tenantId ||
+      session.principalId !== owner.principalId)
+  ) {
     throw new Error('The signed-in account for this saved send has changed.')
   }
   return sendRecovery.resume(
@@ -80,7 +84,11 @@ export function pendingSendResponseStyle(threadId: string) {
 }
 
 /** Keeps a refused send's text under its thread until that chat can take it. */
-export function holdRefusedText(threadId: string, text: string, agent?: string) {
+export function holdRefusedText(
+  threadId: string,
+  text: string,
+  agent?: string,
+) {
   theorem()
   sendRecovery?.holdRefused(threadId, text, agent)
 }
@@ -124,17 +132,21 @@ type SessionOwner = Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'> & {
 }
 
 function sessionOwner(session: Theorem.Bootstrap): SessionOwner | null {
-  const { tenantId, principalId, personKey } =
-    session as Theorem.Bootstrap & SessionOwner
+  const { tenantId, principalId, personKey } = session as Theorem.Bootstrap &
+    SessionOwner
   return tenantId && principalId ? { tenantId, principalId, personKey } : null
 }
 
 const sessionOwnerListeners = new Set<(owner: SessionOwner | null) => void>()
 
-export function subscribeSessionOwner(listener: (owner: SessionOwner | null) => void): () => void {
+export function subscribeSessionOwner(
+  listener: (owner: SessionOwner | null) => void,
+): () => void {
   sessionOwnerListeners.add(listener)
   if (authoritativeBootstrap) listener(sessionOwner(authoritativeBootstrap))
-  return () => { sessionOwnerListeners.delete(listener) }
+  return () => {
+    sessionOwnerListeners.delete(listener)
+  }
 }
 
 export function isCurrentBootstrap(session: Theorem.Bootstrap): boolean {
@@ -174,7 +186,12 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
     const generation = ++bootstrapGeneration
     authoritativeBootstrap = undefined
     bootstrapPromise = Promise.resolve()
-      .then(() => theorem().session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 }))
+      .then(() =>
+        theorem().session.bootstrap(
+          {},
+          { timeoutInSeconds: 30, maxRetries: 0 },
+        ),
+      )
       .then((session) => {
         if (generation === bootstrapGeneration) {
           authoritativeBootstrap = session
@@ -203,6 +220,8 @@ export type MutationHeaders = {
 export type MutationGuard = {
   owner: Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>
   isCurrent: () => boolean
+  /** What the person is told when this guard refuses, where the caller is not a canvas. */
+  refusal?: string
 }
 
 /** Runs one mutation with fresh CSRF and a stable idempotency key, re-bootstrapping once on 403. */
@@ -214,24 +233,34 @@ export async function mutate<T>(
   const key = crypto.randomUUID()
   const checkCurrent = () => {
     if (guard && !guard.isCurrent())
-      throw new Error('The canvas request is no longer current.')
+      throw new Error(
+        guard.refusal ?? 'The canvas request is no longer current.',
+      )
   }
   const checkSession = (session: Theorem.Bootstrap) => {
     checkCurrent()
     if ((guard || verifiedSession) && !isCurrentBootstrap(session))
-      throw new Error('The canvas request is no longer current.')
+      throw new Error(
+        guard?.refusal ?? 'The canvas request is no longer current.',
+      )
   }
   const dispatch = async (session: Theorem.Bootstrap) => {
     checkSession(session)
-    if (guard && (
-      !guard.owner.tenantId || !guard.owner.principalId ||
-      session.tenantId !== guard.owner.tenantId ||
-      session.principalId !== guard.owner.principalId
-    )) throw new Error('The canvas account changed before the request could finish.')
+    if (
+      guard &&
+      (!guard.owner.tenantId ||
+        !guard.owner.principalId ||
+        session.tenantId !== guard.owner.tenantId ||
+        session.principalId !== guard.owner.principalId)
+    )
+      throw new Error(
+        guard.refusal ??
+          'The canvas account changed before the request could finish.',
+      )
     return run({ 'X-CSRF-Token': session.csrfToken, 'Idempotency-Key': key })
   }
   checkCurrent()
-  const session = verifiedSession ?? await bootstrap()
+  const session = verifiedSession ?? (await bootstrap())
   const result = await dispatch(session).catch((error: unknown) => {
     // Only a refusal from the dispatch itself can trigger a retry.
     if (!hasStatus(error, 403)) throw error
@@ -245,8 +274,11 @@ export async function mutate<T>(
     // make the acknowledgment applicable to this view.
     const latest = await bootstrap()
     checkSession(latest)
-    if (!guard || latest.tenantId !== guard.owner.tenantId ||
-        latest.principalId !== guard.owner.principalId) {
+    if (
+      !guard ||
+      latest.tenantId !== guard.owner.tenantId ||
+      latest.principalId !== guard.owner.principalId
+    ) {
       throw new Error('The canvas request is no longer current.')
     }
   }
