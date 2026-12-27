@@ -30,16 +30,17 @@ import {
 import { Button } from '@/components/ui/button'
 import {
   bootstrap,
+  describeError,
   mutate,
   SessionOwnerChangedError,
   StaleRequestError,
 } from '@/lib/theorem/client'
 import type { MutationGuard } from '@/lib/theorem/client'
-import { callTool, isMissingTool } from '@/lib/theorem/native'
+import { callTool, isMissingTool, NativeToolError } from '@/lib/theorem/native'
 import { theoremJson } from '@/lib/theorem/passthrough'
 import { Choice, Section, ToolError } from './section'
 
-const LIFE_CACHE_ROOTS = ['life', 'life-unsaved'] as const
+const LIFE_CACHE_ROOTS = ['life', 'life-unsaved', 'life-mail-sync'] as const
 const LIFE_ACCOUNT_CHANGED = 'The signed-in account changed.'
 const LIFE_SESSION_REFRESHED =
   'Your sign-in refreshed while this request was starting. Try again.'
@@ -106,8 +107,14 @@ const connectionName = (hostBase: string) => {
 const nonNegInt = (value: unknown): number =>
   typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 0
 
+const isNonNegWhole = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0
+
 const nonEmptyText = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value : null
+
+/** Maximum consecutive mail sync calls for one press of Sync. */
+const MAX_MAIL_SYNC_CALLS = 50
 
 /** Clears what earlier calls answered. One still running keeps its outcome. */
 const clear = (...calls: Array<{ isPending: boolean; reset: () => void }>) => {
@@ -167,9 +174,19 @@ type JmapConnection = {
 const MAIL_STATUS: Record<string, string> = {
   connected: 'Connected, not synced yet',
   healthy: 'Working',
+  more_to_fetch: 'Not finished: there is more to fetch',
   auth_refused: 'The mail host refused the token',
   reconnect_required: 'Needs connecting again',
   disconnected: 'Disconnected',
+}
+
+/** Readable status text for known and unknown server status words. */
+function mailStatusLabel(status: string | null | undefined): string {
+  if (!status) return ''
+  const known = MAIL_STATUS[status]
+  if (known) return known
+  const readable = status.replaceAll('_', ' ').trim()
+  return readable ? readable[0]!.toUpperCase() + readable.slice(1) : ''
 }
 
 /** The server syncs nothing without this yes, so it starts unticked. */
@@ -607,6 +624,10 @@ type SyncAnswer = {
   auth_error?: string | null
   more?: boolean
   cancelled?: number
+  /** Newly saved records from this sync call. */
+  ingested?: number
+  /** Existing records updated by this sync call. */
+  updated?: number
   /** Records the sync left out, whatever the reason. */
   skipped?: number
   /** Mail the host listed that could not be read, or was gone by then. */
@@ -615,6 +636,238 @@ type SyncAnswer = {
   resync_count?: number
   /** The too-large items among `skipped`. An older server does not send this. */
   item_errors?: unknown
+  /** Opaque cursor for the next page. Compare only; never show, log, or retain. */
+  next_cursor?: { token?: unknown } | null
+  /** False when the server did not persist the updated cursor. */
+  cursor_persisted?: boolean
+  /** True when the connection changed while this sync call ran. */
+  connection_changed_during_sync?: boolean
+}
+
+const answerHasSavedCount = (answer: SyncAnswer | null | undefined) =>
+  !!answer &&
+  typeof answer === 'object' &&
+  !Array.isArray(answer) &&
+  (isNonNegWhole(answer.ingested) || isNonNegWhole(answer.updated))
+
+const savedInAnswer = (answer: SyncAnswer | null | undefined) =>
+  !answer || typeof answer !== 'object' || Array.isArray(answer)
+    ? 0
+    : nonNegInt(answer.ingested) + nonNegInt(answer.updated)
+
+const cursorToken = (answer: SyncAnswer | null | undefined): string | null => {
+  if (!answer || typeof answer !== 'object' || Array.isArray(answer))
+    return null
+  const cursor = answer.next_cursor
+  if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor))
+    return null
+  return nonEmptyText(cursor.token)
+}
+
+/** Keeps only UI-facing summary fields so opaque cursor tokens are never retained. */
+const retainedSyncAnswer = (
+  answer: SyncAnswer | null | undefined,
+): SyncAnswer | undefined =>
+  !answer || typeof answer !== 'object' || Array.isArray(answer)
+    ? undefined
+    : {
+        auth_error: answer.auth_error,
+        more: answer.more,
+        cancelled: answer.cancelled,
+      }
+
+const savedMessagesText = (count: number) =>
+  count === 1 ? '1 message' : `${count} messages`
+
+type MailSyncState = {
+  runId: number
+  running: boolean
+  stopRequested: boolean
+  aborted: boolean
+  saved: number
+  hasSavedCount: boolean
+  note: string | null
+  answer: SyncAnswer | null | undefined
+  error: unknown
+}
+
+const IDLE_MAIL_SYNC: MailSyncState = {
+  runId: 0,
+  running: false,
+  stopRequested: false,
+  aborted: false,
+  saved: 0,
+  hasSavedCount: false,
+  note: null,
+  answer: undefined,
+  error: null,
+}
+
+const mailSyncKey = (owner: string, connectionId: string) => [
+  'life-mail-sync',
+  owner,
+  connectionId,
+]
+
+// Kept outside QueryClient so cache removal never resets an open row's count.
+const openMailRows = new WeakMap<
+  ReturnType<typeof useQueryClient>,
+  Map<string, number>
+>()
+
+function adjustOpenMailRows(
+  client: ReturnType<typeof useQueryClient>,
+  rowKey: string,
+  delta: 1 | -1,
+) {
+  let counts = openMailRows.get(client)
+  if (!counts) {
+    counts = new Map()
+    openMailRows.set(client, counts)
+  }
+  const next = (counts.get(rowKey) ?? 0) + delta
+  if (next > 0) counts.set(rowKey, next)
+  else counts.delete(rowKey)
+}
+
+const hasOpenMailRow = (
+  client: ReturnType<typeof useQueryClient>,
+  rowKey: string,
+) => (openMailRows.get(client)?.get(rowKey) ?? 0) > 0
+
+/** Ends any active or finished mail sync state for a connection. */
+function endMailSync(
+  client: ReturnType<typeof useQueryClient>,
+  owner: string,
+  connectionId: string,
+) {
+  client.setQueryData<MailSyncState>(
+    mailSyncKey(owner, connectionId),
+    (current = IDLE_MAIL_SYNC) => ({
+      ...IDLE_MAIL_SYNC,
+      runId: current.runId + 1,
+      aborted: true,
+    }),
+  )
+}
+
+function useMailSync(owner: string, id: string) {
+  const client = useQueryClient()
+  const key = mailSyncKey(owner, id)
+  const rowKey = `${owner}\0${id}`
+  const state =
+    useQuery<MailSyncState>({
+      queryKey: key,
+      queryFn: skipToken,
+      gcTime: Infinity,
+    }).data ?? IDLE_MAIL_SYNC
+  const read = () => client.getQueryData<MailSyncState>(key) ?? IDLE_MAIL_SYNC
+  const update = (next: (current: MailSyncState) => MailSyncState) => {
+    client.setQueryData<MailSyncState>(key, (current = IDLE_MAIL_SYNC) =>
+      next(current),
+    )
+  }
+  const isOpen = () => hasOpenMailRow(client, rowKey)
+  useEffect(() => {
+    adjustOpenMailRows(client, rowKey, 1)
+    return () => adjustOpenMailRows(client, rowKey, -1)
+  }, [client, rowKey])
+  return { state, read, update, isOpen }
+}
+
+const connectionFingerprint = (account: JmapConnection) =>
+  JSON.stringify([
+    account.host_base,
+    account.mailbox_ids,
+    account.share_with_workspace === true,
+  ])
+
+const isSyncableStatus = (row: JmapConnection) =>
+  row.last_status !== 'disconnected' && row.last_status !== 'reconnect_required'
+
+const canKeepSyncingConnection = (
+  current: JmapConnection | undefined,
+  startFingerprint: string,
+  allowAuthRefused: boolean,
+) =>
+  !!current &&
+  connectionFingerprint(current) === startFingerprint &&
+  isSyncableStatus(current) &&
+  (allowAuthRefused || current.last_status !== 'auth_refused')
+
+function isSyncAlreadyRunningError(error: unknown): boolean {
+  if (error instanceof NativeToolError && error.code === 'sync_in_progress') {
+    return true
+  }
+  return /\bsync_in_progress\b/i.test(describeError(error))
+}
+
+type ContinueCheck =
+  { ok: true } | { ok: false; note: string | null; accountChanged?: boolean }
+
+/** Fresh session + connection check before every mail sync batch. */
+async function checkBeforeNextBatch(
+  client: ReturnType<typeof useQueryClient>,
+  owner: string,
+  id: string,
+  startFingerprint: string,
+  isCurrent: () => boolean,
+  step: number,
+): Promise<ContinueCheck> {
+  try {
+    const freshSession = await bootstrap(true)
+    if (ownerOf(freshSession) !== owner) {
+      return {
+        ok: false,
+        note: LIFE_ACCOUNT_CHANGED,
+        accountChanged: true,
+      }
+    }
+  } catch {
+    return { ok: false, note: 'Stopped: could not verify your sign-in.' }
+  }
+  let connections: Array<JmapConnection>
+  try {
+    const fresh = await client.fetchQuery({
+      queryKey: lifeKey(owner, 'jmap'),
+      queryFn: () =>
+        callLifeTool<{ connections: Array<JmapConnection> }>(
+          owner,
+          'jmap_connections',
+          {},
+          isCurrent,
+        ),
+      staleTime: 0,
+    })
+    connections = fresh.connections
+  } catch (error) {
+    if (error instanceof SessionOwnerChangedError) {
+      return {
+        ok: false,
+        note: LIFE_ACCOUNT_CHANGED,
+        accountChanged: true,
+      }
+    }
+    return { ok: false, note: 'Stopped: could not check this mail account.' }
+  }
+  const currentConnection = connections.find((row) => row.connection_id === id)
+  if (
+    !canKeepSyncingConnection(currentConnection, startFingerprint, step === 0)
+  ) {
+    const settingsChangedBeforeStart =
+      step === 0 &&
+      !!currentConnection &&
+      connectionFingerprint(currentConnection) !== startFingerprint &&
+      isSyncableStatus(currentConnection) &&
+      currentConnection.share_with_workspace === true
+    return {
+      ok: false,
+      note: settingsChangedBeforeStart
+        ? "This account's settings changed. Press Sync again."
+        : null,
+    }
+  }
+  return { ok: true }
 }
 
 /** What syncs of one account could not save, kept until dismissed. */
@@ -691,8 +944,11 @@ function useUnsaved(key: Array<string>) {
   const generation = () => client.getQueryData<Unsaved>(key)?.generation ?? 0
   return {
     held,
+    generation,
     /** Runs a sync and adds what it could not save. */
-    async during<TAnswer extends SyncAnswer>(run: () => Promise<TAnswer>) {
+    async during<TAnswer extends SyncAnswer | null | undefined>(
+      run: () => Promise<TAnswer>,
+    ) {
       const started = generation()
       const answer = await run()
       change((current) =>
@@ -797,30 +1053,56 @@ function UnsavedNote({
   )
 }
 
-/** What a finished sync has to say besides a refusal. */
+/** What a running or finished sync has to say besides a refusal. */
 function SyncNotes({
   answer,
   canSync,
+  progress,
+  finishingEarlier,
 }: {
   answer: SyncAnswer | null | undefined
   canSync: boolean
+  progress?: MailSyncState
+  finishingEarlier?: boolean
 }) {
   const cancelled = nonNegInt(answer?.cancelled)
   const hasAuthError = nonEmptyText(answer?.auth_error) !== null
+  const running = progress?.running === true
+  const stopping = running && progress.stopRequested
+  const stoppedByUser = !running && progress?.stopRequested === true
+  const statusLine = running
+    ? stopping
+      ? progress.hasSavedCount && progress.saved > 0
+        ? `Stopping after this batch… ${savedMessagesText(progress.saved)} saved so far.`
+        : 'Stopping after this batch…'
+      : progress.hasSavedCount && progress.saved > 0
+        ? `Syncing… ${savedMessagesText(progress.saved)} saved so far.`
+        : 'Syncing…'
+    : finishingEarlier
+      ? 'Finishing an earlier sync…'
+      : stoppedByUser
+        ? progress.hasSavedCount && progress.saved > 0
+          ? `Sync stopped. ${savedMessagesText(progress.saved)} saved.`
+          : 'Sync stopped.'
+        : progress?.hasSavedCount && progress.saved > 0
+          ? `${savedMessagesText(progress.saved)} saved.`
+          : null
   return (
     <div
       role="status"
       aria-live="polite"
       className="flex w-full flex-col gap-1.5 empty:hidden"
     >
-      {cancelled > 0 && (
+      {statusLine && <p className="w-full">{statusLine}</p>}
+      {!running && progress?.note && <p className="w-full">{progress.note}</p>}
+      {!running && cancelled > 0 && (
         <p className="w-full">
           {cancelled === 1
             ? '1 event was cancelled.'
             : `${cancelled} events were cancelled.`}
         </p>
       )}
-      {canSync && !hasAuthError && answer?.more === true && (
+      {!running && canSync && !hasAuthError && answer?.more === true && (
         <p className="w-full">There is more to fetch. Sync again.</p>
       )}
     </div>
@@ -1174,6 +1456,7 @@ function JmapAccounts() {
             generation: current.generation + 1,
           }),
         )
+        endMailSync(client, owner, submitted.connectionId)
         // Clear the draft only if it is still the one submitted.
         if (draftVersionRef.current === submitted.draftVersion) {
           resetDraft({ host_base: '', bearer_token: '' })
@@ -1358,15 +1641,134 @@ function MailRow({
 }) {
   const owner = useOwner()
   const id = account.connection_id
-  const syncKey = lifeKey(owner, 'mail-sync')
+  const client = useQueryClient()
+  const mailSyncKeyPrefix = lifeKey(owner, 'mail-sync')
+  const syncKey = lifeKey(owner, 'mail-sync', id)
   const disconnectKey = lifeKey(owner, 'mail-disconnect')
   const unsaved = useUnsaved(unsavedKey(owner, 'mail', id))
+  const mailSync = useMailSync(owner, id)
+  const progress = mailSync.state
+
   const sync = useLifeMutation(
-    () =>
-      unsaved.during(() =>
-        callLifeTool<SyncAnswer>(owner, 'jmap_sync', { connection_id: id }),
-      ),
-    [lifeKey(owner, 'jmap'), lifeKey(owner, 'gate')],
+    async () => {
+      const startFingerprint = connectionFingerprint(account)
+      const startedGen = unsaved.generation()
+      const runId = mailSync.read().runId + 1
+      const isRunCurrent = () => mailSync.read().runId === runId
+      let totalSaved = 0
+      let hasSavedCount = false
+      let previousToken: string | null = null
+      let lastAnswer: SyncAnswer | undefined
+      let stopNote: string | null = null
+      let runError: unknown = null
+      let accountChanged = false
+      const shouldStopLocally = () => {
+        const current = mailSync.read()
+        return (
+          current.runId !== runId ||
+          current.stopRequested ||
+          current.aborted ||
+          !mailSync.isOpen() ||
+          unsaved.generation() !== startedGen
+        )
+      }
+      mailSync.update(() => ({ ...IDLE_MAIL_SYNC, runId, running: true }))
+      try {
+        for (let step = 0; step < MAX_MAIL_SYNC_CALLS; step++) {
+          const check = await checkBeforeNextBatch(
+            client,
+            owner,
+            id,
+            startFingerprint,
+            isRunCurrent,
+            step,
+          )
+          if (!check.ok && check.accountChanged) accountChanged = true
+          if (shouldStopLocally()) break
+          if (!check.ok) {
+            stopNote = check.note
+            break
+          }
+          let answer: SyncAnswer | null | undefined
+          try {
+            answer = await unsaved.during(() =>
+              callLifeTool<SyncAnswer | null | undefined>(
+                owner,
+                'jmap_sync',
+                { connection_id: id },
+                isRunCurrent,
+              ),
+            )
+          } catch (error) {
+            if (isSyncAlreadyRunningError(error)) {
+              stopNote =
+                'A sync is already running for this account. Try again in a moment.'
+            } else if (error instanceof SessionOwnerChangedError) {
+              accountChanged = true
+              stopNote = LIFE_ACCOUNT_CHANGED
+            } else if (
+              error instanceof StaleRequestError &&
+              mailSync.read().runId !== runId
+            ) {
+              // Run was ended or replaced locally; stop quietly.
+            } else {
+              runError = error
+            }
+            break
+          }
+          lastAnswer = retainedSyncAnswer(answer)
+          const callSaved = savedInAnswer(answer)
+          if (answerHasSavedCount(answer)) {
+            hasSavedCount = true
+            totalSaved += callSaved
+          }
+          mailSync.update((current) =>
+            current.runId === runId
+              ? { ...current, saved: totalSaved, hasSavedCount }
+              : current,
+          )
+          const nextToken = cursorToken(answer)
+          const tokenAdvanced =
+            nextToken !== null && nextToken !== previousToken
+          if (nextToken !== null) previousToken = nextToken
+          const canContinue =
+            answer?.more === true &&
+            nonEmptyText(answer.auth_error) === null &&
+            answer.cursor_persisted !== false &&
+            answer.connection_changed_during_sync !== true &&
+            (callSaved > 0 || tokenAdvanced)
+          if (
+            !canContinue ||
+            step + 1 >= MAX_MAIL_SYNC_CALLS ||
+            shouldStopLocally()
+          ) {
+            break
+          }
+          void client.invalidateQueries({ queryKey: lifeKey(owner, 'gate') })
+        }
+      } finally {
+        if (!accountChanged || mailSync.isOpen()) {
+          mailSync.update((current) =>
+            current.runId === runId
+              ? {
+                  ...current,
+                  running: false,
+                  saved: totalSaved,
+                  hasSavedCount,
+                  note: stopNote,
+                  answer: runError || stopNote ? undefined : lastAnswer,
+                  error: runError,
+                }
+              : current,
+          )
+        }
+        if (!accountChanged) {
+          void client.invalidateQueries({ queryKey: lifeKey(owner, 'jmap') })
+          void client.invalidateQueries({ queryKey: lifeKey(owner, 'gate') })
+        }
+      }
+    },
+    [],
     { mutationKey: syncKey },
   )
   const disconnect = useLifeMutation(
@@ -1375,12 +1777,15 @@ function MailRow({
         connection_id: id,
       })
       unsaved.forget()
+      endMailSync(client, owner, id)
       return answer
     },
     [lifeKey(owner, 'jmap')],
     { mutationKey: disconnectKey },
   )
-  const syncing = useIsMutating({ mutationKey: syncKey }) > 0
+  const anySyncing = useIsMutating({ mutationKey: mailSyncKeyPrefix }) > 0
+  const rowSyncing = useIsMutating({ mutationKey: syncKey }) > 0
+  const syncing = anySyncing || progress.running
   const disconnecting = useIsMutating({ mutationKey: disconnectKey }) > 0
   const off = account.last_status === 'disconnected'
   const why = off
@@ -1390,7 +1795,10 @@ function MailRow({
       : account.last_status === 'reconnect_required'
         ? 'The saved token can no longer be opened. Connect it again below to sync.'
         : null
-  const authError = nonEmptyText(sync.data?.auth_error)
+  const activeProgress = off ? undefined : progress
+  const stopping = progress.running && progress.stopRequested
+  const finishingEarlier = !why && !progress.running && rowSyncing
+  const authError = nonEmptyText(activeProgress?.answer?.auth_error)
   return (
     <li
       tabIndex={-1}
@@ -1402,7 +1810,7 @@ function MailRow({
           <bdi>{id}</bdi>
         </span>
         <span className="block truncate">
-          {MAIL_STATUS[account.last_status ?? ''] ?? account.last_status}
+          {mailStatusLabel(account.last_status)}
         </span>
       </span>
       {!why && (
@@ -1411,12 +1819,28 @@ function MailRow({
           variant="outline"
           disabled={syncing}
           onClick={() => {
+            if (client.isMutating({ mutationKey: mailSyncKeyPrefix }) > 0)
+              return
             onAct()
             clear(disconnect)
             sync.mutate(undefined)
           }}
         >
           Sync
+        </Button>
+      )}
+      {!why && progress.running && (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={stopping}
+          onClick={() => {
+            mailSync.update((current) =>
+              current.running ? { ...current, stopRequested: true } : current,
+            )
+          }}
+        >
+          {stopping ? 'Stopping…' : 'Stop'}
         </Button>
       )}
       {!off && (
@@ -1426,7 +1850,11 @@ function MailRow({
           disabled={disconnecting}
           onClick={() => {
             onAct()
-            clear(sync)
+            mailSync.update((current) =>
+              current.running
+                ? { ...current, aborted: true }
+                : { ...IDLE_MAIL_SYNC, runId: current.runId },
+            )
             disconnect.mutate(undefined)
           }}
         >
@@ -1441,9 +1869,14 @@ function MailRow({
         </p>
       )}
       {/* Each apart: one that answers late must not cover the other. */}
-      <ToolError error={sync.error} />
+      <ToolError error={activeProgress?.error ?? null} />
       <ToolError error={disconnect.error} />
-      <SyncNotes answer={sync.data} canSync={!why} />
+      <SyncNotes
+        answer={activeProgress?.answer}
+        canSync={!why}
+        progress={activeProgress}
+        finishingEarlier={finishingEarlier}
+      />
       <UnsavedNote unsaved={unsaved} noun="message" app="your mail app" />
       {!why && authError && (
         <Alert variant="warning" className="w-full px-2.5 py-2">
