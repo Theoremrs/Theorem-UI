@@ -5,6 +5,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef } from 'react'
 import { create } from 'zustand'
+import { Alert, AlertDescription } from '@/components/coss/alert'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -23,7 +24,7 @@ import type { ProgramDefinition } from '@/lib/program/contracts'
 import { hostRefusal, hostSteps, startsOnItsOwn } from '@/lib/program/publish'
 import type { HostStep } from '@/lib/program/publish'
 import { useProgramDoc } from '@/lib/program/store'
-import { ToolError } from './section'
+import { describeError } from '@/lib/theorem/client'
 
 export const usePublishDialog = create<{
   open: boolean
@@ -102,6 +103,17 @@ function Steps({ steps }: { steps: Array<HostStep> }) {
   )
 }
 
+function DialogError({ error }: { error: unknown }) {
+  if (!error) return null
+  return (
+    <Alert variant="error" className="px-2.5 py-2">
+      <AlertDescription className="text-xs break-words">
+        <VisibleText text={describeError(error)} />
+      </AlertDescription>
+    </Alert>
+  )
+}
+
 function PublishBody({ program }: { program: ProgramDefinition }) {
   const client = useQueryClient()
   const unsaved = useUnsaved()
@@ -156,7 +168,7 @@ function PublishBody({ program }: { program: ProgramDefinition }) {
           able to start without you.
         </p>
       )}
-      <ToolError error={publish.error} />
+      <DialogError error={publish.error} />
       <p role="status" className="text-ink-muted empty:hidden">
         {unsaved
           ? 'Your latest edits are not saved yet. You can publish once they are.'
@@ -202,7 +214,7 @@ export function RunFailure({ failure }: { failure: string | undefined }) {
   const refusal = hostRefusal(failure)
   return (
     <>
-      <ToolError error={failure} />
+      <DialogError error={failure} />
       {refusal === 'unpublished' && (
         <>
           <p>

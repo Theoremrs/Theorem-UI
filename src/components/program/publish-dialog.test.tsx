@@ -347,29 +347,78 @@ test('a run refused to someone without host access offers no publish', async () 
 })
 
 test('what a person vouches for is shown as it is, or said to be out of sight', async () => {
-  fake = installMediaFake({ tools: { catalog: catalog([]) } })
+  fake = installMediaFake({
+    tools: {
+      catalog: catalog([]),
+      publish: () =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            result: {
+              ok: false,
+              refusal: {
+                code: 'host_access_refused',
+                message: 's\u202Eum: host_access_refused',
+              },
+            },
+          }),
+          { headers: { 'content-type': 'application/json' } },
+        ),
+    },
+  })
   open(
     graph({
       name: 'Di\u200Bgest',
+      trigger: { kind: 'schedule', cron: '0 * * * *\u202E' },
       metadata: {
         code_nodes: {
-          sum: { runtime: 'quick_js', source: 'if (a\u202E) {\n  go()\n}' },
+          's\u202Eum': {
+            runtime: 'quick_js',
+            source: 'if (a\u202E) {\n  go()\n}',
+          },
+          bom: { runtime: 'quick_js', source: '\uFEFF' },
           blob: { runtime: 'wasm' },
         },
       },
       nodes: [
-        node('sum', 'theorem.code.quickjs'),
+        node('toString', 'theorem.text.template'),
+        node('s\u202Eum', 'theorem.code.quickjs'),
+        node('bom', 'theorem.code.quickjs'),
         node('blob', 'theorem.code.wasm'),
       ],
     }),
   )
   await dialog()
   await show()
-  expect(inDialog().querySelector('pre')!.textContent).toBe(
-    'if (a⟨U+202E⟩) {\n  go()\n}',
-  )
+  const pres = [...inDialog().querySelectorAll('pre')]
+  expect(pres[0]!.textContent).toBe('if (a⟨U+202E⟩) {\n  go()\n}')
+  expect(pres[1]!.textContent).toBe('⟨U+FEFF⟩')
   expect(shown()).toContain('“Di⟨U+200B⟩gest”')
-  const [sum, blob] = [...inDialog().querySelectorAll('li')]
-  expect(sum!.textContent).not.toContain('can’t be shown')
-  expect(blob!.textContent).toContain('Its code can’t be shown here.')
+  expect(shown()).toContain('on the schedule 0 * * * *⟨U+202E⟩')
+  const items = [...inDialog().querySelectorAll('li')]
+  expect(items).toHaveLength(3)
+  expect(items[0]!.textContent).toContain('s⟨U+202E⟩um')
+  expect(items[0]!.textContent).not.toContain('can’t be shown')
+  expect(items[1]!.textContent).toContain('bom')
+  expect(items[1]!.textContent).not.toContain('can’t be shown')
+  expect(items[2]!.textContent).toContain('Its code can’t be shown here.')
+  expect(shown()).not.toContain('toString runs code')
+
+  // Server error text in the dialog spells out hidden/reordering characters too.
+  await click(buttonNamed(inDialog(), 'Publish')!)
+  await waitFor(() => shown().includes('s⟨U+202E⟩um: host_access_refused'))
+})
+
+test('an array code_nodes entry does not classify plain nodes as code', async () => {
+  fake = installMediaFake({ tools: { catalog: catalog([]) } })
+  open(
+    graph({
+      metadata: { code_nodes: [{ runtime: 'quick_js', source: 'x' }] },
+      nodes: [node('0', 'theorem.text.template')],
+    }),
+  )
+  await dialog()
+  await show()
+  expect(inDialog().querySelectorAll('li')).toHaveLength(0)
+  expect(shown()).not.toContain('Steps that can reach the server')
 })

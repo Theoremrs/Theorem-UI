@@ -16,7 +16,7 @@ const CODE_BLOCKS = new Set(['theorem.code.quickjs', 'theorem.code.wasm'])
 
 function codeNodes(program: ProgramDefinition): Record<string, unknown> {
   const nodes: unknown = program.metadata['code_nodes']
-  return typeof nodes === 'object' && nodes !== null
+  return typeof nodes === 'object' && nodes !== null && !Array.isArray(nodes)
     ? (nodes as Record<string, unknown>)
     : {}
 }
@@ -24,7 +24,7 @@ function codeNodes(program: ProgramDefinition): Record<string, unknown> {
 function textSource(authored: unknown): string | undefined {
   if (typeof authored !== 'object' || authored === null) return undefined
   const { source } = authored as { source?: unknown }
-  return typeof source === 'string' && source.trim() ? source : undefined
+  return typeof source === 'string' && source.length > 0 ? source : undefined
 }
 
 /** Only the host: an address can carry a password or a token. */
@@ -43,11 +43,14 @@ export function hostSteps(program: ProgramDefinition): Array<HostStep> {
   const authored = codeNodes(program)
   return program.nodes.flatMap((node): Array<HostStep> => {
     const steps: Array<HostStep> = []
-    if (CODE_BLOCKS.has(node.block_id) || node.id in authored) {
+    const authoredNode = Object.hasOwn(authored, node.id)
+      ? authored[node.id]
+      : undefined
+    if (CODE_BLOCKS.has(node.block_id) || authoredNode !== undefined) {
       steps.push({
         nodeId: node.id,
         kind: 'code',
-        source: textSource(authored[node.id]),
+        source: textSource(authoredNode),
       })
     }
     if (node.block_id.startsWith('theorem.person.')) {
