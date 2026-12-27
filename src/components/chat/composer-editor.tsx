@@ -568,9 +568,9 @@ function Editor({
     }
     // A long paste into the message goes in as an attachment. A field of its
     // own (a link's address, a code block's language) and a code block, which
-    // takes what is pasted into it as code, keep their paste. So does a private
-    // chat: an upload outlives the session, and a paste is not a file the
-    // person chose to attach.
+    // takes what is pasted into it as code, keep their paste. A private chat
+    // uploads nothing for a paste: an upload outlives the session, and a paste
+    // is not a file the person chose to attach. It goes in the message instead.
     const view = viewRef.current
     const text = event.clipboardData.getData('text/plain')
     const composer = aui.composer.getState()
@@ -578,7 +578,6 @@ function Editor({
     if (
       !view ||
       isDisabled ||
-      isPrivateChat(aui.threadListItem.getState()) ||
       !isLongPaste(text) ||
       !view.dom.contains(target) ||
       target.closest('input, textarea, select, .cm-content') ||
@@ -587,6 +586,10 @@ function Editor({
       return
     event.preventDefault()
     event.stopPropagation()
+    if (isPrivateChat(aui.threadListItem.getState())) {
+      pasteVerbatim(view, text)
+      return
+    }
     const taken = composer.attachments.map((attachment) => attachment.name)
     // A paste the composer could not attach is written out after all.
     aui.composer
@@ -626,6 +629,19 @@ export {
 } from './composer-events'
 
 /** Runs the editor's own paste on a text, as if it came off the clipboard. */
+/**
+ * A long paste as it was: in a code block, the one place this editor does not
+ * read what it is given as Markdown and write it back differently.
+ */
+function pasteVerbatim(view: EditorView, text: string) {
+  const { schema, tr } = view.state
+  const block = schema.nodes.code_block
+  if (!block) return pasteAsClipboard(view, text)
+  const content = schema.text(text.replace(/\r\n?/g, '\n'))
+  // Named as plain text, or the composer guesses a language for it.
+  view.dispatch(tr.replaceSelectionWith(block.create({ language: 'text' }, content)).scrollIntoView())
+}
+
 function pasteAsClipboard(view: EditorView, text: string) {
   const data = new DataTransfer()
   data.setData('text/plain', text)

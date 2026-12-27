@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { UI } from './config.mjs'
 import { SHOTS, check, finish, log, open } from './lib.mjs'
+import { sentBodies } from './sent-bodies.mjs'
 
 const run = randomUUID().slice(0, 8)
 const session = await open('/')
@@ -18,17 +19,20 @@ const { context, page } = session
 /** Every write any tab makes that holds a private word and is not marked private. */
 const leaks = []
 let marker = ''
-context.on('request', (request) => {
-  if (request.method() === 'GET' || !marker) return
-  const body = request.postData() ?? ''
-  if (!`${request.url()} ${body}`.includes(marker)) return
-  const path = new URL(request.url()).pathname
-  let privately = false
-  try {
-    privately = JSON.parse(body).incognito === true
-  } catch {}
-  if (!privately) leaks.push(`${request.method()} ${path} ${body.slice(0, 120)}`)
-})
+const writes = await sentBodies(context)
+let read = 0
+/** Judges what has been written since the last look. */
+function judge() {
+  for (const { method, path, body } of writes.slice(read)) {
+    if (!marker || !`${path} ${body}`.includes(marker)) continue
+    let privately = false
+    try {
+      privately = JSON.parse(body).incognito === true
+    } catch {}
+    if (!privately) leaks.push(`${method} ${path} ${body.slice(0, 120)}`)
+  }
+  read = writes.length
+}
 
 const incognito = () => page.locator('[data-incognito]').first()
 const composer = () => page.getByRole('textbox').first()
@@ -88,6 +92,9 @@ async function scenario(name, leave) {
   const other = await elsewhere(url)
   check(`${name}: a second tab shows none of it`, other.seen === 0, `${other.seen} places`)
   check(`${name}: Theorem stored none of it`, !other.stored)
+  judge()
+  // The private turn itself was seen, or the check below would be blind.
+  check(`${name}: the writes were read, the private turn among them`, writes.some((w) => w.path.endsWith('/messages') && w.body.includes(marker)))
   check(`${name}: no ordinary write held the words`, leaks.length === before, leaks.slice(before).join(' | '))
 }
 

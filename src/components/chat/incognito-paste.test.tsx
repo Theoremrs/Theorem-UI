@@ -195,3 +195,33 @@ test('selected text dropped on the composer in Incognito is never made a file', 
   expect(composer().attachments).toHaveLength(0)
   expect(uploads()).toHaveLength(0)
 })
+
+// What an editor that reads Markdown would otherwise rewrite.
+const AS_PASTED = [
+  'def serve(request):',
+  '    if request.ok:',
+  '        return 1  # done',
+  '',
+  '',
+  '* not a list',
+  '1) nor this',
+  '<div>kept</div> a_b_c **x** [y](z) \\n & &amp;',
+  '```',
+  'a fence of its own',
+  '```',
+  '\ttabbed',
+  '---',
+  ...Array.from({ length: PASTED_TEXT_MIN_LINES }, (_, n) => `zzpaste ${n}`),
+  'last line',
+].join('\n')
+
+test('what is sent for a long paste in Incognito is exactly what was pasted', async () => {
+  const { editor, sends, uploads, toggle } = await chat()
+  await toggle()
+  await paste(editor(), AS_PASTED)
+  await act(() => Bun.sleep(100))
+  await pressEnter(editor())
+  await waitFor(() => sends().length === 1)
+  expect(String(sends()[0]!.body!.text)).toContain(AS_PASTED)
+  expect(uploads()).toHaveLength(0)
+})

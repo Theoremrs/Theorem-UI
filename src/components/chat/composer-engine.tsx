@@ -853,9 +853,7 @@ export function ComposerEngine({
     }
     // A long paste into the message goes in as an attachment.
     if (!takes || !takesPastedText(composer.attachmentAccept)) return
-    // In a private chat a paste of any length stays text: an upload would
-    // outlive the session.
-    if (!isLongPaste(text) || isPrivateChat(aui.threadListItem.getState())) {
+    if (!isLongPaste(text)) {
       // A short paste is the editor's own text edit, at the caret.
       event.preventDefault()
       event.stopPropagation()
@@ -864,6 +862,12 @@ export function ComposerEngine({
     }
     event.preventDefault()
     event.stopPropagation()
+    // A private chat uploads nothing for a paste, which would outlive the
+    // session: it goes in the message, verbatim, as a code block.
+    if (isPrivateChat(aui.threadListItem.getState())) {
+      pasteCode({ language: 'text', text })
+      return
+    }
     const on = (event.target as Element).closest('[data-block-id]')
     if (on === null) {
       // Not over a block (the shell's padding): the text goes to the draft.
