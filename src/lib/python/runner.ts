@@ -1,9 +1,11 @@
-// SOURCING: a module Web Worker (Vite bundles `new Worker(new URL(…))`) and
-// json-rpc-2.0 over its port (sandbox/protocol.ts): the page's side of the
-// Python worker. A run past its time is stopped by ending the worker, since
-// Pyodide is interrupted from another thread only through a SharedArrayBuffer,
-// which needs a cross-origin-isolated page; the next run starts a new one.
+// SOURCING: a module Web Worker bundled into one script (vite-bundled-source.ts),
+// started on an origin of its own (frame.ts), and json-rpc-2.0 over the port it
+// is handed (sandbox/protocol.ts): the page's side of the Python worker. A run
+// past its time is stopped by ending the worker, since Pyodide is interrupted
+// from another thread only through a SharedArrayBuffer, which needs a
+// cross-origin-isolated page; the next run starts a new one.
 import { call, rpcOver } from '../blocks/sandbox/protocol'
+import { startIsolatedWorker } from './frame'
 import type { PythonRequest, PythonRunResult, PythonStream } from './runtime'
 
 export interface PythonWorkerMethods {
@@ -43,31 +45,50 @@ export interface PythonEngine {
   stop: () => void
 }
 
-/** The page's Python worker, started on first use. */
-export function workerEngine(): PythonEngine {
-  const worker = new Worker(new URL('./python.worker.ts', import.meta.url), {
-    type: 'module',
-    name: 'theorem-python',
-  })
-  const rpc = rpcOver(worker)
-  // A worker that cannot load, or throws outside a call, fails the run now
-  // rather than at its time limit.
-  worker.addEventListener('error', (event) => {
-    event.preventDefault()
-    rpc.rejectAllPendingRequests(
-      `The Python worker failed: ${event.message || 'it could not be loaded.'}`,
-    )
-  })
-  worker.addEventListener('messageerror', () =>
-    rpc.rejectAllPendingRequests(
-      'The Python worker sent a message that could not be read.',
-    ),
-  )
+/**
+ * The page's Python worker, started on first use. It runs the agent's code, so
+ * the page serves it one method, its output, and takes nothing else from it.
+ */
+export function workerEngine(
+  start: typeof startIsolatedWorker = startIsolatedWorker,
+): PythonEngine {
+  const channel = new MessageChannel()
+  const rpc = rpcOver(channel.port1)
   let onOutput: (stream: PythonStream, text: string) => void = () => {}
   rpc.addMethod('python.output', (params) => {
-    const { stream, text } = params as { stream: PythonStream; text: string }
-    onOutput(stream, text)
+    const { stream, text } = (params ?? {}) as Record<string, unknown>
+    if (
+      (stream === 'stdout' || stream === 'stderr') &&
+      typeof text === 'string'
+    )
+      onOutput(stream, text)
   })
+  // A worker that cannot load, or throws outside a call, fails the run now
+  // rather than at its time limit.
+  const failed = (message: string) =>
+    rpc.rejectAllPendingRequests(
+      `The Python worker failed: ${message || 'it could not be loaded.'}`,
+    )
+  // The worker's code is fetched on first use, not with the page. A call made
+  // before the worker listens waits on the port.
+  let end: (() => void) | undefined
+  let stopped = false
+  void import('./python.worker.ts?bundled')
+    .then(({ default: script }) => {
+      if (stopped) {
+        channel.port2.close()
+        return
+      }
+      end = start(script, channel.port2, failed)
+    })
+    .catch((error: unknown) => {
+      channel.port2.close()
+      if (!stopped) failed(error instanceof Error ? error.message : '')
+    })
+  channel.port1.onmessageerror = () =>
+    rpc.rejectAllPendingRequests(
+      'The Python worker sent a message that could not be read.',
+    )
   return {
     run: (request, output) => {
       onOutput = output
@@ -76,8 +97,10 @@ export function workerEngine(): PythonEngine {
       })
     },
     stop: () => {
+      stopped = true
       rpc.rejectAllPendingRequests('The Python worker was stopped.')
-      worker.terminate()
+      end?.()
+      channel.port1.close()
     },
   }
 }
