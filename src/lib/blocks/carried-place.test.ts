@@ -6,9 +6,9 @@ import type { PlaceView, SandboxMethods } from './sandbox/protocol'
 
 function peer(
   handlers: Partial<{
-    read: () => unknown
+    read: () => unknown | Promise<unknown>
     restore: (params: SandboxMethods['frame.restore_place']['params']) => void
-    focus: (params: SandboxMethods['frame.focus_place']['params']) => void
+    focus: () => void
   }>,
 ): FrameConnection {
   const channel = new MessageChannel()
@@ -17,7 +17,7 @@ function peer(
   serve<SandboxMethods, 'frame.read_place'>(
     frameRpc,
     'frame.read_place',
-    () => handlers.read?.() as PlaceView,
+    async () => (await handlers.read?.()) as PlaceView,
   )
   serve<SandboxMethods, 'frame.restore_place'>(
     frameRpc,
@@ -30,8 +30,8 @@ function peer(
   serve<SandboxMethods, 'frame.focus_place'>(
     frameRpc,
     'frame.focus_place',
-    (params) => {
-      handlers.focus?.(params)
+    () => {
+      handlers.focus?.()
       return null
     },
   )
@@ -40,7 +40,7 @@ function peer(
   } as FrameConnection
 }
 
-test('readPlace validates uncommitted and unsaved booleans on carried fields', async () => {
+test('readPlace validates uncommitted boolean on carried fields', async () => {
   const valid = peer({
     read: () => ({
       fields: [
@@ -50,7 +50,6 @@ test('readPlace validates uncommitted and unsaved booleans on carried fields', a
           changed: true,
           value: 'invoice 7',
           uncommitted: true,
-          unsaved: true,
         },
       ],
     }),
@@ -63,7 +62,6 @@ test('readPlace validates uncommitted and unsaved booleans on carried fields', a
         changed: true,
         value: 'invoice 7',
         uncommitted: true,
-        unsaved: true,
       },
     ],
   })
@@ -82,53 +80,52 @@ test('readPlace validates uncommitted and unsaved booleans on carried fields', a
     }),
   })
   expect(await readPlace(badUncommitted)).toBeUndefined()
-
-  const badUnsaved = peer({
-    read: () => ({
-      fields: [
-        {
-          keys: ['id:query'],
-          kind: 'input:text',
-          changed: true,
-          value: 'invoice 7',
-          unsaved: 1,
-        },
-      ],
-    }),
-  })
-  expect(await readPlace(badUnsaved)).toBeUndefined()
 })
 
-test('carryPlace marks standby restore and focusPlace passes the focus flag', async () => {
+test('carryPlace stops before writing when stop turns true mid-readPlace', async () => {
   const restored: Array<SandboxMethods['frame.restore_place']['params']> = []
-  const focused: Array<SandboxMethods['frame.focus_place']['params']> = []
+  let focused = 0
+  let releaseRead!: () => void
+  let stopped = false
   const from = peer({
-    read: () => ({
-      fields: [
-        {
-          keys: ['id:query'],
-          kind: 'input:text',
-          changed: true,
-          value: 'invoice 7',
-          uncommitted: true,
-          unsaved: true,
-        },
-      ],
-    }),
+    read: async () => {
+      await new Promise<void>((resolve) => {
+        releaseRead = resolve
+      })
+      return {
+        fields: [
+          {
+            keys: ['id:query'],
+            kind: 'input:text',
+            changed: true,
+            value: 'invoice 7',
+            uncommitted: true,
+          },
+        ],
+      }
+    },
   })
   const to = peer({
     restore: (params) => restored.push(params),
-    focus: (params) => focused.push(params),
+    focus: () => focused++,
   })
 
-  await carryPlace(from, to)
-  focusPlace(to, false)
-  focusPlace(to, true)
-  await new Promise((resolve) => setTimeout(resolve, 20))
+  const carry = carryPlace(from, to, undefined, () => stopped)
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  stopped = true
+  releaseRead()
+  await carry
+  expect(restored).toEqual([])
 
+  // Normal carry still works when not stopped.
+  stopped = false
+  const carry2 = carryPlace(from, to, undefined, () => stopped)
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  releaseRead()
+  await carry2
+  focusPlace(to)
+  await new Promise((resolve) => setTimeout(resolve, 20))
   expect(restored).toHaveLength(1)
-  expect(restored[0]?.standby).toBe(true)
   expect(restored[0]?.place.fields[0]?.uncommitted).toBe(true)
-  expect(restored[0]?.place.fields[0]?.unsaved).toBe(true)
-  expect(focused).toEqual([{ focus: false }, { focus: true }])
+  expect(focused).toBe(1)
 })

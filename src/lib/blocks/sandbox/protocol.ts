@@ -174,11 +174,12 @@ export interface FrameReadinessPolicy {
 }
 
 /**
- * Active pointer-drag or IME-composition lifecycle reported from inside an
- * iframe so the host can safely defer standby swaps across the iframe boundary.
+ * Active pointer-drag, IME-composition, or recent field-editing lifecycle
+ * reported from inside an iframe so the host can safely defer standby swaps
+ * across the iframe boundary.
  */
 export interface FrameInteractionState {
-  kind: 'pointer' | 'composition'
+  kind: 'pointer' | 'composition' | 'editing'
   active: boolean
 }
 
@@ -525,10 +526,8 @@ export interface PlaceField {
   focused?: boolean
   /** What it is shown with; a field shown with other words is left alone. */
   text?: string
-  /** Typed into without committing (`change`); restore fires `input` only. */
+  /** Whether the person typed into this field without committing (`change`) yet. */
   uncommitted?: boolean
-  /** Typed into within 5 s of reading; active frame replays `input` after hold. */
-  unsaved?: boolean
   selection?: {
     start: number
     end: number
@@ -671,11 +670,11 @@ export interface SandboxMethods {
    * once it is written or `within` ms have passed; nothing is written after.
    */
   'frame.restore_place': {
-    params: { place: PlaceView; before?: PlaceView; within?: number; standby?: boolean }
+    params: { place: PlaceView; before?: PlaceView; within?: number }
     result: null
   }
-  /** Marks the replacement active and focuses its field unless `focus` is false. */
-  'frame.focus_place': { params: { focus?: boolean }; result: null }
+  /** Puts the keyboard where it was, once the replacement has the page's focus. */
+  'frame.focus_place': { params: Record<string, never>; result: null }
   /** Export live simulation/procedural/camera state for standby replacement handoff. */
   'frame.export_state': {
     params: Record<string, never>
