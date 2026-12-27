@@ -191,6 +191,7 @@ export function DiscoveryPanel({
   })
   return (
     <SidePanel
+      item="ask"
       kind="Your history"
       label="Ask about your history"
       onClose={onClose}

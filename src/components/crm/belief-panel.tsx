@@ -323,7 +323,7 @@ function PanelNotices({
         <InlineBanner
           tone="error"
           action={
-            <Button size="xs" variant="outline" onClick={onRetry}>
+            <Button data-retry size="xs" variant="outline" onClick={onRetry}>
               Try again
             </Button>
           }
@@ -506,6 +506,7 @@ export function BeliefPanel({
   const present = !day
   return (
     <SidePanel
+      item={`belief:${issueKey}`}
       kind={kind}
       label={`Belief: ${kind}`}
       onClose={onClose}

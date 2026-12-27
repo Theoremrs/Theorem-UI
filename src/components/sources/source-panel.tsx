@@ -88,7 +88,13 @@ function SourceErrorList({
           <AlertCircle aria-hidden className="size-3.5 shrink-0" />
           <span className="flex-1">{err.message}</span>
           {err.retryRef && (
-            <Button size="xs" variant="ghost" disabled={busy} onClick={onRetry}>
+            <Button
+              data-retry
+              size="xs"
+              variant="ghost"
+              disabled={busy}
+              onClick={onRetry}
+            >
               Retry
             </Button>
           )}
@@ -306,6 +312,7 @@ export function SourcePanel({
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   return (
     <SidePanel
+      item={`source:${connectionId}`}
       actions={
         found && (
           <SourceMenu

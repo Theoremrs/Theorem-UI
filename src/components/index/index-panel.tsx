@@ -123,12 +123,17 @@ export function QuickSearch({ scope }: { scope: Scope }) {
         value={text}
         onChange={(event) => setText(event.target.value)}
         aria-label="Search the Index"
+        data-focus-key="search-field"
         placeholder="Search or ask"
       />
       {q && (
         <div className="flex flex-col pt-1">
           <Row
             onClick={() => {
+              // This row goes with the search; the field is what stays.
+              document
+                .querySelector<HTMLElement>('[data-focus-key="search-field"]')
+                ?.focus()
               memory.ask(q)
               // The question is in the panel now; the search does not repeat it.
               setText('')
@@ -295,7 +300,10 @@ function PolicyMenu() {
           sideOffset={4}
           className="z-50"
         >
-          <Popover.Popup ref={attachGlass} className={cn('w-72 p-3', glassClass)}>
+          <Popover.Popup
+            ref={attachGlass}
+            className={cn('w-72 p-3', glassClass)}
+          >
             <Popover.Title className="text-sm font-medium">
               What Theorem may change by itself
             </Popover.Title>
@@ -428,7 +436,8 @@ function WorkRows({ activeViewId }: { activeViewId: string | undefined }) {
       )}
       <Row
         active={
-          activeViewId === projects || parseWorkView(activeViewId)?.kind === 'project'
+          activeViewId === projects ||
+          parseWorkView(activeViewId)?.kind === 'project'
         }
         onClick={() => navigate.openView(projects, home)}
       >

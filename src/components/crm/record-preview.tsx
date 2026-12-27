@@ -8,6 +8,7 @@ import type { CrmRecord } from './api'
 import { useFieldBeliefs } from './field-beliefs'
 import { DocumentsAbout } from './documents-about'
 import { OftenOpenedWith } from './often-opened-with'
+import { useReturnFocus } from './focus-origin'
 import { useCrmNavigate, useMemoryNavigate } from './navigation'
 import { RecordMenu } from './record-menu'
 import type { CrmWrites } from './queries'
@@ -50,6 +51,8 @@ export function RecordPreview({
   const { openBelief } = useMemoryNavigate()
   const sources = useFieldBeliefs(record.id)
   const title = recordTitle(type, record)
+
+  useReturnFocus(`record:${record.id}`, panel)
 
   // Escape closes the preview, unless an editor inside it took the key.
   useEffect(() => {

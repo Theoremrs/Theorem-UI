@@ -212,7 +212,7 @@ function Failure({
       className="flex items-center gap-2 px-4 py-2 text-[13px] text-ink"
     >
       <span>{children}</span>
-      <Button size="xs" variant="outline" onClick={onRetry}>
+      <Button data-retry size="xs" variant="outline" onClick={onRetry}>
         Try again
       </Button>
     </div>

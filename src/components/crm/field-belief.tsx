@@ -82,6 +82,7 @@ export function WhyValue({
     <button
       type="button"
       aria-label={mark ? `${label}: ${mark}. Why` : `Why ${label}`}
+      data-focus-key={`why:${belief.issueKey}`}
       onClick={(event) => {
         event.stopPropagation()
         onOpen()

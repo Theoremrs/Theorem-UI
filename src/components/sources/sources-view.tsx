@@ -1,4 +1,5 @@
 // SOURCING: the CRM table frame (crm/table-frame, TanStack Table V9) after Twenty's record table, one row per connected source, opening in the side panel (./source-panel) and acted on by its menu (./source-menu); the stacked-card first run (./onboarding-card) around SourceSetupFlow; the archive sections (./archive-panel) in the view's options menu, in the app's Dialog; coss Menu; the ported Twenty InlineBanner and SkeletonLine; @tanstack/react-query over lib/theorem/memory
+import { useRef } from 'react'
 import { releaseUnder, useHeld } from '@/components/crm/held-state'
 import { useOnline } from '@/components/crm/use-online'
 import { useQueryClient } from '@tanstack/react-query'
@@ -23,6 +24,7 @@ import type { ReactNode } from 'react'
 import { MenuItem } from '@/components/coss/menu'
 import { formatDay } from '@/components/crm/belief-model'
 import { useCrmPanelItem, useMemoryNavigate } from '@/components/crm/navigation'
+import { useKeepFocus } from '@/components/crm/focus-origin'
 import { ListTable, PageHeader } from '@/components/crm/table-frame'
 import type { ListColumn } from '@/components/crm/table-frame'
 import { InlineBanner } from '@/components/crm/twenty/inline-banner'
@@ -489,7 +491,7 @@ function ListFailure({
         tone="error"
         action={
           absent ? undefined : (
-            <Button size="xs" variant="outline" onClick={onRetry}>
+            <Button data-retry size="xs" variant="outline" onClick={onRetry}>
               Try again
             </Button>
           )
@@ -657,6 +659,8 @@ function SourcesBody({
 }
 
 export function SourcesView({ request = '' }: { request?: string }) {
+  const section = useRef<HTMLElement>(null)
+  useKeepFocus(section)
   const { filter } = readRequest(request)
   const sources = useSources(filter)
   const adapters = useSourceAdapters()
@@ -674,6 +678,7 @@ export function SourcesView({ request = '' }: { request?: string }) {
 
   return (
     <section
+      ref={section}
       aria-label="Sources"
       className="flex h-full min-w-0 flex-col bg-background"
     >

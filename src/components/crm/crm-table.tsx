@@ -1315,6 +1315,7 @@ export function CrmTable({
                     <div
                       key={record.id}
                       role="row"
+                      data-focus-key={`row:${record.id}`}
                       aria-rowindex={row + 2}
                       aria-selected={isSelected}
                       aria-current={isPreviewed ? 'true' : undefined}

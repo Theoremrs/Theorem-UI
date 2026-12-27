@@ -11,7 +11,7 @@ import {
   Quote,
   Zap,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   Menu,
   MenuItem,
@@ -42,6 +42,7 @@ import {
   clearReceipts,
   useDecide,
 } from './review-decisions'
+import { useKeepFocus } from '@/components/crm/focus-origin'
 import { ListTable, PageHeader } from './table-frame'
 import type { ListColumn } from './table-frame'
 import { InlineBanner } from './twenty/inline-banner'
@@ -292,6 +293,8 @@ function useCorrectInRecord(openBelief: (issueKey: string) => void) {
 }
 
 export function ReviewView() {
+  const section = useRef<HTMLElement>(null)
+  useKeepFocus(section)
   const reviews = useReviews()
   const decide = useDecide()
   const online = useOnline()
@@ -324,6 +327,7 @@ export function ReviewView() {
 
   return (
     <section
+      ref={section}
       aria-label="Review queue"
       className="flex h-full min-w-0 flex-col bg-background"
     >
@@ -347,6 +351,7 @@ export function ReviewView() {
             tone="error"
             action={
               <Button
+                data-retry
                 size="xs"
                 variant="outline"
                 onClick={() => void reviews.refetch()}

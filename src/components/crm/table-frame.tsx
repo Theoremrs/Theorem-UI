@@ -463,6 +463,7 @@ function Row<T>({ row, drawing }: { row: T; drawing: Drawing<T> }) {
   const lit = open || marking?.selected.has(id) === true
   return (
     <tr
+      data-focus-key={`row:${id}`}
       aria-current={open ? 'true' : undefined}
       onClick={(event) => {
         if (!(event.target as HTMLElement).closest(OWN_CLICK)) onOpen?.(row)

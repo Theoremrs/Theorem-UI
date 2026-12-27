@@ -109,11 +109,7 @@ export function WhyPanel({ assessment }: { assessment: BeliefAssessmentView }) {
 
 export function UsesPanel({ uses }: { uses: readonly BeliefUse[] }) {
   if (!uses.length) {
-    return (
-      <p className="text-xs text-ink-muted">
-        Nothing has used this yet.
-      </p>
-    )
+    return <p className="text-xs text-ink-muted">Nothing has used this yet.</p>
   }
   return (
     <ul className="flex flex-col gap-2 text-xs">
@@ -135,9 +131,7 @@ export function UsesPanel({ uses }: { uses: readonly BeliefUse[] }) {
                 {USE_WORDS[use.targetKind]}
               </span>
             )}
-            {use.stale && (
-              <Tag tone="ochre">Used an earlier version</Tag>
-            )}
+            {use.stale && <Tag tone="ochre">Used an earlier version</Tag>}
           </div>
           <p className="text-ink-muted">{use.summary}</p>
           <span className="text-[11px] text-ink-faint tabular-nums">
@@ -201,6 +195,7 @@ export function HistoryPanel({
           Could not load belief history: {describeError(historyQuery.error)}
         </p>
         <Button
+          data-retry
           size="xs"
           variant="outline"
           onClick={() => void historyQuery.refetch()}
@@ -212,11 +207,7 @@ export function HistoryPanel({
   }
   const { episodes, receipts } = historyQuery.data
   if (!episodes.length && !receipts.length) {
-    return (
-      <p className="text-xs text-ink-muted">
-        No earlier values.
-      </p>
-    )
+    return <p className="text-xs text-ink-muted">No earlier values.</p>
   }
   return (
     <div className="flex flex-col gap-2 text-xs">
@@ -253,13 +244,8 @@ export function HistoryPanel({
   )
 }
 
-
 /** The dates a belief has been through, each under its own name. */
-export function DateRows({
-  assessment,
-}: {
-  assessment: BeliefAssessmentView
-}) {
+export function DateRows({ assessment }: { assessment: BeliefAssessmentView }) {
   const dates = extractBeliefDates(assessment.dates)
   const rows = [
     ...dates.rows,
