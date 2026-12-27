@@ -307,8 +307,7 @@ function Notice({
   )
   const hasNestedDependency = untrustedAsked.some(
     (entry) =>
-      isInside(entry.path, state.folder.path) &&
-      NEEDED.has(entry.reason ?? ''),
+      isInside(entry.path, state.folder.path) && NEEDED.has(entry.reason ?? ''),
   )
   const scopeOff = hasNestedDependency
     ? untrustedAsked.length === 1
