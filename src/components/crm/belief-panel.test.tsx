@@ -645,3 +645,25 @@ test('replies that used a belief are told apart by their time and the chat they 
   // The time of day is said, not only the day.
   expect(container.textContent).toMatch(/Dec 27, 2026(,| at) \d{1,2}:\d{2}/)
 })
+
+test('a correction being typed survives the panel being drawn again, and Cancel drops it', async () => {
+  stubTheorem(({ url }) =>
+    url.pathname.includes('/explain/')
+      ? sampleAssessment({ crmFieldRef: null })
+      : url.pathname.endsWith('/reviews')
+        ? { items: [] }
+        : undefined,
+  )
+  const typed = (root: ParentNode) => byLabel(root, 'Edit belief value') as HTMLInputElement | null
+  const first = await open()
+  await click(await waitFor(() => buttonNamed(first.container, 'Correct')))
+  await enter(typed(first.container)!, 'Monday')
+  await cleanup()
+
+  // Another width draws the panel afresh.
+  const again = await open()
+  await waitFor(() => typed(again.container)?.value === 'Monday')
+  await click(buttonNamed(again.container, 'Cancel')!)
+  await click(await waitFor(() => buttonNamed(again.container, 'Correct')))
+  expect(typed(again.container)!.value).toBe('Friday, Dec 4')
+})

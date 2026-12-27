@@ -12,6 +12,7 @@ import type {
   ReviewQueueItem,
 } from '@/lib/theorem/memory'
 import { describeDecisionError } from './belief-model'
+import { useHeld } from './held-state'
 import { answersFor } from './review-answers'
 import { reviewToasts } from './undo-toasts'
 import { hasStatus } from '@/lib/theorem/client'
@@ -221,7 +222,10 @@ function EditAnswer({
   busy,
   onSave,
   onCancel,
+  onType,
 }: {
+  /** For a caller that keeps what is typed while the form is not drawn. */
+  onType?: (value: string) => void
   initial: string
   busy: boolean
   onSave: (value: string) => void
@@ -235,7 +239,10 @@ function EditAnswer({
         aria-label="Edit belief value"
         className="min-w-44 flex-1"
         value={value}
-        onChange={(e) => setValue(e.target.value)}
+        onChange={(e) => {
+          setValue(e.target.value)
+          onType?.(e.target.value)
+        }}
       />
       <Button
         size="xs"
@@ -258,15 +265,20 @@ function EditAnswer({
 export function CorrectValue({ assessment }: { assessment: Answered['currentAssessment'] }) {
   const decide = useDecide()
   const online = useOnline()
-  const [editing, setEditing] = useState(false)
+  // What is being typed, held so that a change of width does not lose it.
+  const [typed, setTyped] = useHeld<string | undefined>(
+    `belief-correct:${assessment.issueKey}`,
+    undefined,
+  )
   return (
     <div className="flex flex-col items-start gap-2 px-4 pb-3 text-xs">
-      {editing ? (
+      {typed !== undefined ? (
         <EditAnswer
-          initial={assessment.displayValue}
+          initial={typed}
+          onType={setTyped}
           busy={decide.isPending || !online}
           onSave={(newValue) => {
-            setEditing(false)
+            setTyped(undefined)
             clearReceipts()
             decide.mutate({
               item: { issueKey: assessment.issueKey, currentAssessment: assessment },
@@ -275,10 +287,10 @@ export function CorrectValue({ assessment }: { assessment: Answered['currentAsse
               newValue,
             })
           }}
-          onCancel={() => setEditing(false)}
+          onCancel={() => setTyped(undefined)}
         />
       ) : (
-        <Button size="xs" variant="outline" disabled={!online} onClick={() => setEditing(true)}>
+        <Button size="xs" variant="outline" disabled={!online} onClick={() => setTyped(assessment.displayValue)}>
           Correct
         </Button>
       )}
