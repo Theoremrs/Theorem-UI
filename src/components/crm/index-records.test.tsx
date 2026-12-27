@@ -843,8 +843,8 @@ test('a record page has its properties, its changes and what it is tied to', asy
   const timeline = await waitFor(() =>
     container.querySelector('ol[aria-label="Changes, newest first"]'),
   )
-  expect(timeline.textContent).toContain(
-    'You changed Due from Wednesday to Friday',
+  await waitFor(() =>
+    timeline.textContent.includes('You changed Due from Wednesday to Friday'),
   )
   expect(timeline.textContent).not.toContain('revision')
 
