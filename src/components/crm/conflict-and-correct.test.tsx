@@ -107,6 +107,20 @@ test('a Yes the record has moved past shows both values and asks again', async (
   await waitFor(() => !buttonNamed(container, '“Glaze lead” is right'))
 })
 
+test('a choice between the record and the answer sends the record value untouched', async () => {
+  const seen = serve(42 as unknown as string)
+  const { container } = await mountWithRouter(() => (
+    <MemoryIndex view="default:review" />
+  ))
+  await click(
+    await waitFor(() => container.querySelector('[aria-label^="Yes:"]')),
+  )
+  await click(await waitFor(() => buttonNamed(container, '“42” is right')))
+  const decided = () => seen.filter((r) => r.url.pathname.endsWith('/decide'))
+  await waitFor(() => decided().length === 2)
+  expect(decided()[1]!.body).toMatchObject({ newValue: 42 })
+})
+
 test('Correct role goes to the record to edit that field', async () => {
   serve('Glaze lead')
   function Where() {

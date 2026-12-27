@@ -30,11 +30,18 @@ export function ConflictQuestion({
   const asked = currentAssessment.displayValue
   const held = record.data?.values[ref.field]
   const now = held === undefined ? undefined : formatBeliefValue(held)
-  const choose = (newValue: string) =>
+  const choose = (newValue: unknown) =>
     decide.mutate(
       { item: about, action: 'edit', newValue, allowPersonalization: false },
       { onSuccess: onDone },
     )
+  // One button where both read the same; each sends the value itself.
+  const choices: ReadonlyArray<readonly [string, unknown]> = [
+    ...(now === undefined ? [] : [[now, held] as const]),
+    ...(now === asked
+      ? []
+      : [[asked, currentAssessment.value ?? asked] as const]),
+  ]
   return (
     <span className="flex flex-col items-start gap-1 text-xs">
       <span id={id} role="alert" className="whitespace-normal text-ink">
@@ -45,15 +52,15 @@ export function ConflictQuestion({
       </span>
       {now !== undefined && (
         <span className="flex flex-wrap gap-1.5">
-          {[...new Set([now, asked])].map((value) => (
+          {choices.map(([label, value]) => (
             <Button
-              key={value}
+              key={label}
               size="xs"
               variant="outline"
               disabled={!online || decide.isPending}
               onClick={() => choose(value)}
             >
-              “{value}” is right
+              “{label}” is right
             </Button>
           ))}
         </span>

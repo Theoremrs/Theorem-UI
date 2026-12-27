@@ -138,7 +138,7 @@ export function CorrectionQuestion({
           currentAssessment: question.belief,
         },
         action,
-        newValue: String(question.value),
+        newValue: question.value,
         allowPersonalization: false,
         ...extra,
       },

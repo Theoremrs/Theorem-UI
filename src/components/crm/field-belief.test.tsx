@@ -7,10 +7,12 @@ import {
 } from '../../../test/blocks/render'
 import type { BeliefAssessmentView } from '@/lib/theorem/memory'
 import { fieldMark } from './belief-model'
+import { CorrectionQuestion, askAboutCorrection } from './field-belief'
 import { createFixtureServer, fixtureFetch } from './fixture'
 import {
   byLabel,
   enter,
+  mountWithRouter,
   problem,
   sampleAssessment,
   stubTheorem,
@@ -172,4 +174,29 @@ test('A3: a correction made in the field offers Undo with no panel open, and say
   await click(buttonNamed(container, 'It was always this')!)
   await waitFor(() => buttonNamed(document.body, 'Undo'))
   expect(document.body.textContent).toContain('The field you edited stays as it is')
+})
+
+test('the answer about a correction carries the value as the field holds it, not as text', async () => {
+  const seen = stubTheorem((request) =>
+    request.url.pathname.endsWith('/decide')
+      ? {
+          receipt: { receiptId: 'r', issueKey: 'issue:n', summary: 'ok' },
+          staleDraftIds: [],
+        }
+      : undefined,
+  )
+  askAboutCorrection('person:noor', 'seats', {
+    belief: belief({ issueKey: 'issue:n' }),
+    value: ['kiln', 'glaze'],
+  })
+  const { container } = await mountWithRouter(() => (
+    <CorrectionQuestion recordId="person:noor" fieldKey="seats" />
+  ))
+  await click(
+    await waitFor(() => buttonNamed(container, 'It was always this')),
+  )
+  await waitFor(() => decisions(seen).length === 1)
+  expect(decisions(seen)[0]!.body).toMatchObject({
+    newValue: ['kiln', 'glaze'],
+  })
 })

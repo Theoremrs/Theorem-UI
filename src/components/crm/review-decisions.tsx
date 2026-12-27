@@ -93,7 +93,8 @@ async function undo(queryClient: QueryClient) {
 
 interface DecideOptions {
   allowPersonalization: boolean
-  newValue?: string
+  /** As the record field holds it: a number stays a number, a list a list. */
+  newValue?: unknown
   effectiveFrom?: string
 }
 
