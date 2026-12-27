@@ -16,6 +16,7 @@
 //   POST /__standin/fail   {"match":"/reviews","status":503,"code":"…","title":"…","times":1,"method":"GET"}
 //   POST /__standin/local  {"available":false}   (a hosted server)
 //   POST /__standin/expire                        (every fork expires)
+//   POST /__standin/no-sources                    (an empty list: the first run)
 //   POST /__standin/reset                         (seed state, no failures)
 //   GET  /__standin/log
 import { createServer, request as forward } from 'node:http'
@@ -612,6 +613,7 @@ const read = async (req) => {
 
 function controlRoute(req, res, path, body) {
   if (path === '/__standin/reset') reset()
+  else if (path === '/__standin/no-sources') state.sources = []
   else if (path === '/__standin/local') state.local = body.available !== false
   else if (path === '/__standin/expire') for (const fork of state.forks.values()) fork.expiresAt = daysAgo(1)
   else if (path === '/__standin/fail') failures.push({ times: 1, ...body })
