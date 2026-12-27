@@ -13,7 +13,9 @@
 //   FILM_OUT=<folder> [FILM_QUALITY=draft|final] [FILM_CASES=S,T] [FILM_CLIP=20-22] \
 //   E2E_CHROMIUM=<chrome> node scripts/e2e/table-film.mjs
 //
-// FILM_OUT keeps the films, their sources, the run records and the screenshots.
+// FILM_OUT keeps the films, their sources, the run records and the screenshots. For a long
+// film, THEOREM_COMPUTE_HOME=<folder> keeps its frames, so a stopped one goes on from them,
+// and FILM_KEEP=1 keeps the engine's data.
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -35,6 +37,7 @@ const tools = Object.fromEntries(
     'THEOREM_FFMPEG',
     'THEOREM_FFPROBE',
     'THEOREM_NATIVE_CACHE',
+    'THEOREM_COMPUTE_HOME',
   ].flatMap((name) => (process.env[name] ? [[name, process.env[name]]] : [])),
 )
 const { startStack } = await import('./media-stack.mjs')
@@ -468,5 +471,5 @@ if (tools.THEOREM_BLENDER) {
 
 save('films.json', films)
 console.log(`\nfilms and sources in ${OUT}`)
-stack.finished()
+if (!process.env.FILM_KEEP) stack.finished()
 await finish()
