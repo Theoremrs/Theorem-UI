@@ -1,6 +1,7 @@
 // The boundary between the page and the Python worker. That a browser holds the
 // frame to it is scripts/e2e/python-isolation.mjs.
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, spyOn, test } from 'bun:test'
+import { bundledSource } from '../../../vite-bundled-source'
 import {
   FRAME_FAILED,
   FRAME_READY,
@@ -9,13 +10,15 @@ import {
   PYTHON_SANDBOX,
   startIsolatedWorker,
 } from './frame'
-import { workerEngine } from './runner'
+import { answerPythonRequest } from './operations'
+import { resetBrowserPython, runInBrowser, workerEngine } from './runner'
 import { rpcOver, serve } from '../blocks/sandbox/protocol'
 import type { PythonWorkerMethods } from './runner'
 
 const ends: Array<() => void> = []
 afterEach(() => {
   for (const end of ends.splice(0)) end()
+  resetBrowserPython()
 })
 
 /** A started frame, its window's posts caught in place of the browser's. */
@@ -40,6 +43,7 @@ test('the frame runs scripts on an origin of its own and nothing else', () => {
   expect(PYTHON_SANDBOX).toBe('allow-scripts')
   expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
   expect(frame.getAttribute('allow')).toBeNull()
+  expect(frame.referrerPolicy).toBe('no-referrer')
   expect(frame.hidden).toBe(true)
 })
 
@@ -63,12 +67,62 @@ test('only the frame can report that the worker failed', () => {
   expect(failures).toEqual(['no module worker', ''])
 })
 
-test('ending the worker removes its frame and stops listening', () => {
-  const { frame, says, failures, end } = started()
+test('ending the worker removes its frame, closes an untransferred port, and stops listening', () => {
+  const { frame, says, failures, end, port } = started()
+  const close = spyOn(port, 'close')
   end()
   expect(frame.isConnected).toBe(false)
+  expect(close).toHaveBeenCalledTimes(1)
   says({ type: FRAME_FAILED, message: 'late' }, frame.contentWindow)
   expect(failures).toEqual([])
+})
+
+test('a detached frame ignores messages with a null source', () => {
+  const { frame, posted, says, failures } = started()
+  frame.remove()
+  expect(frame.contentWindow).toBeNull()
+  says({ type: FRAME_FAILED, message: 'from-detached' }, null)
+  says({ type: FRAME_READY }, null)
+  expect(failures).toEqual([])
+  expect(posted).toEqual([])
+})
+
+test('a frame that never reports ready fails fast as unable to start, not a run timeout', async () => {
+  const channel = new MessageChannel()
+  const close = spyOn(channel.port2, 'close')
+  const failures: Array<string> = []
+  const end = startIsolatedWorker(
+    'the script',
+    channel.port2,
+    (message) => failures.push(message),
+    20,
+  )
+  ends.push(end)
+  const frame = [...document.querySelectorAll('iframe')].at(-1)!
+  await Bun.sleep(60)
+  expect(frame.isConnected).toBe(false)
+  expect(close).toHaveBeenCalledTimes(1)
+  expect(failures).toHaveLength(1)
+  expect(failures[0]).toContain('Python could not start')
+
+  const answer = await answerPythonRequest(
+    {
+      runId: 'run',
+      requestRef: 'ref-ready-timeout',
+      operation: 'python.run',
+      args: { code: '1', timeoutSeconds: 5 },
+      expectedRevision: 0,
+    },
+    (request, timeoutMs) =>
+      runInBrowser(request, timeoutMs, () =>
+        workerEngine((script, port, onFailure) =>
+          startIsolatedWorker(script, port, onFailure, 20),
+        ),
+      ),
+  )
+  expect(answer.outcome).toBe('failed')
+  expect(answer.reason).toContain('Python could not start')
+  expect(answer.reason).not.toContain('hosted computation')
 })
 
 /** The frame's script, with its globals stood in. */
@@ -105,6 +159,7 @@ test('the frame starts one module worker from a data: URL, for its parent only',
   expect(told).toEqual([{ type: FRAME_READY }])
   const data = { type: FRAME_START, script: 'run()' }
   send({ source: {}, data, ports: ['port'] })
+  send({ source: parent, data, ports: [] })
   expect(workers).toEqual([])
   send({ source: parent, data, ports: ['port'] })
   send({ source: parent, data, ports: ['other'] })
@@ -113,6 +168,32 @@ test('the frame starts one module worker from a data: URL, for its parent only',
   expect(worker?.url).toBe('data:text/javascript;charset=utf-8,run()')
   expect(worker?.type).toBe('module')
   expect(worker?.sent).toEqual([[null, ['port']]])
+})
+
+test('a synchronous Worker error in the frame does not allow a second start', () => {
+  let listen: (event: unknown) => void = () => {}
+  const told: Array<unknown> = []
+  let attempts = 0
+  const parent = { postMessage: (data: unknown) => told.push(data) }
+  class FailingWorker {
+    constructor() {
+      attempts += 1
+      throw new Error('blocked')
+    }
+  }
+  new Function('addEventListener', 'parent', 'Worker', FRAME_SCRIPT)(
+    (_: string, listener: typeof listen) => (listen = listener),
+    parent,
+    FailingWorker,
+  )
+  const data = { type: FRAME_START, script: 'run()' }
+  listen({ source: parent, data, ports: ['port-1'] })
+  listen({ source: parent, data, ports: ['port-2'] })
+  expect(attempts).toBe(1)
+  expect(told).toEqual([
+    { type: FRAME_READY },
+    { type: FRAME_FAILED, message: 'blocked' },
+  ])
 })
 
 /** An engine over a stand-in worker that answers on the port it is given. */
@@ -163,7 +244,7 @@ test('the page takes output from the worker, and only as text on a stream', asyn
 
 test('the page serves the worker nothing else', async () => {
   const { worker } = await engineWith()
-  expect(
+  await expect(
     worker.timeout(2000).request('python.run', {}, undefined),
   ).rejects.toThrow('Method not found')
 })
@@ -172,13 +253,68 @@ test('a run waiting on a worker that fails or is stopped is rejected', async () 
   const failing = await engineWith()
   const run = failing.engine.run({ code: '1' }, () => {})
   failing.fail('no module worker')
-  expect(run).rejects.toThrow('The Python worker failed: no module worker')
+  await expect(run).rejects.toThrow(
+    'The Python worker failed: no module worker',
+  )
+  expect(failing.ended()).toBe(1)
 
   const stopping = await engineWith()
   const other = stopping.engine.run({ code: '1' }, () => {})
   stopping.engine.stop()
-  expect(other).rejects.toThrow('The Python worker was stopped.')
+  await expect(other).rejects.toThrow('The Python worker was stopped.')
   expect(stopping.ended()).toBe(1)
+})
+
+test('a worker failure before a run is remembered, cleaned up, and rejects later runs', async () => {
+  const failing = await engineWith()
+  failing.fail('crashed on start')
+  expect(failing.ended()).toBe(1)
+  expect(failing.engine.failed?.()).toBe(true)
+  await expect(failing.engine.run({ code: '1' }, () => {})).rejects.toThrow(
+    'The Python worker failed: crashed on start',
+  )
+})
+
+test('a worker that fails between runs is cleaned up and the next run starts a fresh one', async () => {
+  const failures: Array<(message: string) => void> = []
+  let starts = 0
+  let endsCount = 0
+  const makeEngine = () =>
+    workerEngine((_script, port, onFailure) => {
+      starts += 1
+      const id = starts
+      failures.push(onFailure)
+      const worker = rpcOver(port)
+      serve<PythonWorkerMethods, 'python.run'>(worker, 'python.run', () =>
+        Promise.resolve({
+          value: { json: id },
+          figures: [],
+          files: [],
+          loaded: [],
+          python: '3',
+          pyodide: '314',
+          loadMs: 1,
+        }),
+      )
+      return () => {
+        endsCount += 1
+        port.close()
+      }
+    })
+
+  const first = await runInBrowser({ code: '1' }, 500, makeEngine)
+  expect(first.value).toEqual({ json: 1 })
+  expect(starts).toBe(1)
+
+  // Worker fails while idle between runs.
+  failures[0]!('worker exited')
+  expect(endsCount).toBe(1)
+
+  // Next run starts a fresh worker at once instead of timing out.
+  const second = await runInBrowser({ code: '2' }, 500, makeEngine)
+  expect(second.timedOut).toBeUndefined()
+  expect(second.value).toEqual({ json: 2 })
+  expect(starts).toBe(2)
 })
 
 test('an engine stopped before its code arrives starts no worker', async () => {
@@ -212,4 +348,20 @@ test('a run queued before the worker code arrives runs once it starts', async ()
   ends.push(() => engine.stop())
   const result = await engine.run({ code: '3 + 4' }, () => {})
   expect(result.value).toEqual({ json: 7 })
+})
+
+test('bundledSource returns an empty stub for server builds without bundling the worker', async () => {
+  const plugin = bundledSource()
+  const load = plugin.load as (
+    this: { environment?: { name: string } },
+    id: string,
+    options?: { ssr?: boolean },
+  ) => Promise<string | undefined>
+  const id = '\0theorem:bundled:/nonexistent/python.worker.ts?bundled'
+  expect(await load.call({ environment: { name: 'ssr' } }, id)).toBe(
+    'export default ""',
+  )
+  expect(
+    await load.call({ environment: { name: 'client' } }, id, { ssr: true }),
+  ).toBe('export default ""')
 })

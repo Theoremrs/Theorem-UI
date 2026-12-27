@@ -94,7 +94,7 @@ test('an engine that fails is stopped and the error passes on', async () => {
     run: () => Promise.reject(new Error('Pyodide did not load')),
     stop: () => stopped.push(true),
   }
-  expect(runInBrowser({ code: 'a' }, 1000, () => failing)).rejects.toThrow(
+  await expect(runInBrowser({ code: 'a' }, 1000, () => failing)).rejects.toThrow(
     'Pyodide did not load',
   )
   await Bun.sleep(0)

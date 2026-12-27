@@ -23,8 +23,11 @@ export function bundledSource(): Plugin {
       // Named without its extension, so no other plugin reads it as TypeScript.
       if (found) return `${PREFIX}${found.id}${QUERY}`
     },
-    async load(id) {
+    async load(id, options) {
       if (!id.startsWith(PREFIX)) return
+      // Non-client (SSR/Worker) builds never start the browser worker.
+      if (options?.ssr || this.environment.name !== 'client')
+        return 'export default ""'
       const result = await esbuild.build({
         entryPoints: [id.slice(PREFIX.length, -QUERY.length)],
         bundle: true,

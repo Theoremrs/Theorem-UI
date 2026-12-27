@@ -16,12 +16,21 @@ export const FRAME_READY = 'theorem:python-ready'
 export const FRAME_START = 'theorem:python-start'
 export const FRAME_FAILED = 'theorem:python-failed'
 
+/**
+ * How long the hidden srcdoc frame has to post `FRAME_READY`. Normally under
+ * 50 ms; 10 s leaves ample room for a slow machine while failing well before
+ * a run's own time limit.
+ */
+export const FRAME_READY_TIMEOUT_MS = 10_000
+
 /** What the frame runs: it starts the worker once, with the script and port its parent sends. */
 export const FRAME_SCRIPT = `
+let started = false
 let worker
 const failed = (message) => parent.postMessage({ type: '${FRAME_FAILED}', message }, '*')
 addEventListener('message', (event) => {
-  if (worker || event.source !== parent || event.data?.type !== '${FRAME_START}') return
+  if (started || event.source !== parent || event.data?.type !== '${FRAME_START}' || !event.ports[0]) return
+  started = true
   try {
     worker = new Worker('data:text/javascript;charset=utf-8,' + encodeURIComponent(event.data.script), { type: 'module', name: 'theorem-python' })
     worker.onerror = (error) => {
@@ -44,29 +53,47 @@ export function startIsolatedWorker(
   script: string,
   port: MessagePort,
   onFailure: (message: string) => void,
+  readyTimeoutMs = FRAME_READY_TIMEOUT_MS,
 ): () => void {
   const frame = document.createElement('iframe')
   frame.setAttribute('sandbox', PYTHON_SANDBOX)
+  frame.referrerPolicy = 'no-referrer'
   frame.hidden = true
   frame.srcdoc = `<!doctype html><meta charset="utf-8"><script>${FRAME_SCRIPT}</script>`
   let started = false
+  let closed = false
+  const cleanup = () => {
+    if (closed) return
+    closed = true
+    clearTimeout(readyTimer)
+    window.removeEventListener('message', heard)
+    if (!started) port.close()
+    frame.remove()
+  }
   const heard = (event: MessageEvent) => {
-    // Another window's word is not the frame's.
-    if (event.source !== frame.contentWindow) return
+    // Another window's word, or a detached frame's null window, is not the frame's.
+    if (!frame.contentWindow || event.source !== frame.contentWindow) return
     const data = event.data as { type?: unknown; message?: unknown } | null
     if (data?.type === FRAME_READY && !started) {
       started = true
+      clearTimeout(readyTimer)
       // The frame's origin is opaque, so no narrower target exists.
-      frame.contentWindow?.postMessage({ type: FRAME_START, script }, '*', [
+      frame.contentWindow.postMessage({ type: FRAME_START, script }, '*', [
         port,
       ])
-    } else if (data?.type === FRAME_FAILED)
+    } else if (data?.type === FRAME_FAILED) {
+      clearTimeout(readyTimer)
       onFailure(typeof data.message === 'string' ? data.message : '')
+    }
   }
+  const readyTimer = setTimeout(() => {
+    if (started || closed) return
+    cleanup()
+    onFailure(
+      'Python could not start: the isolated frame did not become ready.',
+    )
+  }, readyTimeoutMs)
   window.addEventListener('message', heard)
   document.body.append(frame)
-  return () => {
-    window.removeEventListener('message', heard)
-    frame.remove()
-  }
+  return cleanup
 }

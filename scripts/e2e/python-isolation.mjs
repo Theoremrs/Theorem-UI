@@ -43,7 +43,10 @@ const check = (name, pass, detail) => {
 }
 
 const browser = await { chromium, firefox }[browserName].launch({
-  executablePath: process.env.E2E_CHROMIUM || undefined,
+  executablePath:
+    browserName === 'chromium'
+      ? process.env.E2E_CHROMIUM || undefined
+      : undefined,
 })
 const page = await browser.newPage()
 page.on('pageerror', (error) => console.log(`  [page error] ${error.message}`))
@@ -130,7 +133,16 @@ await page.evaluate(async () => {
   window.heard = []
   new BroadcastChannel('account').onmessage = (event) =>
     window.heard.push(event.data)
+  // Self-test the BroadcastChannel listener before probing the worker.
+  const selfChannel = new BroadcastChannel('account')
+  selfChannel.postMessage('from-page')
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  selfChannel.close()
+  window.selfBroadcastOk = window.heard.includes('from-page')
+  window.heard.length = 0
 })
+const selfBroadcastOk = await page.evaluate(() => window.selfBroadcastOk)
+check('the page receives its own BroadcastChannel messages', selfBroadcastOk)
 const who = await page.evaluate(
   async () => (await (await fetch('/api/probe/whoami?via=page')).json()).who,
 )
@@ -269,7 +281,10 @@ check(
   stopped.result?.timedOut === true && stopped.result.stdout.includes('tick'),
   stopped.result?.error ?? stopped.reason,
 )
-check('a stopped run does nothing more', settled === ticks, { settled, ticks })
+check('a stopped run does nothing more', ticks > 0 && settled === ticks, {
+  settled,
+  ticks,
+})
 const after = await python({ code: '"again"' })
 check(
   'the next run starts a new Python',

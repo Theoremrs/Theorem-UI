@@ -43,6 +43,8 @@ export interface PythonEngine {
     onOutput: (stream: PythonStream, text: string) => void,
   ) => Promise<PythonWorkerMethods['python.run']['result']>
   stop: () => void
+  /** True once the worker has failed and been torn down, even between runs. */
+  failed?: () => boolean
 }
 
 /**
@@ -63,45 +65,65 @@ export function workerEngine(
     )
       onOutput(stream, text)
   })
-  // A worker that cannot load, or throws outside a call, fails the run now
-  // rather than at its time limit.
-  const failed = (message: string) =>
-    rpc.rejectAllPendingRequests(
-      `The Python worker failed: ${message || 'it could not be loaded.'}`,
-    )
-  // The worker's code is fetched on first use, not with the page. A call made
-  // before the worker listens waits on the port.
+  // A worker that cannot load, or throws outside a call, fails and cleans up
+  // now rather than hanging a later run until its time limit.
   let end: (() => void) | undefined
   let stopped = false
+  let failure: string | undefined
+  const isClosed = () => stopped || Boolean(failure)
+  const teardown = () => {
+    const stopWorker = end
+    end = undefined
+    if (stopWorker) stopWorker()
+    else channel.port2.close()
+    channel.port1.close()
+  }
+  const fail = (reason: string) => {
+    if (isClosed()) return
+    failure = reason
+    teardown()
+    rpc.rejectAllPendingRequests(reason)
+  }
+  const failed = (message: string) =>
+    fail(`The Python worker failed: ${message || 'it could not be loaded.'}`)
+  // The worker's code is fetched on first use, not with the page. A call made
+  // before the worker listens waits on the port.
   void import('./python.worker.ts?bundled')
     .then(({ default: script }) => {
-      if (stopped) {
+      if (isClosed()) {
         channel.port2.close()
         return
       }
-      end = start(script, channel.port2, failed)
+      const stopWorker = start(script, channel.port2, failed)
+      if (isClosed()) stopWorker()
+      else end = stopWorker
     })
     .catch((error: unknown) => {
-      channel.port2.close()
-      if (!stopped) failed(error instanceof Error ? error.message : '')
+      if (isClosed()) {
+        channel.port2.close()
+        return
+      }
+      failed(error instanceof Error ? error.message : '')
     })
   channel.port1.onmessageerror = () =>
-    rpc.rejectAllPendingRequests(
-      'The Python worker sent a message that could not be read.',
-    )
+    fail('The Python worker sent a message that could not be read.')
   return {
     run: (request, output) => {
+      if (stopped)
+        return Promise.reject(new Error('The Python worker was stopped.'))
+      if (failure) return Promise.reject(new Error(failure))
       onOutput = output
       return call<PythonWorkerMethods, 'python.run'>(rpc, 'python.run', {
         request,
       })
     },
     stop: () => {
+      if (stopped) return
       stopped = true
       rpc.rejectAllPendingRequests('The Python worker was stopped.')
-      end?.()
-      channel.port1.close()
+      teardown()
     },
+    failed: () => Boolean(failure),
   }
 }
 
@@ -128,6 +150,10 @@ export function runInBrowser(
   start: () => PythonEngine = workerEngine,
 ): Promise<BrowserPythonOutcome> {
   const turn = queue.then(async (): Promise<BrowserPythonOutcome> => {
+    if (engine?.failed?.()) {
+      engine.stop()
+      engine = null
+    }
     const current = (engine ??= start())
     const output: Record<PythonStream, string> = { stdout: '', stderr: '' }
     const streams = () => ({

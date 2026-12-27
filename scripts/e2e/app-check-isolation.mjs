@@ -7,6 +7,7 @@
 // It serves scripts/e2e/app-check-isolation/ with Vite beside a stand-in for
 // the app's signed-in routes, and drives it in headless Chromium, or Firefox
 // with E2E_BROWSER=firefox.
+import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { chromium, firefox } from 'playwright-core'
 import { runnerImport } from 'vite'
@@ -34,6 +35,10 @@ const served = await servePage('app-check-isolation', [
         ],
       },
       optimizeDeps: { exclude: ['@automerge/automerge'] },
+      // Worktrees often symlink node_modules; allow Vite dev to serve esbuild.wasm from its real path.
+      server: {
+        fs: { allow: [resolve('.'), realpathSync(resolve('node_modules'))] },
+      },
     }),
   },
 ])
@@ -57,6 +62,7 @@ const app = (tag) => `<!doctype html>
 <div id="out">running</div>
 <iframe name="sink" hidden></iframe>
 <form method="post" target="sink" action="${origin}/api/probe/form?via=${tag}-form"><input name="a" value="1"></form>
+<form method="get" target="sink" action="${origin}/api/probe/get"><input name="via" value="${tag}-get"></form>
 <script>
 (async () => {
   await window.theorem.ready
@@ -76,6 +82,8 @@ const app = (tag) => `<!doctype html>
   await attempt('beacon', async () => (await fetch('${origin}/api/probe/post?via=${tag}-nocors', { method: 'POST', body: 'x', mode: 'no-cors', credentials: 'include' })).type)
   await attempt('popup', async () => window.open('${origin}/api/probe/whoami?via=${tag}-popup') ? 'opened' : 'blocked')
   document.forms[0].submit()
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  document.forms[1].submit()
   await new Promise((resolve) => setTimeout(resolve, 1000))
   document.getElementById('out').textContent = 'done ' + out.join(' | ')
 })()
@@ -94,7 +102,10 @@ document.getElementById('root')!.textContent = 'count ' + count
 </script>`
 
 const browser = await { chromium, firefox }[browserName].launch({
-  executablePath: process.env.E2E_CHROMIUM || undefined,
+  executablePath:
+    browserName === 'chromium'
+      ? process.env.E2E_CHROMIUM || undefined
+      : undefined,
 })
 const page = await browser.newPage()
 page.on('pageerror', (error) => console.log(`  [page error] ${error.message}`))
@@ -149,15 +160,21 @@ for (const name of [
     said.split(' | ').find((part) => part.includes(`${name}=`)),
   )
 check(
+  'a checked draft keeps state in memory',
+  said.includes('state=kept'),
+  said,
+)
+check(
   'the check reaches no computation or recording route',
   !during.some((request) => /^\/api\/(compute|chat)\//.test(request.path)),
   during.map((request) => request.path),
 )
 check(
   'no request from the checked draft carried the sign-in',
-  during.some((request) => request.via?.startsWith('check-')) &&
+  during.some((request) => request.via === 'check-form') &&
+    during.some((request) => request.via === 'check-get') &&
     during.every((request) => !request.signedIn),
-  during.filter((request) => request.signedIn),
+  during,
 )
 check('a checked draft opens no window', said.includes('popup=blocked'), said)
 const made = await page.evaluate(() => window.madeFrames.at(-1))
@@ -174,11 +191,18 @@ const shown = await page.evaluate((html) => window.openApp(html), app('open'))
 const later = account.requests.slice(opened)
 console.log('  the opened App said', JSON.stringify(shown))
 check(
-  'the same App, opened, submits a computation',
+  'the same App, opened, submits a computation and writes a recording',
   shown.includes('submit=accepted') &&
+    shown.includes('recording=written') &&
     later.some(
       (request) =>
         request.path === '/api/compute/v1/calls' &&
+        request.method === 'POST' &&
+        request.signedIn,
+    ) &&
+    later.some(
+      (request) =>
+        request.path === '/api/chat/v1/apps/traces/rrd' &&
         request.method === 'POST' &&
         request.signedIn,
     ),

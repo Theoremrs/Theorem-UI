@@ -23,6 +23,9 @@ function answer(port: MessagePort) {
       python: py.runPython('import sys; sys.version.split()[0]') as string,
     }),
   )
+  // Rejection is surfaced by `await python` inside `python.run`; avoid an
+  // unhandled rejection if `loadPyodide` fails before a run arrives.
+  void python.catch(() => {})
 
   serve<PythonWorkerMethods, 'python.run'>(
     rpc,

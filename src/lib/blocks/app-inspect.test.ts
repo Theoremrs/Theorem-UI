@@ -3,6 +3,7 @@
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import { connectAppFrame } from '../../../test/blocks/app-frame'
 import { inspectApp } from './app-inspect'
+import { CHECK_SANDBOX } from './executor'
 import * as hosted from './hosted-app'
 import { call, serve } from './sandbox/protocol'
 import type { PageMethods, SandboxMethods } from './sandbox/protocol'
@@ -63,4 +64,52 @@ test('a notebook run ends once every cell has settled, and says how each did', a
   expect(result.cells).toEqual({ ready: ['rent'], failed: ['share'], pending: [] })
   expect(result.ranMs).toBeLessThan(5000)
   expect(result.rendered?.text).toBe('Rents')
+})
+
+test('inspectApp runs the App in a sealed frame and refuses computation and recording', async () => {
+  const page = spyOn(hosted, 'hostedAppDocument').mockImplementation(
+    async () => PAGE,
+  )
+  try {
+    const inspection = inspectApp(PAGE, { runMs: 100 })
+    const connected = await connectAppFrame(document.body)
+    const frame = document.body.querySelector('iframe')!
+    expect(frame.getAttribute('sandbox')).toBe(CHECK_SANDBOX)
+    expect(frame.getAttribute('allow')).toBe('autoplay')
+    expect(frame.referrerPolicy).toBe('no-referrer')
+    expect(frame.inert).toBe(true)
+
+    serve<SandboxMethods, 'frame.look'>(
+      connected.rpc,
+      'frame.look',
+      async () => ({
+        html: '<p>Rents</p>',
+        outline: 'paragraph "Rents"',
+      }),
+    )
+
+    await expect(
+      call<PageMethods, 'compute.call'>(connected.rpc, 'compute.call', {
+        request: { action: 'run' },
+      }),
+    ).rejects.toThrow('being checked')
+    await expect(
+      call<PageMethods, 'compute.output'>(connected.rpc, 'compute.output', {
+        job: 'job-1',
+        name: 'out',
+      }),
+    ).rejects.toThrow('being checked')
+    await expect(
+      call<PageMethods, 'trace.recording'>(connected.rpc, 'trace.recording', {
+        recordingId: 'r1',
+        frames: [],
+      }),
+    ).rejects.toThrow('being checked')
+
+    const result = await inspection
+    connected.close()
+    expect(result.started).toBe(true)
+  } finally {
+    page.mockRestore()
+  }
 })
