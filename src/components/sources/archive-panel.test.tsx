@@ -12,10 +12,7 @@ import {
   mountWithRouter,
   stubTheorem,
 } from '../crm/memory-test-kit'
-import {
-  ExportArchiveSection,
-  RestoreArchiveSection,
-} from './archive-panel'
+import { ExportArchiveSection, RestoreArchiveSection } from './archive-panel'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -99,7 +96,12 @@ test('E-11: restore picks a file, previews the remap and collisions, and restore
   const seen = stubTheorem(({ url }) => {
     if (url.pathname.endsWith('/archive/preview')) return staged
     if (url.pathname.endsWith('/archive/restore'))
-      return { restoredRevisions: 5, skippedNewerLocal: 2, preservedDeletions: 1, grantsRestored: 0 }
+      return {
+        restoredRevisions: 5,
+        skippedNewerLocal: 2,
+        preservedDeletions: 1,
+        grantsRestored: 0,
+      }
     return undefined
   })
   const { container } = await mountWithRouter(() => <ArchiveSections />)
@@ -124,16 +126,22 @@ test('E-11: restore picks a file, previews the remap and collisions, and restore
   expect(container.textContent).toContain('stay as they are now')
 
   // Nothing is restored until it is confirmed.
-  expect(seen.some((r) => r.url.pathname.endsWith('/archive/restore'))).toBe(false)
+  expect(seen.some((r) => r.url.pathname.endsWith('/archive/restore'))).toBe(
+    false,
+  )
   expect(buttonNamed(container, 'Restore archive')!.disabled).toBe(true)
   await click(container.querySelector('[aria-label^="Confirm"]')!)
   await click(buttonNamed(container, 'Restore archive')!)
   await waitFor(() => container.textContent.includes('Restored 5 revisions'))
-  expect(seen.find((r) => r.url.pathname.endsWith('/archive/restore'))!.body).toMatchObject({
+  expect(
+    seen.find((r) => r.url.pathname.endsWith('/archive/restore'))!.body,
+  ).toMatchObject({
     stagingId: 'stage:1',
     confirmPrincipalRemap: true,
   })
-  expect(container.textContent).toContain('No sharing permissions were restored')
+  expect(container.textContent).toContain(
+    'No sharing permissions were restored',
+  )
 })
 
 test('an export leaves raw source payloads out unless the person includes them', async () => {
@@ -143,7 +151,8 @@ test('an export leaves raw source payloads out unless the person includes them',
       : undefined,
   )
   const { container } = await mountWithRouter(() => <ArchiveSections />)
-  const exports = () => seen.filter((r) => r.url.pathname.endsWith('/archive/export'))
+  const exports = () =>
+    seen.filter((r) => r.url.pathname.endsWith('/archive/export'))
   await click(buttonNamed(container, 'Export memory')!)
   await waitFor(() => exports().length === 1)
   expect(exports()[0]!.body!.includeRawPayloads).toBe(false)
@@ -186,9 +195,14 @@ test('A4: a changed choice takes the ready file away, and the file says what it 
   expect(container.textContent).toContain('Unencrypted')
   expect(container.textContent).toContain('References only')
   await click(buttonNamed(container, 'Download archive')!)
-  expect(saved[0]).toBe('theorem-memory-archive.v1-references-unencrypted.archive')
+  expect(saved[0]).toBe(
+    'theorem-memory-archive.v1-references-unencrypted.archive',
+  )
 
-  await enter(byLabel(container, 'Export encryption passphrase')!, 'correct horse')
+  await enter(
+    byLabel(container, 'Export encryption passphrase')!,
+    'correct horse',
+  )
   expect(buttonNamed(container, 'Download archive')).toBeUndefined()
   await exportNow()
   expect(container.textContent).toContain('Encrypted')
@@ -204,13 +218,21 @@ test('A12: a restore shows which account and how much comes in, and is retired o
   stubTheorem(({ url }) => {
     if (url.pathname.endsWith('/archive/preview')) return staged
     if (url.pathname.endsWith('/archive/restore'))
-      return { restoredRevisions: 1, skippedNewerLocal: 0, preservedDeletions: 1, grantsRestored: 0 }
+      return {
+        restoredRevisions: 1,
+        skippedNewerLocal: 0,
+        preservedDeletions: 1,
+        grantsRestored: 0,
+      }
     return undefined
   })
   const { container } = await mountWithRouter(() => <RestoreArchiveSection />)
   const input = byLabel(container, 'Archive file')!
   await act(async () => {
-    Object.defineProperty(input, 'files', { value: [new File([BYTES], 'm.archive')], configurable: true })
+    Object.defineProperty(input, 'files', {
+      value: [new File([BYTES], 'm.archive')],
+      configurable: true,
+    })
     input.dispatchEvent(new Event('change', { bubbles: true }))
   })
   await waitFor(() => !buttonNamed(container, 'Preview restore')!.disabled)
@@ -224,4 +246,105 @@ test('A12: a restore shows which account and how much comes in, and is retired o
   await waitFor(() => container.textContent.includes('Restored 1 revision ·'))
   expect(container.textContent).toContain('kept 1 deletion.')
   expect(buttonNamed(container, 'Restore archive')).toBeUndefined()
+})
+
+async function choose(container: HTMLElement, file: File) {
+  const input = byLabel(container, 'Archive file')!
+  await act(async () => {
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  // An empty file has nothing to preview.
+  if (file.size)
+    await waitFor(() => !buttonNamed(container, 'Preview restore')!.disabled)
+}
+
+/** A preview route that answers only when the test says so, oldest first. */
+function heldPreviews() {
+  const waiting: Array<(value: object) => void> = []
+  const seen = stubTheorem(({ url }) =>
+    url.pathname.endsWith('/archive/preview')
+      ? new Promise<object>((resolve) => waiting.push(resolve))
+      : undefined,
+  )
+  return { seen, waiting }
+}
+
+const settle = () =>
+  act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)))
+
+test('a preview that answers after another file was chosen is ignored', async () => {
+  const { waiting } = heldPreviews()
+  const { container } = await mountWithRouter(() => <ArchiveSections />)
+  await choose(container, new File([BYTES], 'first.archive'))
+  await click(buttonNamed(container, 'Preview restore')!)
+  await waitFor(() => waiting.length === 1)
+  await choose(container, new File([], 'different-empty.archive'))
+  waiting[0]!(staged)
+  await settle()
+
+  expect(container.textContent).toContain('different-empty.archive')
+  expect(container.textContent).not.toContain('Integrity verified')
+  expect(buttonNamed(container, 'Restore archive')).toBeUndefined()
+})
+
+test('a second file can be previewed while the first is still being checked, and only its answer shows', async () => {
+  const { waiting } = heldPreviews()
+  const { container } = await mountWithRouter(() => <ArchiveSections />)
+  await choose(container, new File([BYTES], 'first.archive'))
+  await click(buttonNamed(container, 'Preview restore')!)
+  await waitFor(() => waiting.length === 1)
+  await choose(container, new File([BYTES], 'second.archive'))
+  await click(buttonNamed(container, 'Preview restore')!)
+  await waitFor(() => waiting.length === 2)
+  waiting[1]!({ ...staged, counts: { claims: 9 } })
+  await waitFor(() => container.textContent.includes('9 claims'))
+  waiting[0]!(staged)
+  await settle()
+  expect(container.textContent).toContain('9 claims')
+  expect(container.textContent).not.toContain('3 claims')
+})
+
+test('changing the passphrase drops the preview and its confirmation', async () => {
+  stubTheorem(({ url }) =>
+    url.pathname.endsWith('/archive/preview') ? staged : undefined,
+  )
+  const { container } = await mountWithRouter(() => <ArchiveSections />)
+  await choose(container, new File([BYTES], 'memory.archive'))
+  await click(buttonNamed(container, 'Preview restore')!)
+  await waitFor(() => container.textContent.includes('Integrity verified'))
+  await click(container.querySelector('[aria-label^="Confirm"]')!)
+
+  const passphrase = byLabel(container, 'Restore passphrase')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )!.set!.call(passphrase, 'x')
+    passphrase.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(container.textContent).not.toContain('Integrity verified')
+  expect(buttonNamed(container, 'Restore archive')).toBeUndefined()
+})
+
+test('an archive over the limit says what the limit is', async () => {
+  stubTheorem(({ url }) =>
+    url.pathname.endsWith('/archive/preview')
+      ? Response.json(
+          {
+            title: 'Archive too large',
+            code: 'archive_too_large',
+            limitBytes: 64_000_000,
+          },
+          { status: 413 },
+        )
+      : undefined,
+  )
+  const { container } = await mountWithRouter(() => <ArchiveSections />)
+  await choose(container, new File([BYTES], 'memory.archive'))
+  await click(buttonNamed(container, 'Preview restore')!)
+  await waitFor(() => container.querySelector('[role="alert"]'))
+  expect(container.textContent).toContain(
+    'This archive is larger than the 64 MB this server takes.',
+  )
 })

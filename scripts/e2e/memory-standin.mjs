@@ -38,13 +38,13 @@ const daysAgo = (days) => new Date(Date.now() - days * 86_400_000).toISOString()
 const later = (hours) => new Date(Date.now() + hours * 3_600_000).toISOString()
 
 class Problem extends Error {
-  constructor(status, code, title) {
+  constructor(status, code, title, extra) {
     super(title)
-    Object.assign(this, { status, code })
+    Object.assign(this, { status, code, extra })
   }
 }
-const refuse = (status, code, title) => {
-  throw new Problem(status, code, title)
+const refuse = (status, code, title, extra) => {
+  throw new Problem(status, code, title, extra)
 }
 
 /* ------------------------------------------------------------------- seed */
@@ -523,7 +523,11 @@ function exportArchive(body) {
   }
 }
 
+const ARCHIVE_LIMIT = 1_000_000
+
 function previewArchive({ archiveBase64 }) {
+  if (Buffer.byteLength(archiveBase64, 'base64') > ARCHIVE_LIMIT)
+    refuse(413, 'archive_too_large', 'Archive too large', { limitBytes: ARCHIVE_LIMIT })
   if (!Buffer.from(archiveBase64, 'base64').toString().includes('"standin"')) refuse(422, 'invalid_archive', 'That file is not a memory archive')
   const stagingId = `staging:${randomUUID().slice(0, 8)}`
   state.staging.set(stagingId, true)
@@ -691,7 +695,7 @@ createServer(async (req, res) => {
     if (log.length > 500) log.shift()
     send(res, 200, memory(req.method, url, body))
   } catch (error) {
-    if (error instanceof Problem) return send(res, error.status, { code: error.code, title: error.message })
+    if (error instanceof Problem) return send(res, error.status, { code: error.code, title: error.message, ...error.extra })
     console.error(error)
     send(res, 500, { title: 'The stand-in failed' })
   }

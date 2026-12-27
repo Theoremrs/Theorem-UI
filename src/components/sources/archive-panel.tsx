@@ -1,12 +1,14 @@
 // SOURCING: SPEC §3.5 & M13 one-file portable memory export and staged restore with explicit principal remapping & collision preview
 import { useMutation } from '@tanstack/react-query'
 import { Download, Lock, Upload } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Input } from '@/components/coss/input'
 import { Button } from '@/components/ui/button'
 import { describeError } from '@/lib/theorem/client'
+import { TheoremError } from '@theoremharness/sdk'
+import prettyBytes from 'pretty-bytes'
 import { fromBase64, toBase64 } from '@/lib/sync/base64'
 import {
   exportMemoryArchive,
@@ -154,32 +156,116 @@ function useArchiveFile(onChange: () => void) {
   const [archiveBase64, setArchiveBase64] = useState('')
   const [fileName, setFileName] = useState('')
   const [readError, setReadError] = useState<unknown>(null)
+  const latest = useRef(0)
 
   const chooseFile = async (file: File | undefined) => {
+    latest.current += 1
+    const mine = latest.current
     setReadError(null)
+    setArchiveBase64('')
+    setFileName(file?.name ?? '')
     onChange()
-    if (!file) {
-      setArchiveBase64('')
-      setFileName('')
-      return
-    }
+    if (!file) return
     try {
-      setArchiveBase64(toBase64(new Uint8Array(await file.arrayBuffer())))
-      setFileName(file.name)
+      const read = toBase64(new Uint8Array(await file.arrayBuffer()))
+      // A file read slowly is not the one chosen since.
+      if (mine === latest.current) setArchiveBase64(read)
     } catch (err) {
-      setArchiveBase64('')
-      setFileName('')
-      setReadError(err)
+      if (mine === latest.current) setReadError(err)
     }
   }
 
   return { archiveBase64, fileName, readError, chooseFile }
 }
 
+/** The server's limit, when the archive was over it. */
+function archiveProblem(error: unknown): string {
+  const limit =
+    error instanceof TheoremError && error.statusCode === 413
+      ? (error.body as { limitBytes?: unknown } | undefined)?.limitBytes
+      : undefined
+  return typeof limit === 'number'
+    ? `This archive is larger than the ${prettyBytes(limit)} this server takes. Choose a smaller one, such as an export made without original files.`
+    : describeError(error)
+}
+
+/**
+ * One preview, its confirmation and its restore, all of one file and one
+ * passphrase. Any change to either starts again, and an answer for the old
+ * ones shows nowhere.
+ */
+function useRestore() {
+  const [generation, setGeneration] = useState(0)
+  const [passphrase, setPassphrase] = useState('')
+  const [confirmed, setConfirmed] = useState('')
+  const startAgain = () => setGeneration((n) => n + 1)
+  const file = useArchiveFile(startAgain)
+
+  const previewMut = useMutation({
+    mutationFn: (asked: {
+      generation: number
+      archiveBase64: string
+      passphrase?: string
+    }) => {
+      const { generation: _mine, ...body } = asked
+      return previewMemoryArchive(body)
+    },
+  })
+  const restoreMut = useMutation({
+    mutationFn: (asked: { generation: number; stagingId: string }) =>
+      restoreMemoryArchive({
+        stagingId: asked.stagingId,
+        confirmPrincipalRemap: true,
+      }),
+  })
+
+  const current = (asked: { generation: number } | undefined) =>
+    asked?.generation === generation
+  const checking = previewMut.isPending && current(previewMut.variables)
+  const preview = current(previewMut.variables) ? previewMut.data : undefined
+  const restored = current(restoreMut.variables) ? restoreMut.data : undefined
+  const confirmRemap = Boolean(preview) && confirmed === preview?.stagingId
+  const failed =
+    (current(previewMut.variables) ? previewMut.error : null) ??
+    (current(restoreMut.variables) ? restoreMut.error : null)
+  const error = file.readError ?? failed
+
+  return {
+    fileName: file.fileName,
+    passphrase,
+    checking,
+    preview,
+    restored,
+    confirmRemap,
+    restoring: restoreMut.isPending,
+    error,
+    canPreview: file.archiveBase64 !== '' && !checking && !restoreMut.isPending,
+    chooseFile: file.chooseFile,
+    changePassphrase: (next: string) => {
+      setPassphrase(next)
+      startAgain()
+    },
+    check: () => {
+      setConfirmed('')
+      previewMut.mutate({
+        generation,
+        archiveBase64: file.archiveBase64,
+        ...(passphrase ? { passphrase } : {}),
+      })
+    },
+    confirm: (on: boolean) =>
+      setConfirmed(on ? (preview?.stagingId ?? '') : ''),
+    restore: () => {
+      if (preview && confirmRemap)
+        restoreMut.mutate({ generation, stagingId: preview.stagingId })
+    },
+  }
+}
+
 function RestoredSummary({
   restored,
 }: {
-  restored: ArchiveRestoreResponse | null
+  restored: ArchiveRestoreResponse | undefined
 }) {
   if (!restored) return null
   return (
@@ -200,6 +286,7 @@ function RestoreInputs({
   passphrase,
   canPreview,
   checking,
+  locked,
   onFile,
   onPassphraseChange,
   onPreview,
@@ -208,6 +295,8 @@ function RestoreInputs({
   passphrase: string
   canPreview: boolean
   checking: boolean
+  /** While a restore runs, what it is restoring stays as it is. */
+  locked: boolean
   onFile: (file: File | undefined) => void
   onPassphraseChange: (next: string) => void
   onPreview: () => void
@@ -219,6 +308,7 @@ function RestoreInputs({
         <Input
           type="file"
           size="sm"
+          disabled={locked}
           aria-label="Archive file"
           className="min-w-52 flex-1"
           onChange={(e) => onFile(e.target.files?.[0])}
@@ -226,6 +316,7 @@ function RestoreInputs({
         <Input
           type="password"
           size="sm"
+          disabled={locked}
           placeholder="Passphrase (if encrypted)"
           aria-label="Restore passphrase"
           className="w-44"
@@ -246,41 +337,7 @@ function RestoreInputs({
 }
 
 export function RestoreArchiveSection() {
-  const [passphrase, setPassphrase] = useState('')
-  const [preview, setPreview] = useState<ArchivePreviewResponse | null>(null)
-  const [confirmRemap, setConfirmRemap] = useState(false)
-  const [restored, setRestored] = useState<ArchiveRestoreResponse | null>(null)
-  const { archiveBase64, fileName, readError, chooseFile } = useArchiveFile(
-    () => {
-      setPreview(null)
-      setRestored(null)
-    },
-  )
-
-  const previewMut = useMutation({
-    mutationFn: () =>
-      previewMemoryArchive({
-        archiveBase64,
-        ...(passphrase ? { passphrase } : {}),
-      }),
-    onSuccess: (res) => {
-      setPreview(res)
-      setConfirmRemap(false)
-      setRestored(null)
-    },
-  })
-
-  const restoreMut = useMutation({
-    mutationFn: () =>
-      restoreMemoryArchive({
-        stagingId: preview!.stagingId,
-        confirmPrincipalRemap: confirmRemap,
-      }),
-    onSuccess: setRestored,
-  })
-
-  const error = readError ?? previewMut.error ?? restoreMut.error
-
+  const restore = useRestore()
   return (
     <div className="flex flex-col gap-2 border-t border-separator pt-3">
       <h3 className="flex items-center gap-1.5 text-sm font-medium text-ink">
@@ -288,29 +345,30 @@ export function RestoreArchiveSection() {
         Restore memory archive
       </h3>
       <RestoreInputs
-        fileName={fileName}
-        passphrase={passphrase}
-        canPreview={archiveBase64 !== '' && !previewMut.isPending}
-        checking={previewMut.isPending}
-        onFile={(file) => void chooseFile(file)}
-        onPassphraseChange={setPassphrase}
-        onPreview={() => previewMut.mutate()}
+        fileName={restore.fileName}
+        passphrase={restore.passphrase}
+        canPreview={restore.canPreview}
+        checking={restore.checking}
+        locked={restore.restoring}
+        onFile={(file) => void restore.chooseFile(file)}
+        onPassphraseChange={restore.changePassphrase}
+        onPreview={restore.check}
       />
 
-      {preview && !restored && (
+      {restore.preview && !restore.restored && (
         <ArchivePreviewSummary
-          preview={preview}
-          confirmRemap={confirmRemap}
-          onConfirmRemapChange={setConfirmRemap}
-          onRestore={() => restoreMut.mutate()}
-          restoring={restoreMut.isPending}
+          preview={restore.preview}
+          confirmRemap={restore.confirmRemap}
+          onConfirmRemapChange={restore.confirm}
+          onRestore={restore.restore}
+          restoring={restore.restoring}
         />
       )}
 
-      <RestoredSummary restored={restored} />
-      {error && (
+      <RestoredSummary restored={restore.restored} />
+      {Boolean(restore.error) && (
         <p role="alert" className="text-error-ink">
-          {describeError(error)}
+          {archiveProblem(restore.error)}
         </p>
       )}
     </div>
