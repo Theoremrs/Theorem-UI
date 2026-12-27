@@ -156,15 +156,23 @@ function fieldsOf(document: Document): Array<Found> {
     }
     if (!id && !name) {
       const group = `${within}|${kind}`
-      unnamed.set(group, [...(unnamed.get(group) ?? []), one])
+      let members = unnamed.get(group)
+      if (!members) {
+        members = []
+        unnamed.set(group, members)
+      }
+      members.push(one)
     }
     found.push(one)
   }
   for (const [group, members] of unnamed) {
     const labels = members.map((one) => labelOf(one.element))
+    const counts = new Map<string, number>()
+    for (const label of labels)
+      if (label) counts.set(label, (counts.get(label) ?? 0) + 1)
     members.forEach((one, index) => {
       const label = labels[index]!
-      if (label && labels.indexOf(label) === labels.lastIndexOf(label))
+      if (label && counts.get(label) === 1)
         one.keys.push(`label:${group}|${label}`)
     })
   }
@@ -344,10 +352,6 @@ export function keepPlace(
   // What a field was shown with before the person changed it: the App may
   // reword a row in answer to the change.
   const about = new WeakMap<Element, string>()
-  const edited = new Map<
-    string,
-    { el: Field; entry: PlaceField; val: string; text: string }
-  >()
   let focusing: { element: HTMLElement; entry?: PlaceField } | undefined
   let used = false
   let adopted = false
@@ -377,27 +381,12 @@ export function keepPlace(
     const target = event.target as Field
     changed.add(target)
     typed.add(target)
-    const kind = kindOf(target)
-    const isUncommitted =
-      event.type !== 'change' && Boolean(kind && isTextKind(kind))
     if (event.type === 'change') {
       uncommitted.delete(target)
       pendingCommit.delete(target)
-    } else if (isUncommitted) uncommitted.add(target)
-    if (kind && !secret.has(target)) {
-      const one = fieldsOf(document).find((f) => f.element === target)
-      if (one && one.keys.length > 0)
-        edited.set(one.keys[0]!, {
-          el: target,
-          entry: {
-            keys: one.keys,
-            kind,
-            changed: true,
-            uncommitted: isUncommitted,
-          },
-          val: holds(one),
-          text: about.get(target) ?? contextOf(one),
-        })
+    } else {
+      const kind = kindOf(target)
+      if (kind && isTextKind(kind)) uncommitted.add(target)
     }
   }
   const engaged = (event: Event) => {
@@ -408,8 +397,6 @@ export function keepPlace(
   const commit = (element: Element) => {
     if (!pendingCommit.delete(element)) return
     uncommitted.delete(element)
-    for (const e of edited.values())
-      if (e.el === element) e.entry.uncommitted = undefined
     answeringUntil = 0
     const view = element.ownerDocument.defaultView
     if (view) element.dispatchEvent(new view.Event('change', { bubbles: true }))
@@ -450,11 +437,15 @@ export function keepPlace(
       const target = e.target as Element | null
       if (writing || focusingNow || !target || !pendingCommit.has(target))
         return
-      if (used) commit(target)
-      else
+      if (used || Date.now() >= answeringUntil) {
+        commit(target)
+      } else {
+        // Chromium gives the same signals inside `blur` for a click outside the
+        // frame and for a redraw; wait a microtask to tell them apart.
         queueMicrotask(() => {
-          if (target.isConnected) commit(target)
+          if (target.isConnected || !document.hasFocus()) commit(target)
         })
+      }
     },
     true,
   )
@@ -517,24 +508,6 @@ export function keepPlace(
       const times = new Map<string, number>()
       for (const one of all)
         for (const key of one.keys) times.set(key, (times.get(key) ?? 0) + 1)
-      for (const [k, e] of edited) {
-        if (e.el.isConnected) continue
-        const live = secret.has(e.el) ? null : matching(e.entry, all)
-        if (
-          !live ||
-          secret.has(live.element) ||
-          changed.has(live.element) ||
-          holds(live) !== e.val
-        ) {
-          if (secret.has(e.el) || (live && !changed.has(live.element)))
-            edited.delete(k)
-          continue
-        }
-        changed.add(live.element)
-        if (e.entry.uncommitted) uncommitted.add(live.element)
-        if (e.text && !about.has(live.element)) about.set(live.element, e.text)
-        e.el = live.element
-      }
       const active = document.activeElement as HTMLElement | null
       const fields: Array<PlaceField> = []
       let size = 0
@@ -619,6 +592,7 @@ export function keepPlace(
       const applied: Array<{
         entry: PlaceField
         one: Found
+        group?: Array<Element>
         value?: string
         holdCommit: boolean
         text: string
@@ -718,13 +692,17 @@ export function keepPlace(
         let liveFields: Array<Found> | undefined
         for (const item of applied) {
           if (item.bound && item.one.element.isConnected) continue
+          const prev = item.one.element
+          const prevTyped =
+            item.bound &&
+            (item.group ?? [prev]).some((member) => typed.has(member))
           const live = item.one.element.isConnected
             ? item.one
             : matching(item.entry, (liveFields ??= fieldsOf(document)))
           const keepHold =
-            item.holdCommit &&
-            (!item.bound || pendingCommit.has(item.one.element))
+            item.holdCommit && (!item.bound || pendingCommit.has(prev))
           item.bound = true
+          if (prevTyped && focusing?.element === prev) focusing = undefined
           if (!live) continue
           item.one = live
           taken.add(live.element)
@@ -732,6 +710,11 @@ export function keepPlace(
             live.kind === 'input:radio'
               ? radiosWith(live.element as HTMLInputElement)
               : [live.element]
+          item.group = liveGroup
+          if (prevTyped) {
+            for (const member of liveGroup) typed.add(member)
+            continue
+          }
           if (liveGroup.some((member) => typed.has(member))) continue
           if (item.value !== undefined) {
             about.set(live.element, item.text)
