@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
-import { plainObjective, useLiveDelegation, visibleText } from './delegations'
+import { plainObjective, useLiveDelegation } from './delegations'
 import { theorem } from './client'
 import { act } from 'react'
 import type { DelegationPart } from './delegations'
@@ -190,17 +190,4 @@ test('an objective keeps the instructions written beside an id in the same aside
   expect(
     plainObjective('Tidy the page (keep the header, footer and nav; run 0b9d2f8e-6c1a-4f3e-9a7b-2c4d6e8f0a1b) today.'),
   ).toBe('Tidy the page (keep the header, footer and nav) today.')
-})
-
-test('visibleText escapes control and unicode bidi/format characters', () => {
-  expect(visibleText('Pre-commit hook failed (exit 1)')).toBe(
-    'Pre-commit hook failed (exit 1)',
-  )
-  expect(
-    visibleText(
-      'hook:\u001b[31m fail\u202Etxt\u2066iso\u2069\u200B\r\n\u0000\u007f',
-    ),
-  ).toBe(
-    'hook:\\u001B[31m fail\\u202Etxt\\u2066iso\\u2069\\u200B\\u000D\\u000A\\u0000\\u007F',
-  )
 })

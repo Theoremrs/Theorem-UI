@@ -1813,41 +1813,116 @@ test('malformed, null, and non-integer sync answers never throw, hide notices, o
   expect(container.textContent).not.toContain('could not be read')
 })
 
-test('untrusted titles and server errors escape control and bidi characters and wrap inside alerts', async () => {
-  const container = await open({
-    life_gate_log: () => ({
-      entries: [
-        {
-          row_id: 'g1',
-          decided_at: '2026-12-27T00:00:00Z',
-          title: 'Invoice\u202Efdp.exe\nspoof',
-          route: { class: 'mail', kind: 'email', item_id: 'i1', evidence: {} },
-        },
-      ],
-    }),
-    life_grants: () => ({ grants: [synced('gmail')] }),
-    life_sync_inbox: () => ({
-      auth_error: 'inbox\u202Ebad\nline',
-    }),
-    jmap_connections: oneAccount,
-    jmap_sync: () => ({
-      auth_error: 'bad\u202Etoken\u001b[31m\nnext',
-      item_errors: [{ item_id: 'm1', title: 'Big\u2066subject\u2069\r\nend' }],
-    }),
-    jmap_disconnect: refused(422, 'refused\u202Emsg\u0007'),
-  })
-  await says(container, 'Invoice\\u202Efdp.exe\\u000Aspoof')
+test('untrusted sender, subject, and account names are isolated in bdi while joined text and multi-line errors stay intact', async () => {
+  const container = await open(
+    {
+      life_aliases: () => ({
+        domain: 'mail.example',
+        aliases: [
+          {
+            alias: 'vendor',
+            address: 'vendor@mail.example',
+            counterparty: 'Acme\u202EInc',
+            status: 'active',
+          },
+        ],
+      }),
+      life_gate_log: () => ({
+        entries: [
+          {
+            row_id: 'g1',
+            decided_at: '2026-12-27T00:00:00Z',
+            title: 'Team update 👨‍👩‍👧‍👦 می‌خواهم',
+            route: {
+              class: 'mail',
+              kind: 'email',
+              item_id: 'i1',
+              evidence: {},
+            },
+          },
+        ],
+      }),
+      life_outbound_log: () => ({
+        entries: [
+          {
+            row_id: 's1',
+            sent_at: '2026-12-27T00:00:00Z',
+            receipt: {
+              to: 'recipient@mail.example',
+              subject: 'Hello 👩‍💻',
+            },
+          },
+        ],
+      }),
+      life_grants: () => ({ grants: [synced('gmail')] }),
+      life_sync_inbox: () => ({
+        auth_error: 'inbox line 1\ninbox line 2',
+      }),
+      jmap_connections: () => ({
+        connections: [mailAccount('mail-acct', 'healthy')],
+      }),
+      jmap_sync: () => ({
+        auth_error: 'bad token\nsecond line',
+        item_errors: [{ item_id: 'm1', title: 'Big 🏳️‍🌈 subject' }],
+      }),
+      jmap_disconnect: refused(422, 'Could not save.\nCheck permissions.'),
+    },
+    {
+      routes: {
+        'GET /api/chat/v1/connectors': () => ({
+          providers: [
+            {
+              provider: 'gmail',
+              status: 'connected',
+              account: { label: 'a@example.com' },
+            },
+            {
+              provider: 'google_calendar',
+              status: 'not_connected',
+              account: null,
+            },
+          ],
+        }),
+      },
+    },
+  )
+  await says(container, 'Team update 👨‍👩‍👧‍👦 می‌خواهم')
+  expect(container.textContent).not.toContain('\\u200D')
+  expect(container.textContent).not.toContain('\\u200C')
+  expect(container.textContent).not.toContain('\\u000A')
+
   const gmailRow = container.querySelector<HTMLElement>('[aria-label="gmail"]')!
   await click(await waitFor(() => buttonNamed(gmailRow, 'Sync')))
-  await says(container, 'Not synced: inbox\\u202Ebad\\u000Aline.')
-  await click(await waitFor(() => buttonNamed(row(container, 'a')!, 'Sync')))
-  await says(container, 'Not synced: bad\\u202Etoken\\u001B[31m\\u000Anext.')
-  expect(container.textContent).toContain(
-    'Big\\u2066subject\\u2069\\u000D\\u000Aend',
+  await says(container, 'Not synced: inbox line 1\ninbox line 2.')
+
+  await click(
+    await waitFor(() => buttonNamed(row(container, 'mail-acct')!, 'Sync')),
   )
+  await says(container, 'Not synced: bad token\nsecond line.')
+  expect(container.textContent).toContain('Big 🏳️‍🌈 subject')
+  const mailAuthAlert = [
+    ...row(container, 'mail-acct')!.querySelectorAll(
+      '[data-slot="alert-description"]',
+    ),
+  ].find((desc) => desc.textContent.includes('Not synced: bad token'))
+  expect(mailAuthAlert?.className).toContain('whitespace-pre-line')
+  expect(mailAuthAlert?.className).toContain('break-words')
+
   await click(buttonNamed(container, 'Disconnect')!)
-  await says(container, 'refused\\u202Emsg\\u0007')
-  expect(container.textContent).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+  await says(container, 'Could not save.\nCheck permissions.')
+
+  const bdiTexts = [...container.querySelectorAll('bdi')].map(
+    (node) => node.textContent,
+  )
+  expect(bdiTexts).toContain('vendor@mail.example')
+  expect(bdiTexts).toContain('Acme\u202EInc')
+  expect(bdiTexts).toContain('Team update 👨‍👩‍👧‍👦 می‌خواهم')
+  expect(bdiTexts).toContain('Hello 👩‍💻')
+  expect(bdiTexts).toContain('recipient@mail.example')
+  expect(bdiTexts).toContain('Big 🏳️‍🌈 subject')
+  expect(bdiTexts).toContain('a@example.com')
+  expect(bdiTexts).toContain('mail-acct')
+
   const descriptions = [
     ...container.querySelectorAll('[data-slot="alert-description"]'),
   ]
@@ -1855,6 +1930,86 @@ test('untrusted titles and server errors escape control and bidi characters and 
   for (const desc of descriptions) {
     expect(desc.className).toContain('min-w-0')
   }
+  const serverErrors = descriptions.filter(
+    (desc) =>
+      desc.textContent.includes('Could not save.') ||
+      desc.textContent.includes('Not synced:'),
+  )
+  expect(serverErrors.length).toBe(2)
+  for (const desc of serverErrors) {
+    expect(desc.className).toContain('whitespace-pre-line')
+    expect(desc.className).toContain('break-words')
+  }
+})
+
+test('Connect resets the submitted connection and keeps a draft that changed while Connect ran', async () => {
+  const connect = held()
+  const syncMail = held()
+  const container = await open({
+    jmap_connections: () => ({
+      connections: [
+        mailAccount('mail-example', 'healthy'),
+        mailAccount('other-example', 'healthy'),
+      ],
+    }),
+    jmap_mailboxes_discover: inbox,
+    jmap_connect: connect.tool,
+    jmap_sync: (args) => {
+      if (
+        (args as { connection_id?: string }).connection_id === 'other-example'
+      ) {
+        return { skipped: 1, item_errors: [tooLarge('Other unsaved item')] }
+      }
+      return syncMail.tool()
+    },
+  })
+
+  // Give other-example an unsaved notice and start a pre-Connect sync on mail-example.
+  await click(
+    await waitFor(() => {
+      const otherRow = row(container, 'other-example')
+      return otherRow ? buttonNamed(otherRow, 'Sync') : undefined
+    }),
+  )
+  await says(row(container, 'other-example')!, 'Other unsaved item')
+  await click(buttonNamed(row(container, 'mail-example')!, 'Sync')!)
+  await waitFor(() => syncMail.answers.length === 1)
+
+  // Start Connect for mail-example.
+  const form = await findMailboxes(container, 'https://mail.example')
+  await tick(shareChoice(form)!)
+  await tick(await waitFor(() => replaceChoice(form)))
+  await click(buttonNamed(form, 'Connect')!)
+  await waitFor(() => connect.answers.length === 1)
+
+  // Programmatically change the host input while Connect is pending.
+  await type(container, 'JMAP host', 'https://other.example')
+  expect(
+    container.querySelector<HTMLInputElement>('[aria-label="JMAP host"]')!
+      .value,
+  ).toBe('https://other.example')
+
+  await act(async () => connect.answers[0]!({ connection: {} }))
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+
+  // The changed draft was NOT wiped, and other-example kept its unsaved notice.
+  expect(
+    container.querySelector<HTMLInputElement>('[aria-label="JMAP host"]')!
+      .value,
+  ).toBe('https://other.example')
+  expect(row(container, 'other-example')!.textContent).toContain(
+    'Other unsaved item',
+  )
+
+  // mail-example WAS reset, so its pre-Connect sync cannot write onto the new row.
+  await answerLast(syncMail, {
+    skipped: 1,
+    item_errors: [tooLarge('Old mail-example item')],
+  })
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(row(container, 'mail-example')!.textContent).not.toContain(
+    'Old mail-example item',
+  )
 })
 
 test('a Sync started before Connect writes no unsaved notice onto the new account row', async () => {
