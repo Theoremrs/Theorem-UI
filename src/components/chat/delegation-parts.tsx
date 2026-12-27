@@ -48,7 +48,7 @@ import type {
   ReceiptCheck,
   ReviewVerdict,
 } from '@/lib/theorem/delegations'
-import { visibleText } from '@/lib/theorem/visible-text'
+import { graphemeClusters, visibleText } from '@/lib/theorem/visible-text'
 import { cn } from '@/lib/utils'
 import { thingProps } from '@/lib/face/things'
 
@@ -751,9 +751,9 @@ const oneLine = (text: string) =>
     char === '\n' ? '⟨U+000A⟩' : '⟨U+0009⟩',
   )
 
-/** Cut in the middle by Unicode character, so both ends stay readable and valid. */
+/** Cut in the middle between drawn characters, so both ends stay readable and valid. */
 const readablePath = (path: string) => {
-  const chars = [...path]
+  const chars = graphemeClusters(path)
   return oneLine(
     chars.length > PATH_END * 2
       ? `${chars.slice(0, PATH_END).join('')}…${chars.slice(-PATH_END).join('')}`
@@ -917,7 +917,11 @@ export const ReviewCard: DataMessagePartComponent = ({ data }) => {
                       <span className="font-medium">{roleLabel}: </span>
                     )}
                     <span className="whitespace-pre-wrap text-ink-muted">
-                      <VisibleText text={entry.reason} />
+                      {entry.reason.trim() ? (
+                        <VisibleText text={entry.reason} />
+                      ) : (
+                        'No reason given.'
+                      )}
                     </span>
                     {entry.paths && (
                       <KeptFiles

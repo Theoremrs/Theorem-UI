@@ -349,9 +349,9 @@ test('ReviewCard tells two workers with the same role apart by file', async () =
   expect(entries.map(files)).toEqual([['api/routes.py'], ['web/panel.tsx']])
 })
 
-test('ReviewCard shows control and bidi characters in a path', async () => {
-  const container = await renderKept(['a\u202Egnp.exe\nb'])
-  expect(files(container)).toEqual(['a⟨U+202E⟩gnp.exe⟨U+000A⟩b'])
+test('ReviewCard shows control, tab, and bidi characters in a path', async () => {
+  const container = await renderKept(['a\u202Egnp.exe\nb\tc'])
+  expect(files(container)).toEqual(['a⟨U+202E⟩gnp.exe⟨U+000A⟩b⟨U+0009⟩c'])
 })
 
 test('ReviewCard keeps one bulleted list, moves focus on keyboard open, and names each worker when several exist', async () => {
@@ -415,11 +415,71 @@ test('ReviewCard keeps one bulleted list, moves focus on keyboard open, and name
   expect(document.activeElement === moreSecond).toBe(true)
 })
 
-test('ReviewCard cuts long paths by Unicode character without splitting surrogate pairs', async () => {
+test('ReviewCard cuts long paths between drawn characters without splitting joined emojis or keycaps', async () => {
   const emojiBoundary = `${'a'.repeat(499)}🔥${'b'.repeat(600)}`
-  const container = await renderKept([emojiBoundary])
-  const [cut] = files(container)
-  expect(() => encodeURIComponent(cut!)).not.toThrow()
-  expect(cut!.startsWith(`${'a'.repeat(499)}🔥…`)).toBe(true)
-  expect(cut!.endsWith('b'.repeat(500))).toBe(true)
+  const zwjStart = `${'a'.repeat(498)}👨‍👩‍👧${'b'.repeat(600)}`
+  const zwjEnd = `${'a'.repeat(600)}👨‍👩‍👧${'b'.repeat(498)}`
+  const keycap = `${'a'.repeat(498)}1\uFE0F\u20E3${'b'.repeat(600)}`
+  const container = await renderKept([emojiBoundary, zwjStart, zwjEnd, keycap])
+  await click(button(container, /^Show 1 more file$/)!)
+  const [cutEmoji, cutStart, cutEnd, cutKeycap] = files(container)
+  expect(() => encodeURIComponent(cutEmoji!)).not.toThrow()
+  expect(cutEmoji!.startsWith(`${'a'.repeat(499)}🔥…`)).toBe(true)
+  expect(cutEmoji!.endsWith('b'.repeat(500))).toBe(true)
+
+  for (const cut of [cutStart!, cutEnd!, cutKeycap!]) {
+    expect(cut).not.toContain('⟨U+200D⟩')
+    expect(cut).not.toContain('⟨U+FE0F⟩')
+  }
+  expect(cutStart!.startsWith(`${'a'.repeat(498)}👨‍👩‍👧b…`)).toBe(true)
+  expect(cutEnd!.endsWith(`…a👨‍👩‍👧${'b'.repeat(498)}`)).toBe(true)
+  expect(cutKeycap!.startsWith(`${'a'.repeat(498)}1\uFE0F\u20E3b…`)).toBe(true)
+})
+
+test('ReviewCard replaces a blank hook reason with plain text and keeps its files listed', async () => {
+  const { container } = await renderReview({
+    ...reviewPart(),
+    verdicts: [
+      { delegationId: oneId, verdict: 'accept', roleLabel: 'Code implementer' },
+      { delegationId: otherId, verdict: 'accept', roleLabel: 'Test writer' },
+    ],
+    notCommitted: [
+      { delegationId: oneId, reason: '\n\n\n', paths: ['src/one.ts'] },
+      { delegationId: otherId, reason: '\t   \t', paths: ['src/two.ts'] },
+    ],
+  })
+  await click(container.querySelector('[data-slot="collapsible-trigger"]')!)
+  const entries = [...container.querySelectorAll('li')].filter((item) =>
+    item.textContent.includes('No reason given.'),
+  )
+  expect(entries).toHaveLength(2)
+  expect(entries.map(files)).toEqual([['src/one.ts'], ['src/two.ts']])
+})
+
+test('ReviewCard spells out line breaks, tabs, and direction marks in a worker label and its button name', async () => {
+  const { container } = await renderReview({
+    ...reviewPart(),
+    verdicts: [
+      {
+        delegationId: oneId,
+        verdict: 'accept',
+        roleLabel: 'Code\nimplementer\t\u202E',
+      },
+      { delegationId: otherId, verdict: 'accept', roleLabel: 'Test writer' },
+    ],
+    notCommitted: [
+      { delegationId: oneId, reason: 'Hook exited 1', paths: named(5) },
+      { delegationId: otherId, reason: 'Hook exited 1', paths: named(4) },
+    ],
+  })
+  await click(container.querySelector('[data-slot="collapsible-trigger"]')!)
+  const cleanLabel = 'Code⟨U+000A⟩implementer⟨U+0009⟩⟨U+202E⟩'
+  const entry = [...container.querySelectorAll('li')].find((item) =>
+    item.textContent.startsWith(`${cleanLabel}: Hook`),
+  )!
+  expect(entry).toBeDefined()
+  const more = button(entry, /^Show 2 more files$/)!
+  expect(more.getAttribute('aria-label')).toBe(
+    `Show 2 more files for ${cleanLabel}`,
+  )
 })

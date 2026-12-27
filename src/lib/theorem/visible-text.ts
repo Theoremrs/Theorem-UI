@@ -61,6 +61,13 @@ const graphemeSegmenter =
     ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
     : undefined
 
+/** Split text into drawn grapheme clusters using the shared segmenter. */
+export function graphemeClusters(text: string): string[] {
+  return graphemeSegmenter
+    ? Array.from(graphemeSegmenter.segment(text), (entry) => entry.segment)
+    : Array.from(text)
+}
+
 export type VisibleTextPart = {
   kind: 'text' | 'code'
   text: string
