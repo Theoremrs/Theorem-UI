@@ -720,3 +720,28 @@ test('a Changed on being filled in survives the panel being drawn again', async 
   await click(buttonNamed(document.body, 'Cancel')!)
   await waitFor(() => !byLabel(document.body, 'New value'))
 })
+
+test('a correction the belief has moved past offers what was typed and what it says now', async () => {
+  let refused = false
+  const seen = stubTheorem(({ url }) => {
+    if (url.pathname.includes('/explain/'))
+      return sampleAssessment({ crmFieldRef: null, ...(refused ? { revision: 9, value: 'Tuesday', displayValue: 'Tuesday' } : {}) })
+    if (url.pathname.endsWith('/reviews')) return { items: [] }
+    if (url.pathname.endsWith('/decide')) {
+      if (refused) return { receipt: RECEIPT }
+      refused = true
+      return problem(409, 'The belief changed', 'belief_revision_conflict')
+    }
+    return undefined
+  })
+  const { container } = await open()
+  await click(await waitFor(() => buttonNamed(container, 'Correct')))
+  await enter(byLabel(container, 'Edit belief value') as HTMLInputElement, 'Monday')
+  await click(buttonNamed(container, 'Save edit')!)
+  const typed = await waitFor(() => buttonNamed(container, '“Monday” is right'))
+  await waitFor(() => buttonNamed(container, '“Tuesday” is right'))
+  await click(typed)
+  const decided = () => seen.filter((r) => r.url.pathname.endsWith('/decide'))
+  await waitFor(() => decided().length === 2)
+  expect(decided()[1]!.body).toMatchObject({ newValue: 'Monday', expectedRevision: 9 })
+})

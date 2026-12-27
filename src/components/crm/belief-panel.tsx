@@ -538,7 +538,7 @@ export function BeliefPanel({
       <AwaitingProcessor />
       <OpenQuestion item={present ? question : undefined} />
       {present && now && !question && !belief.asking && !now.crmFieldRef && (
-        <CorrectValue key={now.revision} assessment={now} />
+        <CorrectValue key={now.issueKey} assessment={now} />
       )}
       {now && (
         <Sections

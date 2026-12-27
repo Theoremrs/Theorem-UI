@@ -295,7 +295,21 @@ export function CorrectValue({ assessment }: { assessment: Answered['currentAsse
         </Button>
       )}
       <OfflineNote />
-      <DecisionError error={decide.error} />
+      <DecisionError
+        error={decide.error}
+        about={
+          // What was being said: the typed value, against the belief as read.
+          decide.variables && {
+            issueKey: assessment.issueKey,
+            currentAssessment: {
+              ...assessment,
+              value: decide.variables.newValue,
+              displayValue: String(decide.variables.newValue),
+            },
+          }
+        }
+        onDone={decide.reset}
+      />
     </div>
   )
 }
