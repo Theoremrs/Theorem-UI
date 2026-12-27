@@ -63,7 +63,7 @@ impl Panel for Opener {
     fn serialize(&self) -> Value {
         Value::Null
     }
-    fn awaiting_confirmation(&self) -> bool {
+    fn takes_an_answer(&self) -> bool {
         false
     }
 }

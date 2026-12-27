@@ -374,6 +374,7 @@ impl fmt::Debug for PanelMsg {
                 .field("column", column)
                 .finish(),
             Self::Tick => f.write_str("Tick"),
+            Self::OpenedBy(actor) => f.debug_tuple("OpenedBy").field(actor).finish(),
         }
     }
 }

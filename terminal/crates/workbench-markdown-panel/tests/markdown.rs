@@ -105,7 +105,7 @@ impl Panel for Recorder {
     fn serialize(&self) -> serde_json::Value {
         serde_json::Value::Null
     }
-    fn awaiting_confirmation(&self) -> bool {
+    fn takes_an_answer(&self) -> bool {
         false
     }
 }

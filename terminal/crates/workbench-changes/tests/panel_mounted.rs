@@ -77,8 +77,8 @@ impl Panel for Probe {
     fn text_entry(&self) -> bool {
         self.0.borrow().text_entry()
     }
-    fn awaiting_confirmation(&self) -> bool {
-        self.0.borrow().awaiting_confirmation()
+    fn takes_an_answer(&self) -> bool {
+        self.0.borrow().takes_an_answer()
     }
 }
 
@@ -122,7 +122,7 @@ impl Panel for Doc {
     fn serialize(&self) -> Value {
         serde_json::json!({ "path": self.0 })
     }
-    fn awaiting_confirmation(&self) -> bool {
+    fn takes_an_answer(&self) -> bool {
         false
     }
 }

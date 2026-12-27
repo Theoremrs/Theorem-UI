@@ -86,6 +86,11 @@ type ShellState = {
    * on mount when opened by an agent.
    */
   workbenchOpenedByAgent: boolean
+  /**
+   * Monotonic counter incremented only when `openWorkbenchForAgent` transitions
+   * the workbench from closed/unset to open. Not persisted.
+   */
+  workbenchAgentOpenSeq: number
   /** Whether the workbench beside or under the conversation is a drawer over it or part of the screen (Settings, Appearance). */
   workbenchAttachment: Attachment
   /** The docked placement last used, which a toggle reopens. */
@@ -259,6 +264,7 @@ export const useShell = create<ShellState>()(
       projectOrder: [],
       workbench: undefined,
       workbenchOpenedByAgent: false,
+      workbenchAgentOpenSeq: 0,
       workbenchAttachment: 'drawer',
       lastCompanion: 'side',
       terminalHeight: 0.42,
@@ -306,20 +312,29 @@ export const useShell = create<ShellState>()(
                 sideDrawer: undefined,
               }
             : workbench === 'full'
-              ? { workbench, workbenchOpenedByAgent: false, sideDrawer: undefined }
+              ? {
+                  workbench,
+                  workbenchOpenedByAgent: false,
+                  sideDrawer: undefined,
+                }
               : { workbench, workbenchOpenedByAgent: false },
         ),
       openWorkbenchForAgent: (workbench) =>
-        set(
-          workbench === 'side' || workbench === 'bottom'
-            ? {
-                workbench,
-                workbenchOpenedByAgent: true,
-                lastCompanion: workbench,
-                sideDrawer: undefined,
-              }
-            : { workbench, workbenchOpenedByAgent: true, sideDrawer: undefined },
-        ),
+        set((s) => {
+          const wasClosed =
+            s.workbench === undefined || s.workbench === 'closed'
+          const next = {
+            workbench,
+            workbenchOpenedByAgent: wasClosed ? true : s.workbenchOpenedByAgent,
+            workbenchAgentOpenSeq: wasClosed
+              ? s.workbenchAgentOpenSeq + 1
+              : s.workbenchAgentOpenSeq,
+            sideDrawer: undefined,
+          }
+          return workbench === 'side' || workbench === 'bottom'
+            ? { ...next, lastCompanion: workbench }
+            : next
+        }),
       setWorkbenchAttachment: (workbenchAttachment) =>
         set({ workbenchAttachment }),
       setTerminalHeight: (terminalHeight) => set({ terminalHeight }),

@@ -118,7 +118,7 @@ impl Panel for DocPanel {
         let _ = cx.emit(|id| Effect::new(id, resource, EffectBody::DocumentClose));
     }
 
-    fn awaiting_confirmation(&self) -> bool {
+    fn takes_an_answer(&self) -> bool {
         false
     }
 }

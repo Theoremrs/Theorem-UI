@@ -559,7 +559,7 @@ impl Panel for DelegationPanel {
         self.state.file.is_some()
     }
 
-    fn awaiting_confirmation(&self) -> bool {
+    fn takes_an_answer(&self) -> bool {
         false
     }
 }

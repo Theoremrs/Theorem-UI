@@ -137,7 +137,7 @@ impl Panel for Unavailable {
         self.state.clone()
     }
 
-    fn awaiting_confirmation(&self) -> bool {
+    fn takes_an_answer(&self) -> bool {
         false
     }
 }
@@ -344,7 +344,7 @@ impl Panel for PickerPanel {
         Value::Null
     }
 
-    fn awaiting_confirmation(&self) -> bool {
+    fn takes_an_answer(&self) -> bool {
         false
     }
 }

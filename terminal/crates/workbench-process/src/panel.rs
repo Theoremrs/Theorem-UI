@@ -79,6 +79,9 @@ pub struct ProcessPanel {
     /// Start the configured default shell profile automatically as soon as the
     /// workspace identity and profile catalog are ready, skipping the chooser wall.
     auto_start: bool,
+    /// Non-human actor that opened this pane for a deferred initial `autoStart`
+    /// or `Stage::Restoring` emit; used once on that first open/attach and dropped.
+    pending_opener: Option<Actor>,
 }
 
 fn plain_char(key: &KeyInput) -> Option<char> {
@@ -120,6 +123,7 @@ impl ProcessPanel {
             abandoned: BTreeSet::new(),
             pending_focus: None,
             auto_start,
+            pending_opener: None,
         }
     }
 
@@ -164,6 +168,7 @@ impl ProcessPanel {
             return;
         }
         self.auto_start = false;
+        self.pending_opener = None;
         let first = data
             .profiles
             .iter()
@@ -281,6 +286,7 @@ impl ProcessPanel {
         if let Some(saved) = reconnect {
             // A detach for the retired host must not run against the
             // replacement attachment. Restore through the new host directly.
+            self.pending_opener = None;
             self.stage = Stage::Restoring(saved);
             self.note = None;
         } else {
@@ -291,6 +297,7 @@ impl ProcessPanel {
     /// The host named another workspace: detach from what this pane was
     /// attached to (the program keeps running) and show the chooser.
     fn leave_for_workspace(&mut self, previous: &WorkspaceIdentity) {
+        self.pending_opener = None;
         let named = format!("The workspace changed to {}.", self.identity.workspace);
         match std::mem::replace(&mut self.stage, Stage::Choosing) {
             Stage::Bound(b) => {
@@ -346,6 +353,7 @@ impl ProcessPanel {
         follows: Option<String>,
         grant: Option<String>,
     ) {
+        let opener = self.pending_opener.take();
         let (cols, rows) = self.size();
         // Open and attach are one effect: the pane names its attachment now
         // and the answer carries it back.
@@ -377,7 +385,12 @@ impl ProcessPanel {
             workspace: self.identity.workspace.clone(),
         };
         let generation = self.identity.generation;
-        match cx.emit(|id| Effect::new(id, resource, body).with_generation(generation)) {
+        let build = |id| Effect::new(id, resource, body).with_generation(generation);
+        let sent = match opener {
+            Some(actor) => cx.emit_as(actor, build),
+            None => cx.emit(build),
+        };
+        match sent {
             Ok(effect) => {
                 self.note = None;
                 self.stage = Stage::Opening(Opening {
@@ -399,6 +412,7 @@ impl ProcessPanel {
     }
 
     fn attach_to(&mut self, cx: &mut Ctx, session: String, backend: TerminalBackend) {
+        let opener = self.pending_opener.take();
         self.binds += 1;
         let prefix = self.prefix(cx);
         let (cols, rows) = self.size();
@@ -423,7 +437,7 @@ impl ProcessPanel {
         if let Some(modes) = modes {
             bound.seed_modes(&modes);
         }
-        if bound.attach(cx, Purpose::Initial, 0) {
+        if bound.attach_as(cx, opener, Purpose::Initial, 0) {
             self.note = None;
             self.stage = Stage::Bound(Box::new(bound));
         } else {
@@ -509,6 +523,7 @@ impl ProcessPanel {
             Stage::Choosing => self.chooser_key(key, cx),
             Stage::Restoring(_) => {
                 if key.key() == Key::Esc {
+                    self.pending_opener = None;
                     self.stage = Stage::Choosing;
                 }
             }
@@ -1307,6 +1322,7 @@ impl ProcessPanel {
         {
             let saved = saved.clone();
             if saved.workspace != self.identity.workspace {
+                self.pending_opener = None;
                 self.stage = Stage::Choosing;
                 self.note = Some(format!(
                     "This pane was saved for workspace {}; the host now names {}.",
@@ -1420,10 +1436,16 @@ impl Panel for ProcessPanel {
                 | PanelMsg::Workspace(_)
         );
         match msg {
-            PanelMsg::Key(key) => self.on_key(key, cx),
+            PanelMsg::Key(key) => {
+                self.pending_opener = None;
+                self.on_key(key, cx);
+            }
             PanelMsg::Text(text) => self.on_text(text, cx),
             PanelMsg::Paste(text) => self.on_paste(text, cx),
-            PanelMsg::Pointer(p) => self.on_pointer(p, cx),
+            PanelMsg::Pointer(p) => {
+                self.pending_opener = None;
+                self.on_pointer(p, cx);
+            }
             PanelMsg::Resize { area, .. } => {
                 self.body = area;
                 let term = self.geo().term;
@@ -1475,9 +1497,19 @@ impl Panel for ProcessPanel {
                     b.hold_report(report);
                 }
             }
-            PanelMsg::Action(id) => self.on_action(id, cx),
+            PanelMsg::Action(id) => {
+                self.pending_opener = None;
+                self.on_action(id, cx);
+            }
             PanelMsg::Workspace(identity) => self.adopt(&identity),
             PanelMsg::Tick => self.on_tick(cx),
+            PanelMsg::OpenedBy(actor) => {
+                if !actor.is_human()
+                    && (self.auto_start || matches!(self.stage, Stage::Restoring(_)))
+                {
+                    self.pending_opener = Some(actor);
+                }
+            }
             // `PanelMsg` is non-exhaustive: a message this pane has no use
             // for changes nothing.
             _ => {}
@@ -1578,7 +1610,7 @@ impl Panel for ProcessPanel {
         }
     }
 
-    fn awaiting_confirmation(&self) -> bool {
+    fn takes_an_answer(&self) -> bool {
         self.bound().is_some_and(|b| b.end == EndAsk::Asking)
     }
 }

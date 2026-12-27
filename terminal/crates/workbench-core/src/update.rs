@@ -165,17 +165,19 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
     }
 
     let can_start_hold = match &msg {
-        Msg::Action { actor, .. }
-        | Msg::ActionOn { actor, .. }
-        | Msg::ActionWith { actor, .. } => !actor.is_human(),
+        Msg::Action { actor, .. } | Msg::ActionOn { actor, .. } | Msg::ActionWith { actor, .. } => {
+            !actor.is_human()
+        }
         Msg::Completion(completion) => model
             .origin_actors
             .get(&completion.effect)
             .is_some_and(|actor| !actor.is_human()),
         _ => false,
     };
+    let may_open_for_agent = matches!(msg, Msg::Host(HostMessage::TerminalSessions { .. }));
 
-    let before_target = can_start_hold.then(|| KeyTarget::of(model));
+    model.agent_opened = false;
+    let before_target = (can_start_hold || may_open_for_agent).then(|| KeyTarget::of(model));
     let held = by_person.then(|| (model.dock.focused(), model.focus_owner()));
     let effects = match msg {
         Msg::Key(key) | Msg::KeyRepeat(key) => model.on_key(key),
@@ -258,7 +260,9 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
         model.dirty = true;
     }
     model.settle_for(by_person);
-    if let Some(before) = before_target {
+    if let Some(before) = before_target
+        && (can_start_hold || model.agent_opened)
+    {
         let after = KeyTarget::of(model);
         if after != before && after.has_recipient() {
             model.hold_keys();
@@ -293,7 +297,7 @@ pub struct TerminalView {
 /// What a call into a panel left behind.
 pub(crate) struct CtxOut {
     pub(crate) effects: Vec<Effect>,
-    pub(crate) opens: Vec<OpenTarget>,
+    pub(crate) opens: Vec<(OpenTarget, Actor)>,
     pub(crate) references: Vec<SourceReference>,
     pub(crate) switches: Vec<(String, String)>,
     pub(crate) close: bool,
@@ -395,7 +399,7 @@ impl Model {
         }
         let mut effects = out.effects;
         if self.surface_mode == SurfaceMode::SinglePanel {
-            for target in out.opens {
+            for (target, _) in out.opens {
                 self.host_events.push(HostEvent::Open(target));
             }
             for reference in out.references {
@@ -410,8 +414,14 @@ impl Model {
             }
             return effects;
         }
-        for target in out.opens {
-            self.open_target(target);
+        for (target, actor) in out.opens {
+            let prev = std::mem::replace(&mut self.acting, actor);
+            let was_agent = !self.acting.is_human();
+            let opened = self.open_target(target);
+            self.acting = prev;
+            if opened && was_agent {
+                self.agent_opened = true;
+            }
         }
         for reference in out.references {
             self.deliver_reference(id, reference);
@@ -1169,9 +1179,6 @@ impl Model {
     }
 
     pub(crate) fn on_tick(&mut self) -> Vec<Effect> {
-        if self.key_hold_since.is_some() && !self.keys_held() {
-            self.clear_key_hold();
-        }
         self.tick_transient_notice();
         let mut effects = self.drain_pty_within(PTY_TICK_BUDGET);
         let ids: Vec<PanelInstanceId> = self.panels.keys().cloned().collect();
@@ -1782,7 +1789,16 @@ impl Model {
             Placement::Tools => dock::Role::Tools,
         });
         let (panel, available) = self.build_panel(kind, version, state);
-        self.place_panel(kind, version, &title, panel, available, role)
+        let opened = self.place_panel(kind, version, &title, panel, available, role);
+        if let Some(id) = &opened
+            && !self.acting.is_human()
+        {
+            let actor = self.acting.clone();
+            let _ = self.call(id, Mode::Silent, |p, cx| {
+                p.update(PanelMsg::OpenedBy(actor), cx)
+            });
+        }
+        opened
     }
 
     fn place_panel(
@@ -3403,6 +3419,8 @@ impl Model {
         let waiting = self.in_flight.take_all();
         let origins = std::mem::take(&mut self.origins);
         self.origin_actors.clear();
+        self.key_hold_since = None;
+        self.ignore_composition = false;
         for (effect, pending) in waiting {
             let Some(panel) = origins.get(&effect).cloned() else {
                 continue;

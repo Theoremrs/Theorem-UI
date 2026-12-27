@@ -544,32 +544,55 @@ describe('a workbench that is not on screen', () => {
     }
   })
 
-  test('workbench.open refuses full screen while focus is on a control outside the workbench', async () => {
+  test('workbench.open refuses full screen while focus is on a real button outside the workbench', async () => {
     const opened: string[] = []
-    const answer = await answerWorkbenchRequest(
-      request(WORKBENCH_ACT, { action: 'workbench.open', placement: 'full' }),
-      {
-        open: (placement) => opened.push(placement),
-        typing: () => true,
-      },
-    )
-    expect(answer.outcome).toBe('rejected')
-    expect(answer.reason).toContain('outside the workbench')
-    expect(opened).toEqual([])
-    // Companion placement still opens without hiding the focused control.
-    const side = await answerWorkbenchRequest(
-      request(WORKBENCH_ACT, { action: 'workbench.open', placement: 'side' }),
-      {
-        open: (placement) => {
-          opened.push(placement)
-          setWorkbenchHandle(fakeHandle().handle)
+    const outsideButton = document.createElement('button')
+    outsideButton.type = 'button'
+    outsideButton.textContent = 'Allow'
+    const wbHost = document.createElement('div')
+    wbHost.setAttribute('data-terminal-type', '')
+    const insideButton = document.createElement('button')
+    insideButton.type = 'button'
+    insideButton.textContent = 'Inside'
+    wbHost.append(insideButton)
+    document.body.append(outsideButton, wbHost)
+    try {
+      outsideButton.focus()
+      expect(document.activeElement).toBe(outsideButton)
+      expect(isPersonTypingOutsideWorkbench()).toBe(true)
+
+      const answer = await answerWorkbenchRequest(
+        request(WORKBENCH_ACT, { action: 'workbench.open', placement: 'full' }),
+        {
+          open: (placement) => opened.push(placement),
         },
-        typing: () => true,
-      },
-    )
-    expect(side.outcome).toBe('applied')
-    expect(opened).toEqual(['side'])
-    expect(isPersonTypingOutsideWorkbench()).toBe(false)
+      )
+      expect(answer.outcome).toBe('rejected')
+      expect(answer.reason).toContain('outside the workbench')
+      expect(opened).toEqual([])
+
+      // Companion placement still opens without hiding the focused button.
+      const side = await answerWorkbenchRequest(
+        request(WORKBENCH_ACT, { action: 'workbench.open', placement: 'side' }),
+        {
+          open: (placement) => {
+            opened.push(placement)
+            setWorkbenchHandle(fakeHandle().handle)
+          },
+        },
+      )
+      expect(side.outcome).toBe('applied')
+      expect(opened).toEqual(['side'])
+
+      // Focus on a button inside the workbench does not block full screen.
+      insideButton.focus()
+      expect(document.activeElement).toBe(insideButton)
+      expect(isPersonTypingOutsideWorkbench()).toBe(false)
+    } finally {
+      outsideButton.remove()
+      wbHost.remove()
+      document.body.focus()
+    }
   })
 
   test('any other action opens it beside the conversation first, then runs there', async () => {

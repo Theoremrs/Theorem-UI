@@ -70,7 +70,7 @@ impl Panel for Theo {
     fn serialize(&self) -> Value {
         json!({})
     }
-    fn awaiting_confirmation(&self) -> bool {
+    fn takes_an_answer(&self) -> bool {
         false
     }
 }
@@ -86,7 +86,7 @@ impl Panel for Shell {
     fn serialize(&self) -> Value {
         json!({"session": self.0})
     }
-    fn awaiting_confirmation(&self) -> bool {
+    fn takes_an_answer(&self) -> bool {
         false
     }
 }

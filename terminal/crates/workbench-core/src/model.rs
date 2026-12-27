@@ -523,6 +523,9 @@ pub struct Model {
     /// set whenever a hold starts or sees a composition event so a half-finished
     /// composition cannot commit or stick after focus moves.
     pub(crate) ignore_composition: bool,
+    /// Set during one `update` call when a deferred agent `Ctx::open_as` opened
+    /// or focused a panel (for example after an admitted terminal appears).
+    pub(crate) agent_opened: bool,
     pub(crate) dirty: bool,
 }
 
@@ -608,6 +611,7 @@ impl Model {
             clock: default_clock(),
             key_hold_since: None,
             ignore_composition: false,
+            agent_opened: false,
             dirty: true,
         };
         model.sync_shortcuts();
@@ -625,27 +629,26 @@ impl Model {
     }
 
     /// True when the pane or modal that currently receives keyboard input is
-    /// waiting for the person to answer a confirmation or approval.
-    pub fn focused_awaits_confirmation(&self) -> bool {
+    /// waiting for an answer where Enter or a single key would submit something.
+    pub fn focused_takes_an_answer(&self) -> bool {
         if self.picker.holds_keys() {
-            return self.picker.is_confirming();
+            return self.picker.takes_an_answer();
         }
         self.focus_owner().is_some_and(|id| {
             self.panels
                 .get(&id)
-                .is_some_and(|e| e.available && e.panel.awaiting_confirmation())
+                .is_some_and(|e| e.available && e.panel.takes_an_answer())
         })
     }
 
     /// True while person keyboard input is paused after a non-person action
     /// (or its completion) changed which pane or modal receives keys. When the
-    /// focused pane or picker is waiting for a confirmation or approval, time
-    /// never ends the hold.
+    /// focused pane or picker takes an answer, time never ends the hold.
     pub fn keys_held(&self) -> bool {
         let Some(since) = self.key_hold_since else {
             return false;
         };
-        if self.focused_awaits_confirmation() {
+        if self.focused_takes_an_answer() {
             return true;
         }
         let Some(clock) = self.clock else {
@@ -656,7 +659,7 @@ impl Model {
     }
 
     pub(crate) fn hold_keys(&mut self) {
-        if self.clock.is_some() || self.focused_awaits_confirmation() {
+        if self.clock.is_some() || self.focused_takes_an_answer() {
             self.key_hold_since = Some(self.clock.map_or(0.0, |c| c()));
             self.ignore_composition = true;
             self.dirty = true;
@@ -1477,6 +1480,8 @@ impl Model {
         self.in_flight = InFlight::new(IN_FLIGHT_LIMIT);
         self.origins.clear();
         self.origin_actors.clear();
+        self.key_hold_since = None;
+        self.ignore_composition = false;
         self.searches.clear();
         self.drag = None;
         self.capture = None;

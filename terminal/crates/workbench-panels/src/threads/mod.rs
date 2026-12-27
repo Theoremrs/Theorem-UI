@@ -26,7 +26,7 @@ use theorem_workbench_core::effect::{
     ThreadsPin, ThreadsRename, ThreadsTag, ThreadsUnread,
 };
 use theorem_workbench_core::host::{HostMessage, TerminalSessionInfo};
-use theorem_workbench_core::ids::{Capability, EffectId, ResourceRef};
+use theorem_workbench_core::ids::{Actor, Capability, EffectId, ResourceRef};
 use theorem_workbench_core::semantics::Node;
 use theorem_workbench_core::threads::{ThreadItem, ThreadListing, ThreadTag};
 use theorem_workbench_core::{
@@ -110,8 +110,8 @@ pub struct ThreadsPanel {
     asked: bool,
     /// The thread the owner last said is open; the cursor follows a change of it.
     open_thread: Option<(String, String)>,
-    /// Sessions asked to be admitted that open once they are.
-    admitting: BTreeSet<String>,
+    /// Sessions asked to be admitted that open once they are, with who asked.
+    admitting: BTreeMap<String, Actor>,
     banner: Option<String>,
     focused: bool,
     /// Where the cursor last stood: its row's index and, on a thread's row, the thread. A cursor
@@ -165,7 +165,7 @@ impl ThreadsPanel {
             field_clip: FieldClip::default(),
             asked: false,
             open_thread: None,
-            admitting: BTreeSet::new(),
+            admitting: BTreeMap::new(),
             banner: None,
             focused: false,
             stood: (0, None),
@@ -420,12 +420,13 @@ impl ThreadsPanel {
                 let ready: Vec<TerminalSessionInfo> = self
                     .sessions
                     .iter()
-                    .filter(|s| s.admitted && self.admitting.contains(&s.session))
+                    .filter(|s| s.admitted && self.admitting.contains_key(&s.session))
                     .cloned()
                     .collect();
                 for s in ready {
-                    self.admitting.remove(&s.session);
-                    self.open_session(&s, cx);
+                    if let Some(actor) = self.admitting.remove(&s.session) {
+                        self.open_session_as(&s, actor, cx);
+                    }
                 }
             }
             _ => {}
@@ -493,7 +494,7 @@ impl ThreadsPanel {
                     Some(s) if s.admitted => self.open_session(&s, cx),
                     // The host's next session list says it is admitted; it opens then.
                     _ => {
-                        self.admitting.insert(session);
+                        self.admitting.insert(session, cx.actor().clone());
                     }
                 }
             }
@@ -531,11 +532,18 @@ impl ThreadsPanel {
     // ---- acting ----------------------------------------------------------------
 
     fn open_session(&mut self, s: &TerminalSessionInfo, cx: &mut Ctx) {
-        cx.open(OpenTarget::Terminal {
-            workspace: s.workspace.clone(),
-            session: s.session.clone(),
-            backend: s.backend,
-        });
+        self.open_session_as(s, cx.actor().clone(), cx);
+    }
+
+    fn open_session_as(&mut self, s: &TerminalSessionInfo, actor: Actor, cx: &mut Ctx) {
+        cx.open_as(
+            actor,
+            OpenTarget::Terminal {
+                workspace: s.workspace.clone(),
+                session: s.session.clone(),
+                backend: s.backend,
+            },
+        );
     }
 
     /// Enter on the row under the cursor.
@@ -1164,7 +1172,7 @@ impl Panel for ThreadsPanel {
             && matches!(key.key(), Key::Char(c) if c.eq_ignore_ascii_case(&'n'))
     }
 
-    fn awaiting_confirmation(&self) -> bool {
-        matches!(self.mode, Mode::Confirm(_))
+    fn takes_an_answer(&self) -> bool {
+        matches!(self.mode, Mode::Confirm(_) | Mode::Edit(_) | Mode::Menu(_))
     }
 }

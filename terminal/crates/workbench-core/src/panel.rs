@@ -488,6 +488,11 @@ pub enum PanelMsg {
     },
     /// One frame. Work that was deferred from a silent message starts here.
     Tick,
+    /// Who asked to open this newly created panel when it was not the person.
+    /// Arrives on a silent `Ctx` right after construction so a panel whose
+    /// first open or attach waits for `Tick` can emit it with `Ctx::emit_as`
+    /// once and then drop the opener.
+    OpenedBy(Actor),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -528,7 +533,7 @@ pub struct Ctx<'a> {
     pub(crate) actor: &'a Actor,
     pub(crate) args: &'a crate::agent::ActionArgs,
     pub(crate) effects: Vec<Effect>,
-    pub(crate) opens: Vec<OpenTarget>,
+    pub(crate) opens: Vec<(OpenTarget, Actor)>,
     pub(crate) references: Vec<SourceReference>,
     pub(crate) switches: Vec<(String, String)>,
     pub(crate) close: bool,
@@ -559,10 +564,17 @@ impl Ctx<'_> {
     /// effect; the new panel loads on its own first `Tick`. Ignored on a silent
     /// `Ctx` and while a view is closing.
     pub fn open(&mut self, target: OpenTarget) {
+        let actor = self.actor.clone();
+        self.open_as(actor, target);
+    }
+
+    /// As [`Ctx::open`], attributed to `actor` instead of this call's actor
+    /// (for a panel opening a target after an earlier agent action settled).
+    pub fn open_as(&mut self, actor: Actor, target: OpenTarget) {
         if matches!(self.mode, Mode::Silent | Mode::Forbid(_)) {
             return;
         }
-        self.opens.push(target);
+        self.opens.push((target, actor));
     }
 
     /// Add `reference` to the draft of the conversation of this workspace (the
@@ -894,10 +906,23 @@ pub trait Panel {
         self.text_entry()
     }
 
-    /// Whether this panel currently holds a confirmation or approval waiting
-    /// for the person's answer. Implemented explicitly by every panel so a new
-    /// confirmation cannot default to false silently.
-    fn awaiting_confirmation(&self) -> bool;
+    /// Whether Enter or a single key here would submit an open confirmation,
+    /// approval, prompt, naming/rename field, menu, chooser, or form (not plain
+    /// chat or editor text). Implemented explicitly by every panel so a new
+    /// answer-taking state cannot default to false silently.
+    ///
+    /// Production panels:
+    /// - `TheoPanel` (`theo` / `side-chat`): waiting approval, non-empty queue list, or unbound side-chat chooser.
+    /// - `ChangesPanel` (`changes`): pending discard/restore/conflict confirmation or branch/merge prompt.
+    /// - `EditorPanel` (`document`): history restore confirmation, new-page naming, or symbol rename field.
+    /// - `ThreadsPanel` (`threads`): delete confirmation, inline rename field, or thread action menu.
+    /// - `FilesPanel` (`files`): delete/copy-replace confirmation or inline rename/create field.
+    /// - `ProcessPanel` (`shell`): `shell.end` process-termination confirmation.
+    /// - `RunPanel` (`run-output`): `run.stop` confirmation, open runs picker, or run configuration form.
+    /// - `SearchPanel` (`search`): multi-file replace confirmation.
+    /// - `Picker` (`picker`, via `Picker::takes_an_answer`): layout delete confirmation or name-entry prompt.
+    /// - `MarkdownPanel`, `DelegationPanel`, `StudioPanel`, `CabinetPanel`, `DiagnosticsPanel`, `Unavailable`, `PickerPanel`: always `false`.
+    fn takes_an_answer(&self) -> bool;
 
     /// The view is closing. Emit what the view's own lifetime rule needs (a
     /// terminal detaches, a document keeps its draft). `destroy` is true only

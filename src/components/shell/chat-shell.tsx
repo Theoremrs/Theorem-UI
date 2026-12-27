@@ -810,18 +810,30 @@ function DesktopShell(route: DockRoute) {
   )
 }
 
-/** Signals once the workbench's portalled surface has mounted. */
-function MountedSignal({ onMounted }: { onMounted?: () => void }) {
+/**
+ * Announces once after a closed -> opened-by-an-agent transition commits its
+ * mounted workbench view. Closing Activity or changing placement while already
+ * open never re-announces the same transition.
+ */
+function MountedSignal({
+  seq,
+  suppressed,
+  onAnnounce,
+}: {
+  seq: number
+  suppressed: boolean
+  onAnnounce?: (seq: number, suppressed: boolean) => void
+}) {
   useEffect(() => {
-    onMounted?.()
-  }, [onMounted])
+    onAnnounce?.(seq, suppressed)
+  }, [onAnnounce, seq, suppressed])
   return null
 }
 
 /**
  * Keeps one empty polite live region in the shell from initial render so a
  * screen reader already tracks it before the workbench mounts on its first
- * open, then fills the announcement after the workbench surface has mounted.
+ * open, then fills one announcement after the workbench view has mounted.
  */
 export function ShellWorkbenchHost({
   mounted,
@@ -845,14 +857,31 @@ export function ShellWorkbenchHost({
   }>
 }) {
   const workbenchOpenedByAgent = useShell((s) => s.workbenchOpenedByAgent)
-  const [surfaceMounted, setSurfaceMounted] = useState(false)
-  const handleSurfaceMounted = useCallback(() => setSurfaceMounted(true), [])
+  const workbenchAgentOpenSeq = useShell((s) => s.workbenchAgentOpenSeq)
+  const [liveState, setLiveState] = useState({ seenSeq: 0, announcedSeq: 0 })
+  const handleAnnounce = useCallback((seq: number, suppressed: boolean) => {
+    setLiveState((prev) => {
+      if (seq === 0) {
+        return prev.announcedSeq === 0
+          ? prev
+          : { seenSeq: prev.seenSeq, announcedSeq: 0 }
+      }
+      if (suppressed) {
+        const seenSeq = Math.max(prev.seenSeq, seq)
+        return prev.seenSeq === seenSeq && prev.announcedSeq === 0
+          ? prev
+          : { seenSeq, announcedSeq: 0 }
+      }
+      return seq > prev.seenSeq ? { seenSeq: seq, announcedSeq: seq } : prev
+    })
+  }, [])
   const announcement =
     mounted &&
-    surfaceMounted &&
     placement !== undefined &&
     !activitySlot &&
-    workbenchOpenedByAgent
+    workbenchOpenedByAgent &&
+    liveState.announcedSeq === workbenchAgentOpenSeq &&
+    workbenchAgentOpenSeq > 0
       ? `${WORKBENCH_LABEL} opened by agent.`
       : ''
   return (
@@ -866,78 +895,44 @@ export function ShellWorkbenchHost({
         {announcement}
       </div>
       {mounted && (
-        <ShellWorkbench
-          projectId={projectId}
+        <WorkbenchDock
           placement={placement}
           frame={frame}
-          activitySlot={activitySlot}
-          WorkbenchView={WorkbenchView}
-          onSurfaceMounted={handleSurfaceMounted}
-        />
+          activityHost={activitySlot?.host}
+          activityShown={activitySlot?.shown}
+        >
+          {({ shown, companion, immersive }) => (
+            <div className="flex h-full min-h-0 flex-col">
+              {!activitySlot && <WorkspaceOriginHeader />}
+              <div className="min-h-0 flex-1">
+                <Suspense
+                  fallback={<p className="p-3 text-sm">Opening workspace…</p>}
+                >
+                  <WorkbenchView
+                    key={projectId}
+                    projectId={projectId}
+                    shown={shown}
+                    companion={companion}
+                    immersive={immersive}
+                    focusOnMount={!activitySlot && !workbenchOpenedByAgent}
+                  />
+                  <MountedSignal
+                    seq={
+                      (placement !== undefined || activitySlot) &&
+                      workbenchOpenedByAgent
+                        ? workbenchAgentOpenSeq
+                        : 0
+                    }
+                    suppressed={Boolean(activitySlot)}
+                    onAnnounce={handleAnnounce}
+                  />
+                </Suspense>
+              </div>
+            </div>
+          )}
+        </WorkbenchDock>
       )}
     </>
-  )
-}
-
-/**
- * The shell's workbench dock and surface wiring: mounts `<WorkbenchDock>` and
- * passes `focusOnMount={!activitySlot && !workbenchOpenedByAgent}` so agent
- * opens do not steal browser focus while person opens still focus the surface.
- */
-export function ShellWorkbench({
-  projectId,
-  placement,
-  frame,
-  activitySlot = null,
-  WorkbenchView = Workbench,
-  onSurfaceMounted,
-}: {
-  projectId: string
-  placement: ReturnType<typeof useWorkbenchPlacement>['requestedPlacement']
-  frame: HTMLElement | null
-  activitySlot?: { host: HTMLDivElement; shown: boolean } | null
-  WorkbenchView?: ComponentType<{
-    projectId: string
-    shown?: boolean
-    companion?: boolean
-    immersive?: boolean
-    focusOnMount?: boolean
-  }>
-  onSurfaceMounted?: () => void
-}) {
-  const workbenchOpenedByAgent = useShell((s) => s.workbenchOpenedByAgent)
-  return (
-    <WorkbenchDock
-      placement={placement}
-      frame={frame}
-      activityHost={activitySlot?.host}
-      activityShown={activitySlot?.shown}
-    >
-      {({ shown, companion, immersive }) => (
-        <div className="flex h-full min-h-0 flex-col">
-          <MountedSignal onMounted={onSurfaceMounted} />
-          {!activitySlot && <WorkspaceOriginHeader />}
-          <div className="min-h-0 flex-1">
-            <Suspense
-              fallback={
-                <p role="status" className="p-3 text-sm">
-                  Opening workspace…
-                </p>
-              }
-            >
-              <WorkbenchView
-                key={projectId}
-                projectId={projectId}
-                shown={shown}
-                companion={companion}
-                immersive={immersive}
-                focusOnMount={!activitySlot && !workbenchOpenedByAgent}
-              />
-            </Suspense>
-          </div>
-        </div>
-      )}
-    </WorkbenchDock>
   )
 }
 /** Rail, panel, conversation and artifacts. Mounted inside TheoremRuntimeProvider. */

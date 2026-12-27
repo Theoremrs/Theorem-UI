@@ -781,8 +781,10 @@ impl Panel for EditorPanel {
         }
     }
 
-    fn awaiting_confirmation(&self) -> bool {
+    fn takes_an_answer(&self) -> bool {
         self.history_confirming()
+            || self.naming.is_some()
+            || self.doc().is_some_and(|d| d.rename.is_some())
     }
 }
 

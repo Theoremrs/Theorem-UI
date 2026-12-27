@@ -933,7 +933,7 @@ impl Model {
             if placed.contains(&l.id) {
                 continue;
             }
-            if tools_stand && l.kind == PICKER_KIND {
+            if tools_stand && l.kind == PICKER_KIND && self.picker.is_resting() {
                 continue;
             }
             let role = match seated(&l.kind) {
@@ -980,6 +980,14 @@ impl Model {
         self.capture = None;
         self.announced_focus = None;
         self.sync_shortcuts();
+        if !has_picker && self.picker.is_open() {
+            self.picker.update(
+                crate::picker::PickerMsg::Close,
+                &self.registry,
+                &self.caps,
+                &self.pinned,
+            );
+        }
         if has_picker && !self.picker.holds_keys() && !self.picker.is_resting() {
             self.picker.update(
                 crate::picker::PickerMsg::Rest,

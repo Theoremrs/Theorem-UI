@@ -1400,7 +1400,7 @@ impl Panel for ChangesPanel {
         self.prompt.is_some() || self.model.focus() == Focus::Message
     }
 
-    fn awaiting_confirmation(&self) -> bool {
-        self.model.confirm_pending().is_some()
+    fn takes_an_answer(&self) -> bool {
+        self.model.confirm_pending().is_some() || self.prompt.is_some()
     }
 }

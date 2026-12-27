@@ -1734,8 +1734,8 @@ impl Panel for RunPanel {
     /// action behind its own confirmation.
     fn teardown(&mut self, _cx: &mut Ctx, _destroy: bool) {}
 
-    fn awaiting_confirmation(&self) -> bool {
-        self.asking
+    fn takes_an_answer(&self) -> bool {
+        self.asking || self.picker.is_some() || self.focus != Focus::Output
     }
 }
 

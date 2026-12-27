@@ -1,7 +1,7 @@
 // SOURCING: bun:test over chat-shell's collapsed-sidebar slot and its focus
 // hand-off in happy-dom. No backend is running.
 import { afterEach, expect, test } from 'bun:test'
-import { act, useLayoutEffect, useRef, useState } from 'react'
+import { act, lazy, useLayoutEffect, useRef, useState } from 'react'
 import { cleanup, render } from '../../../test/blocks/render'
 import {
   ShellWorkbenchHost,
@@ -178,7 +178,7 @@ test('an expanded sidebar keeps focus on its navigation', async () => {
   expect(document.activeElement).toBe(button)
 })
 
-test('ShellWorkbenchHost keeps one empty polite live region before first mount, fills it after agent mount, and focuses on a later person open', async () => {
+test('ShellWorkbenchHost keeps one polite live region through lazy load, announces once per closed-to-agent open, and stays silent on Activity close or already-open calls', async () => {
   const previous = useShell.getState()
   const seenFocus: Array<{ shown?: boolean; focusOnMount?: boolean }> = []
   const observed: { statusAtFirstMount: string | null } = {
@@ -200,8 +200,8 @@ test('ShellWorkbenchHost keeps one empty polite live region before first mount, 
     useLayoutEffect(() => {
       if (observed.statusAtFirstMount === null) {
         observed.statusAtFirstMount =
-          document.querySelector('[role="status"][aria-live="polite"]')
-            ?.textContent ?? null
+          document.querySelector('[role="status"], [aria-live]')?.textContent ??
+          null
       }
     }, [])
     useWorkbenchPersonOpenFocus(input, true, shown, focusOnMount)
@@ -211,6 +211,18 @@ test('ShellWorkbenchHost keeps one empty polite live region before first mount, 
       </div>
     )
   }
+
+  let resolveLazy!: (mod: { default: typeof FakeWorkbench }) => void
+  const LazyWorkbench = lazy(
+    () =>
+      new Promise<{ default: typeof FakeWorkbench }>((resolve) => {
+        resolveLazy = resolve
+      }),
+  )
+
+  let setActivitySlot!: (
+    slot: { host: HTMLDivElement; shown: boolean } | null,
+  ) => void
 
   function Harness() {
     const workbench = useShell((s) => s.workbench)
@@ -222,6 +234,11 @@ test('ShellWorkbenchHost keeps one empty polite live region before first mount, 
       setWorkbenchMounted(true)
     }
     const [frame, setFrame] = useState<HTMLDivElement | null>(null)
+    const [slot, updateSlot] = useState<{
+      host: HTMLDivElement
+      shown: boolean
+    } | null>(null)
+    setActivitySlot = updateSlot
     return (
       <div ref={setFrame}>
         <button type="button" aria-label="Chat action">
@@ -230,16 +247,21 @@ test('ShellWorkbenchHost keeps one empty polite live region before first mount, 
         <ShellWorkbenchHost
           mounted={workbenchMounted}
           projectId="p1"
-          placement={placement}
+          placement={slot ? undefined : placement}
           frame={frame}
-          WorkbenchView={FakeWorkbench}
+          activitySlot={slot}
+          WorkbenchView={LazyWorkbench}
         />
       </div>
     )
   }
 
   try {
-    useShell.setState({ workbench: 'closed', workbenchOpenedByAgent: false })
+    useShell.setState({
+      workbench: 'closed',
+      workbenchOpenedByAgent: false,
+      workbenchAgentOpenSeq: 0,
+    })
     const { container } = await render(<Harness />)
     const chatButton = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Chat action"]',
@@ -247,40 +269,59 @@ test('ShellWorkbenchHost keeps one empty polite live region before first mount, 
     chatButton.focus()
     expect(document.activeElement).toBe(chatButton)
 
-    // Before first open: workbench is not mounted, and one empty live region is already in the DOM.
+    // Before first open: workbench is not mounted, and exactly one empty live region exists.
     expect(
       container.querySelector(
         `[role="region"][aria-label="${WORKBENCH_LABEL}"]`,
       ),
     ).toBeNull()
-    const statusBefore = container.querySelector(
-      '[role="status"][aria-live="polite"]',
-    )
-    if (!statusBefore) throw new Error('expected polite status live region')
+    const liveRegions = () =>
+      Array.from(container.querySelectorAll('[role="status"], [aria-live]'))
+    expect(liveRegions().length).toBe(1)
+    const statusBefore = liveRegions()[0]!
     expect(statusBefore.textContent).toBe('')
 
-    // 1. Agent opens the workbench for the first time (workbenchMounted: false -> true):
-    // the pre-existing live region stays empty during mount commit, fills after mount,
-    // focusOnMount is false, and focus stays on the chat control.
+    // 1. Agent opens while the real lazy view is still pending: Suspense fallback keeps
+    // its visible text ("Opening workspace…") without creating a second live region.
     await act(async () => {
       useShell.getState().openWorkbenchForAgent('side')
+    })
+    expect(container.textContent).toContain('Opening workspace…')
+    expect(liveRegions().length).toBe(1)
+    expect(liveRegions()[0]).toBe(statusBefore)
+    expect(statusBefore.textContent).toBe('')
+
+    // 2. Lazy view resolves and mounts: live region is empty during mount commit,
+    // fills once after mount, focusOnMount is false, and focus stays on the chat control.
+    await act(async () => {
+      resolveLazy({ default: FakeWorkbench })
+      await Promise.resolve()
     })
     const region = container.querySelector(
       `[role="region"][aria-label="${WORKBENCH_LABEL}"]`,
     )
     expect(region).not.toBeNull()
-    const statuses = container.querySelectorAll(
-      '[role="status"][aria-live="polite"]',
-    )
-    expect(statuses.length).toBe(1)
-    expect(statuses[0]).toBe(statusBefore)
+    expect(liveRegions().length).toBe(1)
+    expect(liveRegions()[0]).toBe(statusBefore)
     expect(observed.statusAtFirstMount).toBe('')
     expect(statusBefore.textContent).toBe(`${WORKBENCH_LABEL} opened by agent.`)
     expect(seenFocus.at(-1)).toEqual({ shown: true, focusOnMount: false })
     expect(document.activeElement).toBe(chatButton)
 
-    // 2. Person closes it, then opens it themselves later while still mounted:
-    // announcement clears and the workbench input takes focus.
+    // 3. Activity opens and closes: closing Activity must not re-announce the prior open.
+    const activityHost = document.createElement('div')
+    container.append(activityHost)
+    await act(async () => {
+      setActivitySlot({ host: activityHost, shown: true })
+    })
+    expect(statusBefore.textContent).toBe('')
+    await act(async () => {
+      setActivitySlot(null)
+    })
+    expect(statusBefore.textContent).toBe('')
+
+    // 4. Person closes it, then opens it themselves: announcement stays empty
+    // and the workbench input takes focus.
     await act(async () => {
       useShell.getState().setWorkbench('closed')
     })
@@ -295,6 +336,37 @@ test('ShellWorkbenchHost keeps one empty polite live region before first mount, 
     expect(seenFocus.at(-1)).toEqual({ shown: true, focusOnMount: true })
     expect(document.activeElement).toBe(wbInput)
     expect(statusBefore.textContent.trim()).toBe('')
+
+    // 5. Agent calls openWorkbenchForAgent while it is already open: stays silent.
+    await act(async () => {
+      useShell.getState().openWorkbenchForAgent('side')
+    })
+    expect(statusBefore.textContent).toBe('')
+
+    // 6. Agent opens while Activity is open (ChatShell passes placement=undefined),
+    // then Activity closes: closing Activity still announces nothing.
+    await act(async () => {
+      useShell.getState().setWorkbench('closed')
+      setActivitySlot({ host: activityHost, shown: true })
+    })
+    await act(async () => {
+      useShell.getState().openWorkbenchForAgent('side')
+    })
+    expect(statusBefore.textContent).toBe('')
+    await act(async () => {
+      setActivitySlot(null)
+    })
+    expect(statusBefore.textContent).toBe('')
+
+    // 7. Closed -> agent-open again announces once for the new transition.
+    await act(async () => {
+      useShell.getState().setWorkbench('closed')
+    })
+    await act(async () => {
+      useShell.getState().openWorkbenchForAgent('bottom')
+    })
+    expect(liveRegions().length).toBe(1)
+    expect(statusBefore.textContent).toBe(`${WORKBENCH_LABEL} opened by agent.`)
   } finally {
     await cleanup()
     useShell.setState(previous, true)

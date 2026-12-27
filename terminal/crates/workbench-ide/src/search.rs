@@ -2066,7 +2066,7 @@ impl Panel for SearchPanel {
         toggle_chord(key).is_some() || replace_in_file_chord(key)
     }
 
-    fn awaiting_confirmation(&self) -> bool {
+    fn takes_an_answer(&self) -> bool {
         matches!(self.job, Job::Confirm(_))
     }
 }

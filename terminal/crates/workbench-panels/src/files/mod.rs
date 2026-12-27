@@ -1312,7 +1312,7 @@ impl Panel for FilesPanel {
         self.new_chord(key).is_some()
     }
 
-    fn awaiting_confirmation(&self) -> bool {
-        matches!(self.mode, Mode::Confirm(_))
+    fn takes_an_answer(&self) -> bool {
+        matches!(self.mode, Mode::Confirm(_) | Mode::Edit(_))
     }
 }

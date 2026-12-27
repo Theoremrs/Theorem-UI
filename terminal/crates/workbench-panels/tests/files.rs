@@ -69,7 +69,7 @@ impl Panel for Doc {
         })
     }
 
-    fn awaiting_confirmation(&self) -> bool {
+    fn takes_an_answer(&self) -> bool {
         false
     }
 }
