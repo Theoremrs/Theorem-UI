@@ -116,6 +116,7 @@ import type {
   ApprovalOutcome,
   TheoremApproval,
 } from '@/lib/theorem/approval'
+import { withoutWrapPoints } from '@/lib/theorem/visible-text'
 import { StoredAttachment } from '@/components/chat/stored-attachment'
 import { RESPONSE_BLOCKS_PART } from '@/components/chat/response-blocks'
 import { outsideSource, quoteSafeName } from '@/lib/theorem/outside-origin'
@@ -740,7 +741,7 @@ const TheoremApprovalCard: FC<{
               (outcome === 'failed' ? 'The request failed' : 'Not answered'))
             : undefined
         }
-        title={approval.summary}
+        title={withoutWrapPoints(approval.summary)}
         subtitle={approvalSubtitle(approval)}
         command={argsText || undefined}
         variant={approval.risk === 'high' ? 'destructive' : 'default'}

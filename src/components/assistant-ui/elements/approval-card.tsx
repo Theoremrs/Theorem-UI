@@ -5,6 +5,7 @@ import type { ComponentProps, KeyboardEvent, ReactNode } from 'react'
 import { Icon } from '@/components/icons'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { VisibleText } from '@/components/ui/visible-text'
+import { eachGraphemeCluster, visibleText } from '@/lib/theorem/visible-text'
 import { cn } from '@/lib/utils'
 import { useIsomorphicLayoutEffect } from '../utils/useIsomorphicLayoutEffect'
 import { useVisibleSettle } from '../utils/use-visible-settle'
@@ -19,6 +20,56 @@ const receiptText: Record<Exclude<ApprovalState, 'request'>, string> = {
   denied: 'Denied',
 }
 
+/** Past this length, or with a line break, a title is a text to read, not a name. */
+const LONG_TITLE = 120
+/** Past this length, a screen reader hears that a request waits, not all of it. */
+const ANNOUNCED = 600
+/** Past this many characters a text counts as long however little it draws. */
+const MEASURED = 4096
+
+/** The length a text draws at, measured only while it is short. */
+function drawnLength(text: string | undefined): number {
+  if (!text) return 0
+  return text.length > MEASURED ? text.length : visibleText(text).length
+}
+
+function briefSubtitleOf(text: string): { cut: boolean; shown: string } {
+  const nl = text.indexOf('\n')
+  const firstLine = nl === -1 ? text : text.slice(0, nl)
+  let shown = ''
+  let drawn = 0
+  let count = 0
+  let over = false
+  for (const unit of eachGraphemeCluster(firstLine)) {
+    const unitDrawn = visibleText(unit).length
+    if (count >= LONG_TITLE || (drawn > 0 && drawn + unitDrawn > LONG_TITLE)) {
+      over = true
+      break
+    }
+    if (unitDrawn > LONG_TITLE) {
+      let part = ''
+      let partDrawn = 0
+      let cpCount = 0
+      for (const cp of unit) {
+        if (cpCount >= LONG_TITLE) break
+        const next = part + cp
+        const nextDrawn = visibleText(next).length
+        if (partDrawn > 0 && nextDrawn > LONG_TITLE) break
+        part = next
+        partDrawn = nextDrawn
+        cpCount += 1
+      }
+      shown = part
+      over = true
+      break
+    }
+    shown += unit
+    drawn += unitDrawn
+    count += 1
+  }
+  const cut = over || nl !== -1
+  return { cut, shown: cut ? `${shown}…` : text }
+}
 const FIXED_LABELS = {
   deny: 'Deny',
   alwaysAllow: 'Always allow',
@@ -182,6 +233,14 @@ export function ApprovalCard({
 }) {
   const titleId = useId()
   const descriptionId = useId()
+  const titleDrawnLength = drawnLength(title)
+  const longTitle = titleDrawnLength > LONG_TITLE || title.includes('\n')
+  const named = longTitle
+    ? {
+        'aria-label':
+          state === 'request' ? 'Review this request' : 'Approval record',
+      }
+    : { 'aria-labelledby': titleId }
   const { receiptRef, focusHandlers } = useReceiptFocus<HTMLDivElement>(props)
 
   // Allow works once the current request has been drawn unchanged for 500 ms
@@ -203,17 +262,24 @@ export function ApprovalCard({
     snapshot: AskedSnapshot
     state: ApprovalState
     revision: number
+    alertEpoch: number
     changed: boolean
   }>(() => ({
     snapshot: currentAsked,
     state,
     revision: 1,
+    alertEpoch: 1,
     changed: false,
   }))
+  const allowReady = useVisibleSettle(
+    state === 'request' ? asked.revision : null,
+  )
   const contentChanged = !sameAsked(asked.snapshot, currentAsked)
   const returningToRequest = state === 'request' && asked.state !== 'request'
   if (contentChanged || returningToRequest || asked.state !== state) {
     const leavingRequest = asked.state === 'request' && state !== 'request'
+    const wasBlocked = asked.state === 'request' && !allowReady
+    const bumpAlert = (contentChanged && !wasBlocked) || returningToRequest
     setAsked({
       snapshot: currentAsked,
       state,
@@ -221,6 +287,7 @@ export function ApprovalCard({
         contentChanged || returningToRequest
           ? asked.revision + 1
           : asked.revision,
+      alertEpoch: bumpAlert ? asked.alertEpoch + 1 : asked.alertEpoch,
       changed: contentChanged
         ? true
         : leavingRequest
@@ -228,9 +295,6 @@ export function ApprovalCard({
           : asked.changed,
     })
   }
-  const allowReady = useVisibleSettle(
-    state === 'request' ? asked.revision : null,
-  )
   const allowBlocked = state === 'request' && !allowReady
 
   // Buttons always carry our fixed words so a server-supplied label cannot
@@ -250,6 +314,25 @@ export function ApprovalCard({
       option.label.length > 0 &&
       option.label !== option.action,
   )
+
+  const fixedButtonsLength =
+    (onDeny ? FIXED_LABELS.deny.length : 0) +
+    (onAlwaysAllow ? FIXED_LABELS.alwaysAllow.length : 0) +
+    (onAllowOnce ? FIXED_LABELS.allowOnce.length : 0) +
+    suppliedOptions.reduce((sum, option) => sum + option.action.length, 0)
+  const announcedBriefly =
+    state === 'request' &&
+    fixedButtonsLength +
+      titleDrawnLength +
+      [
+        subtitle,
+        description,
+        command,
+        ...suppliedOptions.map((option) => option.label),
+        ...(details ?? []).flatMap((detail) => [detail.label, detail.value]),
+      ].reduce((length, text) => length + drawnLength(text), 0) >
+      ANNOUNCED
+  const briefSubtitle = announcedBriefly ? briefSubtitleOf(subtitle) : undefined
 
   const showSuppliedOptions = state === 'request' && suppliedOptions.length > 0
   const body = useOverflow(asked.revision, true)
@@ -319,23 +402,30 @@ export function ApprovalCard({
       {...props}
       {...focusHandlers}
       // Announced while it asks; a settled card is only a record.
-      role={state === 'request' ? 'alert' : 'group'}
+      role={state === 'request' && !announcedBriefly ? 'alert' : 'group'}
       variant={variant}
       data-variant={variant}
       data-slot="approval-card"
-      aria-labelledby={titleId}
+      {...named}
       aria-describedby={description ? descriptionId : undefined}
       className={cn('max-w-sm', liveEnter, className)}
     >
       {/* The Alert places a direct <svg> or painted mark child; every mark passed here is one. */}
       {icon ?? <Icon.Key aria-hidden />}
       <div className="flex min-w-0 flex-col gap-2">
+        {briefSubtitle ? (
+          <p key={asked.alertEpoch} role="alert" className="sr-only">
+            A long request is waiting for your approval.{' '}
+            <VisibleText text={briefSubtitle.shown} />
+            {briefSubtitle.cut ? ' The full text is in the card.' : null}
+          </p>
+        ) : null}
         <div
           ref={body.ref}
           data-slot="approval-card-body"
           tabIndex={body.tabIndex}
           role={body.scrolls ? 'region' : undefined}
-          aria-labelledby={body.scrolls ? titleId : undefined}
+          aria-label={body.scrolls ? 'Request text' : undefined}
           aria-describedby={body.describedBy}
           className={cn(
             showSuppliedOptions

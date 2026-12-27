@@ -41,6 +41,8 @@ export type DelegationResource = Theorem.DelegationResource
 export type ReviewNotCommittedEntry = {
   delegationId: string
   reason: string
+  /** The files kept, relative to the workspace, when the server names them. */
+  paths?: string[]
 }
 
 /**
@@ -68,9 +70,15 @@ function readNotCommitted(
       isString(item.delegationId) &&
       isString(item.reason)
     ) {
+      const paths = Array.isArray(item.paths)
+        ? item.paths.filter(
+            (path): path is string => isString(path) && path.trim().length > 0,
+          )
+        : []
       entries.push({
         delegationId: item.delegationId,
         reason: item.reason,
+        ...(paths.length > 0 && { paths }),
       })
     }
   }
@@ -122,21 +130,6 @@ export function plainObjective(objective: string): string {
     .replace(/\s+([.,;:])/g, '$1')
     .replace(/\s{2,}/g, ' ')
     .trim()
-}
-
-const UNSAFE_DISPLAY_CHARS = /[\p{Cc}\p{Cf}\u2028\u2029]/gu
-
-/**
- * Escapes ASCII/C1 control characters and Unicode bidi/format characters as
- * visible `\uXXXX` sequences so diagnostic text cannot hide or reorder content.
- */
-export function visibleText(text: string): string {
-  return text.replace(UNSAFE_DISPLAY_CHARS, (char) => {
-    const code = char.codePointAt(0)
-    if (code === undefined) return ''
-    const hex = code.toString(16).toUpperCase()
-    return code <= 0xffff ? `\\u${hex.padStart(4, '0')}` : `\\u{${hex}}`
-  })
 }
 
 /** States in which the specialist has not settled yet. */
