@@ -1066,7 +1066,7 @@ describe('agent-opened side chat marks', () => {
     expect(JSON.parse(storage.getItem(keyA)!)).toEqual(['side-agent-1'])
     expect(first.acted).toEqual([{ id: 'side-agent-1', runId: 'r1' }])
     await first.closeSide('side-agent-1')
-    first.stop()
+    first.stop?.()
 
     // An agent open without codingAgent=true is never marked or sendable by an agent.
     const unmarked = makePort({
@@ -1091,7 +1091,7 @@ describe('agent-opened side chat marks', () => {
     })
     expect(unmarked.acted).toEqual([])
     await unmarked.closeSide('side-no-flag')
-    unmarked.stop()
+    unmarked.stop?.()
 
     const personSide = makePort({
       account: 'acct-a',
@@ -1109,7 +1109,7 @@ describe('agent-opened side chat marks', () => {
     })
     expect(personSide.lastSnapshotFor('side-person-1')?.codingAgent).toBe(false)
     await personSide.closeSide('side-person-1')
-    personSide.stop()
+    personSide.stop?.()
 
     // Reload for the same account keeps the mark on reopen.
     const reloaded = makePort({ account: 'acct-a', storage, session })
@@ -1138,7 +1138,7 @@ describe('agent-opened side chat marks', () => {
       },
     })
     expect(reloaded.lastSnapshotFor('side-person-1')?.codingAgent).toBe(false)
-    reloaded.stop()
+    reloaded.stop?.()
 
     // Another account does not inherit acct-a's marks.
     const otherAccount = makePort({ account: 'acct-b', storage, session })
@@ -1154,7 +1154,7 @@ describe('agent-opened side chat marks', () => {
       false,
     )
     await otherAccount.closeSide('side-agent-1')
-    otherAccount.stop()
+    otherAccount.stop?.()
 
     // Sign-out clears stored marks.
     clearAgentSideChats(undefined, storage)
@@ -1171,7 +1171,7 @@ describe('agent-opened side chat marks', () => {
     expect(afterSignOut.lastSnapshotFor('side-agent-1')?.codingAgent).toBe(
       false,
     )
-    afterSignOut.stop()
+    afterSignOut.stop?.()
   })
 
   test('closing a code.start side chat before its first accepted send leaves no stored mark or session watch', async () => {
@@ -1203,7 +1203,7 @@ describe('agent-opened side chat marks', () => {
       },
     })
     expect(p.lastSnapshotFor('side-cancelled')?.codingAgent).toBe(false)
-    p.stop()
+    p.stop?.()
   })
 
   test('clearing storage mid-session refuses agent send, input and cancel and updates open snapshots on storage events', async () => {
@@ -1255,7 +1255,7 @@ describe('agent-opened side chat marks', () => {
       window.dispatchEvent(cleared)
       expect(p.lastSnapshotFor('side-live')?.codingAgent).toBe(false)
     }
-    p.stop()
+    p.stop?.()
   })
 
   test('bounds the stored list to the newest 200 entries (one entry per chat) and tolerates broken storage', async () => {
@@ -1283,7 +1283,7 @@ describe('agent-opened side chat marks', () => {
       value: { type: 'conversationSideOpened', conversationId: 'unknown' },
     })
     expect(p.lastSnapshotFor('unknown')?.codingAgent).toBe(false)
-    p.stop()
+    p.stop?.()
 
     for (let i = 0; i < MAX_AGENT_SIDE_CHATS + 15; i += 1) {
       const id = `side-${i + 1}`
@@ -1298,6 +1298,6 @@ describe('agent-opened side chat marks', () => {
     expect(stored[0]).toBe(`durable-side-${MAX_AGENT_SIDE_CHATS + 15}`)
     expect(stored).not.toContain('durable-side-1')
     expect(stored).not.toContain(`side-${MAX_AGENT_SIDE_CHATS + 15}`)
-    bounded.stop()
+    bounded.stop?.()
   })
 })
