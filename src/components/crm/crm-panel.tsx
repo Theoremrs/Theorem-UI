@@ -58,39 +58,77 @@ export function RecordsSection() {
   )
 }
 
+/** One of the two memory rows: current while its view is open. */
+function MemoryRow({
+  current,
+  label,
+  icon,
+  onOpen,
+  children,
+}: {
+  current: boolean
+  label: string
+  icon: ReactNode
+  onOpen: () => void
+  children?: ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      className={ROW}
+      data-active={current || undefined}
+      aria-current={current ? 'page' : undefined}
+      onClick={onOpen}
+    >
+      {icon}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {children}
+    </button>
+  )
+}
+
+function Waiting({ count }: { count: number }) {
+  if (!count) return null
+  return (
+    <span className={COUNT} aria-label={`${count} to review`}>
+      {count >= REVIEW_LIMIT ? `${REVIEW_LIMIT}+` : count}
+    </span>
+  )
+}
+
 /** What waits for an answer, and where Theorem reads from. */
 function MemoryRows() {
-  const view = useSearch({ strict: false }).view
+  const view: string = useSearch({ strict: false }).view ?? ''
   const { openReview, openSources } = useMemoryNavigate()
   const reviews = useReviews()
-  const waiting = reviews.data?.length ?? 0
   return (
     <>
-      <button
-        type="button"
-        className={ROW}
-        data-active={view === REVIEW_VIEW_ID || undefined}
-        aria-current={view === REVIEW_VIEW_ID ? 'page' : undefined}
-        onClick={() => void openReview()}
+      <MemoryRow
+        current={view === REVIEW_VIEW_ID}
+        label="Review"
+        icon={
+          <ClipboardCheck
+            aria-hidden
+            strokeWidth={1.75}
+            className="size-4 shrink-0 text-ochre-ink"
+          />
+        }
+        onOpen={() => void openReview()}
       >
-        <ClipboardCheck aria-hidden strokeWidth={1.75} className="size-4 shrink-0 text-ochre-ink" />
-        <span className="min-w-0 flex-1 truncate">Review</span>
-        {waiting > 0 && (
-          <span className={COUNT} aria-label={`${waiting} to review`}>
-            {waiting >= REVIEW_LIMIT ? `${REVIEW_LIMIT}+` : waiting}
-          </span>
-        )}
-      </button>
-      <button
-        type="button"
-        className={ROW}
-        data-active={view?.startsWith(SOURCES_VIEW_ID) || undefined}
-        aria-current={view?.startsWith(SOURCES_VIEW_ID) ? 'page' : undefined}
-        onClick={() => void openSources()}
-      >
-        <FolderInput aria-hidden strokeWidth={1.75} className="size-4 shrink-0 text-teal-ink" />
-        <span className="min-w-0 flex-1 truncate">Sources</span>
-      </button>
+        <Waiting count={reviews.data?.length ?? 0} />
+      </MemoryRow>
+      <MemoryRow
+        current={view.startsWith(SOURCES_VIEW_ID)}
+        label="Sources"
+        icon={
+          <FolderInput
+            aria-hidden
+            strokeWidth={1.75}
+            className="size-4 shrink-0 text-teal-ink"
+          />
+        }
+        onOpen={() => void openSources()}
+      />
     </>
   )
 }

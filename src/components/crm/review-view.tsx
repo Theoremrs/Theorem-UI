@@ -51,27 +51,113 @@ export function useReviews() {
   })
 }
 
-export function ReviewView() {
-  const reviews = useReviews()
-  const decide = useDecide()
-  const online = useOnline()
-  const { openBelief } = useMemoryNavigate()
-  const openId = useCrmPanelItem('belief:')
-  const [selected, setSelected] = useState<Set<string>>(new Set())
-  const items = reviews.data ?? []
-  // A question answered elsewhere is no longer among the marked.
-  const marked = items.filter((item) => selected.has(item.issueKey))
+/** What answers every marked question at once, while any is marked. */
+function BatchAnswers({
+  marked,
+  disabled,
+  onAnswer,
+}: {
+  marked: number
+  disabled: boolean
+  onAnswer: (action: 'confirm' | 'skip') => void
+}) {
+  if (!marked) return null
+  return (
+    <>
+      <Button size="sm" disabled={disabled} onClick={() => onAnswer('confirm')}>
+        Confirm selected ({marked})
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={disabled}
+        onClick={() => onAnswer('skip')}
+      >
+        <Zap aria-hidden />
+        Skip selected
+      </Button>
+    </>
+  )
+}
 
-  const unable = decide.isPending || !online
-  // The question a refusal was about, so it is said on that row.
-  const refused = decide.error ? decide.variables?.item.issueKey : undefined
+function OfflineBanner() {
+  return (
+    <InlineBanner icon={<CloudOff />} tone="attention">
+      You are offline. Showing what was read last. Answers are off until you
+      reconnect.
+    </InlineBanner>
+  )
+}
 
-  const answer = (item: ReviewQueueItem, action: BeliefDecisionAction) => {
-    clearReceipts()
-    decide.mutate({ item, action, allowPersonalization: false })
-  }
+interface Answering {
+  unable: boolean
+  /** The question the last refusal was about. */
+  refused: string | undefined
+  error: unknown
+  answer: (item: ReviewQueueItem, action: BeliefDecisionAction) => void
+  openBelief: (issueKey: string) => void
+}
 
-  const columns: ListColumn<ReviewQueueItem>[] = [
+/** Yes on the row, every other answer in its menu. */
+function Answers({
+  item,
+  unable,
+  refused,
+  answer,
+  openBelief,
+}: Answering & { item: ReviewQueueItem }) {
+  return (
+    <span className="flex items-center gap-1">
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={unable}
+        aria-label={`Yes: ${item.prompt}`}
+        aria-describedby={
+          refused === item.issueKey ? `${item.issueKey}:refused` : undefined
+        }
+        onClick={() => answer(item, 'confirm')}
+      >
+        Yes
+      </Button>
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={`Other answers to ${item.prompt}`}
+            >
+              <ChevronDown aria-hidden />
+            </Button>
+          }
+        />
+        <MenuPopup align="end">
+          {answersFor(item).map(([action, label]) => (
+            <MenuItem
+              key={action}
+              disabled={unable}
+              onClick={() =>
+                action === 'correct'
+                  ? openBelief(item.issueKey)
+                  : answer(item, action)
+              }
+            >
+              {label}
+            </MenuItem>
+          ))}
+          <MenuSeparator />
+          <MenuItem onClick={() => openBelief(item.issueKey)}>
+            More choices…
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
+    </span>
+  )
+}
+
+function reviewColumns(acts: Answering): ListColumn<ReviewQueueItem>[] {
+  return [
     {
       key: 'question',
       label: 'Question',
@@ -83,13 +169,13 @@ export function ReviewView() {
         <span className="flex min-w-0 flex-col items-start gap-1">
           <button
             type="button"
-            onClick={() => openBelief(item.issueKey)}
+            onClick={() => acts.openBelief(item.issueKey)}
             className="max-w-full truncate rounded-sm text-start font-medium text-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-focus"
           >
             {item.prompt}
           </button>
-          {refused === item.issueKey && (
-            <DecisionError id={`${item.issueKey}:refused`} error={decide.error} />
+          {acts.refused === item.issueKey && (
+            <DecisionError id={`${item.issueKey}:refused`} error={acts.error} />
           )}
         </span>
       ),
@@ -106,9 +192,7 @@ export function ReviewView() {
           <span className="truncate">
             {item.currentAssessment.displayValue}
           </span>
-          <EpistemicStatusBadge
-            badge={item.currentAssessment.epistemicBadge}
-          />
+          <EpistemicStatusBadge badge={item.currentAssessment.epistemicBadge} />
         </span>
       ),
     },
@@ -147,57 +231,19 @@ export function ReviewView() {
       icon: ClipboardCheck,
       width: 104,
       pinned: true,
-      cell: (item) => (
-        <span className="flex items-center gap-1">
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={unable}
-            aria-label={`Yes: ${item.prompt}`}
-            aria-describedby={
-              refused === item.issueKey ? `${item.issueKey}:refused` : undefined
-            }
-            onClick={() => answer(item, 'confirm')}
-          >
-            Yes
-          </Button>
-          <Menu>
-            <MenuTrigger
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={`Other answers to ${item.prompt}`}
-                >
-                  <ChevronDown aria-hidden />
-                </Button>
-              }
-            />
-            <MenuPopup align="end">
-              {answersFor(item).map(([action, label]) => (
-                <MenuItem
-                  key={action}
-                  disabled={unable}
-                  onClick={() =>
-                    action === 'correct'
-                      ? openBelief(item.issueKey)
-                      : answer(item, action)
-                  }
-                >
-                  {label}
-                </MenuItem>
-              ))}
-              <MenuSeparator />
-              <MenuItem onClick={() => openBelief(item.issueKey)}>
-                More choices…
-              </MenuItem>
-            </MenuPopup>
-          </Menu>
-        </span>
-      ),
+      cell: (item) => <Answers item={item} {...acts} />,
     },
   ]
+}
 
+/** The marked questions, and answering each of them in turn. */
+function useBatch(
+  items: readonly ReviewQueueItem[],
+  decide: ReturnType<typeof useDecide>,
+) {
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  // A question answered elsewhere is no longer among the marked.
+  const marked = items.filter((item) => selected.has(item.issueKey))
   const batch = async (action: 'confirm' | 'skip') => {
     clearReceipts()
     for (const item of marked) {
@@ -213,6 +259,34 @@ export function ReviewView() {
       })
     }
   }
+  return { selected, setSelected, marked, batch }
+}
+
+export function ReviewView() {
+  const reviews = useReviews()
+  const decide = useDecide()
+  const online = useOnline()
+  const { openBelief } = useMemoryNavigate()
+  const openId = useCrmPanelItem('belief:')
+  const items = reviews.data ?? []
+  const { selected, setSelected, marked, batch } = useBatch(items, decide)
+
+  const unable = decide.isPending || !online
+  // The question a refusal was about, so it is said on that row.
+  const refused = decide.error ? decide.variables?.item.issueKey : undefined
+
+  const answer = (item: ReviewQueueItem, action: BeliefDecisionAction) => {
+    clearReceipts()
+    decide.mutate({ item, action, allowPersonalization: false })
+  }
+
+  const columns = reviewColumns({
+    unable,
+    refused,
+    error: decide.error,
+    answer,
+    openBelief,
+  })
 
   return (
     <section
@@ -220,34 +294,14 @@ export function ReviewView() {
       className="flex h-full min-w-0 flex-col bg-background"
     >
       <PageHeader icon={<ClipboardCheck aria-hidden />} title="Review">
-        {marked.length > 0 && (
-          <>
-            <Button
-              size="sm"
-              disabled={unable}
-              onClick={() => void batch('confirm')}
-            >
-              Confirm selected ({marked.length})
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={unable}
-              onClick={() => void batch('skip')}
-            >
-              <Zap aria-hidden />
-              Skip selected
-            </Button>
-          </>
-        )}
+        <BatchAnswers
+          marked={marked.length}
+          disabled={unable}
+          onAnswer={(action) => void batch(action)}
+        />
       </PageHeader>
       <div className="flex shrink-0 flex-col gap-1 px-3 py-1 empty:hidden">
-        {!online && (
-          <InlineBanner icon={<CloudOff />} tone="attention">
-            You are offline. Showing what was read last. Answers are off until
-            you reconnect.
-          </InlineBanner>
-        )}
+        {!online && <OfflineBanner />}
       </div>
       {reviews.isPending ? (
         <div className="px-3 py-3">

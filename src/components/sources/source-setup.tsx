@@ -1,4 +1,5 @@
 // SOURCING: SPEC §1 & §2 source setup over lib/theorem/memory (adapter list, preview, connect), lib/theorem/imports uploadFile (the existing chat upload client), coss Input and Checkbox
+import type { ComponentProps } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Code2, MessagesSquare, Upload } from 'lucide-react'
@@ -296,7 +297,10 @@ function useTransport(
     `${key}:mode`,
     initialMode(newerExport, Boolean(pairing)),
   )
-  const [grants, setGrants] = useHeld<SourceGrants>(`${key}:grants`, DEFAULT_GRANTS)
+  const [grants, setGrants] = useHeld<SourceGrants>(
+    `${key}:grants`,
+    DEFAULT_GRANTS,
+  )
   const [waiting, setWaiting] = useState(false)
   const guard = resolveTransportGuard({
     mode,
@@ -473,7 +477,10 @@ function useSetupRequests({
   onConnected: (response: SourceConnectResponse) => void
 }) {
   const { pairing, mode, grants, guard, allowRemoteModel } = transport
-  const [excluded, setExcluded] = useHeld<Set<string>>(`${heldKey}:excluded`, new Set())
+  const [excluded, setExcluded] = useHeld<Set<string>>(
+    `${heldKey}:excluded`,
+    new Set(),
+  )
   const [keepUpToDate, setKeepUpToDate] = useHeld(`${heldKey}:keep`, false)
   const uploadIdFor = useUploadIds(uploadProjectId)
   const needsFile = readsFile(transport, adapter)
@@ -702,6 +709,60 @@ function PlaceStep({
   )
 }
 
+/** The last step: what to read, its preview, and connecting. */
+function ReadStep({
+  requests,
+  selection,
+  onChange,
+  hosted,
+  adapters,
+  onBack,
+  onSkip,
+}: {
+  requests: ReturnType<typeof useSetupRequests>
+  selection: ComponentProps<typeof SelectionFields>['selection']
+  onChange: ComponentProps<typeof SelectionFields>['onChange']
+  hosted: boolean
+  adapters: readonly SourceAdapterView[]
+  onBack: () => void
+  onSkip: () => void
+}) {
+  return (
+    <OnboardingCard
+      {...STEPS.read}
+      help="Preview it first, and leave out what should not be read."
+      onSkip={onSkip}
+      actions={
+        <>
+          {/* Changing where it is read means previewing again. */}
+          <Button size="sm" variant="ghost" onClick={onBack}>
+            Back
+          </Button>
+          {!requests.preview && (
+            <Button
+              size="sm"
+              disabled={!requests.canPreview}
+              onClick={() => requests.previewMut.mutate()}
+            >
+              {requests.previewMut.isPending ? 'Previewing…' : 'Preview source'}
+            </Button>
+          )}
+        </>
+      }
+    >
+      {!requests.preview && (
+        <SelectionFields
+          selection={selection}
+          onChange={onChange}
+          showFolders={!hosted}
+          showFile={requests.showFile}
+        />
+      )}
+      <PreviewedSource requests={requests} adapters={adapters} />
+    </OnboardingCard>
+  )
+}
+
 export function SourceSetupFlow({
   preset,
   onPreset,
@@ -772,37 +833,14 @@ export function SourceSetupFlow({
       />
     )
   return (
-    <OnboardingCard
-      {...STEPS.read}
-      help="Preview it first, and leave out what should not be read."
+    <ReadStep
+      requests={requests}
+      selection={selection}
+      onChange={change}
+      hosted={transport.hosted}
+      adapters={adapters}
+      onBack={() => setStep('place')}
       onSkip={onSkip}
-      actions={
-        <>
-          {/* Changing where it is read means previewing again. */}
-          <Button size="sm" variant="ghost" onClick={() => setStep('place')}>
-            Back
-          </Button>
-          {!requests.preview && (
-            <Button
-              size="sm"
-              disabled={!requests.canPreview}
-              onClick={() => requests.previewMut.mutate()}
-            >
-              {requests.previewMut.isPending ? 'Previewing…' : 'Preview source'}
-            </Button>
-          )}
-        </>
-      }
-    >
-      {!requests.preview && (
-        <SelectionFields
-          selection={selection}
-          onChange={change}
-          showFolders={!transport.hosted}
-          showFile={requests.showFile}
-        />
-      )}
-      <PreviewedSource requests={requests} adapters={adapters} />
-    </OnboardingCard>
+    />
   )
 }

@@ -31,7 +31,9 @@ function PreviewListCard({
             : 'font-medium text-ink'
         }
       >
-        {tone === 'warning' && <AlertTriangle aria-hidden className="size-3.5" />}
+        {tone === 'warning' && (
+          <AlertTriangle aria-hidden className="size-3.5" />
+        )}
         {title}
       </p>
       <ul className="mt-1 list-disc ps-4 text-ink-muted">
@@ -89,13 +91,43 @@ function PreviewSamplesCard({ samples }: { samples: readonly SourceSample[] }) {
         {samples.map((sample) => (
           <li key={sample.nativeId} className="text-ink-muted">
             {sample.summary}{' '}
-            {sample.redacted && (
-              <Tag tone="neutral">Redacted</Tag>
-            )}
+            {sample.redacted && <Tag tone="neutral">Redacted</Tag>}
           </li>
         ))}
       </ul>
     </div>
+  )
+}
+
+/** How much there is of each kind, and the days it spans. */
+function PreviewFigures({ preview }: { preview: SourcePreviewResponse }) {
+  const { earliest, latest } = preview.dateCoverage
+  return (
+    <div className="flex flex-wrap gap-3 text-ink-muted tabular-nums">
+      {Object.entries(preview.approxCounts).map(([kind, value]) => (
+        <span key={kind}>
+          <strong className="font-medium text-ink">{value}</strong> {kind}
+        </span>
+      ))}
+      {Boolean(earliest || latest) && (
+        <span className="flex items-center gap-1">
+          <Calendar aria-hidden className="size-3.5" />
+          {earliest ? formatDay(earliest) : '?'} to{' '}
+          {latest ? formatDay(latest) : 'present'}
+        </span>
+      )}
+    </div>
+  )
+}
+
+function Skipped({ count }: { count: number }) {
+  if (!count) return null
+  return (
+    <span role="status" className="text-ink-muted">
+      {count === 1
+        ? '1 item will be skipped'
+        : `${count} items will be skipped`}
+    </span>
   )
 }
 
@@ -125,10 +157,6 @@ export function SourcePreviewPanel({
   connectBlockedReason?: string
   onCancel: () => void
 }) {
-  const counts = Object.entries(preview.approxCounts)
-  const hasCoverage = Boolean(
-    preview.dateCoverage.earliest || preview.dateCoverage.latest,
-  )
   return (
     <section
       aria-label="Source preview"
@@ -137,37 +165,15 @@ export function SourcePreviewPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Layers aria-hidden className="size-4 text-ink-muted" />
-          <h3 className="text-sm font-medium text-ink">
-            Preview: {label}
-          </h3>
+          <h3 className="text-sm font-medium text-ink">Preview: {label}</h3>
           <Tag variant="outline">
             {describeLocation(preview.processingLocation)}
           </Tag>
         </div>
-        <span className="text-ink-muted">
-          Kept: {preview.storageLocation}
-        </span>
+        <span className="text-ink-muted">Kept: {preview.storageLocation}</span>
       </div>
 
-      <div className="flex flex-wrap gap-3 text-ink-muted tabular-nums">
-        {counts.map(([kind, value]) => (
-          <span key={kind}>
-            <strong className="font-medium text-ink">{value}</strong> {kind}
-          </span>
-        ))}
-        {hasCoverage && (
-          <span className="flex items-center gap-1">
-            <Calendar aria-hidden className="size-3.5" />
-            {preview.dateCoverage.earliest
-              ? formatDay(preview.dateCoverage.earliest)
-              : '?'}{' '}
-            to{' '}
-            {preview.dateCoverage.latest
-              ? formatDay(preview.dateCoverage.latest)
-              : 'present'}
-          </span>
-        )}
-      </div>
+      <PreviewFigures preview={preview} />
 
       <PreviewListCard
         title="Overlaps with existing sources"
@@ -204,13 +210,7 @@ export function SourcePreviewPanel({
           </span>
         </label>
         <div className="flex flex-wrap items-center gap-2">
-          {excludedItems.size > 0 && (
-            <span role="status" className="text-ink-muted">
-              {excludedItems.size === 1
-                ? '1 item will be skipped'
-                : `${excludedItems.size} items will be skipped`}
-            </span>
-          )}
+          <Skipped count={excludedItems.size} />
           <Button size="sm" variant="ghost" onClick={onCancel}>
             Cancel
           </Button>

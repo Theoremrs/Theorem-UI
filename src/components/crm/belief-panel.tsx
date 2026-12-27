@@ -84,7 +84,10 @@ export const openOnReceipt = (issueKey: string, receiptId: string) =>
 const cutoffFor = (day: string, reading: Reading): BeliefHistoryParams => {
   if (!day) return {}
   if (reading === 'now') return { validOn: day }
-  return { validOn: day, knownAt: new Date(`${day}T23:59:59.999`).toISOString() }
+  return {
+    validOn: day,
+    knownAt: new Date(`${day}T23:59:59.999`).toISOString(),
+  }
 }
 
 function Section({
@@ -202,7 +205,8 @@ function AwaitingProcessor() {
   if (!settings?.generativeModelsDisabled || !pending.length) return null
   return (
     <p className="px-4 pb-2 text-xs text-ochre-ink">
-      Waiting for a model: {pending.map((analysis) => analysis.label).join(' · ')}
+      Waiting for a model:{' '}
+      {pending.map((analysis) => analysis.label).join(' · ')}
     </p>
   )
 }
@@ -231,6 +235,13 @@ function useAsOf(
 }
 
 /** The belief as it stands, or as it stood on the chosen day. */
+/** A day's answer, never replaced by today's; every value held is shown. */
+function readThen(issueKey: string, then: ReturnType<typeof useAsOf>['then']) {
+  const [shown, ...others] =
+    then.data?.beliefs.filter((belief) => belief.issueKey === issueKey) ?? []
+  return { shown, others, error: then.error, loading: then.isPending }
+}
+
 function usePanelBelief(issueKey: string, asked: Open) {
   const { day } = asked
   const explained = useQuery({
@@ -245,17 +256,8 @@ function usePanelBelief(issueKey: string, asked: Open) {
     ? explained.data
     : question?.currentAssessment
   const { then, cutoff } = useAsOf(issueKey, asked, now)
-  // A predicate may hold several values at once; each is shown.
-  const held =
-    then.data?.beliefs.filter((belief) => belief.issueKey === issueKey) ?? []
   const read = day
-    ? // A day's answer is never replaced by today's.
-      {
-        shown: held[0],
-        others: held.slice(1),
-        error: then.error,
-        loading: then.isPending,
-      }
+    ? readThen(issueKey, then)
     : {
         shown: now,
         others: [],
@@ -325,7 +327,10 @@ function Shown({ belief, day }: { belief: PanelBelief; day: string }) {
       <>
         <Value assessment={shown} />
         {others.length > 0 && (
-          <ul aria-label="Other values held" className="flex flex-col px-4 pb-3">
+          <ul
+            aria-label="Other values held"
+            className="flex flex-col px-4 pb-3"
+          >
             {others.map((other) => (
               <li key={other.assessmentId} className="text-[13px] text-ink">
                 Also {other.displayValue}
@@ -409,7 +414,11 @@ function Sections({
           />
         </label>
         {asked.day && (
-          <div role="group" aria-label="Read that day with" className="flex flex-wrap gap-1">
+          <div
+            role="group"
+            aria-label="Read that day with"
+            className="flex flex-wrap gap-1"
+          >
             {READINGS.map(([reading, label]) => (
               <Button
                 key={reading}

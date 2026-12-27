@@ -248,9 +248,36 @@ const covers = (source: SourceConnectionView) => {
 function RunState({ source }: { source: SourceConnectionView }) {
   const run = useSourceRun(source.id, source.lastRunId)
   if (run.error)
-    return <span className="truncate text-xs text-error-ink">Run log unavailable</span>
+    return (
+      <span className="truncate text-xs text-error-ink">
+        Run log unavailable
+      </span>
+    )
   if (!run.data || run.data.completed) return null
   return <span className="text-xs text-ink-muted">Reading now</span>
+}
+
+function StateCell({ source }: { source: SourceConnectionView }) {
+  const [problem] = source.actionableErrors
+  return (
+    <span className="flex items-center gap-1.5">
+      <SourceStatusTag status={source.status} />
+      <RunState source={source} />
+      {problem && (
+        <span className="truncate text-xs text-error-ink">
+          {problem.message}
+        </span>
+      )}
+    </span>
+  )
+}
+
+function Day({ at, none }: { at: string | null | undefined; none: string }) {
+  return (
+    <span className="text-ink-muted tabular-nums">
+      {at ? formatDay(at) : none}
+    </span>
+  )
 }
 
 function useColumns(
@@ -298,17 +325,7 @@ function useColumns(
       width: 150,
       stays: true,
       sort: (s) => s.status,
-      cell: (s) => (
-        <span className="flex items-center gap-1.5">
-          <SourceStatusTag status={s.status} />
-          <RunState source={s} />
-          {s.actionableErrors.length > 0 && (
-            <span className="truncate text-xs text-error-ink">
-              {s.actionableErrors[0]!.message}
-            </span>
-          )}
-        </span>
-      ),
+      cell: (s) => <StateCell source={s} />,
     },
     {
       key: 'checked',
@@ -316,11 +333,7 @@ function useColumns(
       icon: Calendar,
       width: 105,
       sort: (s) => s.lastSuccessAt ?? '',
-      cell: (s) => (
-        <span className="text-ink-muted tabular-nums">
-          {s.lastSuccessAt ? formatDay(s.lastSuccessAt) : 'Not yet checked'}
-        </span>
-      ),
+      cell: (s) => <Day at={s.lastSuccessAt} none="Not yet checked" />,
     },
     {
       key: 'next',
@@ -328,11 +341,7 @@ function useColumns(
       icon: Calendar,
       width: 100,
       sort: (s) => s.nextCheckAt ?? '',
-      cell: (s) => (
-        <span className="text-ink-muted tabular-nums">
-          {s.nextCheckAt ? formatDay(s.nextCheckAt) : 'None set'}
-        </span>
-      ),
+      cell: (s) => <Day at={s.nextCheckAt} none="None set" />,
     },
     {
       key: 'location',
@@ -486,7 +495,9 @@ function ListFailure({
           )
         }
       >
-        {absent ? 'This server does not support imports.' : describeError(error)}
+        {absent
+          ? 'This server does not support imports.'
+          : describeError(error)}
       </InlineBanner>
     </div>
   )
@@ -563,7 +574,10 @@ function useAdding(request: string, sources: ReturnType<typeof useSources>) {
   const { openSources } = useMemoryNavigate()
   const [skipped, setSkipped] = useHeld('sources:skipped', false)
   // Held here: the first connection fills the list the cards stand in for.
-  const [arriving, setArriving] = useHeld<string | undefined>('sources:arriving', undefined)
+  const [arriving, setArriving] = useHeld<string | undefined>(
+    'sources:arriving',
+    undefined,
+  )
   const newer = sources.data?.find((s) => s.id === newerId)
   const firstRun = sources.data?.length === 0 && !skipped && !filter.personId
   const done = () => {
@@ -583,6 +597,65 @@ function useAdding(request: string, sources: ReturnType<typeof useSources>) {
   }
 }
 
+/** Loading, the failure, the first-run cards or the list: one at a time. */
+function SourcesBody({
+  request,
+  sources,
+  cards,
+  adapters,
+  actions,
+  onOutcome,
+  onArchive,
+}: {
+  request: string
+  sources: ReturnType<typeof useSources>
+  cards: ReturnType<typeof useAdding>
+  adapters: readonly SourceAdapterView[]
+  actions: ReturnType<typeof useSourceActions>
+  onOutcome: (words: string, surviving: readonly string[]) => void
+  onArchive: (mode: 'export' | 'restore') => void
+}) {
+  if (sources.isPending)
+    return (
+      <div className="px-3 py-3">
+        <SkeletonLine label="Loading sources" />
+      </div>
+    )
+  if (sources.error)
+    return (
+      <ListFailure
+        error={sources.error}
+        onRetry={() => void sources.refetch()}
+      />
+    )
+  if (cards.adding)
+    return (
+      <Adding
+        key={request}
+        start={cards.preset}
+        newer={cards.newer}
+        arriving={cards.arriving}
+        onArriving={cards.setArriving}
+        onDone={cards.done}
+        onRestore={cards.firstRun ? () => onArchive('restore') : undefined}
+      />
+    )
+  return (
+    <SourceList
+      rows={sources.data}
+      adapters={adapters}
+      actions={actions}
+      onOutcome={onOutcome}
+      options={
+        <SourceOptions
+          onArchive={onArchive}
+          onRefresh={() => void sources.refetch()}
+        />
+      }
+    />
+  )
+}
+
 export function SourcesView({ request = '' }: { request?: string }) {
   const { filter } = readRequest(request)
   const sources = useSources(filter)
@@ -596,52 +669,8 @@ export function SourcesView({ request = '' }: { request?: string }) {
   const [outcome, setOutcome] = useHeld<
     { words: string; surviving: readonly string[] } | undefined
   >('sources:outcome', undefined)
-  const noteOutcome = (words: string, surviving: readonly string[]) =>
-    setOutcome({ words, surviving })
   const cards = useAdding(request, sources)
   const { adding } = cards
-
-  const body = () => {
-    if (sources.isPending)
-      return (
-        <div className="px-3 py-3">
-          <SkeletonLine label="Loading sources" />
-        </div>
-      )
-    if (sources.error)
-      return (
-        <ListFailure
-          error={sources.error}
-          onRetry={() => void sources.refetch()}
-        />
-      )
-    if (adding)
-      return (
-        <Adding
-          key={request}
-          start={cards.preset}
-          newer={cards.newer}
-          arriving={cards.arriving}
-          onArriving={cards.setArriving}
-          onDone={cards.done}
-          onRestore={cards.firstRun ? () => setArchive('restore') : undefined}
-        />
-      )
-    return (
-      <SourceList
-        rows={sources.data}
-        adapters={adapters.data?.adapters ?? []}
-        actions={actions}
-        onOutcome={noteOutcome}
-        options={
-          <SourceOptions
-            onArchive={setArchive}
-            onRefresh={() => void sources.refetch()}
-          />
-        }
-      />
-    )
-  }
 
   return (
     <section
@@ -661,7 +690,15 @@ export function SourcesView({ request = '' }: { request?: string }) {
         outcome={outcome}
         error={actions.sync.error ?? actions.control.error}
       />
-      {body()}
+      <SourcesBody
+        request={request}
+        sources={sources}
+        cards={cards}
+        adapters={adapters.data?.adapters ?? []}
+        actions={actions}
+        onOutcome={(words, surviving) => setOutcome({ words, surviving })}
+        onArchive={setArchive}
+      />
       <ArchiveDialog open={archive} onClose={() => setArchive(undefined)} />
     </section>
   )

@@ -61,6 +61,35 @@ import { ListTable, PageHeader } from './table-frame'
 import type { ListColumn } from './table-frame'
 import { Tag } from './twenty/tag'
 
+function AmbiguousMatches({
+  matches,
+  selected,
+  onToggle,
+}: {
+  matches: MemoryForkPreview['scopePreview']['ambiguousMatches']
+  selected?: ReadonlySet<string>
+  onToggle: (match: { id: string; label: string }) => void
+}) {
+  if (!matches.length) return null
+  return (
+    <div className="flex flex-col gap-1 border-t border-separator pt-2">
+      <span className="font-medium text-ink">
+        These could also be the person you mean:
+      </span>
+      {matches.map((match) => (
+        <div key={match.id} className="flex items-center gap-2 text-ink">
+          <Checkbox
+            aria-label={`Also leave out ${match.label}`}
+            checked={Boolean(selected?.has(match.id))}
+            onCheckedChange={() => onToggle(match)}
+          />
+          <span>{match.label}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function ScopePreviewBox({
   fork,
   ambiguousSelected,
@@ -108,27 +137,20 @@ function ScopePreviewBox({
         {scopePreview.linkedAccounts.length > 0 && (
           <span>Accounts: {scopePreview.linkedAccounts.join(', ')}</span>
         )}
-        <span>{counted(scopePreview.coauthoredItems, 'item')} written together</span>
         <span>
-          {counted(scopePreview.indirectDependents, 'other conclusion')} may change
+          {counted(scopePreview.coauthoredItems, 'item')} written together
+        </span>
+        <span>
+          {counted(scopePreview.indirectDependents, 'other conclusion')} may
+          change
         </span>
       </div>
-      {onToggleAmbiguous && scopePreview.ambiguousMatches.length > 0 && (
-        <div className="flex flex-col gap-1 border-t border-separator pt-2">
-          <span className="font-medium text-ink">
-            These could also be the person you mean:
-          </span>
-          {scopePreview.ambiguousMatches.map((match) => (
-            <div key={match.id} className="flex items-center gap-2 text-ink">
-              <Checkbox
-                aria-label={`Also leave out ${match.label}`}
-                checked={Boolean(ambiguousSelected?.has(match.id))}
-                onCheckedChange={() => onToggleAmbiguous(match)}
-              />
-              <span>{match.label}</span>
-            </div>
-          ))}
-        </div>
+      {onToggleAmbiguous && (
+        <AmbiguousMatches
+          matches={scopePreview.ambiguousMatches}
+          selected={ambiguousSelected}
+          onToggle={onToggleAmbiguous}
+        />
       )}
     </div>
   )
@@ -295,7 +317,12 @@ function buildForkRequest(
   return {
     label,
     ...(person
-      ? { excludePersonIds: [person, ...scope.ambiguous.map((match) => match.id)] }
+      ? {
+          excludePersonIds: [
+            person,
+            ...scope.ambiguous.map((match) => match.id),
+          ],
+        }
       : {}),
     ...(source ? { excludeSourceIds: [source] } : {}),
     ...(scope.issueKey ? { excludeIssueKeys: [scope.issueKey] } : {}),
@@ -616,6 +643,108 @@ function refreshRecord(queryClient: QueryClient, recordId: string | undefined) {
   void queryClient.invalidateQueries({ queryKey: crmKeys.changes(recordId) })
 }
 
+function DiscardDialog({
+  open,
+  onOpenChange,
+  busy,
+  onDiscard,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  busy: boolean
+  onDiscard: () => void
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Discard this comparison?</DialogTitle>
+          <DialogDescription>
+            Edits you already applied stay in your memory.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button
+            variant="destructive"
+            disabled={busy}
+            onClick={() => {
+              onOpenChange(false)
+              onDiscard()
+            }}
+          >
+            Discard
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** What can be done with a comparison; one the server lost can only be left. */
+function ForkActions({
+  gone,
+  ready,
+  onLeave,
+  onChat,
+  onKeep,
+  onDiscard,
+}: {
+  gone: boolean
+  ready: boolean
+  onLeave: () => void
+  onChat: () => void
+  onKeep: () => void
+  onDiscard: () => void
+}) {
+  if (gone)
+    return (
+      <Button size="sm" onClick={onLeave}>
+        <LogOut aria-hidden />
+        Leave
+      </Button>
+    )
+  return (
+    <>
+      <Button size="sm" disabled={!ready} onClick={onChat}>
+        <ShieldCheck aria-hidden />
+        Chat this way
+      </Button>
+      <Button size="sm" variant="ghost" onClick={onKeep}>
+        Keep for later
+      </Button>
+      <Button size="sm" variant="ghost" onClick={onDiscard}>
+        Discard…
+      </Button>
+    </>
+  )
+}
+
+function ForkMessages({
+  status,
+  error,
+}: {
+  status: string | null
+  error: Error | null
+}) {
+  return (
+    <>
+      {status && (
+        <p role="status" className="text-ink">
+          {status}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-error-ink">
+          {describeError(error)}
+        </p>
+      )}
+    </>
+  )
+}
+
 function ForkOutcomeView({
   fork,
   label,
@@ -675,9 +804,7 @@ function ForkOutcomeView({
       setStatusMessage(`This chat is now “${label}”.`)
     } else {
       store.setNextNewThreadFork(active)
-      setStatusMessage(
-        `Your next new chat will be “${label}”.`,
-      )
+      setStatusMessage(`Your next new chat will be “${label}”.`)
       void navigate({ to: '/' })
     }
   }
@@ -700,51 +827,21 @@ function ForkOutcomeView({
   return (
     <>
       <PageHeader icon={<GitBranch aria-hidden />} title={label}>
-        {gone ? (
-          <Button size="sm" onClick={onLeave}>
-            <LogOut aria-hidden />
-            Leave
-          </Button>
-        ) : (
-          <>
-            <Button size="sm" disabled={!compare} onClick={activateFork}>
-              <ShieldCheck aria-hidden />
-              Chat this way
-            </Button>
-            <Button size="sm" variant="ghost" onClick={onKeep}>
-              Keep for later
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setConfirming(true)}>
-              Discard…
-            </Button>
-          </>
-        )}
+        <ForkActions
+          gone={gone}
+          ready={Boolean(compare)}
+          onLeave={onLeave}
+          onChat={activateFork}
+          onKeep={onKeep}
+          onDiscard={() => setConfirming(true)}
+        />
       </PageHeader>
-      <Dialog open={confirming} onOpenChange={setConfirming}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Discard this comparison?</DialogTitle>
-            <DialogDescription>
-              Edits you already applied stay in your memory.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setConfirming(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={discardMut.isPending}
-              onClick={() => {
-                setConfirming(false)
-                discardMut.mutate()
-              }}
-            >
-              Discard
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <DiscardDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        busy={discardMut.isPending}
+        onDiscard={() => discardMut.mutate()}
+      />
       {children}
       {compare && (
         <ComparisonResults
@@ -759,16 +856,7 @@ function ForkOutcomeView({
           busy={applyMut.isPending || discardMut.isPending}
         />
       )}
-      {statusMessage && (
-        <p role="status" className="text-ink">
-          {statusMessage}
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="text-error-ink">
-          {describeError(error)}
-        </p>
-      )}
+      <ForkMessages status={statusMessage} error={error} />
     </>
   )
 }
@@ -788,7 +876,9 @@ function LeftOut({
   scope: ForkScope
   onRemove?: (match: Match) => void
 }) {
-  const names = [scope.personName, scope.sourceName, scope.issueName].filter(Boolean)
+  const names = [scope.personName, scope.sourceName, scope.issueName].filter(
+    Boolean,
+  )
   if (!names.length) return null
   return (
     <ul aria-label="Left out" className="flex flex-wrap items-center gap-1.5">
@@ -850,7 +940,10 @@ function useForkScope(
     strict: true,
   })
   // What was previewed is what is created; a changed scope has to be previewed again.
-  const [{ previewed, fork, discardedNotice }, setState] = useHeld(heldKey, UNMADE)
+  const [{ previewed, fork, discardedNotice }, setState] = useHeld(
+    heldKey,
+    UNMADE,
+  )
   const hold = (next: Partial<ForkState>) =>
     setState((current) => ({ ...current, ...next }))
 
@@ -997,7 +1090,13 @@ function CreatedFork({
  */
 function useStartOnSubject(
   hasSubject: boolean,
-  { scope, previewed, fork, previewMut, createMut }: ReturnType<typeof useForkScope>,
+  {
+    scope,
+    previewed,
+    fork,
+    previewMut,
+    createMut,
+  }: ReturnType<typeof useForkScope>,
 ) {
   const started = useRef(false)
   useEffect(() => {

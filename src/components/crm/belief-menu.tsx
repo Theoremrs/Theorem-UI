@@ -2,7 +2,13 @@
 import { MoreHorizontal } from 'lucide-react'
 import { useState } from 'react'
 import { Input } from '@/components/coss/input'
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '@/components/coss/menu'
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from '@/components/coss/menu'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -37,22 +43,26 @@ const ACTIONS: ReadonlyArray<{
     action: 'changed_on',
     label: 'Changed on',
     needsDay: true,
-    will: (value) => `Theorem will treat “${value}” as true until that day, and not after.`,
+    will: (value) =>
+      `Theorem will treat “${value}” as true until that day, and not after.`,
   },
   {
     action: 'always_wrong',
     label: 'Always wrong',
-    will: (value) => `Theorem will treat “${value}” as never true, including in the past.`,
+    will: (value) =>
+      `Theorem will treat “${value}” as never true, including in the past.`,
   },
   {
     action: 'only_here',
     label: 'Only here',
-    will: (value, scope) => `Theorem will use “${value}” only in ${scope}, and nowhere else.`,
+    will: (value, scope) =>
+      `Theorem will use “${value}” only in ${scope}, and nowhere else.`,
   },
   {
     action: 'stop_using',
     label: 'Stop using',
-    will: (value) => `Theorem will keep “${value}” on record and stop using it in answers.`,
+    will: (value) =>
+      `Theorem will keep “${value}” on record and stop using it in answers.`,
   },
   {
     action: 'forget',
@@ -61,14 +71,80 @@ const ACTIONS: ReadonlyArray<{
   },
 ]
 
+/** One confirmation for whichever change was chosen. */
+function ConfirmChange({
+  assessment,
+  asking,
+  day,
+  onDay,
+  onDone,
+}: {
+  assessment: BeliefAssessmentView
+  asking: (typeof ACTIONS)[number]
+  day: string
+  onDay: (day: string) => void
+  onDone: () => void
+}) {
+  const decide = useDecide()
+  const online = useOnline()
+  const needsDay = Boolean(asking.needsDay)
+  const confirm = () => {
+    clearReceipts()
+    decide.mutate(
+      {
+        item: {
+          issueKey: assessment.issueKey,
+          currentAssessment: assessment,
+        },
+        action: asking.action,
+        allowPersonalization: false,
+        ...(needsDay ? { effectiveFrom: day } : {}),
+      },
+      { onSuccess: onDone },
+    )
+  }
+  return (
+    <DialogContent>
+      <DialogHeader>
+        <DialogTitle>{asking.label}</DialogTitle>
+        <DialogDescription>
+          {asking.will(assessment.displayValue, assessment.scope)}
+        </DialogDescription>
+      </DialogHeader>
+      {needsDay && (
+        <Input
+          size="sm"
+          type="date"
+          aria-label="Changed on date"
+          className="w-44"
+          value={day}
+          onChange={(event) => onDay(event.target.value)}
+        />
+      )}
+      <OfflineNote />
+      <DecisionError error={decide.error} />
+      <DialogFooter>
+        <Button variant="ghost" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button
+          variant="destructive"
+          disabled={!online || decide.isPending || (needsDay && !day)}
+          onClick={confirm}
+        >
+          {asking.label}
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  )
+}
+
 export function BeliefMenu({
   assessment,
 }: {
   assessment: BeliefAssessmentView
 }) {
   const { tryWithout } = useMemoryNavigate()
-  const decide = useDecide()
-  const online = useOnline()
   const [asking, setAsking] = useState<(typeof ACTIONS)[number]>()
   const [day, setDay] = useState('')
   return (
@@ -111,49 +187,15 @@ export function BeliefMenu({
         open={Boolean(asking)}
         onOpenChange={(next) => !next && setAsking(undefined)}
       >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{asking?.label}</DialogTitle>
-            <DialogDescription>
-              {asking?.will(assessment.displayValue, assessment.scope)}
-            </DialogDescription>
-          </DialogHeader>
-          {asking?.needsDay && (
-            <Input
-              size="sm"
-              type="date"
-              aria-label="Changed on date"
-              className="w-44"
-              value={day}
-              onChange={(event) => setDay(event.target.value)}
-            />
-          )}
-          <OfflineNote />
-          <DecisionError error={decide.error} />
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setAsking(undefined)}>
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={!online || decide.isPending || (asking?.needsDay && !day)}
-              onClick={() => {
-                clearReceipts()
-                decide.mutate(
-                  {
-                    item: { issueKey: assessment.issueKey, currentAssessment: assessment },
-                    action: asking!.action,
-                    allowPersonalization: false,
-                    ...(asking!.needsDay ? { effectiveFrom: day } : {}),
-                  },
-                  { onSuccess: () => setAsking(undefined) },
-                )
-              }}
-            >
-              {asking?.label}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
+        {asking && (
+          <ConfirmChange
+            assessment={assessment}
+            asking={asking}
+            day={day}
+            onDay={setDay}
+            onDone={() => setAsking(undefined)}
+          />
+        )}
       </Dialog>
     </>
   )

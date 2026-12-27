@@ -429,8 +429,35 @@ function Folded<T>({
   )
 }
 
+function RowCells<T>({
+  row,
+  drawing,
+  lit,
+}: {
+  row: T
+  drawing: Drawing<T>
+  lit: boolean
+}) {
+  const { columns, folded, marking } = drawing
+  return columns.map((column, at) =>
+    at === 0 && folded.length > 0 ? (
+      <td key={column.key} className={cn(CELL, edge(at, marking))}>
+        <Folded main={column} folded={folded} row={row} />
+      </td>
+    ) : (
+      <Cell
+        key={column.key}
+        column={column}
+        row={row}
+        lit={lit}
+        className={cn(CELL, edge(at, marking))}
+      />
+    ),
+  )
+}
+
 function Row<T>({ row, drawing }: { row: T; drawing: Drawing<T> }) {
-  const { columns, rowId, rowLabel, openId, onOpen, marking } = drawing
+  const { rowId, rowLabel, openId, onOpen, marking } = drawing
   const id = rowId(row)
   const open = id === openId
   const lit = open || marking?.selected.has(id) === true
@@ -446,21 +473,7 @@ function Row<T>({ row, drawing }: { row: T; drawing: Drawing<T> }) {
       )}
     >
       {marking && <MarkOne id={id} label={rowLabel(row)} marking={marking} />}
-      {columns.map((column, at) =>
-        at === 0 && drawing.folded.length > 0 ? (
-          <td key={column.key} className={cn(CELL, edge(at, marking))}>
-            <Folded main={column} folded={drawing.folded} row={row} />
-          </td>
-        ) : (
-          <Cell
-            key={column.key}
-            column={column}
-            row={row}
-            lit={lit}
-            className={cn(CELL, edge(at, marking))}
-          />
-        ),
-      )}
+      <RowCells row={row} drawing={drawing} lit={lit} />
     </tr>
   )
 }
@@ -537,8 +550,7 @@ function fold<T>(
   marking: Marking | undefined,
   pane: number,
 ) {
-  if (!pane || pane >= widthOf(columns, marking))
-    return { columns, folded: [] }
+  if (!pane || pane >= widthOf(columns, marking)) return { columns, folded: [] }
   const keeps = (column: ListColumn<T>, at: number) =>
     at === 0 || column.pinned || column.stays
   return {
@@ -685,6 +697,17 @@ const markingOf = (
  * A view bar and a record table. With `groups`, each group is drawn under its
  * own heading row, sorted and searched within itself.
  */
+/** The search box's text: the source's own, else a filter over these rows. */
+function useSearchText(search?: {
+  text: string
+  onText: (next: string) => void
+}) {
+  const [typed, setTyped] = useState('')
+  return search
+    ? { ...search, filter: '' }
+    : { text: typed, onText: setTyped, filter: typed }
+}
+
 export function ListTable<T>({
   label,
   rows,
@@ -725,11 +748,10 @@ export function ListTable<T>({
   search?: { text: string; onText: (next: string) => void }
 }) {
   const [filter, setFilter] = useState(0)
-  const [typed, setTyped] = useState('')
-  const text = search?.text ?? typed
+  const find = useSearchText(search)
   const chosen = filters?.[filter]
   const { total, kept } = useKept(rows, groups, chosen?.keeps)
-  const table = useListModel(columns, rowId, kept, search ? '' : typed)
+  const table = useListModel(columns, rowId, kept, find.filter)
   const hidden = table.state.columnVisibility
   const sort: Sorting = table.state.sorting[0]
   const drawn = table.getRowModel().rows.map((row) => row.original as T)
@@ -756,7 +778,7 @@ export function ListTable<T>({
       >
         <span className="min-w-2 flex-1" />
         {actions}
-        <SearchBox label={label} text={text} onText={search?.onText ?? setTyped} />
+        <SearchBox label={label} text={find.text} onText={find.onText} />
         {filters && (
           <FilterMenu
             labels={filters.map((item) => item.label)}

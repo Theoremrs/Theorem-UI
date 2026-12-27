@@ -57,16 +57,24 @@ function ExportReadyCard({ exported }: { exported: ArchiveExportResponse }) {
           <Download aria-hidden className="size-3" />
           Download archive
         </Button>
-        <Badge variant={exported.manifest.encrypted ? 'success' : 'warning'} size="sm">
+        <Badge
+          variant={exported.manifest.encrypted ? 'success' : 'warning'}
+          size="sm"
+        >
           {exported.manifest.encrypted ? 'Encrypted' : 'Unencrypted'}
         </Badge>
         <Badge variant="secondary" size="sm">
-          {exported.manifest.includeRawPayloads ? 'Includes originals' : 'References only'}
+          {exported.manifest.includeRawPayloads
+            ? 'Includes originals'
+            : 'References only'}
         </Badge>
       </div>
       {exported.manifest.offlineUnreconstructableRefs.length > 0 && (
         <p className="text-ochre-ink">
-          {counted(exported.manifest.offlineUnreconstructableRefs.length, 'item')}{' '}
+          {counted(
+            exported.manifest.offlineUnreconstructableRefs.length,
+            'item',
+          )}{' '}
           cannot be rebuilt without the originals.
         </p>
       )}
@@ -168,7 +176,11 @@ function useArchiveFile(onChange: () => void) {
   return { archiveBase64, fileName, readError, chooseFile }
 }
 
-function RestoredSummary({ restored }: { restored: ArchiveRestoreResponse | null }) {
+function RestoredSummary({
+  restored,
+}: {
+  restored: ArchiveRestoreResponse | null
+}) {
   if (!restored) return null
   return (
     <p
@@ -220,7 +232,12 @@ function RestoreInputs({
           value={passphrase}
           onChange={(e) => onPassphraseChange(e.target.value)}
         />
-        <Button size="sm" variant="outline" disabled={!canPreview} onClick={onPreview}>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!canPreview}
+          onClick={onPreview}
+        >
           {checking ? 'Checking…' : 'Preview restore'}
         </Button>
       </div>
@@ -233,10 +250,12 @@ export function RestoreArchiveSection() {
   const [preview, setPreview] = useState<ArchivePreviewResponse | null>(null)
   const [confirmRemap, setConfirmRemap] = useState(false)
   const [restored, setRestored] = useState<ArchiveRestoreResponse | null>(null)
-  const { archiveBase64, fileName, readError, chooseFile } = useArchiveFile(() => {
-    setPreview(null)
-    setRestored(null)
-  })
+  const { archiveBase64, fileName, readError, chooseFile } = useArchiveFile(
+    () => {
+      setPreview(null)
+      setRestored(null)
+    },
+  )
 
   const previewMut = useMutation({
     mutationFn: () =>
@@ -298,7 +317,10 @@ export function RestoreArchiveSection() {
   )
 }
 
-const COLLISION_WORDS: Record<ArchiveCollision['resolution'], [one: string, many: string]> = {
+const COLLISION_WORDS: Record<
+  ArchiveCollision['resolution'],
+  [one: string, many: string]
+> = {
   keep_newer_local: [
     'stays as it is now, because yours is newer',
     'stay as they are now, because yours are newer',
@@ -318,6 +340,34 @@ function collisionLines(collisions: readonly ArchiveCollision[]): string[] {
   )
 }
 
+/** Whose accounts the file holds, and how many of each thing. */
+function InTheFile({ preview }: { preview: ArchivePreviewResponse }) {
+  const accounts = Object.keys(preview.principalRemap)
+  const counts = Object.entries(preview.counts)
+  return (
+    <>
+      {accounts.length > 0 && (
+        <p className="text-ink-muted">
+          {accounts.length === 1
+            ? 'Account in the file that becomes yours:'
+            : 'Accounts in the file that become yours:'}{' '}
+          <span className="text-ink">{accounts.join(', ')}</span>
+        </p>
+      )}
+      {counts.length > 0 && (
+        <p className="text-ink-muted">
+          In the file:{' '}
+          {counts
+            .map(([kind, n]) =>
+              counted(n, kind.replaceAll('_', ' ').replace(/s$/, '')),
+            )
+            .join(', ')}
+        </p>
+      )}
+    </>
+  )
+}
+
 function ArchivePreviewSummary({
   preview,
   confirmRemap,
@@ -331,7 +381,6 @@ function ArchivePreviewSummary({
   onRestore: () => void
   restoring: boolean
 }) {
-  const accounts = Object.keys(preview.principalRemap)
   return (
     <div className="flex flex-col gap-2 border-t border-separator pt-3">
       <Badge
@@ -341,21 +390,7 @@ function ArchivePreviewSummary({
       >
         {preview.validIntegrity ? 'Integrity verified' : 'Integrity failed'}
       </Badge>
-      {accounts.length > 0 && (
-        <p className="text-ink-muted">
-          {accounts.length === 1
-            ? 'Account in the file that becomes yours:'
-            : 'Accounts in the file that become yours:'} <span className="text-ink">{accounts.join(', ')}</span>
-        </p>
-      )}
-      {Object.keys(preview.counts).length > 0 && (
-        <p className="text-ink-muted">
-          In the file:{' '}
-          {Object.entries(preview.counts)
-            .map(([kind, n]) => counted(n, kind.replaceAll('_', ' ').replace(/s$/, '')))
-            .join(', ')}
-        </p>
-      )}
+      <InTheFile preview={preview} />
       {preview.collisions.length > 0 && (
         <ul className="text-ink-muted">
           {collisionLines(preview.collisions).map((line) => (
