@@ -228,21 +228,9 @@ async function renameNode(page, nodeLocator, newName) {
 
 /** How many programs the "Saved graphs" list holds: the same read the sidebar makes. */
 async function savedGraphCount(page) {
-  return page.evaluate(async () => {
-    const boot = await (await fetch('/api/chat/v1/bootstrap')).json()
-    const answer = await fetch('/api/environment/v1/tools/programmable_graph/call', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-csrf-token': boot.csrfToken,
-        'idempotency-key': crypto.randomUUID(),
-      },
-      body: JSON.stringify({ action: 'list' }),
-    })
-    const json = await answer.json()
-    const body = json?.result ?? json?.structuredContent ?? json
-    return Array.isArray(body?.programs) ? body.programs.length : -1
-  })
+  const answer = await readTool(page, 'programmable_graph', { action: 'list' })
+  const body = answer?.structuredContent ?? answer
+  return Array.isArray(body?.programs) ? body.programs.length : -1
 }
 
 /** Call the native `patch` tool (which uses tagged `{ result: 'patch' | 'run', ... }` answers). */
