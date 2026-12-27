@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   ASSET,
   installMediaFake,
+  problem,
   settledStream,
 } from '../../../test/media-theorem'
 import {
@@ -506,6 +507,30 @@ describe('MG-P0-03: NodeProgramApproval inline canvas execution', () => {
       await waitFor(() => container.textContent.includes('The provider is busy.'))
       expect(buttonNamed(container, 'Provider detail')).toBeUndefined()
     })
+  })
+
+  test('X5: a run that cannot be read offers Dismiss beside trying the read again, and Dismiss lets the block go', async () => {
+    fake = installMediaFake({
+      tools: {
+        load: () => ({
+          node_id: 'graph-node-1',
+          program: PROGRAM,
+          content_id: 'prog-content-1',
+          layout: null,
+        }),
+        run_result: () => problem(404, 'program_run_not_found', 'no such run'),
+      },
+    })
+    const { container, store } = await mountApproval({
+      ...AWAITING_PENDING,
+      state: 'started',
+      proposalId: null,
+      runId: 'run-gone',
+    })
+    await waitFor(() => container.textContent.includes('Could not check run status'))
+    expect(buttonNamed(container, 'Try again')).toBeDefined()
+    await click(buttonNamed(container, 'Dismiss')!)
+    expect(store.getState().pendingPrograms.gen).toBeUndefined()
   })
 
   test('renders inline RunSettlement when a run parks in effect_unknown', async () => {

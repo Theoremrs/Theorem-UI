@@ -632,15 +632,27 @@ export function NodeProgramApproval({
               <p role="alert" className="break-words text-destructive">
                 Could not check run status. {describeError(result.error)}
               </p>
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                className="min-h-7 self-start"
-                onClick={() => void result.refetch()}
-              >
-                Try again
-              </Button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="min-h-7"
+                  onClick={() => void result.refetch()}
+                >
+                  Try again
+                </Button>
+                {/* A run that cannot be read must not hold the block for good. */}
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="min-h-7"
+                  onClick={dismiss}
+                >
+                  Dismiss
+                </Button>
+              </div>
             </div>
           )}
           {adoptError && (
