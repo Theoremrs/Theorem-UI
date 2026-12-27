@@ -613,3 +613,35 @@ test('Changed on asks what it changed to, and sends both', async () => {
     newValue: 'Monday',
   })
 })
+
+test('replies that used a belief are told apart by their time and the chat they were in', async () => {
+  const use = { usedAt: '2026-12-27T14:00:00Z', revisionUsed: 2, stale: false, summary: 'A reply was given these records and beliefs.', targetKind: 'response' as const }
+  stubTheorem(({ url }) => {
+    if (url.pathname.includes('/explain/'))
+      return sampleAssessment({
+        uses: [
+          { ...use, useId: 'u1', targetId: 'r1', threadId: 'thread-a', runId: 'run-a' },
+          { ...use, useId: 'u2', targetId: 'r2', threadId: 'thread-b', runId: 'run-b' },
+          { ...use, useId: 'u3', targetId: 'r3', threadId: 'thread-b', runId: 'run-c' },
+        ],
+      })
+    if (url.pathname.endsWith('/threads/thread-a'))
+      return { thread: { threadId: 'thread-a', title: 'Workshop materials' }, messages: [] }
+    if (url.pathname.endsWith('/threads/thread-b'))
+      return { thread: { threadId: 'thread-b', title: 'Pricing' }, messages: [] }
+    return undefined
+  })
+  const { container } = await open()
+  await waitFor(() => buttonNamed(container, 'Used in'))
+  await section(container, 'Used in')
+  await waitFor(() => container.textContent.includes('Workshop materials'))
+  await waitFor(() => container.textContent.includes('Pricing'))
+  const names = (start: string) =>
+    [...container.querySelectorAll(`a[aria-label^="${start}"]`)].map((a) => a.getAttribute('aria-label')!)
+  for (const start of ['Open the chat', 'Open the run']) {
+    expect(names(start)).toHaveLength(3)
+    expect(new Set(names(start)).size).toBe(3)
+  }
+  // The time of day is said, not only the day.
+  expect(container.textContent).toMatch(/Dec 27, 2026(,| at) \d{1,2}:\d{2}/)
+})
