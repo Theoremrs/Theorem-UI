@@ -1,5 +1,6 @@
 // SOURCING: the CRM table frame (crm/table-frame, TanStack Table V9) after Twenty's record table, one row per connected source, opening in the side panel (./source-panel) and acted on by its menu (./source-menu); the stacked-card first run (./onboarding-card) around SourceSetupFlow; the archive sections (./archive-panel) in the view's options menu, in the app's Dialog; coss Menu; the ported Twenty InlineBanner and SkeletonLine; @tanstack/react-query over lib/theorem/memory
-import { onlineManager, useQueryClient } from '@tanstack/react-query'
+import { useOnline } from '@/components/crm/use-online'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   AtSign,
   Calendar,
@@ -16,7 +17,7 @@ import {
   Upload,
   Zap,
 } from 'lucide-react'
-import { useState, useSyncExternalStore } from 'react'
+import { useState } from 'react'
 import { MenuCheckboxItem, MenuItem } from '@/components/coss/menu'
 import { formatDay } from '@/components/crm/belief-model'
 import { useCrmPanelItem, useMemoryNavigate } from '@/components/crm/navigation'
@@ -346,11 +347,6 @@ function useColumns(
   return columns
 }
 
-const useOnline = () =>
-  useSyncExternalStore(
-    (changed) => onlineManager.subscribe(changed),
-    () => onlineManager.isOnline(),
-  )
 
 export function SourcesView({ request = '' }: { request?: string }) {
   const { preset, newerId, filter } = readRequest(request)

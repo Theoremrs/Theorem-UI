@@ -1,4 +1,6 @@
 // SOURCING: Twenty's record side panel (title, label and value rows, then what can be done), as crm/side-panel draws it for the Index; SPEC §1 & §3.1 coverage, stage counts, gaps, actionable errors, run events, Import a newer export and lifecycle controls (Pause, Resume, Disconnect retain/remove, Stop using, Remove imported data)
+import { predicateWords } from '@/components/crm/belief-panel'
+import { useOnline } from '@/components/crm/use-online'
 import {
   AlertCircle,
   AtSign,
@@ -30,7 +32,7 @@ import {
   useSources,
 } from './source-actions'
 import { SourceMenu } from './source-menu'
-import { SourceStatusTag, useOnline } from './source-status'
+import { SourceStatusTag } from './source-status'
 
 function SourceErrorList({
   errors,
@@ -65,11 +67,6 @@ function SourceErrorList({
   )
 }
 
-const words = (code: string) => {
-  const spaced = code.replaceAll('_', ' ')
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1)
-}
-
 /** Where each record of a run went, with the explanation behind any one of them. */
 function RunEvents({ events }: { events: readonly SourceRunEvent[] }) {
   const { openBelief } = useMemoryNavigate()
@@ -80,7 +77,7 @@ function RunEvents({ events }: { events: readonly SourceRunEvent[] }) {
         {events.slice(0, 5).map((event) => (
           <li key={event.seq} className="flex flex-wrap items-center gap-2">
             <span>
-              {words(event.stage)}: {words(event.disposition)}
+              {predicateWords(event.stage)}: {predicateWords(event.disposition)}
               {event.detail ? ` — ${event.detail}` : ''}
             </span>
             {event.itemRef && (

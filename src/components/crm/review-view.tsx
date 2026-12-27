@@ -1,5 +1,6 @@
 // SOURCING: the CRM table frame (./table-frame, TanStack Table V9) after Twenty's record table: one row per question the server ranks by consequence, answered in the row, together when several are marked, or in the side panel; coss Menu; the ported Twenty InlineBanner and SkeletonLine; Undo in a toast (./undo-toasts); @tanstack/react-query over lib/theorem/memory
-import { onlineManager, useQuery } from '@tanstack/react-query'
+import { useOnline } from './use-online'
+import { useQuery } from '@tanstack/react-query'
 import {
   Box,
   ChevronDown,
@@ -10,7 +11,7 @@ import {
   Quote,
   Zap,
 } from 'lucide-react'
-import { useState, useSyncExternalStore } from 'react'
+import { useState } from 'react'
 import {
   Menu,
   MenuItem,
@@ -57,11 +58,6 @@ const ANSWERS: ReadonlyArray<[BeliefDecisionAction, string]> = [
   ['skip', 'Skip'],
 ]
 
-const useOnline = () =>
-  useSyncExternalStore(
-    (changed) => onlineManager.subscribe(changed),
-    () => onlineManager.isOnline(),
-  )
 
 export function ReviewView() {
   const reviews = useReviews()

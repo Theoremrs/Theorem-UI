@@ -1,7 +1,8 @@
 // SOURCING: Twenty's record side panel as ./side-panel draws it for the Index: the value, its state and one sentence, label and value rows (the ported Twenty DetailsRow), then Why, History and Used in as sections that open in place (coss Collapsible); ./belief-menu; the ported InlineBanner and SkeletonLine; @tanstack/react-query over lib/theorem/memory
-import { onlineManager, useQuery } from '@tanstack/react-query'
+import { useOnline } from './use-online'
+import { useQuery } from '@tanstack/react-query'
 import { Box, ChevronRight, CloudOff, Gauge, History, Layers, User } from 'lucide-react'
-import { useState, useSyncExternalStore } from 'react'
+import { useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   Collapsible,
@@ -157,11 +158,6 @@ function AwaitingProcessor() {
   )
 }
 
-const useOnline = () =>
-  useSyncExternalStore(
-    (changed) => onlineManager.subscribe(changed),
-    () => onlineManager.isOnline(),
-  )
 
 /** The belief as it stands, or as it stood on the chosen day. */
 function usePanelBelief(issueKey: string, day: string) {

@@ -1,6 +1,4 @@
-// SOURCING: the ported Twenty Tag for a source's state; @tanstack/react-query onlineManager
-import { onlineManager } from '@tanstack/react-query'
-import { useSyncExternalStore } from 'react'
+// SOURCING: the ported Twenty Tag for a source's state
 import { Tag } from '@/components/crm/twenty/tag'
 import type { TagTone } from '@/components/crm/twenty/tag'
 import type { SourceStatus } from '@/lib/theorem/memory'
@@ -22,9 +20,3 @@ export function SourceStatusTag({ status }: { status: SourceStatus }) {
   return <Tag tone={tone}>{label}</Tag>
 }
 
-/** An offline tab keeps the last answer it had; say that is what it is. */
-export const useOnline = () =>
-  useSyncExternalStore(
-    (changed) => onlineManager.subscribe(changed),
-    () => onlineManager.isOnline(),
-  )
