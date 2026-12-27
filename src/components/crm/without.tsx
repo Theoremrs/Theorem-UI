@@ -40,6 +40,7 @@ export function WithoutView({
   return (
     <ForkCompare
       key={subject}
+      heldKey={`fork:${subject}`}
       activeThreadKey={activeThreadKey}
       subjectName={named ?? UNNAMED[kind]}
       defaultExcludeIssueKey={kind === 'issue' ? id : ''}

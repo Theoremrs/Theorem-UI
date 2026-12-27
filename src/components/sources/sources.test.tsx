@@ -5,6 +5,7 @@ import {
   expect,
   test,
 } from 'bun:test'
+import { releaseAll } from '@/components/crm/held-state'
 import { buttonNamed, cleanup, click, waitFor } from '../../../test/blocks/render'
 import {
   DEFAULT_GRANTS,
@@ -29,6 +30,7 @@ afterAll(() => page.setURL('about:blank'))
 afterEach(async () => {
   await cleanup()
   window.fetch = realFetch
+  releaseAll()
 })
 
 test('starting choices and transport guard enforce explicit permissions and prohibit silent remote fallback', () => {

@@ -1,4 +1,5 @@
 // SOURCING: the CRM table frame (crm/table-frame, TanStack Table V9) after Twenty's record table, one row per connected source, opening in the side panel (./source-panel) and acted on by its menu (./source-menu); the stacked-card first run (./onboarding-card) around SourceSetupFlow; the archive sections (./archive-panel) in the view's options menu, in the app's Dialog; coss Menu; the ported Twenty InlineBanner and SkeletonLine; @tanstack/react-query over lib/theorem/memory
+import { releaseUnder, useHeld } from '@/components/crm/held-state'
 import { useOnline } from '@/components/crm/use-online'
 import { useQueryClient } from '@tanstack/react-query'
 import {
@@ -17,7 +18,6 @@ import {
   Upload,
   Zap,
 } from 'lucide-react'
-import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { MenuItem } from '@/components/coss/menu'
 import { formatDay } from '@/components/crm/belief-model'
@@ -162,7 +162,8 @@ function Onboarding({
   const adapters = useSourceAdapters()
   const { project } = useActiveProject()
   const queryClient = useQueryClient()
-  const [preset, setPreset] = useState<StartingPreset>(
+  const [preset, setPreset] = useHeld<StartingPreset>(
+    'setup:preset',
     start ??
       (newer && newer.preset !== 'coding_history'
         ? 'full_history'
@@ -196,6 +197,7 @@ function Onboarding({
       onRecheck={() => void adapters.refetch()}
       onSkip={onDone}
       onConnected={({ connection, initialRunId }) => {
+        releaseUnder('setup:')
         noteRun(connection.id, initialRunId)
         onArriving(connection.id)
         void queryClient.invalidateQueries({
@@ -514,12 +516,13 @@ function SourceList({
 function useAdding(request: string, sources: ReturnType<typeof useSources>) {
   const { preset, newerId, filter } = readRequest(request)
   const { openSources } = useMemoryNavigate()
-  const [skipped, setSkipped] = useState(false)
+  const [skipped, setSkipped] = useHeld('sources:skipped', false)
   // Held here: the first connection fills the list the cards stand in for.
-  const [arriving, setArriving] = useState<string>()
+  const [arriving, setArriving] = useHeld<string | undefined>('sources:arriving', undefined)
   const newer = sources.data?.find((s) => s.id === newerId)
   const firstRun = sources.data?.length === 0 && !skipped && !filter.personId
   const done = () => {
+    releaseUnder('setup:')
     setSkipped(true)
     setArriving(undefined)
     if (request) openSources()
@@ -541,8 +544,11 @@ export function SourcesView({ request = '' }: { request?: string }) {
   const adapters = useSourceAdapters()
   const actions = useSourceActions()
   const { openSources } = useMemoryNavigate()
-  const [archive, setArchive] = useState<'export' | 'restore'>()
-  const [outcome, setOutcome] = useState<string>()
+  const [archive, setArchive] = useHeld<'export' | 'restore' | undefined>(
+    'sources:archive',
+    undefined,
+  )
+  const [outcome, setOutcome] = useHeld<string | undefined>('sources:outcome', undefined)
   const cards = useAdding(request, sources)
   const { adding } = cards
 

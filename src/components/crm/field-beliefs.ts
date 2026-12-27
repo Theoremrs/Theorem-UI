@@ -11,7 +11,12 @@ export function useFieldBeliefs(recordId: string) {
     retry: false,
   })
   const byField = new Map<string, BeliefAssessmentView>()
-  for (const belief of query.data?.beliefs ?? []) {
+  // A field with several accepted values is marked by the one changed last;
+  // the panel opened from it lists them all.
+  const oldestFirst = [...(query.data?.beliefs ?? [])].sort((a, b) =>
+    a.dates.lastChangedAt.localeCompare(b.dates.lastChangedAt),
+  )
+  for (const belief of oldestFirst) {
     const ref = belief.crmFieldRef
     if (ref?.recordId === recordId) byField.set(ref.field, belief)
   }

@@ -6,9 +6,10 @@ import {
   SOURCE_ITEM_PREFIX,
 } from '@/components/index/programs'
 import { SourcePanel } from '@/components/sources/source-panel'
-import { BeliefPanel } from './belief-panel'
+import { BeliefPanel, beliefHeldKey } from './belief-panel'
 import { DiscoveryPanel } from './discovery-panel'
 import { useExplorations } from './exploration-store'
+import { release } from './held-state'
 
 /** Whether the id names a belief, a source or a question. */
 export const isMemoryItem = (item: string) =>
@@ -30,7 +31,10 @@ export function memoryPanel(
       <BeliefPanel
         key={item}
         issueKey={belief}
-        onClose={onClose}
+        onClose={() => {
+          release(beliefHeldKey(belief))
+          onClose()
+        }}
         className={className}
       />
     )

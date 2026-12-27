@@ -10,7 +10,6 @@ import {
   Layers,
   User,
 } from 'lucide-react'
-import { useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   Collapsible,
@@ -35,6 +34,7 @@ import {
 } from './belief-model'
 import { DateRows, HistoryPanel, UsesPanel, WhyPanel } from './belief-sections'
 import { EpistemicStatusBadge } from './belief-status'
+import { useHeld } from './held-state'
 import { RecordLink } from './context-manifest-part'
 import { ReviewAnswer } from './review-decisions'
 import { useReviews } from './review-view'
@@ -50,15 +50,50 @@ export const predicateWords = (predicate: string) => {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1)
 }
 
-/** The whole of the chosen day is known "as of" it, and nothing after. */
-const cutoffFor = (day: string): BeliefHistoryParams =>
-  day
-    ? { validOn: day, knownAt: new Date(`${day}T23:59:59`).toISOString() }
-    : {}
+/** What a past day is read with: what was known by then, or all of it. */
+type Reading = 'then' | 'now'
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+const READINGS: ReadonlyArray<[Reading, string]> = [
+  ['then', 'What Theorem knew then'],
+  ['now', 'What it knows now'],
+]
+
+/** What the person has open in the panel. */
+interface Open {
+  day: string
+  reading: Reading
+  sections: readonly string[]
+}
+
+const CLOSED: Open = { day: '', reading: 'then', sections: [] }
+
+/** The key the panel's open state is held under. */
+export const beliefHeldKey = (issueKey: string) => `belief:${issueKey}`
+
+/** The whole of the chosen local day, read as asked. */
+const cutoffFor = (day: string, reading: Reading): BeliefHistoryParams => {
+  if (!day) return {}
+  if (reading === 'now') return { validOn: day }
+  return { validOn: day, knownAt: new Date(`${day}T23:59:59.999`).toISOString() }
+}
+
+function Section({
+  title,
+  open,
+  onOpenChange,
+  children,
+}: {
+  title: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  children: ReactNode
+}) {
   return (
-    <Collapsible className="border-t border-separator">
+    <Collapsible
+      className="border-t border-separator"
+      open={open}
+      onOpenChange={onOpenChange}
+    >
       <CollapsiblePrimitive.Trigger className="group flex w-full items-center gap-1.5 px-4 py-2.5 text-[13px] font-medium text-ink outline-none hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
         <ChevronRight
           aria-hidden
@@ -164,13 +199,13 @@ function AwaitingProcessor() {
 /** The belief as it stood at the end of the chosen day. */
 function useAsOf(
   issueKey: string,
-  day: string,
+  { day, reading }: Open,
   now: BeliefAssessmentView | undefined,
 ) {
   const ref = now?.crmFieldRef
-  const cutoff = cutoffFor(day)
+  const cutoff = cutoffFor(day, reading)
   const then = useQuery({
-    queryKey: ['theorem', 'memory', 'as-of', issueKey, day],
+    queryKey: ['theorem', 'memory', 'as-of', issueKey, cutoff],
     queryFn: () =>
       queryBeliefs({
         ...(ref
@@ -185,7 +220,8 @@ function useAsOf(
 }
 
 /** The belief as it stands, or as it stood on the chosen day. */
-function usePanelBelief(issueKey: string, day: string) {
+function usePanelBelief(issueKey: string, asked: Open) {
+  const { day } = asked
   const explained = useQuery({
     queryKey: ['theorem', 'memory', 'explain', issueKey],
     queryFn: () => explainTarget(issueKey),
@@ -197,16 +233,21 @@ function usePanelBelief(issueKey: string, day: string) {
   const now = explained.data?.issueKey
     ? explained.data
     : question?.currentAssessment
-  const { then, cutoff } = useAsOf(issueKey, day, now)
+  const { then, cutoff } = useAsOf(issueKey, asked, now)
+  // A predicate may hold several values at once; each is shown.
+  const held =
+    then.data?.beliefs.filter((belief) => belief.issueKey === issueKey) ?? []
   const read = day
     ? // A day's answer is never replaced by today's.
       {
-        shown: then.data?.beliefs[0],
+        shown: held[0],
+        others: held.slice(1),
         error: then.error,
         loading: then.isPending,
       }
     : {
         shown: now,
+        others: [],
         error: explained.error,
         loading: !now && explained.isPending,
       }
@@ -243,7 +284,7 @@ function PanelNotices({
             </Button>
           }
         >
-          {describeCutoff(cutoff.validOn!, cutoff.knownAt!)}
+          {describeCutoff(cutoff.validOn!, cutoff.knownAt)}
         </InlineBanner>
       )}
       {Boolean(error) && (
@@ -257,8 +298,22 @@ function PanelNotices({
 
 /** The value, or why there is none to show yet. */
 function Shown({ belief, day }: { belief: PanelBelief; day: string }) {
-  const { shown, loading, error } = belief
-  if (shown) return <Value assessment={shown} />
+  const { shown, others, loading, error } = belief
+  if (shown)
+    return (
+      <>
+        <Value assessment={shown} />
+        {others.length > 0 && (
+          <ul aria-label="Other values held" className="flex flex-col px-4 pb-3">
+            {others.map((other) => (
+              <li key={other.assessmentId} className="text-[13px] text-ink">
+                Also {other.displayValue}
+              </li>
+            ))}
+          </ul>
+        )}
+      </>
+    )
   if (loading)
     return (
       <div className="px-4 py-4">
@@ -292,25 +347,35 @@ function OpenQuestion({ item }: { item: PanelBelief['question'] }) {
 function Sections({
   issueKey,
   belief,
-  day,
-  onDay,
+  asked,
+  onChange,
 }: {
   issueKey: string
   belief: PanelBelief
-  day: string
-  onDay: (day: string) => void
+  asked: Open
+  onChange: (next: Partial<Open>) => void
 }) {
   const { shown, cutoff } = belief
+  const section = (title: string) => ({
+    title,
+    open: asked.sections.includes(title),
+    onOpenChange: (open: boolean) =>
+      onChange({
+        sections: open
+          ? [...asked.sections, title]
+          : asked.sections.filter((other) => other !== title),
+      }),
+  })
   return (
     <>
-      <Section title="Why">
+      <Section {...section('Why')}>
         {shown ? (
           <WhyPanel assessment={shown} />
         ) : (
           <p className="text-xs text-ink-muted">Nothing to rest on then.</p>
         )}
       </Section>
-      <Section title="History">
+      <Section {...section('History')}>
         <label className="flex items-center gap-2 text-xs text-ink-muted">
           As of
           <Input
@@ -318,14 +383,29 @@ function Sections({
             type="date"
             aria-label="As of"
             className="w-40"
-            value={day}
-            onChange={(e) => onDay(e.target.value)}
+            value={asked.day}
+            onChange={(e) => onChange({ day: e.target.value })}
           />
         </label>
+        {asked.day && (
+          <div role="group" aria-label="Read that day with" className="flex flex-wrap gap-1">
+            {READINGS.map(([reading, label]) => (
+              <Button
+                key={reading}
+                size="xs"
+                variant={asked.reading === reading ? 'secondary' : 'ghost'}
+                aria-pressed={asked.reading === reading}
+                onClick={() => onChange({ reading })}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+        )}
         {shown && <DateRows assessment={shown} />}
         <HistoryPanel issueKey={issueKey} cutoff={cutoff} />
       </Section>
-      <Section title="Used in">
+      <Section {...section('Used in')}>
         <UsesPanel uses={shown?.uses ?? []} />
       </Section>
     </>
@@ -341,8 +421,11 @@ export function BeliefPanel({
   onClose: () => void
   className?: string
 }) {
-  const [day, setDay] = useState('')
-  const belief = usePanelBelief(issueKey, day)
+  const [asked, setAsked] = useHeld(beliefHeldKey(issueKey), CLOSED)
+  const change = (next: Partial<Open>) =>
+    setAsked((current) => ({ ...current, ...next }))
+  const { day } = asked
+  const belief = usePanelBelief(issueKey, asked)
   const { now, question, cutoff, error } = belief
   const kind = now ? predicateWords(now.predicate) : 'Belief'
   // A past day is read only: nothing is answered or changed from it.
@@ -359,7 +442,7 @@ export function BeliefPanel({
         day={day}
         cutoff={cutoff}
         error={error}
-        onNow={() => setDay('')}
+        onNow={() => change({ day: '' })}
       />
       <Shown belief={belief} day={day} />
       <AwaitingProcessor />
@@ -368,8 +451,8 @@ export function BeliefPanel({
         <Sections
           issueKey={issueKey}
           belief={belief}
-          day={day}
-          onDay={setDay}
+          asked={asked}
+          onChange={change}
         />
       )}
     </SidePanel>

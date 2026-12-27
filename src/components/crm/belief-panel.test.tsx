@@ -14,6 +14,7 @@ import {
   sampleAssessment,
   stubTheorem,
 } from './memory-test-kit'
+import { releaseAll } from './held-state'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -25,6 +26,7 @@ afterAll(() => page.setURL('about:blank'))
 afterEach(async () => {
   await cleanup()
   window.fetch = realFetch
+  releaseAll()
 })
 
 const ISSUE = 'issue:commitment:materials:due'
@@ -130,7 +132,7 @@ test('E-03 and E-04: "as of" a day asks for that day, says so, and History asks 
   await enter(byLabel(container, 'As of')!, '2026-11-26')
   await waitFor(() => container.textContent.includes('Back to now'))
   await waitFor(() => container.querySelector('h2')?.textContent === 'Wednesday, Dec 2')
-  const knownAt = new Date('2026-11-26T23:59:59').toISOString()
+  const knownAt = new Date('2026-11-26T23:59:59.999').toISOString()
   const query = seen.find((r) => r.url.pathname === '/api/memory/v1/beliefs')!
   expect(query.url.searchParams.get('knownAt')).toBe(knownAt)
   expect(query.url.searchParams.get('validOn')).toBe('2026-11-26')
@@ -232,3 +234,56 @@ test('each thing in the menu says what it will do first, then sends it against t
   }
 })
 
+
+const asOfStubs = () =>
+  stubTheorem(({ url }) => {
+    if (url.pathname.includes('/explain/')) return sampleAssessment()
+    if (url.pathname === '/api/memory/v1/beliefs')
+      return {
+        beliefs: [
+          sampleAssessment({ displayValue: 'Wednesday, Dec 2' }),
+          sampleAssessment({ assessmentId: 'assess:3', displayValue: 'Thursday, Dec 3' }),
+        ],
+        activity: [],
+        queryMeta: meta,
+      }
+    if (url.pathname.endsWith('/history'))
+      return { issueKey: ISSUE, episodes: [], receipts: [] }
+    return undefined
+  })
+
+test('A8: the day is read as known then or as known now, and every active value shows', async () => {
+  const seen = asOfStubs()
+  const { container } = await open()
+  await waitFor(() => buttonNamed(container, 'History'))
+  await section(container, 'History')
+  await enter(byLabel(container, 'As of')!, '2026-11-24')
+  await waitFor(() => container.textContent.includes('Thursday, Dec 3'))
+  expect(container.textContent).toContain('Wednesday, Dec 2')
+  const last = () => seen.filter((r) => r.url.pathname === '/api/memory/v1/beliefs').at(-1)!.url.searchParams
+  expect(last().get('knownAt')).toBe(new Date('2026-11-24T23:59:59.999').toISOString())
+
+  await click(buttonNamed(container, 'What it knows now')!)
+  await waitFor(() => last().get('knownAt') === null)
+  expect(last().get('validOn')).toBe('2026-11-24')
+  await waitFor(() => container.textContent.includes('What Theorem knows now'))
+})
+
+test('A7: a change of width keeps the day and the open sections; closing forgets them', async () => {
+  asOfStubs()
+  const first = await open()
+  await waitFor(() => buttonNamed(first.container, 'History'))
+  await section(first.container, 'History')
+  await enter(byLabel(first.container, 'As of')!, '2026-11-24')
+  await cleanup()
+
+  const again = await open()
+  await waitFor(() => byLabel(again.container, 'As of'))
+  expect(byLabel(again.container, 'As of')!.value).toBe('2026-11-24')
+  await click(again.container.querySelector('[aria-label="Close preview"]')!)
+  await cleanup()
+
+  const fresh = await open()
+  await waitFor(() => buttonNamed(fresh.container, 'History'))
+  expect(byLabel(fresh.container, 'As of')).toBeNull()
+})

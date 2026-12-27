@@ -29,6 +29,7 @@ import {
   validateConnectGuard,
 } from './model'
 import { OnboardingCard, STEPS } from './onboarding-card'
+import { useHeld } from '@/components/crm/held-state'
 import { SourcePreviewPanel } from './source-preview-panel'
 import { StartingChoices } from './starting-choices'
 import { TransportDisclosure } from './transport-disclosure'
@@ -245,12 +246,12 @@ function useUploadIds(uploadProjectId: string | undefined) {
 }
 
 /** A preview held only while what it described is unchanged. */
-function useScopedPreview(described: readonly unknown[]) {
+function useScopedPreview(key: string, described: readonly unknown[]) {
   const scope = JSON.stringify(described)
-  const [held, setHeld] = useState<{
+  const [held, setHeld] = useHeld<{
     scope: string
     preview: SourcePreviewResponse
-  } | null>(null)
+  } | null>(`${key}:preview`, null)
   const preview = held?.scope === scope ? held.preview : null
   const setPreview = (next: SourcePreviewResponse | null) =>
     setHeld(next && { scope, preview: next })
@@ -286,14 +287,16 @@ function buildPreviewRequest(args: {
 
 /** Where the bytes go: the mode, the permissions and whether that boundary allows a read at all. */
 function useTransport(
+  key: string,
   newerExport: NewerExport | undefined,
   localProcessorAvailable: boolean,
 ) {
   const pairing = useMachinePairing()
-  const [mode, setMode] = useState<ProcessingMode>(
+  const [mode, setMode] = useHeld<ProcessingMode>(
+    `${key}:mode`,
     initialMode(newerExport, Boolean(pairing)),
   )
-  const [grants, setGrants] = useState<SourceGrants>(DEFAULT_GRANTS)
+  const [grants, setGrants] = useHeld<SourceGrants>(`${key}:grants`, DEFAULT_GRANTS)
   const [waiting, setWaiting] = useState(false)
   const guard = resolveTransportGuard({
     mode,
@@ -330,11 +333,15 @@ function initialMode(
 
 /** What is to be read: the adapter and the account, folders, dates or file. */
 function useSelection(
+  key: string,
   newerExport: NewerExport | undefined,
   offered: readonly SourceAdapterView[],
 ) {
-  const [chosenId, setChosenId] = useState(newerExport?.adapter)
-  const [selection, setSelection] = useState<Selection>({
+  const [chosenId, setChosenId] = useHeld<string | undefined>(
+    `${key}:adapter`,
+    newerExport?.adapter,
+  )
+  const [selection, setSelection] = useHeld<Selection>(`${key}:selection`, {
     account: newerExport?.accountRef ?? '',
     folders: '',
     since: '',
@@ -447,6 +454,7 @@ function usePreview({
 
 /** A preview of the selection, what to leave out of it, and the connection made from it. */
 function useSetupRequests({
+  heldKey,
   preset,
   transport,
   selection,
@@ -455,6 +463,7 @@ function useSetupRequests({
   uploadProjectId,
   onConnected,
 }: {
+  heldKey: string
   preset: StartingPreset
   transport: Transport
   selection: Selection
@@ -464,13 +473,13 @@ function useSetupRequests({
   onConnected: (response: SourceConnectResponse) => void
 }) {
   const { pairing, mode, grants, guard, allowRemoteModel } = transport
-  const [excluded, setExcluded] = useState<Set<string>>(new Set())
-  const [keepUpToDate, setKeepUpToDate] = useState(false)
+  const [excluded, setExcluded] = useHeld<Set<string>>(`${heldKey}:excluded`, new Set())
+  const [keepUpToDate, setKeepUpToDate] = useHeld(`${heldKey}:keep`, false)
   const uploadIdFor = useUploadIds(uploadProjectId)
   const needsFile = readsFile(transport, adapter)
   // Everything a preview describes. Change any of it and the preview no longer
   // says what would be read, so it is not shown or connected.
-  const [preview, setPreview] = useScopedPreview([
+  const [preview, setPreview] = useScopedPreview(heldKey, [
     preset,
     mode,
     adapter?.id,
@@ -700,12 +709,16 @@ export function SourceSetupFlow({
   onSkip: () => void
 }) {
   const offered = adaptersForPreset(preset, adapters)
-  const transport = useTransport(newerExport, localProcessorAvailable)
+  // What has been filled in is held, so a change of width loses none of it.
+  const heldKey = `setup:${newerExport?.accountRef ?? 'new'}`
+  const transport = useTransport(heldKey, newerExport, localProcessorAvailable)
   const { selection, change, adapter, choose } = useSelection(
+    heldKey,
     newerExport,
     offered,
   )
   const requests = useSetupRequests({
+    heldKey,
     preset,
     transport,
     selection,
@@ -715,7 +728,10 @@ export function SourceSetupFlow({
     onConnected,
   })
   // A newer export is of a source already chosen.
-  const [step, setStep] = useState<Step>(newerExport ? 'place' : 'bring')
+  const [step, setStep] = useHeld<Step>(
+    `${heldKey}:step`,
+    newerExport ? 'place' : 'bring',
+  )
 
   if (step === 'bring')
     return (

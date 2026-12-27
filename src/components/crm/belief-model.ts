@@ -365,10 +365,14 @@ export function describeDraftsAffected(draftCount: number): string {
 
 
 /** Names the time the inspector is showing, so a past answer is never mistaken for today's. */
-export function describeCutoff(validOn: string, knownAt: string): string {
+export function describeCutoff(validOn: string, knownAt?: string): string {
   const parts: string[] = []
   if (validOn) parts.push(`Applying on ${validOn}`)
-  if (knownAt) parts.push(`As known on ${new Date(knownAt).toLocaleString()}`)
+  parts.push(
+    knownAt
+      ? `As known on ${new Date(knownAt).toLocaleString()}`
+      : 'What Theorem knows now',
+  )
   return parts.join(' · ')
 }
 

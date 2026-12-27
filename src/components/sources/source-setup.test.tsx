@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
+import { releaseAll } from '@/components/crm/held-state'
 import { act } from 'react'
 import {
   buttonNamed,
@@ -27,6 +28,7 @@ afterAll(() => page.setURL('about:blank'))
 afterEach(async () => {
   await cleanup()
   window.fetch = realFetch
+  releaseAll()
 })
 
 const HOSTED = 'This Theorem runs on a hosted server, so it cannot read files on your computer.'

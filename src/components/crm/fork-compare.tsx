@@ -12,12 +12,21 @@ import {
   PencilLine,
   ShieldCheck,
   Tag as TagIcon,
+  X,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Input } from '@/components/coss/input'
 import { Switch } from '@/components/coss/switch'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { useDataModel } from '@/components/records/queries'
 import { recordTitle } from '@/components/records/model'
 import { Button } from '@/components/ui/button'
@@ -43,6 +52,7 @@ import type {
 import { useActiveMemoryFork } from '@/lib/theorem/memory-session'
 import { describeIsolationMode } from './belief-model'
 import { predicateWords } from './belief-panel'
+import { release, useHeld } from './held-state'
 import { builtInName } from './model'
 import { crmKeys } from './queries'
 import { useCrmRecordSearch } from './record-search'
@@ -58,7 +68,7 @@ function ScopePreviewBox({
   fork: MemoryForkPreview
   ambiguousSelected?: ReadonlySet<string>
   /** Absent once the comparison is made: the matches are settled. */
-  onToggleAmbiguous?: (id: string) => void
+  onToggleAmbiguous?: (match: { id: string; label: string }) => void
 }) {
   const iso = describeIsolationMode(fork.isolationMode, fork.untraceableReasons)
   const { scopePreview } = fork
@@ -105,7 +115,7 @@ function ScopePreviewBox({
               <Checkbox
                 aria-label={`Also leave out ${match.label}`}
                 checked={Boolean(ambiguousSelected?.has(match.id))}
-                onCheckedChange={() => onToggleAmbiguous(match.id)}
+                onCheckedChange={() => onToggleAmbiguous(match)}
               />
               <span>{match.label}</span>
             </div>
@@ -258,7 +268,7 @@ interface ForkScope {
   issueName: string
   eraStart: string
   eraEnd: string
-  ambiguous: readonly string[]
+  ambiguous: ReadonlyArray<{ id: string; label: string }>
   mode: ForkMode
   strict: boolean
 }
@@ -273,7 +283,9 @@ function buildForkRequest(
   const label = excluded ? `Without ${excluded}` : 'Memory fork'
   return {
     label,
-    ...(person ? { excludePersonIds: [person, ...scope.ambiguous] } : {}),
+    ...(person
+      ? { excludePersonIds: [person, ...scope.ambiguous.map((match) => match.id)] }
+      : {}),
     ...(source ? { excludeSourceIds: [source] } : {}),
     ...(scope.issueKey ? { excludeIssueKeys: [scope.issueKey] } : {}),
     ...(scope.eraStart && scope.eraEnd
@@ -536,12 +548,12 @@ function useForkCompare(fork: MemoryForkView) {
   })
 }
 
+const isGone = (error: unknown) =>
+  error instanceof TheoremError && [404, 410].includes(error.statusCode ?? 0)
+
 /** An expired or unknown fork is gone for good, here and in every chat. */
 function forgetIfGone(forkId: string, error: unknown) {
-  if (
-    error instanceof TheoremError &&
-    [404, 410].includes(error.statusCode ?? 0)
-  ) {
+  if (isGone(error)) {
     useActiveMemoryFork.getState().forget(forkId)
   }
 }
@@ -597,9 +609,17 @@ function ForkOutcomeView({
   label,
   summary,
   activeThreadKey,
+  heldKey,
   onDiscarded,
+  onKeep,
+  onLeave,
   children,
 }: {
+  heldKey: string
+  /** Leaves the comparison as it is, to come back to. */
+  onKeep: () => void
+  /** Leaves one the server no longer has. */
+  onLeave: () => void
   /** What the isolation covers, under the bar. */
   children?: ReactNode
   fork: MemoryForkView
@@ -608,7 +628,8 @@ function ForkOutcomeView({
   activeThreadKey?: string
   onDiscarded: (message: string) => void
 }) {
-  const [edits, setEdits] = useState<RowEdits>({})
+  const [edits, setEdits] = useHeld<RowEdits>(`${heldKey}:edits`, {})
+  const [confirming, setConfirming] = useState(false)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
 
   const compareQuery = useForkCompare(fork)
@@ -661,24 +682,56 @@ function ForkOutcomeView({
   const canApply = canApplyEdits(rows, edits)
 
   const error = compareQuery.error ?? applyMut.error ?? discardMut.error
+  const gone = isGone(compareQuery.error) || isGone(discardMut.error)
 
   return (
     <>
       <PageHeader icon={<GitBranch aria-hidden />} title={label}>
-        <Button size="sm" disabled={!compare} onClick={activateFork}>
-          <ShieldCheck aria-hidden />
-          Chat this way
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={discardMut.isPending}
-          onClick={() => discardMut.mutate()}
-        >
-          <LogOut aria-hidden />
-          Leave
-        </Button>
+        {gone ? (
+          <Button size="sm" onClick={onLeave}>
+            <LogOut aria-hidden />
+            Leave
+          </Button>
+        ) : (
+          <>
+            <Button size="sm" disabled={!compare} onClick={activateFork}>
+              <ShieldCheck aria-hidden />
+              Chat this way
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onKeep}>
+              Keep for later
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setConfirming(true)}>
+              Discard…
+            </Button>
+          </>
+        )}
       </PageHeader>
+      <Dialog open={confirming} onOpenChange={setConfirming}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Discard this comparison?</DialogTitle>
+            <DialogDescription>
+              Edits you already applied stay in your memory.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setConfirming(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={discardMut.isPending}
+              onClick={() => {
+                setConfirming(false)
+                discardMut.mutate()
+              }}
+            >
+              Discard
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {children}
       {compare && (
         <ComparisonResults
@@ -707,17 +760,69 @@ function ForkOutcomeView({
   )
 }
 
-const toggled = (list: readonly string[], id: string) =>
-  list.includes(id) ? list.filter((x) => x !== id) : [...list, id]
+type Match = ForkScope['ambiguous'][number]
+
+const toggled = (list: readonly Match[], match: Match) =>
+  list.some((other) => other.id === match.id)
+    ? list.filter((other) => other.id !== match.id)
+    : [...list, match]
+
+/** Every identity that will be left out, by name; an added one can be taken back. */
+function LeftOut({
+  scope,
+  onRemove,
+}: {
+  scope: ForkScope
+  onRemove?: (match: Match) => void
+}) {
+  const names = [scope.personName, scope.sourceName, scope.issueName].filter(Boolean)
+  if (!names.length) return null
+  return (
+    <ul aria-label="Left out" className="flex flex-wrap items-center gap-1.5">
+      {names.map((name) => (
+        <li key={name}>
+          <Tag variant="outline">{name}</Tag>
+        </li>
+      ))}
+      {scope.ambiguous.map((match) => (
+        <li key={match.id} className="flex items-center gap-0.5">
+          <Tag variant="outline">{match.label}</Tag>
+          {onRemove && (
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={`Stop leaving out ${match.label}`}
+              onClick={() => onRemove(match)}
+            >
+              <X aria-hidden />
+            </Button>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** What was previewed, the fork made of it and the notice left after it. */
+interface ForkState {
+  previewed: { scope: ForkScope; preview: MemoryForkPreview } | null
+  fork: MemoryForkView | null
+  discardedNotice: string | null
+}
+
+const UNMADE: ForkState = { previewed: null, fork: null, discardedNotice: null }
 
 /** The scope being chosen, what was previewed of it and the fork made from that. */
-function useForkScope(initial: {
-  personId: string
-  sourceId: string
-  issueKey: string
-  name: string
-}) {
-  const [scope, setScope] = useState<ForkScope>({
+function useForkScope(
+  heldKey: string,
+  initial: {
+    personId: string
+    sourceId: string
+    issueKey: string
+    name: string
+  },
+) {
+  const [scope, setScope] = useHeld<ForkScope>(`${heldKey}:scope`, {
     person: initial.personId,
     personName: initial.personId && (initial.name || 'this person'),
     typed: '',
@@ -732,12 +837,9 @@ function useForkScope(initial: {
     strict: true,
   })
   // What was previewed is what is created; a changed scope has to be previewed again.
-  const [previewed, setPreviewed] = useState<{
-    scope: ForkScope
-    preview: MemoryForkPreview
-  } | null>(null)
-  const [fork, setFork] = useState<MemoryForkView | null>(null)
-  const [discardedNotice, setDiscardedNotice] = useState<string | null>(null)
+  const [{ previewed, fork, discardedNotice }, setState] = useHeld(heldKey, UNMADE)
+  const hold = (next: Partial<ForkState>) =>
+    setState((current) => ({ ...current, ...next }))
 
   const previewMut = useMutation({
     mutationFn: (next: ForkScope) =>
@@ -745,36 +847,34 @@ function useForkScope(initial: {
         scope: next,
         preview,
       })),
-    onSuccess: setPreviewed,
+    onSuccess: (next) => hold({ previewed: next }),
   })
 
   const createMut = useMutation({
     mutationFn: (next: ForkScope) => createMemoryFork(buildForkRequest(next)),
-    onSuccess: (created) => {
-      setFork(created)
-      setDiscardedNotice(null)
-    },
+    onSuccess: (created) => hold({ fork: created, discardedNotice: null }),
   })
 
   const change = (next: Partial<ForkScope>) => {
     setScope((prev) => ({ ...prev, ...next }))
-    setPreviewed(null)
+    hold({ previewed: null })
   }
 
-  const toggleAmbiguous = (id: string) => {
+  const toggleAmbiguous = (match: Match) => {
     if (!previewed) return
-    previewMut.mutate({
+    const next = {
       ...previewed.scope,
-      ambiguous: toggled(previewed.scope.ambiguous, id),
-    })
+      ambiguous: toggled(previewed.scope.ambiguous, match),
+    }
+    setScope(next)
+    previewMut.mutate(next)
   }
 
   const request = previewed ? buildForkRequest(previewed.scope) : null
 
   const discard = (message: string) => {
-    setFork(null)
-    setPreviewed(null)
-    setDiscardedNotice(message)
+    release(`${heldKey}:scope`, `${heldKey}:edits`)
+    hold({ ...UNMADE, discardedNotice: message })
   }
   return {
     scope,
@@ -835,7 +935,7 @@ function PreviewedScope({
   ambiguous: readonly string[]
   creating: boolean
   busy: boolean
-  onToggleAmbiguous: (id: string) => void
+  onToggleAmbiguous: (match: Match) => void
   onCreate: () => void
 }) {
   return (
@@ -859,11 +959,15 @@ function PreviewedScope({
   )
 }
 
-function CreatedFork(outcome: Parameters<typeof ForkOutcomeView>[0]) {
+function CreatedFork({
+  scope,
+  ...outcome
+}: Parameters<typeof ForkOutcomeView>[0] & { scope: ForkScope }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ForkOutcomeView {...outcome}>
-        <div className="shrink-0 px-3 py-2 [&>*]:border-t-0 [&>*]:pt-0">
+        <div className="flex shrink-0 flex-col gap-2 px-3 py-2 [&>*]:border-t-0 [&>*]:pt-0">
+          <LeftOut scope={scope} />
           <ScopePreviewBox fork={outcome.fork} />
         </div>
       </ForkOutcomeView>
@@ -877,12 +981,14 @@ function CreatedFork(outcome: Parameters<typeof ForkOutcomeView>[0]) {
  */
 function useStartOnSubject(
   hasSubject: boolean,
-  { scope, previewMut, createMut }: ReturnType<typeof useForkScope>,
+  { scope, previewed, fork, previewMut, createMut }: ReturnType<typeof useForkScope>,
 ) {
   const started = useRef(false)
   useEffect(() => {
+    // What is already held was started before the width changed.
     if (!hasSubject || started.current) return
     started.current = true
+    if (previewed || fork) return
     previewMut.mutate(scope, {
       onSuccess: ({ preview }) => {
         if (
@@ -929,9 +1035,12 @@ function ForkSetup({
           </Button>
         )}
         {previewed && (
+          <LeftOut scope={previewed.scope} onRemove={toggleAmbiguous} />
+        )}
+        {previewed && (
           <PreviewedScope
             preview={previewed.preview}
-            ambiguous={previewed.scope.ambiguous}
+            ambiguous={previewed.scope.ambiguous.map((match) => match.id)}
             creating={createMut.isPending}
             busy={createMut.isPending || previewMut.isPending}
             onToggleAmbiguous={toggleAmbiguous}
@@ -944,12 +1053,15 @@ function ForkSetup({
 }
 
 export function ForkCompare({
+  heldKey = 'fork:chosen',
   defaultExcludePersonId = '',
   defaultExcludeSourceId = '',
   defaultExcludeIssueKey = '',
   subjectName = '',
   activeThreadKey,
 }: {
+  /** What the comparison is held under while the person is elsewhere. */
+  heldKey?: string
   /** What the person knows the left-out thing as. */
   subjectName?: string
   defaultExcludePersonId?: string
@@ -957,7 +1069,7 @@ export function ForkCompare({
   defaultExcludeIssueKey?: string
   activeThreadKey?: string
 }) {
-  const setup = useForkScope({
+  const setup = useForkScope(heldKey, {
     personId: defaultExcludePersonId,
     sourceId: defaultExcludeSourceId,
     issueKey: defaultExcludeIssueKey,
@@ -969,9 +1081,10 @@ export function ForkCompare({
   )
   const router = useRouter()
   // Leaving a comparison opened on something goes back to where that was.
+  const back = () => router.history.back()
   const leave = (message: string) => {
     discard(message)
-    if (hasSubject) router.history.back()
+    if (hasSubject) back()
   }
   useStartOnSubject(hasSubject, setup)
 
@@ -993,8 +1106,12 @@ export function ForkCompare({
         <CreatedFork
           fork={fork}
           {...describeFork(request, scope)}
+          scope={scope}
+          heldKey={heldKey}
           activeThreadKey={activeThreadKey}
           onDiscarded={leave}
+          onKeep={back}
+          onLeave={() => leave('This comparison has expired.')}
         />
       )}
       <div className="shrink-0 px-3 empty:hidden [&>*]:py-1.5">

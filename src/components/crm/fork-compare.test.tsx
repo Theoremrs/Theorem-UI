@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test'
 import { act } from 'react'
 import { buttonNamed, cleanup, click, waitFor } from '../../../test/blocks/render'
 import type { MemoryForkCompareResponse } from '@/lib/theorem/memory'
@@ -14,6 +14,7 @@ import {
   sampleAssessment,
   stubTheorem,
 } from './memory-test-kit'
+import { releaseAll } from './held-state'
 import type { StubbedRequest } from './memory-test-kit'
 
 const page = (
@@ -23,10 +24,13 @@ const realFetch = window.fetch
 
 beforeAll(() => page.setURL('http://localhost:3000/'))
 afterAll(() => page.setURL('about:blank'))
+// Comparisons other files left open are not this file's.
+beforeEach(releaseAll)
 afterEach(async () => {
   await cleanup()
   window.fetch = realFetch
   useActiveMemoryFork.setState({ byThread: {}, nextNewThreadFork: null })
+  releaseAll()
 })
 
 const preview = (ambiguous: Array<{ id: string; label: string }> = []) => ({
@@ -202,10 +206,11 @@ test('E-08: Chat this way applies to that thread, or waits for the next new one,
   await click(buttonNamed(thread.container, 'Chat this way')!)
   expect(useActiveMemoryFork.getState().nextNewThreadFork?.forkId).toBe('fork:noor')
   expect(useActiveMemoryFork.getState().nextNewThreadFork?.expiresAt).toBe('2999-01-01T00:00:00Z')
-  await click(buttonNamed(thread.container, 'Leave')!)
+  await discard(thread.container)
   await waitFor(() => useActiveMemoryFork.getState().nextNewThreadFork === null)
 
   await cleanup()
+  releaseAll()
   stubTheorem(({ url }) =>
     url.pathname === '/api/memory/v1/forks/preview' ? preview()
     : url.pathname === '/api/memory/v1/forks' ? created
@@ -285,6 +290,7 @@ test('a fork is strict and excludes connected evidence unless the person changes
   expect(byLabel(container, 'Change pace')).not.toBeNull()
 
   await cleanup()
+  releaseAll()
   const again = stubTheorem(({ url }) =>
     url.pathname.endsWith('/forks/preview') ? preview() : undefined,
   )
@@ -331,20 +337,95 @@ test('opened on a subject with a doubtful match, it asks before making anything'
   expect(named(seen, '/api/memory/v1/forks')).toHaveLength(0)
 })
 
-test('Leave discards the comparison', async () => {
+/** Discarding is asked about before it is done. */
+async function discard(container: ParentNode) {
+  await click(buttonNamed(container, 'Discard…')!)
+  const dialog = await waitFor(() =>
+    [...document.querySelectorAll('[role="dialog"]')].find((node) =>
+      node.textContent.includes('Discard this comparison'),
+    ),
+  )
+  expect(dialog.textContent).toContain('Edits you already applied stay')
+  await click(buttonNamed(dialog, 'Discard')!)
+}
+
+const noorSubject = () =>
+  subjectRef({ kind: 'person', id: 'person:noor', name: 'Noor' })
+
+const made = (rows: Partial<MemoryForkCompareResponse> = {}) =>
+  stubTheorem(({ url }) => {
+    if (url.pathname === '/api/memory/v1/forks/preview') return preview()
+    if (url.pathname === '/api/memory/v1/forks') return created
+    if (url.pathname.endsWith('/compare')) return compare(rows)
+    return undefined
+  })
+
+const deletes = (seen: StubbedRequest[]) =>
+  seen.filter((r) => r.method === 'DELETE' && r.url.pathname.includes('/forks/'))
+
+const openWithout = async () => {
+  const subject = noorSubject()
+  const view = await mountWithRouter(() => <WithoutView subject={subject} />)
+  await waitFor(() => view.container.textContent.includes('Evidence comparison only.'))
+  return view
+}
+
+test('A9: Keep for later keeps it, Discard asks first and then deletes', async () => {
+  const seen = made()
+  const first = await openWithout()
+  await click(buttonNamed(first.container, 'Keep for later')!)
+  expect(deletes(seen)).toHaveLength(0)
+  await cleanup()
+
+  const again = await openWithout()
+  expect(named(seen, '/api/memory/v1/forks')).toHaveLength(1)
+  await discard(again.container)
+  await waitFor(() => deletes(seen).length === 1)
+})
+
+test('A9: an expired comparison can always be left, without asking the server again', async () => {
   const seen = stubTheorem(({ url }) => {
     if (url.pathname === '/api/memory/v1/forks/preview') return preview()
     if (url.pathname === '/api/memory/v1/forks') return created
-    if (url.pathname.endsWith('/compare')) return compare()
+    if (url.pathname.endsWith('/compare')) return problem(410, 'This fork has expired')
     return undefined
   })
-  const subject = subjectRef({ kind: 'person', id: 'person:noor', name: 'Noor' })
-  const { container } = await mountWithRouter(() => (
-    <WithoutView subject={subject} />
-  ))
-  await waitFor(() => container.textContent.includes('Evidence comparison only.'))
-  await click(buttonNamed(container, 'Leave')!)
-  await waitFor(() =>
-    seen.some((r) => r.method === 'DELETE' && r.url.pathname.includes('/forks/')),
+  const subject = noorSubject()
+  const { container } = await mountWithRouter(() => <WithoutView subject={subject} />)
+  await click(await waitFor(() => buttonNamed(container, 'Leave')))
+  expect(deletes(seen)).toHaveLength(0)
+  expect(buttonNamed(container, 'Keep for later')).toBeUndefined()
+})
+
+test('A9: every identity left out is named, and each extra one can be taken back', async () => {
+  const seen = stubTheorem(({ url }) =>
+    url.pathname === '/api/memory/v1/forks/preview'
+      ? preview([{ id: 'person:noor-2', label: 'Noor Rahman' }])
+      : undefined,
   )
+  const subject = noorSubject()
+  const { container } = await mountWithRouter(() => <WithoutView subject={subject} />)
+  await click(await waitFor(() => byLabel(container, 'Also leave out Noor Rahman')))
+  await waitFor(() => named(seen, '/api/memory/v1/forks/preview').length === 2)
+  const remove = await waitFor(() => byLabel(container, 'Stop leaving out Noor Rahman'))
+  await click(remove)
+  await waitFor(() => named(seen, '/api/memory/v1/forks/preview').length === 3)
+  expect(named(seen, '/api/memory/v1/forks/preview')[2]!.body).toMatchObject({
+    excludePersonIds: ['person:noor'],
+  })
+})
+
+test('A7: a change of width keeps the comparison and what was typed into it', async () => {
+  const role = sampleAssessment({ issueKey: 'issue:u', predicate: 'role', displayValue: 'Lead' })
+  const seen = made({ unresolved: [role] })
+  const first = await openWithout()
+  await click(byLabel(first.container, 'Change role')!)
+  await enter(byLabel(first.container, 'New value for role')!, 'Workshop lead')
+  await cleanup()
+
+  const again = await openWithout()
+  await waitFor(() => byLabel(again.container, 'New value for role'))
+  expect(byLabel(again.container, 'New value for role')!.value).toBe('Workshop lead')
+  expect(named(seen, '/api/memory/v1/forks/preview')).toHaveLength(1)
+  expect(named(seen, '/api/memory/v1/forks')).toHaveLength(1)
 })
