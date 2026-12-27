@@ -1171,8 +1171,8 @@ fn the_actions_are_in_the_catalog_with_a_reason_when_unavailable() {
     let with = registry.agent_catalog(&Capabilities::of(CAPS_AMEND));
     let without = registry.agent_catalog(&Capabilities::of(["files"]));
     for id in &ids {
-        // Confirmation-raising, confirming, prompt-only, and view-mode actions
-        // are human-only: an agent's catalog omits them.
+        // Confirmation-raising, confirming, and prompt-only actions are
+        // human-only: an agent's catalog omits them.
         if matches!(
             id.as_str(),
             actions::CONFIRM

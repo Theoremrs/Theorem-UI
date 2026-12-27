@@ -243,10 +243,6 @@ impl EditorPanel {
         self.history().is_some()
     }
 
-    pub(super) fn history_confirming(&self) -> bool {
-        self.history().is_some_and(|h| h.confirm.is_some())
-    }
-
     fn history_mut(&mut self) -> Option<&mut History> {
         self.doc_mut()?.history.as_mut()
     }

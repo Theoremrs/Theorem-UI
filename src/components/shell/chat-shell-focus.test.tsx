@@ -223,10 +223,14 @@ test('ShellWorkbenchHost keeps one polite live region through lazy load, announc
   let setActivitySlot!: (
     slot: { host: HTMLDivElement; shown: boolean } | null,
   ) => void
+  let setHidePlacement!: (hide: boolean) => void
 
   function Harness() {
     const workbench = useShell((s) => s.workbench)
-    const placement = workbench === 'closed' ? undefined : workbench
+    const [hidePlacement, updateHidePlacement] = useState(false)
+    setHidePlacement = updateHidePlacement
+    const placement =
+      workbench === 'closed' || hidePlacement ? undefined : workbench
     const [workbenchMounted, setWorkbenchMounted] = useState(
       placement !== undefined,
     )
@@ -363,10 +367,21 @@ test('ShellWorkbenchHost keeps one polite live region through lazy load, announc
       useShell.getState().setWorkbench('closed')
     })
     await act(async () => {
-      useShell.getState().openWorkbenchForAgent('bottom')
+      useShell.getState().openWorkbenchForAgent('full')
     })
     expect(liveRegions().length).toBe(1)
     expect(statusBefore.textContent).toBe(`${WORKBENCH_LABEL} opened by agent.`)
+
+    // 8. Transiently hiding placement (full -> undefined -> full without Activity)
+    // clears the announcement and does not re-announce when returning to full.
+    await act(async () => {
+      setHidePlacement(true)
+    })
+    expect(statusBefore.textContent).toBe('')
+    await act(async () => {
+      setHidePlacement(false)
+    })
+    expect(statusBefore.textContent).toBe('')
   } finally {
     await cleanup()
     useShell.setState(previous, true)

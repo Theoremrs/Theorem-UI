@@ -993,11 +993,7 @@ impl Model {
         if self.picker.holds_keys()
             && let Some(id) = &picker_id
         {
-            let prev_group = dock.focused();
             let _ = dock.focus_panel(&Self::dock_id(id));
-            if prev_group != dock.focused() {
-                let _ = dock.focus_group(prev_group);
-            }
         }
         self.dock = dock;
         // A new dock holds nothing a companion hid; settle looks again.

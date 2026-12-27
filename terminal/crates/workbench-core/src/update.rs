@@ -51,13 +51,13 @@ use crate::stale::{Binding, Stale, Verdict, judge};
 use keybinds::{Key, KeyInput, Mods};
 
 /// Who currently receives the person's keyboard input. Compared before and
-/// after every non-person message so a focus or modal move pauses keys briefly.
+/// after non-person messages so a focus or picker change holds keys until the
+/// person takes them back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct KeyTarget {
     group: GroupId,
     panel: Option<PanelInstanceId>,
     picker_holds_keys: bool,
-    modal: bool,
     picker_target: Option<(crate::picker::Page, Option<ActionId>)>,
 }
 
@@ -76,13 +76,12 @@ impl KeyTarget {
             group: focus.group,
             panel: focus.panel,
             picker_holds_keys,
-            modal: focus.modal,
             picker_target,
         }
     }
 
     fn has_recipient(&self) -> bool {
-        self.panel.is_some() || self.picker_holds_keys || self.modal
+        self.panel.is_some() || self.picker_holds_keys
     }
 }
 
@@ -125,7 +124,6 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
     match &msg {
         Msg::Composition(event) => {
             if model.keys_held() {
-                model.ignore_composition = true;
                 return vec![];
             }
             if matches!(event, crate::panel::Composition::Start) {
@@ -138,11 +136,9 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
             if key.key() == Key::Esc && key.mods().is_empty() {
                 model.clear_key_hold();
             }
-            model.settle_for(false);
             return vec![];
         }
         Msg::KeyRepeat(_) | Msg::Text(_) | Msg::Paste(_) if model.keys_held() => {
-            model.settle_for(false);
             return vec![];
         }
         _ if ends_hold => {
@@ -2220,6 +2216,8 @@ impl Model {
         if self.panels.contains_key(&id) {
             let r = self.dock.focus_panel(&Self::dock_id(&id));
             self.dock_result(r);
+        } else {
+            self.before_picker = None;
         }
     }
 

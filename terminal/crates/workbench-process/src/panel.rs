@@ -288,6 +288,7 @@ impl ProcessPanel {
         if let Some(saved) = reconnect {
             // A detach for the retired host must not run against the
             // replacement attachment. Restore through the new host directly.
+            self.auto_start = false;
             self.pending_opener = None;
             self.stage = Stage::Restoring(saved);
             self.note = None;
@@ -299,6 +300,7 @@ impl ProcessPanel {
     /// The host named another workspace: detach from what this pane was
     /// attached to (the program keeps running) and show the chooser.
     fn leave_for_workspace(&mut self, previous: &WorkspaceIdentity) {
+        self.auto_start = false;
         self.pending_opener = None;
         let named = format!("The workspace changed to {}.", self.identity.workspace);
         match std::mem::replace(&mut self.stage, Stage::Choosing) {
@@ -550,7 +552,6 @@ impl ProcessPanel {
             Stage::Choosing => self.chooser_key(key, cx),
             Stage::Restoring(_) => {
                 if key.key() == Key::Esc {
-                    self.pending_opener = None;
                     self.stage = Stage::Choosing;
                 }
             }

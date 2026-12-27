@@ -860,7 +860,14 @@ export function ShellWorkbenchHost({
   const workbenchAgentOpenSeq = useShell((s) => s.workbenchAgentOpenSeq)
   const [liveState, setLiveState] = useState({ seenSeq: 0, announcedSeq: 0 })
   const handleAnnounce = useCallback((seq: number, suppressed: boolean) => {
-    if (seq === 0) return
+    if (seq === 0) {
+      setLiveState((prev) =>
+        prev.announcedSeq === 0
+          ? prev
+          : { seenSeq: prev.seenSeq, announcedSeq: 0 },
+      )
+      return
+    }
     setLiveState((prev) => {
       if (suppressed) {
         const seenSeq = Math.max(prev.seenSeq, seq)

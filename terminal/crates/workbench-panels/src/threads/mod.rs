@@ -95,6 +95,11 @@ enum Mode {
     Details(String),
 }
 
+struct AdmitClaim {
+    actor: Actor,
+    accepted: bool,
+}
+
 pub struct ThreadsPanel {
     listing: Option<ThreadListing>,
     sessions: Vec<TerminalSessionInfo>,
@@ -111,8 +116,8 @@ pub struct ThreadsPanel {
     /// The thread the owner last said is open; the cursor follows a change of it.
     open_thread: Option<(String, String)>,
     /// Sessions asked to be admitted that open once they are, keyed by
-    /// `(workspace, session)` with who asked.
-    admitting: BTreeMap<(String, String), Actor>,
+    /// `(workspace, session)` with who asked and whether an admit was accepted.
+    admitting: BTreeMap<(String, String), AdmitClaim>,
     /// Last seen `(account, workspace)` so an account or workspace change drops
     /// stale pending admits.
     workspace: Option<(String, String)>,
@@ -456,11 +461,11 @@ impl ThreadsPanel {
                     .cloned()
                     .collect();
                 for s in ready {
-                    if let Some(actor) = self
+                    if let Some(claim) = self
                         .admitting
                         .remove(&(s.workspace.clone(), s.session.clone()))
                     {
-                        self.open_session_as(&s, actor, cx);
+                        self.open_session_as(&s, claim.actor, cx);
                     }
                 }
             }
@@ -475,14 +480,22 @@ impl ThreadsPanel {
     }
 
     fn send(&mut self, cx: &mut Ctx, body: EffectBody, pending: Pending) {
+        let _ = self.try_send(cx, body, pending);
+    }
+
+    fn try_send(&mut self, cx: &mut Ctx, body: EffectBody, pending: Pending) -> bool {
         let verb = pending.verb();
         match cx.emit(|id| Effect::new(id, ResourceRef::None, body)) {
             Ok(id) => {
                 self.pending.insert(id, pending);
+                true
             }
             // The environment cannot start work: the need stays and a later call asks.
-            Err(theorem_workbench_core::EmitError::Silent) => {}
-            Err(error) => self.banner = Some(format!("Could not {verb}: {error}")),
+            Err(theorem_workbench_core::EmitError::Silent) => false,
+            Err(error) => {
+                self.banner = Some(format!("Could not {verb}: {error}"));
+                false
+            }
         }
     }
 
@@ -491,9 +504,7 @@ impl ThreadsPanel {
         if self.listing.is_some() || self.asked || !self.granted(cx, "threads") {
             return;
         }
-        let before = self.pending.len();
-        self.send(cx, EffectBody::ThreadsList, Pending::List);
-        self.asked = self.pending.len() > before;
+        self.asked = self.try_send(cx, EffectBody::ThreadsList, Pending::List);
     }
 
     fn on_completion(&mut self, c: Completion, cx: &mut Ctx) {
@@ -525,20 +536,26 @@ impl ThreadsPanel {
             }
             (Outcome::Accepted, Pending::Admit(workspace, session)) => {
                 let key = (workspace.clone(), session.clone());
-                match self
+                let Some(claim) = self.admitting.get_mut(&key) else {
+                    return;
+                };
+                let current_ws = cx.workspace().workspace.as_str();
+                if let Some(s) = self
                     .sessions
                     .iter()
-                    .find(|s| s.workspace == *workspace && s.session == *session)
+                    .find(|s| {
+                        s.admitted
+                            && s.workspace == *workspace
+                            && s.session == *session
+                            && (current_ws.is_empty() || s.workspace == current_ws)
+                    })
                     .cloned()
                 {
-                    Some(s) if s.admitted => {
-                        self.admitting.remove(&key);
-                        self.open_session(&s, cx);
+                    if let Some(claim) = self.admitting.remove(&key) {
+                        self.open_session_as(&s, claim.actor, cx);
                     }
-                    // The host's next session list says it is admitted; it opens then.
-                    _ => {
-                        self.admitting.insert(key, cx.actor().clone());
-                    }
+                } else {
+                    claim.accepted = true;
                 }
             }
             (Outcome::Accepted, _) => {}
@@ -551,7 +568,13 @@ impl ThreadsPanel {
                 };
                 self.banner = Some(format!("Could not {}: {}", pending.verb(), visible(reason)));
                 if let Pending::Admit(workspace, session) = pending {
-                    self.admitting.remove(&(workspace.clone(), session.clone()));
+                    let key = (workspace.clone(), session.clone());
+                    let other_pending = self.pending.values().any(|p| {
+                        matches!(p, Pending::Admit(ws, sid) if ws == workspace && sid == session)
+                    });
+                    if !other_pending && self.admitting.get(&key).is_some_and(|c| !c.accepted) {
+                        self.admitting.remove(&key);
+                    }
                 }
             }
         }
@@ -616,18 +639,30 @@ impl ThreadsPanel {
                     self.open_session(&s, cx);
                 } else if self.granted(cx, "terminal.admit") {
                     let key = (s.workspace.clone(), s.session.clone());
-                    if cx.actor().is_human()
-                        && let Some(slot) = self.admitting.get_mut(&key)
-                    {
-                        *slot = Actor::Human;
-                    }
-                    self.send(
+                    if self.try_send(
                         cx,
                         EffectBody::TerminalAdmit(TerminalAdmit {
                             session: s.session.clone(),
                         }),
                         Pending::Admit(s.workspace, s.session),
-                    );
+                    ) {
+                        match self.admitting.get_mut(&key) {
+                            Some(claim) => {
+                                if cx.actor().is_human() {
+                                    claim.actor = Actor::Human;
+                                }
+                            }
+                            None => {
+                                self.admitting.insert(
+                                    key,
+                                    AdmitClaim {
+                                        actor: cx.actor().clone(),
+                                        accepted: false,
+                                    },
+                                );
+                            }
+                        }
+                    }
                 } else {
                     self.banner = Some("This session is not in this workspace".into());
                 }
