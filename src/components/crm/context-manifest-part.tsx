@@ -12,6 +12,7 @@ import type { ObjectType } from '@/components/records/contract'
 import { useDataModel } from '@/components/records/queries'
 import { cn } from '@/lib/utils'
 import {
+  keptBecause,
   decodeManifestPart,
   degradedWords,
   fieldNotes,
@@ -229,12 +230,12 @@ export function ContextManifestView({
 
           {manifest.keptLocal.map((kept) => (
             <p
-              key={kept.connectionId ?? 'unnamed'}
+              key={`${kept.connectionId ?? 'unnamed'}:${kept.because ?? ''}`}
               className="text-xs leading-5 text-ink-muted"
             >
               {kept.count === 1
-                ? '1 item is only used with a model on this computer, so this cloud model did not see it.'
-                : `${kept.count} items are only used with a model on this computer, so this cloud model did not see them.`}{' '}
+                ? `1 item is only used with a model on this computer, and ${keptBecause(kept.because)}, so it was not sent.`
+                : `${kept.count} items are only used with a model on this computer, and ${keptBecause(kept.because)}, so they were not sent.`}{' '}
               <Link
                 to="/index"
                 search={{

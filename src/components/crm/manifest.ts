@@ -76,11 +76,27 @@ export type ContextManifest = {
    * What a source keeps from cloud models and so was not sent, counted by the
    * source where the server names it.
    */
-  keptLocal: { count: number; connectionId: string | undefined }[]
+  keptLocal: {
+    count: number
+    /** What put the model off this computer. */
+    because: string | undefined
+    connectionId: string | undefined
+  }[]
 }
 
 /** The reason for content a source allows only a model on this computer. */
 const REMOTE_NOT_ALLOWED = 'remote_model_not_allowed'
+
+const KEPT_BECAUSE: Readonly<Record<string, string>> = {
+  chat_model_not_local: 'the chat model runs elsewhere',
+  worker_model_not_local: 'a helper model runs elsewhere',
+  external_agent: 'an outside agent took part',
+  composed_run: 'not every model that took part is on this computer',
+}
+
+/** Why something kept to this computer was not sent, as far as it was said. */
+export const keptBecause = (because: string | undefined): string =>
+  (because && KEPT_BECAUSE[because]) || 'this turn used a model elsewhere'
 
 function decodeWhy(raw: unknown): ManifestWhy {
   if (!isObject(raw)) return { kind: 'unknown' }
@@ -192,11 +208,17 @@ export function decodeManifestPart(data: unknown): ContextManifest | undefined {
     pendingAnalyses: texts(
       manifest.pendingAnalyses ?? manifest.pending_analyses,
     ),
-    keptLocal: list(manifest.excluded).flatMap((raw) => {
+    keptLocal: list(manifest.leftOut).flatMap((raw) => {
       if (!isObject(raw) || raw.reason !== REMOTE_NOT_ALLOWED) return []
       const items = count(raw.count)
       return items
-        ? [{ count: items, connectionId: text(raw.connectionId) }]
+        ? [
+            {
+              count: items,
+              because: text(raw.because),
+              connectionId: text(raw.connectionId),
+            },
+          ]
         : []
     }),
   }
