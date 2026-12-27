@@ -56,3 +56,19 @@ test('a stored user message brings back the references it was sent with, on its 
   expect(withReferences?.metadata?.custom?.[CONTEXT_REFERENCES_METADATA]).toEqual([reference])
   expect(without?.metadata?.custom?.[CONTEXT_REFERENCES_METADATA]).toBeUndefined()
 })
+
+test('reload keeps where a message an App or a card sent came from', () => {
+  const sent = (id: string, payload: Theorem.StoredPart['payload']): Theorem.Message => ({
+    ...assistant(id, [{ partId: `text-${id}`, type: 'text', payload }]),
+    role: 'user',
+  })
+  const [fromApp, typed] = toHistoryMessages([
+    sent('app', {
+      text: 'Plan the second day.',
+      origin: { kind: 'app', name: 'Trip planner', from: 'the App "Trip planner"' },
+    }),
+    sent('typed', { text: 'Thanks.' }),
+  ])
+  expect(fromApp?.metadata?.custom?.theoremOrigin).toEqual({ kind: 'app', name: 'Trip planner' })
+  expect(typed?.metadata?.custom?.theoremOrigin).toBeUndefined()
+})

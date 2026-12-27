@@ -17,6 +17,8 @@ import {
 import type { GenerativeUIAction } from '@assistant-ui/generative-ui/react'
 import { inVocabulary, PRESENT } from '@/lib/generative/operations'
 import { reviseViews } from '@/lib/generative/view-instances'
+import { messageOrigin, ORIGIN_METADATA } from '@/lib/theorem/message-origin'
+import { createPressGate } from '@/lib/theorem/person-press'
 import { CatchBoundary } from '@tanstack/react-router'
 import type {
   AssistantState,
@@ -568,6 +570,7 @@ const ClientOperationPart: DataMessagePartComponent = ({ data }) => {
       : (reviseViews(presented.map((other) => object(other.args)))[index] ?? {})
   }, [parts, call])
   const trees = useMemo(() => presentation(args, inVocabulary).trees, [args])
+  const [press] = useState(createPressGate)
   if (str(call.operation) !== PRESENT || !trees.length) return null
   // An A2UI surface's actions go to the agent that wrote it; `openUrl` opens
   // a web address.
@@ -575,12 +578,30 @@ const ClientOperationPart: DataMessagePartComponent = ({ data }) => {
     const url = openUrlOf(action)
     if (url) return void window.open(url, '_blank', 'noopener,noreferrer')
     const message = a2uiActionMessage(action)
-    if (message && !aui.thread.getState().isRunning) aui.thread.append(message)
+    if (!message || aui.thread.getState().isRunning) return
+    // The agent wrote these words: they go only when the person used the card,
+    // and they go as the card's, not as the person's.
+    if (!press.pressed()) return
+    const origin = messageOrigin(
+      'card',
+      typeof action.surfaceId === 'string' ? action.surfaceId : str(args.title),
+    )
+    aui.thread.append({
+      role: 'user',
+      content: [{ type: 'text', text: message }],
+      metadata: { custom: { [ORIGIN_METADATA]: origin } },
+      runConfig: { custom: { theoremTurnOptions: { origin } } },
+    })
   }
   return (
     <div
       data-slot="theorem-present"
       className="aui-p-present my-2 flex flex-col gap-3"
+      onPointerDownCapture={press.note}
+      onPointerUpCapture={press.note}
+      onClickCapture={press.note}
+      onKeyDownCapture={press.note}
+      onKeyUpCapture={press.note}
     >
       {trees.map(({ key, tree }) => (
         <Fragment key={key}>

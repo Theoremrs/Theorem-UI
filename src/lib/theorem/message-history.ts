@@ -3,6 +3,8 @@
 import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { describeRunFailure } from './client'
+import { ORIGIN_METADATA, readOrigin } from './message-origin'
+import type { MessageOrigin } from './message-origin'
 
 export function hasTheoremError(content: ThreadMessageLike['content'], message?: string): boolean {
   return Array.isArray(content) && content.some((part) => {
@@ -33,18 +35,39 @@ function sentReferences(messages: Parameters<typeof toAssistantMessages>[0]) {
   return sent
 }
 
+/** Where each stored user message an App or a card sent came from, by message id. */
+function sentOrigins(messages: Parameters<typeof toAssistantMessages>[0]) {
+  const sent = new Map<string, MessageOrigin>()
+  for (const message of messages) {
+    if (message.role !== 'user') continue
+    for (const part of message.parts) {
+      // The stored payload keeps the mark; the SDK's mapping drops it.
+      const origin = readOrigin((part.payload as { origin?: unknown } | undefined)?.origin)
+      if (origin) sent.set(message.messageId, origin)
+    }
+  }
+  return sent
+}
+
 export function toHistoryMessages(
   ...args: Parameters<typeof toAssistantMessages>
 ): ReturnType<typeof toAssistantMessages> {
   const sent = sentReferences(args[0])
+  const origins = sentOrigins(args[0])
   return toAssistantMessages(...args).map((message) => {
-    const references = message.role === 'user' && message.id ? sent.get(message.id) : undefined
-    if (references)
+    const user = message.role === 'user' && message.id ? message.id : undefined
+    const references = user ? sent.get(user) : undefined
+    const origin = user ? origins.get(user) : undefined
+    if (references || origin)
       return {
         ...message,
         metadata: {
           ...message.metadata,
-          custom: { ...message.metadata?.custom, [CONTEXT_REFERENCES_METADATA]: references },
+          custom: {
+            ...message.metadata?.custom,
+            ...(references && { [CONTEXT_REFERENCES_METADATA]: references }),
+            ...(origin && { [ORIGIN_METADATA]: origin }),
+          },
         },
       }
     if (message.role !== 'assistant' || !Array.isArray(message.content)) return message

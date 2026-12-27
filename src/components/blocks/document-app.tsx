@@ -62,6 +62,7 @@ import {
 } from '@/lib/theorem/app-dossier'
 import type { ConversationMessage, Displayed } from '@/lib/theorem/app-dossier'
 import { hold, queued, sent, undelivered, useQueued } from '@/lib/theorem/dossier-queue'
+import { messageOrigin, ORIGIN_METADATA } from '@/lib/theorem/message-origin'
 import type { Queued } from '@/lib/theorem/dossier-queue'
 import type { AppDocument, AppSnapshot } from '@/lib/theorem/apps'
 import type {
@@ -915,11 +916,14 @@ function useAppDossier(
       if (question.conversation !== latest.current.conversation)
         throw new Error('The conversation it was asked in is no longer the one open.')
       const { running: revision, binding } = question.asked
+      // The App wrote these words, so they go as the App's.
+      const origin = messageOrigin('app', app.getSnapshot()?.title)
       thread.append({
         role: 'user',
         content: [{ type: 'text', text: question.text }],
         metadata: {
           custom: {
+            [ORIGIN_METADATA]: origin,
             [DOSSIER_METADATA]: {
               documentId: question.documentId,
               ...(binding.subject && { subject: binding.subject }),
@@ -928,6 +932,7 @@ function useAppDossier(
         },
         runConfig: {
           custom: {
+            theoremTurnOptions: { origin },
             theoremContextReferences: [
               dossierReference(revision, withOperations(question.context, revision.html), binding),
             ],

@@ -92,6 +92,11 @@ import { answerBody } from '@/lib/theorem/reviews'
 import { useStartThreadFrom } from '@/lib/theorem/thread-tree'
 
 import { hasTheoremError } from '@/lib/theorem/message-history'
+import {
+  ORIGIN_METADATA,
+  originLabel,
+  readOrigin,
+} from '@/lib/theorem/message-origin'
 
 import { ComposerToolTrigger } from '@/components/chat/composer-tools'
 import { RecentArtifacts } from '@/components/chat/recent-artifacts'
@@ -1231,6 +1236,19 @@ const UserImagePart: ImageMessagePartComponent = (part) => (
   </div>
 )
 
+/** Names the App or card a message came from, when the person did not write it. */
+const SentBy: FC = () => {
+  // Read outside the selector, which must return the same value on each call.
+  const marked = useAuiState((s) => s.message.metadata.custom?.[ORIGIN_METADATA])
+  const origin = readOrigin(marked)
+  if (!origin) return null
+  return (
+    <span data-slot="aui_user-message-origin" className="max-w-full truncate pe-1 text-xs text-ink-muted">
+      {originLabel(origin)}
+    </span>
+  )
+}
+
 const UserMessage: FC = () => {
   const material = useSurfaceMaterial('user-message')
   const contentRef = useRef<HTMLDivElement>(null)
@@ -1260,6 +1278,7 @@ const UserMessage: FC = () => {
       className="flex flex-col items-end gap-1 ps-[20%] pe-2"
       data-role="user"
     >
+      <SentBy />
       <UserMessageAttachments />
       <div className="aui-user-message-content-wrapper flex max-w-full min-w-0 items-start gap-1">
         <div className="aui-user-action-bar-wrapper pt-1">
