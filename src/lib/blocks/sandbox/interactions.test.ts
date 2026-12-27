@@ -17,7 +17,7 @@ test('editing turns on for trusted field edits and off EDIT_SETTLE_MS (3000 ms) 
   jest.useFakeTimers()
   expect(EDIT_SETTLE_MS).toBe(3000)
   document.body.innerHTML =
-    '<input id="q"><textarea id="t"></textarea><select id="s"><option>a</option><option>b</option></select><div id="d" contenteditable="true"></div>'
+    '<input id="q"><textarea id="t"></textarea><select id="s"><option>a</option><option>b</option></select><div id="d"></div>'
   const states: Array<FrameInteractionState> = []
   let writing = false
   const stop = watchFrameInteractions(document, window, (s) => states.push(s), {
@@ -25,7 +25,7 @@ test('editing turns on for trusted field edits and off EDIT_SETTLE_MS (3000 ms) 
     isWriting: () => writing,
   })
   try {
-    // Non-field target is ignored.
+    // Plain non-editable element is ignored.
     document
       .getElementById('d')!
       .dispatchEvent(new Event('input', { bubbles: true }))
@@ -68,19 +68,158 @@ test('editing turns on for trusted field edits and off EDIT_SETTLE_MS (3000 ms) 
   }
 })
 
-test('untrusted input/change events do not activate editing when using default isTrusted check', () => {
+test('untrusted input, change, pointer and composition events emit nothing; trusted ones still do', () => {
   jest.useFakeTimers()
   document.body.innerHTML = '<input id="q">'
   const states: Array<FrameInteractionState> = []
-  const stop = watchFrameInteractions(document, window, (s) => states.push(s))
+  let trusted = false
+  const stop = watchFrameInteractions(document, window, (s) => states.push(s), {
+    byPerson: () => trusted,
+  })
   try {
+    // Untrusted events emit nothing (even with default isTrusted in browsers).
     document
       .getElementById('q')!
       .dispatchEvent(new Event('input', { bubbles: true }))
     document
       .getElementById('q')!
       .dispatchEvent(new Event('change', { bubbles: true }))
+    document.dispatchEvent(new Event('compositionstart', { bubbles: true }))
+    document.dispatchEvent(
+      new PointerEvent('pointerdown', { pointerId: 7, bubbles: true }),
+    )
     expect(states).toEqual([])
+
+    // Trusted events start pointer and composition.
+    trusted = true
+    document.dispatchEvent(new Event('compositionstart', { bubbles: true }))
+    document.dispatchEvent(
+      new PointerEvent('pointerdown', { pointerId: 7, bubbles: true }),
+    )
+    expect(states).toEqual([
+      { kind: 'composition', active: true },
+      { kind: 'pointer', active: true },
+    ])
+
+    // Untrusted end events must not prematurely clear active trusted state.
+    trusted = false
+    document.dispatchEvent(new Event('compositionend', { bubbles: true }))
+    window.dispatchEvent(
+      new PointerEvent('pointerup', { pointerId: 7, bubbles: true }),
+    )
+    window.dispatchEvent(
+      new PointerEvent('pointercancel', { pointerId: 7, bubbles: true }),
+    )
+    document.dispatchEvent(
+      new PointerEvent('lostpointercapture', { pointerId: 7, bubbles: true }),
+    )
+    expect(states).toEqual([
+      { kind: 'composition', active: true },
+      { kind: 'pointer', active: true },
+    ])
+
+    // Trusted end events clear them cleanly.
+    trusted = true
+    document.dispatchEvent(new Event('compositionend', { bubbles: true }))
+    window.dispatchEvent(
+      new PointerEvent('pointerup', { pointerId: 7, bubbles: true }),
+    )
+    expect(states).toEqual([
+      { kind: 'composition', active: true },
+      { kind: 'pointer', active: true },
+      { kind: 'composition', active: false },
+      { kind: 'pointer', active: false },
+    ])
+  } finally {
+    stop()
+  }
+})
+
+test('default isTrusted check ignores synthetic compositionstart and pointerdown so swaps are not frozen', () => {
+  jest.useFakeTimers()
+  const states: Array<FrameInteractionState> = []
+  let promoted = 1
+  const controller = new StandbySwapController<string>({
+    isVisible: () => true,
+    isHidden: () => false,
+    onPromote: (next) => {
+      promoted = next.revision ?? promoted
+    },
+  })
+  const s1 = controller.beginCandidate(
+    { src: 'v1', revision: 1, handle: 'v1', dispose: () => {} },
+    { initialActive: true },
+  )!
+  controller.markConnected(s1.slotId)
+  controller.markLayoutReady(s1.slotId)
+
+  const stop = watchFrameInteractions(document, window, (s) => {
+    states.push(s)
+    controller.setIframeInteraction(s1.slotId, s)
+  })
+  try {
+    document.dispatchEvent(new Event('compositionstart', { bubbles: true }))
+    document.dispatchEvent(
+      new PointerEvent('pointerdown', { pointerId: 7, bubbles: true }),
+    )
+    expect(states).toEqual([])
+
+    const s2 = controller.beginCandidate({
+      src: 'v2',
+      revision: 2,
+      handle: 'v2',
+      dispose: () => {},
+    })!
+    controller.markConnected(s2.slotId)
+    controller.markLayoutReady(s2.slotId)
+    expect(promoted).toBe(2)
+  } finally {
+    stop()
+    controller.dispose()
+  }
+})
+
+test('contenteditable areas and retargeted open shadow root fields hold the swap while plain divs do not', () => {
+  jest.useFakeTimers()
+  document.body.innerHTML =
+    '<div id="plain">plain</div><div id="ed" contenteditable="true"><p id="p">hello</p></div><div id="host"></div>'
+  const host = document.getElementById('host')!
+  const shadow = host.attachShadow({ mode: 'open' })
+  const inner = document.createElement('input')
+  inner.id = 'inner'
+  shadow.appendChild(inner)
+
+  const states: Array<FrameInteractionState> = []
+  const stop = watchFrameInteractions(document, window, (s) => states.push(s), {
+    byPerson,
+  })
+  try {
+    // Plain non-editable div emits nothing.
+    document
+      .getElementById('plain')!
+      .dispatchEvent(new Event('input', { bubbles: true }))
+    expect(states).toEqual([])
+
+    // contenteditable root and child both activate editing.
+    document
+      .getElementById('p')!
+      .dispatchEvent(new Event('input', { bubbles: true }))
+    expect(states).toEqual([{ kind: 'editing', active: true }])
+    jest.advanceTimersByTime(EDIT_SETTLE_MS)
+    expect(states).toEqual([
+      { kind: 'editing', active: true },
+      { kind: 'editing', active: false },
+    ])
+
+    // Open Shadow DOM input retargeted to #host at document capture still activates editing via composedPath()[0].
+    const retargeted = new Event('input', { bubbles: true, composed: true })
+    Object.defineProperty(retargeted, 'composedPath', {
+      value: () => [inner, shadow, host, document.body, document, window],
+    })
+    host.dispatchEvent(retargeted)
+    expect(states.at(-1)).toEqual({ kind: 'editing', active: true })
+    jest.advanceTimersByTime(EDIT_SETTLE_MS)
+    expect(states.at(-1)).toEqual({ kind: 'editing', active: false })
   } finally {
     stop()
   }

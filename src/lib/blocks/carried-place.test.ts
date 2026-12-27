@@ -129,3 +129,53 @@ test('carryPlace stops before writing when stop turns true mid-readPlace', async
   expect(restored[0]?.place.fields[0]?.uncommitted).toBe(true)
   expect(focused).toBe(1)
 })
+
+test('carryPlace does not send frame.restore_place when target connects after timeout or stop', async () => {
+  let resolveTo!: (rpc: ReturnType<typeof rpcOver>) => void
+  const toConnected = new Promise<ReturnType<typeof rpcOver>>((resolve) => {
+    resolveTo = resolve
+  })
+  const channel = new MessageChannel()
+  const frameRpc = rpcOver(channel.port1)
+  const pageRpc = rpcOver(channel.port2)
+  const restored: Array<SandboxMethods['frame.restore_place']['params']> = []
+  serve<SandboxMethods, 'frame.restore_place'>(
+    frameRpc,
+    'frame.restore_place',
+    (params) => {
+      restored.push(params)
+      return null
+    },
+  )
+
+  const from = peer({
+    read: () => ({
+      fields: [
+        { keys: ['id:q'], kind: 'input:text', changed: true, value: 'stale' },
+      ],
+    }),
+  })
+  const to = { connected: toConnected } as FrameConnection
+
+  // Case 1: stop turns true before target connects.
+  let stopped = false
+  const carryStopped = carryPlace(from, to, undefined, () => stopped)
+  await new Promise((resolve) => setTimeout(resolve, 15))
+  stopped = true
+  resolveTo(pageRpc)
+  await carryStopped
+  await new Promise((resolve) => setTimeout(resolve, 15))
+  expect(restored).toEqual([])
+
+  // Case 2: ask() times out before target connects, even if stop is not passed.
+  let resolveLate!: (rpc: ReturnType<typeof rpcOver>) => void
+  const lateConnected = new Promise<ReturnType<typeof rpcOver>>((resolve) => {
+    resolveLate = resolve
+  })
+  const lateTo = { connected: lateConnected } as FrameConnection
+  const carryTimeout = carryPlace(from, lateTo)
+  await carryTimeout
+  resolveLate(pageRpc)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(restored).toEqual([])
+})

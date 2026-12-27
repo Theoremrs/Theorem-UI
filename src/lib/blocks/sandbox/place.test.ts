@@ -819,3 +819,147 @@ test('an innerHTML-redrawing App keeps settled fields across standby, hold, time
   expect(await run('timer')).toEqual(want)
   expect(await run('never', true)).toEqual(want)
 })
+
+test('innerHTML-redrawing restore keeps pendingCommit, uncommitted, changed, selection and scroll on all fields', async () => {
+  const v1 = revision('<input id="a"><input id="b">')
+  const a1 = field('#a')
+  a1.value = 'alpha'
+  a1.focus()
+  a1.setSelectionRange(1, 4)
+  a1.scrollLeft = 12
+  a1.dispatchEvent(new Event('input', { bubbles: true }))
+  const b1 = field('#b')
+  b1.value = 'beta'
+  b1.dispatchEvent(new Event('input', { bubbles: true }))
+  const place1 = v1.read()
+
+  const state = { a: '', b: '' }
+  const changes: Array<string> = []
+  const draw = () => {
+    document.body.innerHTML = `<input id="a" value="${state.a}"><input id="b" value="${state.b}">`
+  }
+  const onInput = (e: Event) => {
+    const t = e.target as HTMLInputElement
+    if (t.id === 'a' || t.id === 'b') {
+      state[t.id] = t.value
+      draw()
+    }
+  }
+  const onChange = (e: Event) => {
+    const t = e.target as HTMLInputElement
+    changes.push(`${t.id}:${t.value}`)
+  }
+  document.addEventListener('input', onInput)
+  document.addEventListener('change', onChange)
+  draw()
+  const v2 = keepPlace(document, () => true)
+  try {
+    await v2.restore(place1)
+
+    expect(field('#a').value).toBe('alpha')
+    expect(field('#b').value).toBe('beta')
+    expect(field('#a').selectionStart).toBe(1)
+    expect(field('#a').selectionEnd).toBe(4)
+    expect(field('#a').scrollLeft).toBe(12)
+
+    // Both #a and #b still carry forward on read() before blur.
+    const place2 = v2.read()
+    expect(
+      place2.fields.map((f) => [f.keys[0], f.value, f.uncommitted]),
+    ).toEqual([
+      ['id:a', 'alpha', true],
+      ['id:b', 'beta', true],
+    ])
+
+    // Blurring both live nodes commits both #a and #b exactly once.
+    field('#a').dispatchEvent(new FocusEvent('blur'))
+    field('#b').dispatchEvent(new FocusEvent('blur'))
+    expect(changes).toEqual(['a:alpha', 'b:beta'])
+  } finally {
+    document.removeEventListener('input', onInput)
+    document.removeEventListener('change', onChange)
+  }
+})
+
+test('read() recovers detached fields after innerHTML redraw on input, except ambiguous, overwritten or secret fields', () => {
+  const state = { a: '', b: '', pw: '' }
+  const draw = () => {
+    document.body.innerHTML =
+      `<input id="a" value="${state.a}">` +
+      `<input id="b" value="${state.b}">` +
+      `<input id="pw" type="password" value="${state.pw}">`
+  }
+  const onInput = (e: Event) => {
+    const t = e.target as HTMLInputElement
+    if (t.id === 'a' || t.id === 'b' || t.id === 'pw') {
+      state[t.id] = t.value
+      draw()
+    }
+  }
+  document.addEventListener('input', onInput)
+  draw()
+  const v1 = keepPlace(document, () => true)
+  try {
+    field('#a').value = 'alpha'
+    field('#a').dispatchEvent(new Event('input', { bubbles: true }))
+    field('#b').value = 'beta'
+    field('#b').dispatchEvent(new Event('input', { bubbles: true }))
+    field('#pw').value = 'secret123'
+    field('#pw').dispatchEvent(new Event('input', { bubbles: true }))
+
+    // Both non-secret fields are recovered; password field is never carried even if toggled to text.
+    document.getElementById('pw')!.setAttribute('type', 'text')
+    expect(
+      v1.read().fields.map((f) => [f.keys[0], f.value, f.uncommitted]),
+    ).toEqual([
+      ['id:a', 'alpha', true],
+      ['id:b', 'beta', true],
+    ])
+
+    // If the App overwrites #a with a different value on redraw, read() does not carry #a.
+    state.a = 'reset-by-app'
+    draw()
+    expect(v1.read().fields.map((f) => f.keys[0])).toEqual(['id:b'])
+
+    // If redraw produces two fields with the same key, read() does not guess.
+    document.body.innerHTML = `<input id="b" value="beta"><input id="b" value="beta">`
+    expect(v1.read().fields).toEqual([])
+  } finally {
+    document.removeEventListener('input', onInput)
+  }
+})
+
+test('trusted element blur clears IME composing; untrusted compositionend does not', async () => {
+  const v1 = revision('<input id="q"><input id="other">')
+  field('#q').value = 'nihon'
+  field('#q').dispatchEvent(new Event('input', { bubbles: true }))
+  const place = v1.read()
+
+  document.body.innerHTML = '<input id="q"><input id="other">'
+  let trusted = true
+  const v2 = keepPlace(document, () => trusted)
+  const changes: Array<string> = []
+  field('#q').addEventListener('change', () => changes.push(field('#q').value))
+  await v2.restore(place)
+
+  // Start trusted IME in #other; untrusted compositionend must not clear composing.
+  field('#other').dispatchEvent(
+    new Event('compositionstart', { bubbles: true }),
+  )
+  trusted = false
+  field('#other').dispatchEvent(new Event('compositionend', { bubbles: true }))
+  trusted = true
+  field('#q').dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+  )
+  expect(changes).toEqual([])
+
+  // Trusted blur of #other clears composing so Enter in #q commits once.
+  field('#other').dispatchEvent(
+    new FocusEvent('blur', { relatedTarget: field('#q') }),
+  )
+  field('#q').dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+  )
+  expect(changes).toEqual(['nihon'])
+})
