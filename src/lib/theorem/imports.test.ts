@@ -3,9 +3,12 @@ import { TheoremError } from '@theoremharness/sdk'
 import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test'
 import { bootstrap } from './client'
 import {
+  importRefusal,
   importsUnavailable,
+  isImportRefusal,
   isLearning,
   isTerminalImportError,
+  searchNotice,
   uploadFile,
 } from './imports'
 import type { ImportRecord } from './imports'
@@ -114,4 +117,16 @@ test('missing project 404 is distinct from a server that does not serve imports 
   expect(isTerminalImportError(err(405))).toBe(true)
   expect(isTerminalImportError(err(500))).toBe(false)
   expect(isTerminalImportError(new Error('offline'))).toBe(false)
+
+  const signedOut = importRefusal(err(401))
+  expect(signedOut?.refusal).toBe('signed-out')
+  expect(isImportRefusal(signedOut)).toBe(true)
+  expect(searchNotice(signedOut)).toBeUndefined()
+  expect(importRefusal(err(403))?.refusal).toBe('forbidden')
+  expect(importRefusal(err(404))?.refusal).toBe('not-served')
+  expect(
+    importRefusal(err(404, { code: 'chat_resource_not_found' }))?.refusal,
+  ).toBe('no-project')
+  expect(importRefusal(err(503))).toBeUndefined()
+  expect(isImportRefusal({ items: [] })).toBe(false)
 })

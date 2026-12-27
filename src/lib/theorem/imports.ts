@@ -51,6 +51,24 @@ export type ImportList = {
   recallUnavailable?: RecallUnavailable
 }
 
+export type ImportRefusalKind =
+  'signed-out' | 'forbidden' | 'no-project' | 'not-served'
+
+/**
+ * A terminal refusal returned as query data so it replaces any cached
+ * `ImportList` in the query cache itself (sign-out, forbidden, or missing).
+ */
+export type ImportRefusal = {
+  refusal: ImportRefusalKind
+  error: unknown
+}
+
+export type ImportListResult = ImportList | ImportRefusal
+
+export const isImportRefusal = (
+  value: ImportListResult | undefined,
+): value is ImportRefusal => value !== undefined && 'refusal' in value
+
 export type ImportSource =
   | { kind: 'url'; url: string }
   | { kind: 'text'; title: string; text: string }
@@ -71,8 +89,10 @@ export const isLearning = (record: ImportRecord) =>
  * What the page warns about: search is down and something is saved for chats
  * to miss. Before anything is Ready there is nothing to warn about.
  */
-export const searchNotice = (list: ImportList | undefined) =>
-  list?.items.some((record) => record.status === 'ready')
+export const searchNotice = (list: ImportListResult | undefined) =>
+  list &&
+  !isImportRefusal(list) &&
+  list.items.some((record) => record.status === 'ready')
     ? list.recallUnavailable
     : undefined
 
@@ -103,15 +123,24 @@ export function importsUnavailable(
     : 'not-served'
 }
 
+export function importRefusal(error: unknown): ImportRefusal | undefined {
+  if (isSignedOut(error)) return { refusal: 'signed-out', error }
+  if (hasStatus(error, 403)) return { refusal: 'forbidden', error }
+  const unavailable = importsUnavailable(error)
+  if (unavailable) return { refusal: unavailable, error }
+  return undefined
+}
+
 /**
- * Refusals that will not recover on their own and must clear any cached list
+ * Refusals that will not recover on their own and must replace any cached list
  * from an earlier session or project: signed out, forbidden, or missing.
  */
 export const isTerminalImportError = (error: unknown) =>
-  isSignedOut(error) || hasStatus(error, 403) || isNotServed(error)
+  importRefusal(error) !== undefined
 
 const TRANSIENT_POLL_MS = 30_000
 const MAX_TRANSIENT_POLLS = 5
+const PROJECTS_KEY = ['theorem', 'projects'] as const
 
 const pollBaseline = new WeakMap<
   object,
@@ -138,7 +167,36 @@ const importsPath = (projectId: string) =>
 export const importsQuery = (projectId: string) =>
   queryOptions({
     queryKey: importsKey(projectId),
-    queryFn: () => theoremJson<ImportList>(importsPath(projectId)),
+    queryFn: async ({ client }): Promise<ImportListResult> => {
+      const startedAt = Date.now()
+      try {
+        return await theoremJson<ImportList>(importsPath(projectId))
+      } catch (error) {
+        const refusal = importRefusal(error)
+        if (!refusal) throw error
+        if (refusal.refusal === 'signed-out') {
+          // Mark the projects list stale without firing a signed-out fetch,
+          // so another account signing in discovers its own project on return.
+          void client.invalidateQueries({
+            queryKey: PROJECTS_KEY,
+            refetchType: 'none',
+          })
+        } else if (
+          refusal.refusal === 'no-project' &&
+          client.isFetching({ queryKey: PROJECTS_KEY }) === 0 &&
+          (client.getQueryState(PROJECTS_KEY)?.dataUpdatedAt ?? 0) < startedAt
+        ) {
+          void client.invalidateQueries(
+            {
+              queryKey: PROJECTS_KEY,
+              refetchType: 'active',
+            },
+            { cancelRefetch: false },
+          )
+        }
+        return refusal
+      }
+    },
     retry: (count, error) => !isTerminalImportError(error) && count < 2,
     // Poll while Theorem is still extracting, indexing or reading something,
     // and more slowly while the search notice shows, so it can leave.
@@ -158,7 +216,8 @@ export const importsQuery = (projectId: string) =>
           ? errorUpdateCount
           : 0,
       })
-      if (data?.items.some((r) => isRunning(r) || isLearning(r))) return 2000
+      if (!data || isImportRefusal(data)) return false
+      if (data.items.some((r) => isRunning(r) || isLearning(r))) return 2000
       return searchNotice(data) ? 10_000 : false
     },
   })

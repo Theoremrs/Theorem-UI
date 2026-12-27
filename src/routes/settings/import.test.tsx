@@ -1,5 +1,9 @@
 // The import list's real response shape, served in-process; no hosted backend is running.
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  QueryClient,
+  QueryClientProvider,
+  focusManager,
+} from '@tanstack/react-query'
 import { TheoremError } from '@theoremharness/sdk'
 import {
   afterAll,
@@ -12,8 +16,12 @@ import {
 } from 'bun:test'
 import { Route } from './import'
 import { bootstrap } from '@/lib/theorem/client'
-import { importsQuery } from '@/lib/theorem/imports'
-import type { ImportList, ImportStatus } from '@/lib/theorem/imports'
+import { importsQuery, isImportRefusal } from '@/lib/theorem/imports'
+import type {
+  ImportList,
+  ImportListResult,
+  ImportStatus,
+} from '@/lib/theorem/imports'
 import {
   buttonNamed,
   cleanup,
@@ -27,8 +35,11 @@ const page = (
 ).happyDOM
 let fetchSpy: ReturnType<typeof spyOn>
 let listed: unknown
-let importReply: (() => Response) | undefined
+let importReply:
+  ((projectId: string) => Response | Promise<Response>) | undefined
+let projectsReply: (() => Response | Promise<Response>) | undefined
 let importFetches = 0
+let projectFetches = 0
 const clients: QueryClient[] = []
 
 beforeAll(() => {
@@ -40,9 +51,20 @@ beforeAll(() => {
     const path = new URL(new Request(input, init).url).pathname
     if (path.endsWith('/bootstrap'))
       return Response.json({ csrfToken: 'csrf', tenantId: 't' })
-    if (path.endsWith('/projects/proj_1/imports')) {
+    if (path.endsWith('/projects')) {
+      projectFetches += 1
+      return projectsReply
+        ? await projectsReply()
+        : Response.json({
+            items: [{ projectId: 'proj_1', title: 'Chats' }],
+          })
+    }
+    const importMatch = /\/projects\/([^/]+)\/imports$/.exec(path)
+    if (importMatch) {
       importFetches += 1
-      return importReply ? importReply() : Response.json(listed)
+      return importReply
+        ? await importReply(decodeURIComponent(importMatch[1]!))
+        : Response.json(listed)
     }
     return Response.json({ detail: 'not served here' }, { status: 404 })
   }) as typeof fetch)
@@ -53,7 +75,9 @@ afterAll(() => {
 })
 beforeEach(async () => {
   importReply = undefined
+  projectsReply = undefined
   importFetches = 0
+  projectFetches = 0
   await bootstrap(true)
 })
 afterEach(async () => {
@@ -127,13 +151,14 @@ test('a Theorem that does not report search leaves the page as it was', async ()
   expect(container.textContent).toContain('What your chats can draw on.')
 })
 
-test('nothing saved yet means there is nothing to warn about', async () => {
+test('nothing saved yet means there is nothing to warn about, and recall is not promised', async () => {
   const { container } = await open({
     items: [record('failed'), record('indexing')],
     recallUnavailable: 'failed',
   })
   expect(notice(container)).toBeNull()
-  expect(container.textContent).toContain('What your chats can draw on.')
+  expect(container.textContent).not.toContain('What your chats can draw on.')
+  expect(container.textContent).not.toContain(RECALLS)
 })
 
 test('a reason this page does not know still shows the notice', async () => {
@@ -318,7 +343,7 @@ test('the notice leaves once the list stops reporting it', async () => {
   expect(container.textContent).toContain('What your chats can draw on.')
 })
 
-test('a list that failed to reload does not go on reporting search', async () => {
+test('a list that failed to reload does not go on reporting search or promising recall', async () => {
   const { client, container } = await open({
     items: [record('ready')],
     recallUnavailable: 'failed',
@@ -328,14 +353,197 @@ test('a list that failed to reload does not go on reporting search', async () =>
   await client.refetchQueries({ queryKey: importsQuery('proj_1').queryKey })
   await waitFor(() => container.textContent.includes('did not list'))
   expect(notice(container)).toBeNull()
-  expect(container.textContent).toContain('What your chats can draw on.')
+  expect(container.textContent).not.toContain('What your chats can draw on.')
+  expect(container.textContent).not.toContain(RECALLS)
+})
+
+test('a 401 replaces the cached list so a later 503 cannot resurrect it', async () => {
+  const { client, container } = await open({ items: [record('ready')] })
+  expect(container.textContent).toContain('A ready note')
+
+  importReply = () => new Response(null, { status: 401 })
+  await client.refetchQueries({ queryKey: importsQuery('proj_1').queryKey })
+  await waitFor(() => container.textContent.includes('Sign in to continue.'))
+  expect(container.textContent).not.toContain('A ready note')
+  const cached = client.getQueryData<ImportListResult>(
+    importsQuery('proj_1').queryKey,
+  )
+  expect(isImportRefusal(cached)).toBe(true)
+
+  importReply = () => Response.json({ detail: 'restarting' }, { status: 503 })
+  await client.refetchQueries({ queryKey: importsQuery('proj_1').queryKey })
+  await waitFor(() => container.textContent.includes('restarting'))
+  expect(container.textContent).not.toContain('A ready note')
+  expect(container.textContent).not.toContain(RECALLS)
+  expect(container.textContent).not.toContain('What your chats can draw on.')
+})
+
+test('a 401 followed by leaving and reopening the page during a 503 never brings back the old list', async () => {
+  const { client, container } = await open({ items: [record('ready')] })
+  importReply = () => new Response(null, { status: 401 })
+  await client.refetchQueries({ queryKey: importsQuery('proj_1').queryKey })
+  await waitFor(() => !container.textContent.includes('A ready note'))
+
+  await cleanup()
+  importReply = () => Response.json({ detail: 'offline' }, { status: 503 })
+  const Component = Route.options.component!
+  const reopened = await render(
+    <QueryClientProvider client={client}>
+      <Component />
+    </QueryClientProvider>,
+  )
+  expect(reopened.container.textContent).not.toContain('A ready note')
+  await waitFor(() => reopened.container.textContent.includes('offline'))
+  expect(reopened.container.textContent).not.toContain('A ready note')
+})
+
+test('sign out marks projects stale without fetching; returning as another account loads its imports without reload', async () => {
+  let account: 'A' | 'signed-out' | 'B' = 'A'
+  projectsReply = () => {
+    if (account === 'A')
+      return Response.json({
+        items: [{ projectId: 'proj_A', title: 'Account A' }],
+      })
+    if (account === 'B')
+      return Response.json({
+        items: [{ projectId: 'proj_B', title: 'Account B' }],
+      })
+    return new Response(null, { status: 401 })
+  }
+  importReply = (projectId) => {
+    if (account === 'signed-out') return new Response(null, { status: 401 })
+    if (account === 'A' && projectId === 'proj_A')
+      return Response.json({
+        items: [{ ...record('ready'), projectId: 'proj_A', title: 'Secret A' }],
+      })
+    if (account === 'B' && projectId === 'proj_B')
+      return Response.json({
+        items: [{ ...record('ready'), projectId: 'proj_B', title: 'Notes B' }],
+      })
+    return Response.json(
+      { code: 'chat_resource_not_found', detail: 'Project not found' },
+      { status: 404 },
+    )
+  }
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retryDelay: 0 } },
+  })
+  clients.push(client)
+  const Component = Route.options.component!
+  const { container } = await render(
+    <QueryClientProvider client={client}>
+      <Component />
+    </QueryClientProvider>,
+  )
+  await waitFor(() => container.textContent.includes('Secret A'))
+  expect(projectFetches).toBe(1)
+
+  // Account A signs out: 401 marks projects stale without fetching while signed out.
+  account = 'signed-out'
+  await client.refetchQueries({ queryKey: importsQuery('proj_A').queryKey })
+  await waitFor(() => container.textContent.includes('Sign in to continue.'))
+  expect(container.textContent).not.toContain('Secret A')
+  expect(projectFetches).toBe(1)
+  expect(client.getQueryState(['theorem', 'projects'])?.isInvalidated).toBe(
+    true,
+  )
+
+  // Account B signs in elsewhere and returns to the tab within 60 s.
+  account = 'B'
+  focusManager.setFocused(false)
+  focusManager.setFocused(true)
+  await waitFor(() => container.textContent.includes('Notes B'))
+  expect(container.textContent).not.toContain('Secret A')
+  expect(projectFetches).toBe(2)
+})
+
+test('a missing project 404 refetches projects once without looping', async () => {
+  projectsReply = () =>
+    Response.json({ items: [{ projectId: 'proj_1', title: 'Chats' }] })
+  const { client, container } = await open({ items: [record('ready')] })
+  expect(projectFetches).toBe(0)
+
+  importFetches = 0
+  importReply = () =>
+    Response.json(
+      { code: 'chat_resource_not_found', detail: 'Project not found' },
+      { status: 404 },
+    )
+  await client.refetchQueries({ queryKey: importsQuery('proj_1').queryKey })
+  await waitFor(() =>
+    container.textContent.includes('Theorem no longer has this project'),
+  )
+  await waitFor(() => projectFetches === 1)
+  await new Promise((r) => setTimeout(r, 20))
+  expect(projectFetches).toBe(1)
+  expect(importFetches).toBe(1)
+  expect(container.textContent).not.toContain(RECALLS)
+  expect(container.textContent).not.toContain('What your chats can draw on.')
+})
+
+test('header and subtitle drop recall promises on refusals, errors, and when no project is loaded', async () => {
+  // No project yet: header does not promise recall.
+  const noProjectClient = new QueryClient({
+    defaultOptions: { queries: { retryDelay: 0 } },
+  })
+  clients.push(noProjectClient)
+  projectsReply = () => new Response(null, { status: 503 })
+  const Component = Route.options.component!
+  const emptyView = await render(
+    <QueryClientProvider client={noProjectClient}>
+      <Component />
+    </QueryClientProvider>,
+  )
+  await waitFor(() =>
+    emptyView.container.textContent.includes('Theorem is unreachable'),
+  )
+  expect(emptyView.container.textContent).not.toContain('recall')
+  await cleanup()
+
+  // Bare 404 ("does not import yet"): neither header nor subtitle promises recall.
+  projectsReply = undefined
+  importReply = () =>
+    Response.json({ detail: 'not served here' }, { status: 404 })
+  const { container } = await open(
+    { items: [] },
+    'This Theorem does not import yet',
+  )
+  expect(container.textContent).not.toContain(RECALLS)
+  expect(container.textContent).not.toContain('What your chats can draw on.')
+})
+
+test('double-clicking Try again sends one fetch and shows a visible busy state', async () => {
+  const { client, container } = await open({ items: [record('ready')] })
+  importReply = () => Response.json({ detail: 'temporary' }, { status: 503 })
+  await client.refetchQueries({ queryKey: importsQuery('proj_1').queryKey })
+  await waitFor(() => container.querySelector('[role="alert"]'))
+
+  let release!: (res: Response) => void
+  importFetches = 0
+  importReply = () =>
+    new Promise<Response>((resolve) => {
+      release = resolve
+    })
+  const retryButton = buttonNamed(container, 'Try again')!
+  expect(retryButton.className).toContain('aria-busy:opacity-50')
+
+  // Two synchronous clicks before React commits isFetching must issue only 1 request.
+  retryButton.click()
+  retryButton.click()
+  await waitFor(() => retryButton.getAttribute('aria-busy') === 'true')
+  expect(importFetches).toBe(1)
+
+  release(Response.json({ items: [record('ready')] }))
+  await waitFor(() => !container.querySelector('[role="alert"]'))
+  expect(importFetches).toBe(1)
 })
 
 test('polling slows and stops on transient errors, and stops immediately on terminal refusals', () => {
   const query = importsQuery('proj_1')
   const interval = query.refetchInterval as (q: {
     state: {
-      data?: ImportList
+      data?: ImportListResult
       error: Error | null
       dataUpdateCount?: number
       errorUpdateCount?: number
@@ -343,7 +551,7 @@ test('polling slows and stops on transient errors, and stops immediately on term
   }) => number | false
   const retry = query.retry as (count: number, error: Error) => boolean
   const after = (
-    data?: ImportList,
+    data?: ImportListResult,
     error: Error | null = null,
     counts?: { dataUpdateCount?: number; errorUpdateCount?: number },
   ) => interval({ state: { data, error, ...counts } })
@@ -363,6 +571,8 @@ test('polling slows and stops on transient errors, and stops immediately on term
   expect(after({ items: [indexing] })).toBe(2000)
   expect(after({ items: [ready] })).toBe(false)
   expect(after(undefined)).toBe(false)
+  expect(after({ refusal: 'signed-out', error: http(401) })).toBe(false)
+  expect(after({ refusal: 'no-project', error: http(404) })).toBe(false)
 
   // Terminal refusals stop retries and stop polling, even while work was running.
   for (const refusal of [

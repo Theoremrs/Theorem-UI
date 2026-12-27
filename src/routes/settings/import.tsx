@@ -19,9 +19,8 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { describeError } from '@/lib/theorem/client'
 import {
-  importsUnavailable,
+  isImportRefusal,
   isRunning,
-  isTerminalImportError,
   searchNotice,
   useImportMutations,
   useImports,
@@ -42,14 +41,19 @@ const ACCEPT = '.pdf,.docx,.md,.markdown,.txt,.html,.htm,.csv,.json'
 function ImportSettings() {
   const { project, isPending, error } = useActiveProject()
   const imports = useImports(project?.projectId)
-  const unsearchable = imports.error ? undefined : searchNotice(imports.data)
+  const refusal = isImportRefusal(imports.data) ? imports.data : undefined
+  const list = refusal ? undefined : imports.data
+  const unsearchable = imports.error ? undefined : searchNotice(list)
+  const hideRecallPromise = Boolean(
+    imports.error || refusal || list?.recallUnavailable,
+  )
   return (
     <SettingsPage
       title="Import context"
       description={
         project
-          ? `Bring pages, files, notes and chat exports into ${project.title}. Theorem extracts and indexes them as your context, ${unsearchable ? '' : 'your chats recall the parts that matter without you attaching anything, '}and your own statements in them can update your UserModel.`
-          : 'Bring pages, files, notes and chat exports into a project, where your chats can recall them.'
+          ? `Bring pages, files, notes and chat exports into ${project.title}. Theorem extracts and indexes them as your context, ${hideRecallPromise ? '' : 'your chats recall the parts that matter without you attaching anything, '}and your own statements in them can update your UserModel.`
+          : 'Bring pages, files, notes and chat exports into a project as context.'
       }
     >
       {project ? (
@@ -59,6 +63,7 @@ function ImportSettings() {
             projectId={project.projectId}
             query={imports}
             unsearchable={unsearchable}
+            hideRecallPromise={hideRecallPromise}
           />
         </>
       ) : error ? (
@@ -266,17 +271,26 @@ function ImportList({
   projectId,
   query,
   unsearchable,
+  hideRecallPromise,
 }: {
   projectId: string
   query: ReturnType<typeof useImports>
   unsearchable: RecallUnavailable | undefined
+  hideRecallPromise: boolean
 }) {
   const { data, error, isPending, isFetching, refetch } = query
   const { remove } = useImportMutations(projectId)
-  const imports = data?.items
-  const unavailable = importsUnavailable(error)
-  const terminal = isTerminalImportError(error)
-  const keepList = Boolean(data && !terminal)
+  const refusal = isImportRefusal(data) ? data : undefined
+  const list = refusal ? undefined : data
+  const imports = list?.items
+  const activeError = error ?? refusal?.error
+  const terminal = Boolean(!error && refusal)
+  const unavailable =
+    !error &&
+    (refusal?.refusal === 'not-served' || refusal?.refusal === 'no-project')
+      ? refusal.refusal
+      : undefined
+  const keepList = Boolean(error && list)
   const reason =
     unsearchable && Object.hasOwn(SEARCH_STATE, unsearchable)
       ? SEARCH_STATE[unsearchable]
@@ -292,7 +306,7 @@ function ImportList({
     <SettingsSection
       title="Imported"
       description={
-        unsearchable
+        hideRecallPromise
           ? 'What you have brought into this project.'
           : 'What your chats can draw on.'
       }
@@ -321,31 +335,33 @@ function ImportList({
             type="button"
             variant="ghost"
             size="xs"
+            className="aria-busy:opacity-50"
             aria-busy={isFetching}
             onClick={() => {
-              if (!isFetching) void refetch()
+              void refetch({ cancelRefetch: false })
             }}
           >
             Try again
           </Button>
         </div>
       )}
-      {error && !keepList ? (
+      {activeError && !keepList ? (
         <Empty className="rounded-lg border border-separator">
           <EmptyTitle>{failure}</EmptyTitle>
           <EmptyDescription>
             {unavailable === 'not-served'
               ? 'Until it does, attach a file to a message to put it in that turn.'
-              : describeError(error)}
+              : describeError(activeError)}
           </EmptyDescription>
           {!terminal && (
             <Button
               type="button"
               variant="ghost"
               size="xs"
+              className="aria-busy:opacity-50"
               aria-busy={isFetching}
               onClick={() => {
-                if (!isFetching) void refetch()
+                void refetch({ cancelRefetch: false })
               }}
             >
               Try again
