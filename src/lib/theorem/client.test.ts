@@ -195,3 +195,9 @@ test.each(['chat_store_unavailable', 'store_unavailable'] as const)(
     )
   },
 )
+
+test('a run that switching models off stopped says so in plain words', () => {
+  expect(
+    describeRunFailure({ error_code: 'generative_models_disabled', message: 'generative_models_disabled' }),
+  ).toBe('Generative models were switched off, so this reply stopped here. Turn them on in Settings.')
+})

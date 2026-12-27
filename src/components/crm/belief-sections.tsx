@@ -181,6 +181,8 @@ export function UsesPanel({
           <span className="text-[11px] text-ink-faint tabular-nums">
             Used {formatDay(use.usedAt)} · version {use.revisionUsed} of this
             belief
+            {use.targetRevision !== undefined &&
+              ` · draft version ${use.targetRevision}`}
           </span>
         </li>
       ))}

@@ -592,6 +592,8 @@ export interface BeliefUse {
   targetId: string
   usedAt: string
   revisionUsed: number
+  /** The version of the document that was written, where it has versions. */
+  targetRevision?: number
   stale: boolean
   summary: string
   /** Where a response was given, and by which run. */

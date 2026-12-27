@@ -92,6 +92,9 @@ export function takeRefusedText(threadId: string, agent?: string) {
 
 /** Only public event descriptions reach the UI; raw diagnostics stay server-side. */
 export function describeRunFailure(payload: Record<string, unknown>): string {
+  // Switching models off stops a turn already running.
+  if (payload.error_code === 'generative_models_disabled')
+    return 'Generative models were switched off, so this reply stopped here. Turn them on in Settings.'
   const message =
     typeof payload.message === 'string' && payload.message.trim()
       ? payload.message.trim()

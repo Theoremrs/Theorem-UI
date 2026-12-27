@@ -514,3 +514,17 @@ test('Used in lets a current draft be marked as sent, and says so when it has go
   expect(container.textContent).toContain('older value')
   expect(seen.filter((r) => r.url.pathname.endsWith('/dispatch'))).toHaveLength(1)
 })
+
+test('a draft use says which version of the draft was written from the belief', async () => {
+  stubTheorem(({ url }) =>
+    url.pathname.includes('/explain/')
+      ? sampleAssessment({
+          uses: [{ useId: 'use:1', targetKind: 'draft', targetId: 'draft:noor-1', targetRevision: 4, usedAt: '2026-11-26T15:00:00Z', revisionUsed: 1, stale: false, summary: 'Unsent draft.' }],
+        })
+      : undefined,
+  )
+  const { container } = await open()
+  await waitFor(() => buttonNamed(container, 'Used in'))
+  await section(container, 'Used in')
+  await waitFor(() => container.textContent.includes('draft version 4'))
+})
