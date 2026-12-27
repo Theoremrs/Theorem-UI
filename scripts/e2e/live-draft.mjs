@@ -52,6 +52,7 @@ const SHARDS = {
     'noProgress',
     'oldShape',
     'placeEvents',
+    'patchRedraw',
   ],
   recovery: [
     'patchRetry',
@@ -84,6 +85,7 @@ const LIMITS = {
   patchSaves: 240,
   patchUncommitted: 240,
   patchDebouncedSwap: 180,
+  patchRedraw: 120,
   looks: 240,
 }
 // A scenario that ran over keeps its promises: they must not drive the next one.
@@ -1330,6 +1332,159 @@ void host.state('recent').then((c: any) => {
       tcState.errors.length === 0 &&
       tcState.saved.last === 'invoice 7',
     JSON.stringify(tcState),
+  )
+}
+
+// An App with no framework that holds its text in variables and redraws with
+// innerHTML while standing by and again during the hold keeps carried text,
+// focus, selection, and saves both fields once the hold ends.
+scenarios.patchRedraw = async () => {
+  const readSaved = async (documentId) =>
+    (await control('saved', { documentId })).saved?.redraw ?? {}
+  const redrawHtml = (version, { gated = false } = {}) => `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Redraw</title>
+${gated ? '<meta name="theorem:readiness" content="explicit">' : ''}</head>
+<body><div id="root"></div>
+<script type="text/theorem-source" data-path="main.tsx">
+const host = (window as any).theorem
+const state = { a: '', b: '' }
+const session = {
+  version: '${version}',
+  readyAt: 0,
+  draws: 0,
+  standbyRedraw: false,
+  holdRedraw: false,
+  state,
+}
+Object.assign(window, { __session: session })
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+const draw = (withB = true) => {
+  session.draws++
+  document.getElementById('root')!.innerHTML =
+    '<h1>Redraw ${version}</h1>' +
+    '<input id="a" aria-label="First" value="' + esc(state.a) + '">' +
+    (withB ? '<input id="b" aria-label="Second" value="' + esc(state.b) + '">' : '')
+}
+void host.state('redraw').then((c: any) => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  document.addEventListener('input', (e) => {
+    const t = e.target as HTMLInputElement
+    if (t.id !== 'a' && t.id !== 'b') return
+    state[t.id] = t.value
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      void c.set('a', state.a)
+      void c.set('b', state.b)
+      const writers = Array.isArray(c.get('writers')) ? [...c.get('writers')] : []
+      if (!writers.includes('${version}')) writers.push('${version}')
+      void c.set('writers', writers)
+    }, 500)
+  })
+  if (${gated}) {
+    // Render only #a first so restore() paints #a then waits for #b while standing by;
+    // the standby redraw replaces #a with an empty node and adds #b, then a second
+    // redraw during the hold replaces both nodes again.
+    draw(false)
+    let holdScheduled = false
+    const watch = setInterval(() => {
+      const a = document.getElementById('a') as HTMLInputElement | null
+      if (!session.standbyRedraw && a && a.value !== '') {
+        session.standbyRedraw = true
+        draw(true)
+      }
+      if (
+        session.standbyRedraw &&
+        !holdScheduled &&
+        document.activeElement?.id === 'a'
+      ) {
+        holdScheduled = true
+        clearInterval(watch)
+        setTimeout(() => {
+          session.holdRedraw = true
+          draw(true)
+        }, 200)
+      }
+    }, 30)
+    Object.assign(window, {
+      __release: () => {
+        session.readyAt = Date.now()
+        host.readyForInteraction?.()
+      },
+    })
+  } else {
+    draw(true)
+    session.readyAt = Date.now()
+  }
+})
+</script></body></html>`
+
+  const threadId = 'patch-redraw'
+  const documentId = `doc-${threadId}`
+  await openThread(threadId)
+  await ask(threadId, 'Make a plain innerHTML form')
+  await save(documentId, redrawHtml('v1'))
+  await emit(
+    threadId,
+    toolCall(`call-${documentId}`, 'write_app'),
+    artifact(documentId, 1),
+    toolResult(`call-${documentId}`, 'write_app'),
+  )
+  await end(threadId)
+  const first = await usable('v1')
+  await ask(threadId, 'Update the heading')
+  await save(documentId, redrawHtml('v2', { gated: true }))
+  await emit(
+    threadId,
+    patching(documentId, { step: 2, status: 'complete', streaming: false }),
+    ...acceptedEdit(documentId, 2),
+  )
+  const next = await until('redraw v2 to wait', held, APP_PATIENCE)
+  await first.frame.locator('#b').click()
+  await first.frame.locator('#b').pressSequentially('second')
+  await first.frame.locator('#a').click()
+  await first.frame.locator('#a').pressSequentially('invoice 7')
+  await first.frame
+    .locator('#a')
+    .evaluate((el) => el.setSelectionRange(2, 7, 'forward'))
+  await next.evaluate(() => window.__release())
+  const second = await usable('v2')
+  await end(threadId)
+  await until(
+    'redraw v2 to finish hold redraw and save both fields',
+    async () => {
+      const saved = await readSaved(documentId)
+      const sess = (await running())?.session
+      return sess?.holdRedraw && saved.a === 'invoice 7' && saved.b === 'second'
+    },
+    10_000,
+  )
+  const look = await second.frame.evaluate(() => {
+    const a = document.getElementById('a')
+    const b = document.getElementById('b')
+    return {
+      a: a?.value ?? '',
+      b: b?.value ?? '',
+      focused: document.activeElement?.id ?? '',
+      selection: [a?.selectionStart ?? -1, a?.selectionEnd ?? -1],
+      session: window.__session,
+    }
+  })
+  const saved = await readSaved(documentId)
+  check(
+    `${threadId}: innerHTML redraw during standby and hold keeps both fields, focus, selection, and saves them`,
+    look.session.standbyRedraw === true &&
+      look.session.holdRedraw === true &&
+      look.session.draws >= 3 &&
+      look.a === 'invoice 7' &&
+      look.b === 'second' &&
+      look.session.state.a === 'invoice 7' &&
+      look.session.state.b === 'second' &&
+      look.focused === 'a' &&
+      look.selection.join() === '2,7' &&
+      saved.a === 'invoice 7' &&
+      saved.b === 'second' &&
+      (saved.writers ?? []).join() === 'v2',
+    JSON.stringify({ look, saved }),
   )
 }
 

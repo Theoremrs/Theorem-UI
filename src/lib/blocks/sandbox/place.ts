@@ -41,6 +41,12 @@ interface Found {
   keys: Array<string>
 }
 
+interface ReplayEntry {
+  value: string
+  first: string
+  field: PlaceField
+}
+
 const tag = (element: Element) => element.tagName.toLowerCase()
 
 /** Value inputs and textareas: fields whose `input` can precede `change`. */
@@ -392,13 +398,14 @@ export function keepPlace(
   const uncommitted = new WeakSet<Element>()
   const lastInput = new WeakMap<Element, number>()
   const pendingCommit = new Map<ValueField, string>()
-  const toReplay = new Map<ValueField, { value: string; first: string }>()
+  const toReplay = new Map<ValueField, ReplayEntry>()
   // Once a password, a field stays unread: a "show password" switch makes it text.
   const secret = new WeakSet<Element>()
   const initial = new WeakMap<Element, string>()
   const written = new WeakMap<Element, string>()
   const about = new WeakMap<Element, string>()
   let focusing: { element: HTMLElement; entry?: PlaceField } | undefined
+  let canFocus = false
   let used = false
   let adopted = false
   let stopWaiting = () => {}
@@ -431,17 +438,93 @@ export function keepPlace(
     changed.delete(element)
   }
 
-  /** Keeps carried `unsaved` text visible across controlled re-renders during hold. */
-  const keepPainted = () => {
-    for (const [element, entry] of [...toReplay]) {
-      if (!element.isConnected || secret.has(element) || typed.has(element)) {
-        toReplay.delete(element)
-      } else if (element.value === entry.first && entry.value !== entry.first) {
-        paintValue(element, entry.value)
-      } else if (element.value !== entry.value) {
-        dropMarks(element)
-      }
+  const focusField = (element: HTMLElement, entry?: PlaceField) => {
+    element.focus({ preventScroll: true })
+    if (!entry) return
+    select(element, entry.selection)
+    if (entry.scroll) {
+      element.scrollTop = entry.scroll.top
+      element.scrollLeft = entry.scroll.left
     }
+  }
+
+  /**
+   * Resolves an `unsaved` entry to its live element (re-matching if an App
+   * redraw replaced the old node), paints carried text while untouched, and
+   * moves marks and focus/selection/scroll (while `!used`) with it.
+   */
+  const syncReplay = (
+    element: ValueField,
+    info: ReplayEntry,
+    keepInMap: boolean,
+    seen?: Set<Element>,
+  ): ValueField | null => {
+    if (secret.has(element) || typed.has(element)) {
+      toReplay.delete(element)
+      return null
+    }
+    if (element.isConnected) {
+      if (document.activeElement === element) {
+        info.field.focused = true
+        info.field.selection = selectionOf(element) ?? info.field.selection
+        if (element.scrollTop || element.scrollLeft)
+          info.field.scroll = {
+            top: element.scrollTop,
+            left: element.scrollLeft,
+          }
+      }
+      if (element.value === info.first && info.value !== info.first)
+        paintValue(element, info.value)
+      else if (element.value !== info.value) {
+        dropMarks(element)
+        return null
+      }
+      return element
+    }
+    const match = matching(info.field, fieldsOf(document))
+    if (!match) return null
+    const next = match.element
+    if (
+      !isValueField(next) ||
+      next.disabled ||
+      next.readOnly ||
+      toReplay.has(next) ||
+      seen?.has(next)
+    )
+      return null
+    const now = next.value
+    if (
+      secret.has(next) ||
+      typed.has(next) ||
+      (now !== info.first && !blank(match, now))
+    ) {
+      dropMarks(element)
+      return null
+    }
+    if (now !== info.value) paintValue(next, info.value)
+    changed.delete(element)
+    changed.add(next)
+    written.set(next, info.value)
+    initial.set(next, info.first)
+    about.set(next, about.get(element) ?? contextOf(match))
+    if (uncommitted.delete(element)) uncommitted.add(next)
+    const pending = pendingCommit.get(element)
+    if (pending !== undefined && pendingCommit.delete(element))
+      pendingCommit.set(next, pending)
+    const at = lastInput.get(element)
+    if (at !== undefined) lastInput.set(next, at)
+    if (keepInMap && toReplay.delete(element)) toReplay.set(next, info)
+    if (focusing?.element === element)
+      focusing = { element: next, entry: focusing.entry }
+    if (!used && canFocus && info.field.focused && focusing?.element !== next)
+      focusField(next, info.field)
+    return next
+  }
+
+  /** Keeps carried `unsaved` text visible across controlled re-renders or DOM redraws during hold. */
+  const keepPainted = () => {
+    if (!answering || toReplay.size === 0) return
+    for (const [element, info] of [...toReplay]) syncReplay(element, info, true)
   }
 
   const schedulePaint = () => {
@@ -465,20 +548,17 @@ export function keepPlace(
     const view = document.defaultView
     const fields = [...toReplay]
     toReplay.clear()
-    for (const [element, entry] of fields) {
-      if (!element.isConnected || secret.has(element) || typed.has(element))
-        continue
-      const now = element.value
-      if (now !== entry.value && now !== entry.first) {
-        dropMarks(element)
-        continue
-      }
-      lastInput.set(element, Date.now())
+    const seen = new Set<Element>()
+    for (const [element, info] of fields) {
+      const target = syncReplay(element, info, false, seen)
+      if (!target) continue
+      seen.add(target)
+      lastInput.set(target, Date.now())
       replaying = true
       try {
-        paintValue(element, entry.value, entry.value === entry.first)
+        paintValue(target, info.value, info.value === info.first)
         if (view)
-          element.dispatchEvent(new view.Event('input', { bubbles: true }))
+          target.dispatchEvent(new view.Event('input', { bubbles: true }))
       } finally {
         replaying = false
       }
@@ -579,11 +659,12 @@ export function keepPlace(
   }
   const engaged = (event: Event) => {
     if (own() || !byPerson(event)) return
-    used = true
     const keyEvent = event.type === 'keydown' ? (event as KeyboardEvent) : null
-    // Replay before any App keydown/pointerdown listener can re-render a
-    // controlled field back to its initial value and wipe the carried text.
-    endHold()
+    // Replay before App listeners re-render; on keydown keep `!used` during
+    // replay so a window-capture redraw still restores focus and selection.
+    if (keyEvent) endHold()
+    used = true
+    if (!keyEvent) endHold()
     if (!keyEvent || !NAV_KEYS.has(keyEvent.key))
       commitUnfocusedPending(event.target)
   }
@@ -657,13 +738,7 @@ export function keepPlace(
     const next = focusing
     focusing = undefined
     if (!next || used || !next.element.isConnected) return
-    next.element.focus({ preventScroll: true })
-    if (!next.entry) return
-    select(next.element, next.entry.selection)
-    if (next.entry.scroll) {
-      next.element.scrollTop = next.entry.scroll.top
-      next.element.scrollLeft = next.entry.scroll.left
-    }
+    focusField(next.element, next.entry)
   }
 
   return {
@@ -755,6 +830,7 @@ export function keepPlace(
       stopWaiting()
       focusing = undefined
       used = false
+      canFocus = !standby
       if (standby) inStandby = true
       let pending = place.fields
       let focus = place.focus
@@ -822,7 +898,11 @@ export function keepPlace(
               pendingCommit.delete(element)
             }
             if (wantUnsaved) {
-              toReplay.set(element, { value: heldValue, first })
+              toReplay.set(element, {
+                value: heldValue,
+                first,
+                field: { ...entry },
+              })
               if (!answering) armQuiet()
               schedulePaint()
             } else {
@@ -938,6 +1018,8 @@ export function keepPlace(
      * false or the person has already used this document.
      */
     focus(give = true): void {
+      canFocus = give
+      if (!give) focusing = undefined
       if (inStandby) {
         inStandby = false
         keepPainted()

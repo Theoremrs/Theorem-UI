@@ -1055,7 +1055,7 @@ test('during the hold, deliberate App changes drop the mark, replaced elements a
     next1.read().fields.find((f) => f.keys.includes('id:q'))?.unsaved,
   ).toBeUndefined()
 
-  // 2. Replaced DOM element (different element identity, same id) is never overwritten or replayed.
+  // 2. Replaced DOM element holding a deliberate App value wins and drops the mark.
   const next2 = revision('<input id="q">')
   await next2.restore(place, undefined, undefined, true)
   next2.focus(true)
@@ -1094,4 +1094,221 @@ test('during the hold, deliberate App changes drop the mark, replaced elements a
   expect(events4).toEqual(['invoice 7'])
   type('#q', 'invoice 78')
   expect(events4).toEqual(['invoice 7', 'invoice 78'])
+})
+
+test('an innerHTML-redrawing App keeps both unsaved fields across standby, hold, and per-input redraws', async () => {
+  const mount = () => {
+    const state = { a: '', b: '' }
+    const draw = () => {
+      document.body.innerHTML = `<input id="a" value="${state.a}"><input id="b" value="${state.b}">`
+    }
+    const onInput = (event: Event) => {
+      const target = event.target as HTMLInputElement
+      if (target.id === 'a' || target.id === 'b')
+        state[target.id] = target.value
+    }
+    document.addEventListener('input', onInput)
+    draw()
+    return {
+      state,
+      draw,
+      stop: () => document.removeEventListener('input', onInput),
+    }
+  }
+
+  for (const mode of ['none', 'standby', 'hold', 'onInput'] as const) {
+    const oldApp = mount()
+    const old = keepPlace(document, () => true)
+    type('#a', 'invoice 7')
+    type('#b', 'second')
+    const place = old.read()
+    oldApp.stop()
+
+    const nextApp = mount()
+    const next = keepPlace(document, () => true)
+    if (mode === 'onInput') document.addEventListener('input', nextApp.draw)
+    try {
+      next.remember()
+      await next.restore(place, undefined, 200, true)
+      if (mode === 'standby') nextApp.draw()
+      next.focus(true)
+      if (mode === 'hold') nextApp.draw()
+      next.release()
+      expect([field('#a').value, field('#b').value]).toEqual([
+        'invoice 7',
+        'second',
+      ])
+      expect([nextApp.state.a, nextApp.state.b]).toEqual([
+        'invoice 7',
+        'second',
+      ])
+    } finally {
+      nextApp.stop()
+      document.removeEventListener('input', nextApp.draw)
+    }
+  }
+})
+
+test('a redraw on the same keydown that ends the hold keeps carried text, App state, focus, and selection', async () => {
+  for (const phase of ['windowCapture', 'documentBubble'] as const) {
+    const old = revision('<input id="a" value=""><input id="b" value="">')
+    type('#a', 'invoice 7')
+    type('#b', 'second')
+    field('#a').focus()
+    field('#a').setSelectionRange(2, 7, 'forward')
+    const place = old.read()
+
+    const state = { a: '', b: '' }
+    const draw = () => {
+      document.body.innerHTML = `<input id="a" value="${state.a}"><input id="b" value="${state.b}">`
+    }
+    const onInput = (event: Event) => {
+      const target = event.target as HTMLInputElement
+      if (target.id === 'a' || target.id === 'b')
+        state[target.id] = target.value
+    }
+    document.addEventListener('input', onInput)
+    draw()
+    const next = keepPlace(document, () => true)
+    const onKey = () => draw()
+    if (phase === 'windowCapture')
+      window.addEventListener('keydown', onKey, true)
+    else document.addEventListener('keydown', onKey)
+    try {
+      next.remember()
+      await next.restore(place, undefined, 200, true)
+      next.focus(true)
+      field('#a').dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'x', bubbles: true }),
+      )
+      expect([field('#a').value, field('#b').value]).toEqual([
+        'invoice 7',
+        'second',
+      ])
+      expect([state.a, state.b]).toEqual(['invoice 7', 'second'])
+      if (phase === 'windowCapture') {
+        expect(document.activeElement).toBe(field('#a'))
+        expect([field('#a').selectionStart, field('#a').selectionEnd]).toEqual([
+          2, 7,
+        ])
+      }
+    } finally {
+      document.removeEventListener('input', onInput)
+      window.removeEventListener('keydown', onKey, true)
+      document.removeEventListener('keydown', onKey)
+    }
+  }
+})
+
+test('a redrawn unsaved field keeps focus, selection, scroll, and uncommitted blur commit without stealing focus on focus(false)', async () => {
+  const old = revision('<input id="a">')
+  type('#a', 'invoice 7')
+  const oldA = field('#a')
+  oldA.focus()
+  oldA.setSelectionRange(2, 7, 'forward')
+  oldA.scrollLeft = 14
+  const place = old.read()
+
+  // Redrawn during standby and again during hold: keeps focus, selection, scroll, and commits once on blur.
+  const next = revision('<input id="a">')
+  await next.restore(place, undefined, 200, true)
+  document.body.innerHTML = '<input id="a">'
+  next.focus(true)
+  expect(field('#a').value).toBe('invoice 7')
+  expect(document.activeElement).toBe(field('#a'))
+  expect([field('#a').selectionStart, field('#a').selectionEnd]).toEqual([2, 7])
+  expect(field('#a').scrollLeft).toBe(14)
+
+  // Redraw again during hold, then end hold: focus/selection/scroll and blur-commit mark survive.
+  document.body.innerHTML = '<input id="a">'
+  const changes: Array<string> = []
+  field('#a').addEventListener('change', () => changes.push(field('#a').value))
+  next.release()
+  expect(field('#a').value).toBe('invoice 7')
+  expect(document.activeElement).toBe(field('#a'))
+  expect([field('#a').selectionStart, field('#a').selectionEnd]).toEqual([2, 7])
+  expect(field('#a').scrollLeft).toBe(14)
+  expect(changes).toEqual([])
+  leave('#a')
+  expect(changes).toEqual(['invoice 7'])
+
+  // With focus(false), redrawing restores text without stealing keyboard focus.
+  const unfocused = revision('<input id="a"><button id="other">Other</button>')
+  await unfocused.restore(place, undefined, 200, true)
+  document.body.innerHTML = '<input id="a"><button id="other">Other</button>'
+  field('#other').focus()
+  unfocused.focus(false)
+  expect(field('#a').value).toBe('invoice 7')
+  expect(document.activeElement).toBe(field('#other'))
+  unfocused.release()
+  expect(document.activeElement).toBe(field('#other'))
+})
+
+test('redraws refuse duplicate names, deliberate App values, private fields, person edits, and post-hold redraws', async () => {
+  const old = revision('<form><input name="q"></form>')
+  type('[name=q]', 'invoice 7')
+  const place = old.read()
+
+  // 1. Same name appears twice after redraw: nothing written to either input.
+  const dup = revision('<form><input name="q"></form>')
+  await dup.restore(place, undefined, 200, true)
+  dup.focus(true)
+  document.body.innerHTML = '<form><input name="q"><input name="q"></form>'
+  const dupEvents: Array<string> = []
+  document.addEventListener('input', (e) =>
+    dupEvents.push((e.target as HTMLInputElement).value),
+  )
+  dup.release()
+  const inputs = [...document.querySelectorAll<HTMLInputElement>('input')]
+  expect(inputs.map((el) => el.value)).toEqual(['', ''])
+  expect(dupEvents).toEqual([])
+
+  // 2. App redraws with a deliberate third value: App value wins and entry drops.
+  const deliberate = revision('<form><input name="q"></form>')
+  await deliberate.restore(place, undefined, 200, true)
+  deliberate.focus(true)
+  document.body.innerHTML = '<form><input name="q" value="from-app"></form>'
+  const delibEvents: Array<string> = []
+  field('[name=q]').addEventListener('input', () =>
+    delibEvents.push(field('[name=q]').value),
+  )
+  deliberate.release()
+  expect(field('[name=q]').value).toBe('from-app')
+  expect(delibEvents).toEqual([])
+
+  // 3. App redraws field as password: never written.
+  const pw = revision('<form><input name="q"></form>')
+  await pw.restore(place, undefined, 200, true)
+  pw.focus(true)
+  document.body.innerHTML = '<form><input name="q" type="password"></form>'
+  pw.release()
+  expect(field('[name=q]').value).toBe('')
+
+  // 4. Temporary absence during hold waits until match returns, and redraws AFTER hold ends are ignored.
+  const temp = revision('<form><input name="q"></form>')
+  await temp.restore(place, undefined, 200, true)
+  temp.focus(true)
+  document.body.innerHTML = '<p>loading</p>'
+  temp.read()
+  document.body.innerHTML = '<form><input name="q"></form>'
+  temp.release()
+  expect(field('[name=q]').value).toBe('invoice 7')
+  // Now hold has ended: another innerHTML redraw must NOT be touched.
+  document.body.innerHTML = '<form><input name="q"></form>'
+  temp.read()
+  expect(field('[name=q]').value).toBe('')
+
+  // 5. Person edits the redrawn field (including clearing it to blank) before hold ends: person's text wins.
+  const edited = revision('<form><input name="q"></form>')
+  await edited.restore(place, undefined, 200, true)
+  edited.focus(true)
+  document.body.innerHTML = '<form><input name="q"></form>'
+  type('[name=q]', '')
+  expect(field('[name=q]').value).toBe('')
+  const edited2 = revision('<form><input name="q"></form>')
+  await edited2.restore(place, undefined, 200, true)
+  edited2.focus(true)
+  document.body.innerHTML = '<form><input name="q"></form>'
+  type('[name=q]', 'typed-new')
+  expect(field('[name=q]').value).toBe('typed-new')
 })
