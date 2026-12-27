@@ -5,7 +5,6 @@ import {
   plainObjective,
   readReview,
   useLiveDelegation,
-  visibleText,
 } from './delegations'
 import { theorem } from './client'
 import { act } from 'react'
@@ -283,15 +282,4 @@ test('readReview keeps only the file names that are strings', () => {
     ['   ', '\t'],
   ])
     expect(read(paths)).toStrictEqual(bare)
-})
-
-test('visibleText escapes control and unicode bidi/format characters', () => {
-  expect(visibleText('Pre-commit hook failed (exit 1)')).toBe(
-    'Pre-commit hook failed (exit 1)',
-  )
-  expect(
-    visibleText('hook:\u001b[31m fail\u202Etxt\u2066iso\u2069\u200B\r\n\u0000\u007f'),
-  ).toBe(
-    'hook:\\u001B[31m fail\\u202Etxt\\u2066iso\\u2069\\u200B\\u000D\\u000A\\u0000\\u007F',
-  )
 })

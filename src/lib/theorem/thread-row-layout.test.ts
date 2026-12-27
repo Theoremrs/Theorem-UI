@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   DEFAULT_SIDEBAR_ROW_LAYOUT,
+  SIDEBAR_ROW_ITEMS,
   deriveProjectIdentity,
   formatRelativeThreadAge,
   insertSidebarRowSpacer,
@@ -8,9 +9,95 @@ import {
   projectMonogram,
   resolveSidebarRowLayout,
   resolveSidebarRowLines,
+  serializeSidebarRowLayout,
+  setSidebarRowItemShown,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
+  sidebarRowShows,
 } from './thread-row-layout'
+import type { SidebarRowFieldId, SidebarRowLayout } from './thread-row-layout'
+
+describe('the column beside the lines, and switching items on and off', () => {
+  test('only marks stand beside the lines', () => {
+    const at = (layout: SidebarRowLayout) => layout.start.map((t) => t.id)
+    expect(at(DEFAULT_SIDEBAR_ROW_LAYOUT)).toEqual(['status', 'provider'])
+    expect(
+      at(moveSidebarRowToken(DEFAULT_SIDEBAR_ROW_LAYOUT, 'model', 'start', 0)),
+    ).toEqual(['status', 'provider'])
+    expect(
+      at(moveSidebarRowToken(DEFAULT_SIDEBAR_ROW_LAYOUT, 'machine', 'start', 0)),
+    ).toEqual(['machine', 'status', 'provider'])
+    expect(at(resolveSidebarRowLayout({ start: ['title', 'provider'] }))).toEqual(
+      ['provider'],
+    )
+  })
+
+  test('every item goes off and comes back where it was', () => {
+    for (const id of Object.keys(SIDEBAR_ROW_ITEMS) as SidebarRowFieldId[]) {
+      if (id === 'title' || !sidebarRowShows(DEFAULT_SIDEBAR_ROW_LAYOUT, id))
+        continue
+      const off = setSidebarRowItemShown(DEFAULT_SIDEBAR_ROW_LAYOUT, id, false)
+      expect(sidebarRowShows(off, id)).toBe(false)
+      expect(serializeSidebarRowLayout(setSidebarRowItemShown(off, id, true)))
+        .toEqual(serializeSidebarRowLayout(DEFAULT_SIDEBAR_ROW_LAYOUT))
+    }
+  })
+
+  test('an item that starts hidden joins the end of its home line', () => {
+    const on = setSidebarRowItemShown(
+      DEFAULT_SIDEBAR_ROW_LAYOUT,
+      'machine',
+      true,
+    )
+    expect(on.bottom.at(-1)?.id).toBe('machine')
+  })
+
+  test('the title cannot be switched off', () => {
+    expect(
+      setSidebarRowItemShown(DEFAULT_SIDEBAR_ROW_LAYOUT, 'title', false),
+    ).toEqual(DEFAULT_SIDEBAR_ROW_LAYOUT)
+  })
+
+  test('toggling a custom-arranged item off and on restores its exact lane, position, and form', async () => {
+    const { setSidebarRowSameHeight } = await import('./thread-row-layout')
+    // Move `context` to the `end` (Trailing) lane with `tokens` form.
+    let custom = moveSidebarRowToken(
+      DEFAULT_SIDEBAR_ROW_LAYOUT,
+      'context',
+      'end',
+      0,
+    )
+    custom = setSidebarRowTokenForm(custom, 'context', 'tokens')
+    expect(custom.end.map((t) => [t.id, t.form])).toEqual([
+      ['context', 'tokens'],
+    ])
+
+    // Toggle off -> remembered in `end` with `tokens` form.
+    const off = setSidebarRowItemShown(custom, 'context', false)
+    expect(sidebarRowShows(off, 'context')).toBe(false)
+    expect(off.remembered?.context?.line).toBe('end')
+    expect(off.remembered?.context?.form).toBe('tokens')
+
+    // Toggle back on -> restored right back to `end` with `tokens` form!
+    const backOn = setSidebarRowItemShown(off, 'context', true)
+    expect(backOn.end.map((t) => [t.id, t.form])).toEqual([
+      ['context', 'tokens'],
+    ])
+    expect(backOn.remembered?.context).toBeUndefined()
+
+    // Same height keeps `top` whenever `top` contains items and updates dynamically.
+    const withTop = moveSidebarRowToken(
+      DEFAULT_SIDEBAR_ROW_LAYOUT,
+      'environment',
+      'top',
+      0,
+    )
+    const fixedWithTop = setSidebarRowSameHeight(withTop, true)
+    expect(fixedWithTop.keepLines).toEqual(['top', 'middle', 'bottom'])
+    const topEmptied = moveSidebarRowToken(fixedWithTop, 'environment', 'hidden', 0)
+    expect(topEmptied.keepLines).toEqual(['middle', 'bottom'])
+  })
+})
 
 describe('T3-adapted composable 3-band sidebar row layout & project monograms (N-03, N-04)', () => {
   test('normalizes partial or malformed stored layouts and prevents hiding the thread title', () => {
@@ -59,10 +146,8 @@ describe('T3-adapted composable 3-band sidebar row layout & project monograms (N
     )
     expect(wrapped.middle.find((t) => t.id === 'title')?.form).toBe('wrap')
 
-    const compactEnv = setSidebarRowTokenForm(wrapped, 'environment', 'compact')
-    expect(compactEnv.top.find((t) => t.id === 'environment')?.form).toBe(
-      'compact',
-    )
+    const ring = setSidebarRowTokenForm(wrapped, 'context', 'compact')
+    expect(ring.bottom.find((t) => t.id === 'context')?.form).toBe('compact')
   })
 
   test('Fit each thread folds empty bands and dangling spacers; Same height preserves empty bands; hidden time keeps status at end of top band', () => {
@@ -89,13 +174,18 @@ describe('T3-adapted composable 3-band sidebar row layout & project monograms (N
     expect(fixedLines.map((l) => l.line)).toEqual(['middle', 'bottom'])
     expect(fixedLines[1]?.items).toEqual([])
 
-    // When time is hidden, active status (e.g. Working / Done) stays at the end of the top line
-    const hiddenTime = moveSidebarRowToken(
-      DEFAULT_SIDEBAR_ROW_LAYOUT,
-      'time',
-      'hidden',
-      0,
+    // When status and time are both hidden, active status (e.g. Working / Done) stays at the end of the top line
+    const top = resolveSidebarRowLayout({
+      top: ['projectName', 'spacer', 'environment'],
+      middle: ['title'],
+      bottom: ['provider', 'time'],
+    })
+    const statusOnly = resolveSidebarRowLines(
+      moveSidebarRowToken(DEFAULT_SIDEBAR_ROW_LAYOUT, 'time', 'hidden', 0),
+      { topStatus: 'WorkingNode', render: () => null },
     )
+    expect(statusOnly).toEqual([])
+    const hiddenTime = moveSidebarRowToken(top, 'time', 'hidden', 0)
     const withTopStatus = resolveSidebarRowLines(hiddenTime, {
       topStatus: 'WorkingNode',
       render: (token) => {

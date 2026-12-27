@@ -24,6 +24,7 @@ import { askAbout } from '@/components/chat/composer-references'
 import { useOpenChanges } from '@/components/ide/follow'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { VisibleText } from '@/components/ui/visible-text'
 import { useCodeThemes } from '@/lib/palette'
 import { withoutCode } from '@/lib/theorem/client'
 import {
@@ -37,7 +38,6 @@ import {
   useDelegationDock,
   useLiveDelegation,
   useSpecialistRun,
-  visibleText,
 } from '@/lib/theorem/delegations'
 import { useSpecialistAppRequests } from '@/lib/blocks/app-operations'
 import { useSpecialistPythonRequests } from '@/lib/python/operations'
@@ -48,6 +48,7 @@ import type {
   ReceiptCheck,
   ReviewVerdict,
 } from '@/lib/theorem/delegations'
+import { visibleText } from '@/lib/theorem/visible-text'
 import { cn } from '@/lib/utils'
 import { thingProps } from '@/lib/face/things'
 
@@ -744,10 +745,16 @@ const FILES_LISTED = 50
 /** Characters kept from each end of a path too long to draw. */
 const PATH_END = 500
 
+/** Text on one line: a line break or tab in it is spelled out as well. */
+const oneLine = (text: string) =>
+  visibleText(text).replace(/[\n\t]/g, (char) =>
+    char === '\n' ? '⟨U+000A⟩' : '⟨U+0009⟩',
+  )
+
 /** Cut in the middle by Unicode character, so both ends stay readable and valid. */
 const readablePath = (path: string) => {
   const chars = [...path]
-  return visibleText(
+  return oneLine(
     chars.length > PATH_END * 2
       ? `${chars.slice(0, PATH_END).join('')}…${chars.slice(-PATH_END).join('')}`
       : path,
@@ -843,7 +850,7 @@ export const ReviewCard: DataMessagePartComponent = ({ data }) => {
   const roleLabels = new Map<string, string>()
   for (const verdict of review.verdicts) {
     const label = verdict.roleLabel?.trim()
-    if (label) roleLabels.set(verdict.delegationId, visibleText(label))
+    if (label) roleLabels.set(verdict.delegationId, oneLine(label))
   }
   return (
     <CollapsibleRoot
@@ -909,8 +916,8 @@ export const ReviewCard: DataMessagePartComponent = ({ data }) => {
                     {roleLabel && (
                       <span className="font-medium">{roleLabel}: </span>
                     )}
-                    <span className="text-ink-muted">
-                      {visibleText(entry.reason)}
+                    <span className="whitespace-pre-wrap text-ink-muted">
+                      <VisibleText text={entry.reason} />
                     </span>
                     {entry.paths && (
                       <KeptFiles

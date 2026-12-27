@@ -227,14 +227,14 @@ test('ReviewCard surfaces uncommitted changes while collapsed and details saniti
     "These changes are still in this run's working copy on the server, but they are not in a commit. Commit them there, or ask whoever runs the server to.",
   )
   expect(expandedText).toContain(
-    'Code implementer: Pre-commit hook failed:\\u001B[31m lint error\\u001B[0m',
+    'Code implementer: Pre-commit hook failed:⟨U+001B⟩[31m lint error⟨U+001B⟩[0m',
   )
   expect(expandedText).toContain(
-    'Commit blocked by \\u202Espoofed\\u2066 hook\\u000Aexit 1',
+    'Commit blocked by ⟨U+202E⟩spoofed⟨U+2066⟩ hook\nexit 1',
   )
   expect(expandedText).not.toContain(labeledId)
   expect(expandedText).not.toContain(unlabeledId)
-  expect(expandedText).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+  expect(expandedText).not.toMatch(/(?!\n)[\p{Cc}\p{Cf}]/u)
 })
 
 test('ReviewCard ignores malformed notCommitted payloads at runtime', async () => {
@@ -351,7 +351,7 @@ test('ReviewCard tells two workers with the same role apart by file', async () =
 
 test('ReviewCard shows control and bidi characters in a path', async () => {
   const container = await renderKept(['a\u202Egnp.exe\nb'])
-  expect(files(container)).toEqual(['a\\u202Egnp.exe\\u000Ab'])
+  expect(files(container)).toEqual(['a⟨U+202E⟩gnp.exe⟨U+000A⟩b'])
 })
 
 test('ReviewCard keeps one bulleted list, moves focus on keyboard open, and names each worker when several exist', async () => {
