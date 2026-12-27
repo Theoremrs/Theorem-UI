@@ -367,6 +367,8 @@ describe('MG-P0-03: NodeProgramApproval inline canvas execution', () => {
       </QueryClientProvider>,
     )
     await waitFor(() => container.textContent.includes('2 of 3 pictures were made'))
+    // X8a: Try again does not top up the missing one: it makes all three again.
+    expect(container.textContent).toContain('Try again makes all 3 pictures again.')
     expect(buttonNamed(container, 'Try again')).toBeDefined()
     expect(buttonNamed(container, 'Dismiss')).toBeDefined()
     await click(buttonNamed(container, 'Keep the 2 pictures')!)

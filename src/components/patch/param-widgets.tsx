@@ -232,6 +232,25 @@ function modelCapabilityForField(
   return undefined
 }
 
+const OPTION_WORDS: Record<string, string> = {
+  match_original: 'Match original',
+  // The two ways several pictures are edited, in the words the picture editor uses.
+  combined: 'Combine together',
+  batch: 'Edit independently',
+}
+
+/** A stored option value in words. The value itself is what is kept; this is only what is shown. */
+export function optionLabel(option: JsonValue): string {
+  if (typeof option !== 'string') return JSON.stringify(option)
+  const known = OPTION_WORDS[option]
+  if (known) return known
+  if (/^[a-z][a-z0-9]*(_[a-z0-9]+)+$/.test(option)) {
+    const spaced = option.replaceAll('_', ' ')
+    return spaced.charAt(0).toUpperCase() + spaced.slice(1)
+  }
+  return option
+}
+
 /** The control for one parameter. */
 export function ParamControl({
   field,
@@ -343,7 +362,7 @@ export function ParamControl({
           {value === undefined && <option value="null">Choose…</option>}
           {widget.options.map((option) => (
             <option key={JSON.stringify(option)} value={JSON.stringify(option)}>
-              {typeof option === 'string' ? option : JSON.stringify(option)}
+              {optionLabel(option)}
             </option>
           ))}
         </select>

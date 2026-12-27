@@ -575,6 +575,12 @@ export function NodeProgramApproval({
                   {expected === 1 ? 'picture was' : 'pictures were'} made.
                 </p>
               )}
+              {made.length > 0 && (
+                <p className="text-ink-muted">
+                  Try again makes all {expected}{' '}
+                  {expected === 1 ? 'picture' : 'pictures'} again.
+                </p>
+              )}
               <div className="flex flex-wrap items-center gap-1.5">
                 {made.length > 0 && canvas && (
                   <Button
