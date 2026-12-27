@@ -17,7 +17,7 @@ import { PROPOSE_EVENT } from '../phone-actions/calendar'
 import { EventProposalCard } from '../phone-actions/event-card'
 import { awaitsDecision, readApproval } from './approval'
 import { ApprovalCard } from './approval-card'
-import { completionNotice, errorMessage, imageUri, object, string, toolResultOf, unavailablePreviewText, webUrl } from './message-presentation'
+import { completionNotice, errorMessage, imageUri, object, string, toolResultOf, unavailablePreviewText, userInputPresentation, webUrl } from './message-presentation'
 import { Disclosure, InspectDetails } from './reply-details'
 import { RemoteImagePrompt } from './remote-image-prompt'
 import { RichText } from './rich-text'
@@ -134,14 +134,21 @@ export function OutputPart({ part, runId, running, user = false }: { part: Part;
       return notice ? <Card title="Run limit reached"><Text variant="prose">{notice}</Text></Card> : null
     }
     case 'theorem-user_input': {
-      const text = string(data.text)
-      const status = string(data.status)
+      const input = userInputPresentation(data)
       return (
-        <Card title="Your follow-up">
-          {text ? <RichText text={text} variant="body" /> : null}
-          {status !== 'delivered' ? <Text variant="label" tone={status === 'not_delivered' ? 'error' : 'muted'}>
-            {status === 'not_delivered' ? 'This follow-up was not delivered.' : 'Waiting for the run to receive this follow-up.'}
-          </Text> : null}
+        <Card title={input.title}>
+          {input.text ? (
+            input.plain ? (
+              <Text variant="body" selectable>{input.text}</Text>
+            ) : (
+              <RichText text={input.text} variant="body" />
+            )
+          ) : null}
+          {input.statusText ? (
+            <Text variant="label" tone={input.status === 'not_delivered' ? 'error' : 'muted'}>
+              {input.statusText}
+            </Text>
+          ) : null}
         </Card>
       )
     }

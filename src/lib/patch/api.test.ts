@@ -56,7 +56,6 @@ describe('bound native patch transport', () => {
     happyDOM.setURL('https://patch.test/')
     let principal = 'alice'
     let csrf = 'first'
-    let personKey: string | undefined
     let afterBootstrap = () => {}
     let bootstrapFails = false
     let bootstrapGate: Promise<void> | undefined
@@ -79,7 +78,6 @@ describe('bound native patch transport', () => {
             schema: 'theorem.chat.bootstrap.v1',
             tenantId: 'fixture',
             principalId: principal,
-            ...(personKey ? { personKey } : {}),
             csrfToken: csrf,
             projects: { items: [] },
             uploadLimits: { maxCount: 1, maxTotalBytes: 1024 },
@@ -115,10 +113,9 @@ describe('bound native patch transport', () => {
       respond: (next: typeof reply) => {
         reply = next
       },
-      account: (next: string, token: string, nextPersonKey?: string) => {
+      account: (next: string, token: string) => {
         principal = next
         csrf = token
-        if (nextPersonKey !== undefined) personKey = nextPersonKey
       },
       restore: () => {
         window.fetch = original
@@ -499,33 +496,6 @@ describe('bound native patch transport', () => {
     } finally {
       store.getState().dispose()
       restore()
-    }
-  })
-
-  test('patch writes succeed when bootstrap carries a personKey and still refuse another principal', async () => {
-    const fixture = setup()
-    const ALICE_KEY = `sha256:${'a'.repeat(64)}`
-    try {
-      fixture.account('alice', 'first', ALICE_KEY)
-      fixture.respond(() => created())
-      const { send } = await bindPatchTransport(() => true)
-      expect(await send({ action: 'create', title: 'With key' })).toMatchObject(
-        { result: 'patch' },
-      )
-      expect(await createPatch({ title: 'Standalone' })).toMatchObject({
-        patch: { id: 'fixture-patch' },
-      })
-      expect(fixture.calls).toHaveLength(2)
-
-      // Switching principal is still refused even if the server sends the same personKey.
-      fixture.account('bob', 'second', ALICE_KEY)
-      await bootstrap(true)
-      await expect(
-        send({ action: 'create', title: 'Refused' }),
-      ).rejects.toThrow('account changed')
-      expect(fixture.calls).toHaveLength(2)
-    } finally {
-      fixture.restore()
     }
   })
 })

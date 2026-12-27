@@ -2,7 +2,7 @@
   "schema": "theorem-ui.cad-releases-lock/1",
   "native": {
     "operation": "patch",
-    "sdk": "0.6.0-alpha.21"
+    "sdk": "0.6.0-alpha.22"
   },
   "units": {
     "spatial": {

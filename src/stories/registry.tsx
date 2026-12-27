@@ -137,6 +137,7 @@ import {
   WorkbenchThreadsWithheldStory,
   WorkbenchDefaultArrangementStory,
 } from '@/components/workbench/workbench-feature-stories'
+import { AgentSidebarStory } from '@/components/agent-sidebar/agent-sidebar-story'
 import { WorkbenchResizeStory } from '@/components/workbench/workbench-resize-story'
 import { WorkbenchKeyboardJourneyStory, WorkbenchStudioFractalStory } from '@/components/workbench/workbench-keyboard-journey-story'
 import { PALETTE_MATRIX_REGISTRY } from '@/components/workbench/workbench-palette-stories'
@@ -1723,6 +1724,7 @@ function ContextUsageStory() {
 
 export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   ...PALETTE_MATRIX_REGISTRY,
+  'agent-sidebar': AgentSidebarStory,
   'workbench-default': WorkbenchDefaultStory,
   'workbench-semantic-overlay': WorkbenchSemanticOverlayStory,
   'workbench-picker': WorkbenchPickerStory,
