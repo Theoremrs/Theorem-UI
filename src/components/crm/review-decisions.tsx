@@ -157,7 +157,7 @@ export function useDecide() {
   })
 }
 
-const isRecordConflict = (error: unknown) =>
+export const isRecordConflict = (error: unknown) =>
   error instanceof TheoremError &&
   (error.body as { code?: unknown } | undefined)?.code ===
     'belief_revision_conflict'

@@ -745,3 +745,43 @@ test('a correction the belief has moved past offers what was typed and what it s
   await waitFor(() => decided().length === 2)
   expect(decided()[1]!.body).toMatchObject({ newValue: 'Monday', expectedRevision: 9 })
 })
+
+const menuItem = (name: string) =>
+  waitFor(() =>
+    [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent === name),
+  )
+
+const forgetDialog = () =>
+  [...document.querySelectorAll('[role="dialog"]')].find((node) => node.textContent.includes('will erase'))
+
+test('a Forget that conflicts stays open on Refresh and asks again about the new value', async () => {
+  let moved = false
+  const seen = stubTheorem(({ url }) => {
+    if (url.pathname.includes('/explain/'))
+      return sampleAssessment(moved ? { revision: 9, value: 'Tuesday', displayValue: 'Tuesday' } : {})
+    if (url.pathname.endsWith('/decide')) {
+      if (moved) return { receipt: RECEIPT }
+      moved = true
+      return problem(409, 'The belief changed', 'belief_revision_conflict')
+    }
+    return undefined
+  })
+  const decided = () => seen.filter((r) => r.url.pathname.endsWith('/decide'))
+  const { container } = await open()
+  await click(await waitFor(() => byLabel(container, 'More') as HTMLElement))
+  await click(await menuItem('Forget…'))
+  const dialog = await waitFor(forgetDialog)
+  await click(buttonNamed(dialog, 'Forget')!)
+  await waitFor(() => buttonNamed(dialog, 'Refresh'))
+  // Nothing can be confirmed until what it says now has been shown.
+  expect(dialog.textContent).toContain('“Friday, Dec 4”')
+  expect((buttonNamed(dialog, 'Forget') as HTMLButtonElement).disabled).toBe(true)
+
+  await click(buttonNamed(dialog, 'Refresh')!)
+  await waitFor(() => forgetDialog()?.textContent.includes('“Tuesday”'))
+  expect(decided()).toHaveLength(1)
+  expect(forgetDialog()!.textContent).toContain('This changed since you first asked')
+  await click(buttonNamed(forgetDialog()!, 'Forget')!)
+  await waitFor(() => decided().length === 2)
+  expect(decided()[1]!.body).toMatchObject({ action: 'forget', expectedRevision: 9 })
+})

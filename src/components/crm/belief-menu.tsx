@@ -1,5 +1,7 @@
 // SOURCING: the panel's menu (interaction model: Always wrong, Only here, Stop using, Forget, Try without), coss Menu and the app's Dialog; each says what it will do before it does it, then decides through ./review-decisions
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { MoreHorizontal } from 'lucide-react'
+import { explainTarget } from '@/lib/theorem/memory'
 import { Input } from '@/components/coss/input'
 import {
   Menu,
@@ -29,6 +31,7 @@ import {
   DecisionError,
   OfflineNote,
   clearReceipts,
+  isRecordConflict,
   useDecide,
 } from './review-decisions'
 import { useOnline } from './use-online'
@@ -77,40 +80,55 @@ interface Asked {
   action: BeliefDecisionAction
   day: string
   next: string
+  /** The belief as the dialog shows it. */
+  seen: BeliefAssessmentView
+  /** It has been read again since the question was first asked. */
+  changed?: boolean
 }
 
 /** One confirmation for whichever change was chosen. */
 function ConfirmChange({
   assessment,
   asking,
-  day,
-  onDay,
-  next,
-  onNext,
+  asked,
+  onAsked,
   onDone,
 }: {
+  /** The belief as it is now, which may be newer than what was asked about. */
   assessment: BeliefAssessmentView
   asking: (typeof ACTIONS)[number]
-  day: string
-  onDay: (day: string) => void
-  next: string
-  onNext: (value: string) => void
+  asked: Asked
+  onAsked: (next: Asked) => void
   onDone: () => void
 }) {
   const decide = useDecide()
   const online = useOnline()
+  const queryClient = useQueryClient()
+  // What the dialog shows, and what is sent, is what was there when it was
+  // asked. A newer value is taken up only when the person asks to see it, so
+  // nothing is confirmed about a value they have not read.
+  const { seen } = asked
+  const stale = assessment.revision !== seen.revision || isRecordConflict(decide.error)
+  const reread = useMutation({
+    mutationFn: () => explainTarget(seen.issueKey),
+    onSuccess: (now) => {
+      decide.reset()
+      onAsked({ ...asked, seen: now, changed: true })
+      void queryClient.invalidateQueries({ queryKey: ['theorem', 'memory'] })
+    },
+  })
   const needsDay = Boolean(asking.needsDay)
   const confirm = () => {
     clearReceipts()
     decide.mutate(
       {
         item: {
-          issueKey: assessment.issueKey,
-          currentAssessment: assessment,
+          issueKey: seen.issueKey,
+          currentAssessment: seen,
         },
         action: asking.action,
         allowPersonalization: false,
-        ...(needsDay ? { effectiveFrom: day, newValue: next.trim() } : {}),
+        ...(needsDay ? { effectiveFrom: asked.day, newValue: asked.next.trim() } : {}),
       },
       { onSuccess: onDone },
     )
@@ -120,7 +138,7 @@ function ConfirmChange({
       <DialogHeader>
         <DialogTitle>{asking.label}</DialogTitle>
         <DialogDescription>
-          {asking.will(assessment.displayValue, assessment.scope)}
+          {asking.will(seen.displayValue, seen.scope)}
         </DialogDescription>
       </DialogHeader>
       {needsDay && (
@@ -129,8 +147,8 @@ function ConfirmChange({
           type="date"
           aria-label="Changed on date"
           className="w-44"
-          value={day}
-          onChange={(event) => onDay(event.target.value)}
+          value={asked.day}
+          onChange={(event) => onAsked({ ...asked, day: event.target.value })}
         />
       )}
       {needsDay && (
@@ -138,19 +156,36 @@ function ConfirmChange({
           size="sm"
           aria-label="New value"
           placeholder="New value"
-          value={next}
-          onChange={(event) => onNext(event.target.value)}
+          value={asked.next}
+          onChange={(event) => onAsked({ ...asked, next: event.target.value })}
         />
       )}
       <OfflineNote />
-      <DecisionError error={decide.error} />
+      {asked.changed && !stale && (
+        <p role="status" className="text-xs text-ochre-ink">
+          This changed since you first asked. Read it again before confirming.
+        </p>
+      )}
+      {stale ? (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span role="alert" className="text-error-ink">
+            This changed since you asked. Refresh to see what it says now.
+          </span>
+          <Button size="xs" variant="outline" disabled={reread.isPending} onClick={() => reread.mutate()}>
+            Refresh
+          </Button>
+          <DecisionError error={reread.error} />
+        </div>
+      ) : (
+        <DecisionError error={decide.error} />
+      )}
       <DialogFooter>
         <Button variant="ghost" onClick={onDone}>
           Cancel
         </Button>
         <Button
           variant="destructive"
-          disabled={!online || decide.isPending || (needsDay && (!day || !next.trim()))}
+          disabled={!online || decide.isPending || stale || (needsDay && (!asked.day || !asked.next.trim()))}
           onClick={confirm}
         >
           {asking.label}
@@ -200,7 +235,7 @@ export function BeliefMenu({
           {actions.map((item) => (
             <MenuItem
               key={item.action}
-              onClick={() => setAsked({ action: item.action, day: '', next: '' })}
+              onClick={() => setAsked({ action: item.action, day: '', next: '', seen: assessment })}
             >
               {item.label}…
             </MenuItem>
@@ -215,10 +250,8 @@ export function BeliefMenu({
           <ConfirmChange
             assessment={assessment}
             asking={asking}
-            day={asked!.day}
-            onDay={(day) => setAsked({ ...asked!, day })}
-            next={asked!.next}
-            onNext={(next) => setAsked({ ...asked!, next })}
+            asked={asked!}
+            onAsked={setAsked}
             onDone={() => setAsked(undefined)}
           />
         )}
