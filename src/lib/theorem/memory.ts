@@ -218,6 +218,8 @@ export interface SourcePreviewResponse {
 
 export interface PreviewReading {
   done: boolean
+  /** Nobody asked for a while, so the server read no further. */
+  stopped?: boolean
   filesRead: number
   filesTotal: number
   bytesRead: number
@@ -240,6 +242,8 @@ export interface SourceConnectRequest {
   grants: SourceGrants
   keepUpToDate: boolean
   excludedItems?: string[]
+  /** Connects a preview that was not read to its end. */
+  acceptUnchecked?: true
   retention: string
 }
 
@@ -408,9 +412,10 @@ async function onNode<T>(
   node: PairedNode,
   path: string,
   body?: unknown,
+  method = body === undefined ? 'GET' : 'POST',
 ): Promise<T> {
   const response = await fetch(`${node.url}${path}`, {
-    method: body === undefined ? 'GET' : 'POST',
+    method,
     headers: {
       Accept: 'application/json',
       Authorization: `Bearer ${node.token}`,
@@ -453,6 +458,16 @@ export const getSourcePreview = (previewId: string, node?: PairedNode) =>
         `${PREVIEW}/${encodeURIComponent(previewId)}`,
       )
     : previewById(previewId)
+
+/** Stops the reading and forgets what it found. */
+export const cancelSourcePreview = (previewId: string, node?: PairedNode) => {
+  const path = `${PREVIEW}/${encodeURIComponent(previewId)}`
+  return node
+    ? onNode<unknown>(node, path, undefined, 'DELETE')
+    : memoryMutate((headers) =>
+        memoryJson<unknown>(path, { method: 'DELETE', headers }),
+      )
+}
 
 const connectHere = postIdempotentRoute<
   SourceConnectRequest,

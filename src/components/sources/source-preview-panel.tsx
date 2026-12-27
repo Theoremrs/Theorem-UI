@@ -20,7 +20,8 @@ function CheckedLine({ preview }: { preview: SourcePreviewResponse }) {
     ? 'Not checked for work that is not coding.'
     : checked.notJudged > 0
       ? `${checked.notJudged} ${checked.notJudged === 1 ? 'item was' : 'items were'} not checked for work that is not coding.`
-      : preview.mixedContentWarnings.length === 0
+      : preview.mixedContentWarnings.length === 0 &&
+          preview.reading?.done !== false
         ? 'Nothing outside coding work was found.'
         : undefined
   return words ? <p className="text-ink-muted">{words}</p> : null
@@ -156,6 +157,7 @@ export function SourcePreviewPanel({
   onConnect,
   connecting,
   connectDisabled = false,
+  unchecked = false,
   connectBlockedReason,
   onCancel,
 }: {
@@ -169,6 +171,8 @@ export function SourcePreviewPanel({
   onConnect: () => void
   connecting: boolean
   connectDisabled?: boolean
+  /** Part of it was never read; connecting accepts that. */
+  unchecked?: boolean
   connectBlockedReason?: string
   onCancel: () => void
 }) {
@@ -191,9 +195,9 @@ export function SourcePreviewPanel({
       <PreviewFigures preview={preview} />
       {preview.reading?.done === false && (
         <p role="status" className="text-ink-muted">
-          Still reading: {preview.reading.filesRead} of{' '}
-          {preview.reading.filesTotal} files. What is shown is only part of it,
-          and connecting waits until it is done.
+          {preview.reading.stopped
+            ? `Reading stopped after ${preview.reading.filesRead} of ${preview.reading.filesTotal} files. What is shown is only part of it.`
+            : `Still reading: ${preview.reading.filesRead} of ${preview.reading.filesTotal} files. What is shown is only part of it, and connecting waits until it is done.`}
         </p>
       )}
 
@@ -243,7 +247,11 @@ export function SourcePreviewPanel({
             disabled={connecting || connectDisabled}
             onClick={onConnect}
           >
-            {connecting ? 'Connecting…' : 'Connect source'}
+            {connecting
+              ? 'Connecting…'
+              : unchecked
+                ? 'Connect without checking the rest'
+                : 'Connect source'}
           </Button>
         </div>
       </div>

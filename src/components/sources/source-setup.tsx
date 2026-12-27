@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils'
 import { uploadFile } from '@/lib/theorem/imports'
 import {
   connectSource,
+  cancelSourcePreview,
   getSourcePreview,
   previewSource,
 } from '@/lib/theorem/memory'
@@ -205,6 +206,10 @@ function SelectionFields({
     </div>
   )
 }
+
+/** The server's name for why it refused, when it gave one. */
+const errorCode = (error: unknown) =>
+  (error as { body?: { code?: unknown } } | null)?.body?.code
 
 function suggestedExclusions(res: SourcePreviewResponse): Set<string> {
   return new Set(
@@ -402,7 +407,7 @@ function useConnect({
   onConnected: (response: SourceConnectResponse) => void
 }) {
   return useMutation({
-    mutationFn: async () => {
+    mutationFn: async (acceptUnchecked: boolean) => {
       if (!preview) {
         throw new Error('Preview first, within the boundary chosen above.')
       }
@@ -415,6 +420,7 @@ function useConnect({
           grants: { ...grants, purposes: [...choice.defaultPurposes] },
           keepUpToDate,
           excludedItems: [...excluded],
+          ...(acceptUnchecked ? { acceptUnchecked: true as const } : {}),
           retention: 'standard',
         },
         node,
@@ -546,7 +552,9 @@ function useSetupRequests({
     },
   })
 
-  const reading = preview?.reading?.done === false
+  const unread = preview?.reading?.done === false
+  const stopped = unread && preview.reading?.stopped === true
+  const reading = unread && !stopped
   const followed = useQuery({
     queryKey: ['theorem', 'memory', 'source-preview', preview?.previewId],
     queryFn: () => getSourcePreview(preview!.previewId, transport.node),
@@ -595,6 +603,17 @@ function useSetupRequests({
     setPreview,
     connectGuard,
     reading,
+    stopped,
+    /** Leaves the preview, and tells the server not to read the rest of it. */
+    cancel: () => {
+      // A reading nobody follows stops by itself, so a lost DELETE costs little.
+      if (preview && unread)
+        void cancelSourcePreview(preview.previewId, transport.node).catch(
+          () => {},
+        )
+      setPreview(null)
+      connectMut.reset()
+    },
     readingError: reading ? followed.error : null,
     excluded,
     toggleExcluded: (itemRef: string) =>
@@ -614,6 +633,10 @@ function PreviewedSource({
   const { preview, connectMut, connectGuard, previewMut } = requests
   const error =
     previewMut.error ?? connectMut.error ?? requests.readingError
+  // Connecting what was not all checked is the person's to accept.
+  const unchecked =
+    requests.stopped ||
+    errorCode(connectMut.error) === 'preview_unfinished'
   return (
     <>
       {preview && (
@@ -624,11 +647,12 @@ function PreviewedSource({
           onToggleExclude={requests.toggleExcluded}
           keepUpToDate={requests.keepUpToDate}
           onKeepUpToDateChange={requests.setKeepUpToDate}
-          onConnect={() => connectMut.mutate()}
+          onConnect={() => connectMut.mutate(unchecked)}
+          unchecked={unchecked}
           connecting={connectMut.isPending}
           connectDisabled={connectGuard.blocked || requests.reading}
           connectBlockedReason={connectGuard.message}
-          onCancel={() => requests.setPreview(null)}
+          onCancel={requests.cancel}
         />
       )}
       {error && (

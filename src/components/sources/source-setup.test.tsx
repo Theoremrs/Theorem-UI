@@ -650,7 +650,7 @@ const readingPreview = (done: boolean, extra: object = {}) => ({
   adapter: 'claude-code',
   processingLocation: 'local',
   approxCounts: { sessions: done ? 9 : 2 },
-  reading: { done, filesRead: done ? 9 : 2, filesTotal: 9, bytesRead: 1, bytesTotal: 2 },
+  reading: { done, stopped: false, filesRead: done ? 9 : 2, filesTotal: 9, bytesRead: 1, bytesTotal: 2 },
   ...extra,
 })
 
@@ -701,4 +701,84 @@ test.each([
   await toRead(container)
   await click(buttonNamed(container, 'Preview source')!)
   await waitFor(() => container.textContent.includes(words))
+})
+
+const stoppedReading = {
+  reading: { done: false, stopped: true, filesRead: 2, filesTotal: 9, bytesRead: 1, bytesTotal: 2 },
+}
+
+/** A setup whose preview stands as given, and what was asked of the server. */
+async function previewed(
+  reply: object,
+  connect: (tries: number) => object | Response = () => ({
+    connection: source(),
+    initialRunId: 'run:1',
+  }),
+) {
+  let tries = 0
+  const seen = stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/sources/adapters')) return adapters(true)
+    if (url.pathname.endsWith('/sources')) return { sources: [] }
+    if (url.pathname.endsWith('/sources/preview')) return reply
+    if (url.pathname.endsWith('/sources/preview/pv%3A1'))
+      return { ...reply, cancelled: true }
+    if (url.pathname.endsWith('/connect')) return connect((tries += 1))
+    return undefined
+  })
+  const { container } = await mountAdding()
+  await waitFor(() => radio(container, 'Claude Code sessions'))
+  await toRead(container)
+  await click(buttonNamed(container, 'Preview source')!)
+  await waitFor(() => buttonNamed(container, 'Cancel'))
+  return { container, seen }
+}
+
+test('a reading that stopped says so, and connects only on accepting what was not checked', async () => {
+  const { container, seen } = await previewed(readingPreview(false, stoppedReading))
+  await waitFor(() => container.textContent.includes('Reading stopped after 2 of 9 files'))
+  expect(container.textContent).not.toContain('Still reading')
+  await click(buttonNamed(container, 'Connect without checking the rest')!)
+  await waitFor(() => pathIs(seen, '/connect').length === 1)
+  expect(pathIs(seen, '/connect')[0]!.body).toMatchObject({ acceptUnchecked: true })
+})
+
+test('a finished preview does not accept anything unchecked', async () => {
+  const { container, seen } = await previewed(readingPreview(true))
+  await click(buttonNamed(container, 'Connect source')!)
+  await waitFor(() => pathIs(seen, '/connect').length === 1)
+  expect(pathIs(seen, '/connect')[0]!.body).not.toHaveProperty('acceptUnchecked')
+})
+
+test('a connect refused as unfinished says how much, and lets the person accept it', async () => {
+  const { container, seen } = await previewed(readingPreview(true), (tries) =>
+    tries === 1
+      ? problem(409, '7 files have not been checked.', 'preview_unfinished')
+      : { connection: source(), initialRunId: 'run:1' },
+  )
+  await click(buttonNamed(container, 'Connect source')!)
+  await waitFor(() => container.textContent.includes('7 files have not been checked.'))
+  await click(buttonNamed(container, 'Connect without checking the rest')!)
+  await waitFor(() => pathIs(seen, '/connect').length === 2)
+  expect(pathIs(seen, '/connect')[1]!.body).toMatchObject({ acceptUnchecked: true })
+})
+
+test('cancelling a preview still being read tells the server to stop reading', async () => {
+  const { container, seen } = await previewed(readingPreview(false))
+  await click(buttonNamed(container, 'Cancel')!)
+  await waitFor(() =>
+    seen.some(
+      (r) => r.method === 'DELETE' && r.url.pathname.endsWith('/sources/preview/pv%3A1'),
+    ),
+  )
+})
+
+test('nothing is claimed absent from a list that is only partly read', async () => {
+  const { container } = await previewed(
+    readingPreview(false, {
+      ...stoppedReading,
+      mixedContentCheck: { looked: true, judged: 2, notJudged: 0, byLocalModel: true },
+    }),
+  )
+  await waitFor(() => container.textContent.includes('Reading stopped'))
+  expect(container.textContent).not.toContain('Nothing outside coding work was found.')
 })
