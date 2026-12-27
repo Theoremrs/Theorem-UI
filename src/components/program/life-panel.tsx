@@ -37,16 +37,14 @@ import {
 import type { MutationGuard, OwnerIdentity } from '@/lib/theorem/client'
 import { callTool, isMissingTool, NativeToolError } from '@/lib/theorem/native'
 import { theoremJson } from '@/lib/theorem/passthrough'
-import { useSessionOwner } from '@/lib/theorem/session-owner'
+import { readForOwner, useSessionOwner } from '@/lib/theorem/session-owner'
 import type { CurrentSessionOwner } from '@/lib/theorem/session-owner'
 import { Choice, Section, ToolError } from './section'
 
 const LIFE_CACHE_ROOTS = ['life', 'life-unsaved', 'life-mail-sync'] as const
 const LIFE_ACCOUNT_CHANGED = 'The signed-in account changed.'
-
-const isAccountChangedError = (error: unknown) =>
-  error instanceof SessionOwnerChangedError ||
-  error instanceof StaleRequestError
+const LIFE_SESSION_REFRESHED =
+  'Your sign-in refreshed while this request was starting. Try again.'
 
 const LifeOwnerContext = createContext<CurrentSessionOwner | null>(null)
 
@@ -64,9 +62,9 @@ function useLifeGuard(): MutationGuard {
       principalId: session.principalId,
       personKey: session.personKey,
     },
-    isCurrent: () => currentSessionOwner() === session.owner,
+    isCurrent: () => true,
     accountChangedMessage: LIFE_ACCOUNT_CHANGED,
-    staleMessage: LIFE_ACCOUNT_CHANGED,
+    staleMessage: LIFE_SESSION_REFRESHED,
   }
 }
 
@@ -208,6 +206,7 @@ function useLifeMutation<TArgs, TData = unknown>(
   done?: (args: TArgs) => void,
   // Names the call for `useIsMutating`, where rows each hold their own.
   mutationKey?: Array<string>,
+  networkMode?: 'online' | 'always',
 ) {
   const client = useQueryClient()
   const { owner } = useLifeOwner()
@@ -218,6 +217,7 @@ function useLifeMutation<TArgs, TData = unknown>(
   return useMutation({
     mutationKey,
     mutationFn: run,
+    networkMode,
     onSuccess: (_data, args) => {
       if (currentSessionOwner() !== owner) return
       for (const queryKey of keys) void client.invalidateQueries({ queryKey })
@@ -675,12 +675,10 @@ const savedMessagesText = (count: number) =>
 type MailSyncState = {
   runId: number
   running: boolean
-  stopping: boolean
   stopRequested: boolean
   aborted: boolean
   saved: number
   hasSavedCount: boolean
-  stoppedByUser: boolean
   note: string | null
   answer: SyncAnswer | null | undefined
   error: unknown
@@ -689,12 +687,10 @@ type MailSyncState = {
 const IDLE_MAIL_SYNC: MailSyncState = {
   runId: 0,
   running: false,
-  stopping: false,
   stopRequested: false,
   aborted: false,
   saved: 0,
   hasSavedCount: false,
-  stoppedByUser: false,
   note: null,
   answer: undefined,
   error: null,
@@ -838,7 +834,10 @@ async function checkBeforeNextBatch(
     })
     connections = fresh.connections
   } catch (error) {
-    if (isAccountChangedError(error)) {
+    if (
+      error instanceof SessionOwnerChangedError ||
+      (error instanceof StaleRequestError && currentSessionOwner() !== owner)
+    ) {
       return {
         ok: false,
         note: LIFE_ACCOUNT_CHANGED,
@@ -851,7 +850,19 @@ async function checkBeforeNextBatch(
   if (
     !canKeepSyncingConnection(currentConnection, startFingerprint, step === 0)
   ) {
-    return { ok: false, note: null }
+    const settingsChangedBeforeStart =
+      step === 0 &&
+      !!currentConnection &&
+      connectionFingerprint(currentConnection) !== startFingerprint &&
+      currentConnection.last_status !== 'disconnected' &&
+      currentConnection.last_status !== 'reconnect_required' &&
+      currentConnection.share_with_workspace === true
+    return {
+      ok: false,
+      note: settingsChangedBeforeStart
+        ? "This account's settings changed. Press Sync again."
+        : null,
+    }
   }
   return { ok: true }
 }
@@ -1056,8 +1067,10 @@ function SyncNotes({
   const cancelled = nonNegInt(answer?.cancelled)
   const hasAuthError = nonEmptyText(answer?.auth_error) !== null
   const running = progress?.running === true
+  const stopping = running && progress.stopRequested
+  const stoppedByUser = !running && progress?.stopRequested === true
   const statusLine = running
-    ? progress.stopping
+    ? stopping
       ? progress.hasSavedCount && progress.saved > 0
         ? `Stopping after this batch… ${savedMessagesText(progress.saved)} saved so far.`
         : 'Stopping after this batch…'
@@ -1066,7 +1079,7 @@ function SyncNotes({
         : 'Syncing…'
     : finishingEarlier
       ? 'Finishing an earlier sync…'
-      : progress?.stoppedByUser
+      : stoppedByUser
         ? progress.hasSavedCount && progress.saved > 0
           ? `Sync stopped. ${savedMessagesText(progress.saved)} saved.`
           : 'Sync stopped.'
@@ -1105,8 +1118,11 @@ function Inboxes() {
   })
   const connectors = useQuery({
     queryKey: lifeKey(owner, 'connectors'),
+    retry,
     queryFn: () =>
-      theoremJson<{ providers: Array<Connector> }>('/api/chat/v1/connectors'),
+      readForOwner(owner, () =>
+        theoremJson<{ providers: Array<Connector> }>('/api/chat/v1/connectors'),
+      ),
   })
   return (
     <Section title="Inboxes" Mark={Icon.Mail}>
@@ -1374,6 +1390,8 @@ function JmapAccounts() {
   const replaced = accounts.data?.connections.find(
     (row) => row.connection_id === name && row.last_status !== 'disconnected',
   )
+  const findKey = lifeKey(owner, 'jmap-find')
+  const connectKey = lifeKey(owner, 'jmap-connect')
   // Asking the host for its mailboxes is also what proves the host and token work.
   const find = useLifeMutation(
     () => {
@@ -1390,12 +1408,17 @@ function JmapAccounts() {
     },
     // Another window may have saved this host since the list was read.
     [lifeKey(owner, 'jmap')],
+    undefined,
+    findKey,
+    'always',
   )
   // How often each account was saved here. A new token is a new row, so what
   // the old one was answering is not said of it.
   const [saved, setSaved] = useState<Record<string, number>>({})
   const resetDraft = (change: Partial<typeof draft>) => {
     draftVersionRef.current += 1
+    pendingFindRef.current = null
+    pendingConnectRef.current = null
     setDraft((current) => ({ ...current, ...change }))
     setChosen([])
     setAgreed(false)
@@ -1413,7 +1436,6 @@ function JmapAccounts() {
     },
     [lifeKey(owner, 'jmap')],
     (submitted) => {
-      if (currentSessionOwner() !== owner) return
       setSaved((current) => ({
         ...current,
         [submitted.connectionId]: (current[submitted.connectionId] ?? 0) + 1,
@@ -1432,6 +1454,8 @@ function JmapAccounts() {
         resetDraft({ host_base: '', bearer_token: '' })
       }
     },
+    connectKey,
+    'always',
   )
   const edit = (change: Partial<typeof draft>) => {
     resetDraft(change)
@@ -1439,9 +1463,23 @@ function JmapAccounts() {
   }
   // An earlier refusal left standing would be read as this action's answer.
   const clearForm = () => {
+    pendingFindRef.current = null
+    pendingConnectRef.current = null
     clear(connect)
     if (find.isError) find.reset()
   }
+  const canSubmit = Boolean(
+    name &&
+    draft.bearer_token &&
+    !find.isPending &&
+    !connect.isPending &&
+    (!find.data ||
+      (!accounts.isFetching &&
+        !accounts.isError &&
+        chosen.length > 0 &&
+        agreed &&
+        (!replaced || replacing))),
+  )
   return (
     <Section title="Mail accounts">
       <ToolError error={accounts.error} />
@@ -1473,6 +1511,13 @@ function JmapAccounts() {
           className="flex flex-col gap-1.5"
           onSubmit={(event) => {
             event.preventDefault()
+            if (
+              !canSubmit ||
+              client.isMutating({ mutationKey: findKey }) > 0 ||
+              client.isMutating({ mutationKey: connectKey }) > 0
+            ) {
+              return
+            }
             if (!find.data) {
               pendingFindRef.current = {
                 host_base: draft.host_base,
@@ -1564,18 +1609,7 @@ function JmapAccounts() {
             variant="outline"
             type="submit"
             className="self-start"
-            disabled={
-              !name ||
-              !draft.bearer_token ||
-              find.isPending ||
-              connect.isPending ||
-              (find.data &&
-                (accounts.isFetching ||
-                  accounts.isError ||
-                  chosen.length === 0 ||
-                  !agreed ||
-                  (!!replaced && !replacing)))
-            }
+            disabled={!canSubmit}
           >
             {find.data ? 'Connect' : 'Find mailboxes'}
           </Button>
@@ -1610,8 +1644,7 @@ function MailRow({
       const runId = mailSync.read().runId + 1
       const runGuard: MutationGuard = {
         ...guard,
-        isCurrent: () =>
-          currentSessionOwner() === owner && mailSync.read().runId === runId,
+        isCurrent: () => mailSync.read().runId === runId,
       }
       let totalSaved = 0
       let hasSavedCount = false
@@ -1668,7 +1701,12 @@ function MailRow({
             ) {
               accountChanged = true
               stopNote = LIFE_ACCOUNT_CHANGED
-            } else if (!(error instanceof StaleRequestError)) {
+            } else if (
+              error instanceof StaleRequestError &&
+              (mailSync.read().runId !== runId || !mailSync.isOpen())
+            ) {
+              // Run was ended or replaced locally; stop quietly.
+            } else {
               runError = error
             }
             break
@@ -1709,10 +1747,8 @@ function MailRow({
             ? {
                 ...current,
                 running: false,
-                stopping: false,
                 saved: totalSaved,
                 hasSavedCount,
-                stoppedByUser: current.stopRequested,
                 note: stopNote,
                 answer: runError || stopNote ? undefined : lastAnswer,
                 error: runError,
@@ -1757,6 +1793,7 @@ function MailRow({
         ? 'The saved token can no longer be opened. Connect it again below to sync.'
         : null
   const activeProgress = off ? undefined : progress
+  const stopping = progress.running && progress.stopRequested
   const finishingEarlier = !why && !progress.running && rowSyncing
   const authError = nonEmptyText(activeProgress?.answer?.auth_error)
   return (
@@ -1792,16 +1829,14 @@ function MailRow({
         <Button
           size="xs"
           variant="outline"
-          disabled={progress.stopping}
+          disabled={stopping}
           onClick={() => {
             mailSync.update((current) =>
-              current.running
-                ? { ...current, stopRequested: true, stopping: true }
-                : current,
+              current.running ? { ...current, stopRequested: true } : current,
             )
           }}
         >
-          {progress.stopping ? 'Stopping…' : 'Stop'}
+          {stopping ? 'Stopping…' : 'Stop'}
         </Button>
       )}
       {!off && (

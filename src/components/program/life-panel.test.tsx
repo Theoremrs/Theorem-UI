@@ -2,6 +2,7 @@
 // It shows what the panel says for the answers given here, not what Theorem produces.
 import { afterEach, beforeAll, expect, test } from 'bun:test'
 import {
+  onlineManager,
   QueryClient,
   QueryClientProvider,
   useQueryClient,
@@ -3767,4 +3768,381 @@ test('a batch 3 failure after two good batches shows both saved count and error 
   expect(row(c2, 'a')!.querySelector('[role="alert"]')?.textContent).toContain(
     'batch 3 failed',
   )
+})
+
+test('pageshow persisted re-verifies the account, external 401 drops the screen without looping, and connectors read is owner-checked (R2)', async () => {
+  const ALICE_KEY = `sha256:${'a'.repeat(64)}`
+  const BOB_KEY = `sha256:${'b'.repeat(64)}`
+  let who: 'alice' | 'bob' | 'signed-out' = 'alice'
+  let bootCalls = 0
+  const captured: { client?: QueryClient } = {}
+  function CaptureAndRefetch({ children }: { children: ReactNode }) {
+    const client = useQueryClient()
+    useEffect(() => {
+      captured.client = client
+    }, [client])
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => void client.invalidateQueries({ queryKey: ['life'] })}
+        >
+          Refetch life
+        </button>
+        {children}
+      </>
+    )
+  }
+  const container = await open(
+    {
+      life_gate_log: () => ({
+        entries: [
+          {
+            row_id: `r-${who}`,
+            decided_at: 'now',
+            title: `${who} arrival`,
+            route: { class: 'auto', kind: 'email', item_id: '1', evidence: {} },
+          },
+        ],
+      }),
+    },
+    {
+      Frame: CaptureAndRefetch,
+      routes: {
+        'GET /api/chat/v1/bootstrap': () => {
+          bootCalls += 1
+          if (who === 'signed-out') {
+            return problem(401, 'unauthorized', 'Sign in to continue.')
+          }
+          return {
+            schema: 'theorem.chat.bootstrap.v1',
+            tenantId: 't-shared',
+            csrfToken: `csrf-${who}`,
+            principalId: `${who}-cred`,
+            personKey: who === 'alice' ? ALICE_KEY : BOB_KEY,
+            projects: { items: [] },
+          }
+        },
+        'GET /api/chat/v1/connectors': () => ({
+          providers: [
+            {
+              provider: 'gmail',
+              status: 'connected',
+              account: { label: `${who}@example.com` },
+            },
+            {
+              provider: 'google_calendar',
+              status: 'not_connected',
+              account: null,
+            },
+          ],
+        }),
+      },
+    },
+  )
+
+  await says(container, 'alice arrival')
+  await says(container, 'alice@example.com')
+
+  who = 'bob'
+  await click(buttonNamed(container, 'Refetch life')!)
+  await says(container, 'The signed-in account changed.')
+  await says(container, 'bob@example.com')
+  expect(container.textContent).not.toContain('alice arrival')
+  expect(container.textContent).not.toContain('alice@example.com')
+
+  window.dispatchEvent(new Event('pagehide'))
+  who = 'alice'
+  const bfcacheEvent = Object.assign(new Event('pageshow'), { persisted: true })
+  await act(async () => {
+    window.dispatchEvent(bfcacheEvent)
+  })
+  await says(container, 'alice arrival')
+  await says(container, 'alice@example.com')
+  expect(container.textContent).not.toContain('bob@example.com')
+
+  who = 'signed-out'
+  const bootsBefore401 = bootCalls
+  await act(async () => {
+    await bootstrap(true).catch(() => undefined)
+  })
+  await says(container, 'Try again')
+  expect(container.textContent).not.toContain('alice arrival')
+  expect(container.textContent).not.toContain('alice@example.com')
+  expect(
+    captured
+      .client!.getQueryCache()
+      .getAll()
+      .filter((q) => JSON.stringify(q.queryKey).includes(ALICE_KEY)).length,
+  ).toBe(0)
+  await act(() => new Promise((done) => setTimeout(done, 40)))
+  expect(bootCalls - bootsBefore401).toBeLessThanOrEqual(3)
+})
+
+test('same-person re-login with personKey retries Connect on 403 after a focus refresh (R3)', async () => {
+  const ALICE_KEY = `sha256:${'d'.repeat(64)}`
+  let principal = 'alice-1'
+  let csrf = 'csrf-1'
+  let connectAttempts = 0
+  const firstConnect = held()
+  const container = await open(
+    {
+      jmap_mailboxes_discover: inbox,
+      jmap_connect: () => {
+        connectAttempts += 1
+        if (connectAttempts === 1) return firstConnect.tool()
+        return { connection: {} }
+      },
+    },
+    {
+      routes: {
+        'GET /api/chat/v1/bootstrap': () => ({
+          schema: 'theorem.chat.bootstrap.v1',
+          tenantId: 't-1',
+          csrfToken: csrf,
+          principalId: principal,
+          personKey: ALICE_KEY,
+          projects: { items: [] },
+        }),
+      },
+    },
+  )
+
+  const form = await mailForm(container)
+  await type(container, 'JMAP host', 'https://mail.example')
+  await type(container, 'API token', 'secret-token')
+  await click(buttonNamed(form, 'Find mailboxes')!)
+  await says(container, 'Inbox')
+  await tick(shareChoice(form)!)
+  await click(buttonNamed(form, 'Connect')!)
+  await waitFor(() => firstConnect.answers.length === 1)
+
+  principal = 'alice-2'
+  csrf = 'csrf-2'
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'))
+  })
+  await act(() => new Promise((done) => setTimeout(done, 30)))
+
+  await act(async () =>
+    firstConnect.answers[0]!(problem(403, 'csrf_invalid', 'stale csrf')),
+  )
+  await waitFor(
+    () =>
+      container.querySelector<HTMLInputElement>('[aria-label="API token"]')!
+        .value === '',
+  )
+  expect(connectAttempts).toBe(2)
+  expect(container.textContent).not.toContain('The signed-in account changed.')
+})
+
+test('JMAP form Enter cannot skip consent or double-submit Find, and offline cleared tokens are never sent (R4)', async () => {
+  const discover = held()
+  const connectPayloads: Array<Record<string, unknown>> = []
+  const container = await open({
+    jmap_connections: () => ({
+      connections: [mailAccount('mail-example', 'healthy')],
+    }),
+    jmap_mailboxes_discover: discover.tool,
+    jmap_connect: (args) => {
+      connectPayloads.push(args as Record<string, unknown>)
+      return { connection: {} }
+    },
+  })
+  const form = await mailForm(container)
+  await type(container, 'JMAP host', 'https://mail.example')
+  await type(container, 'API token', 'token-initial')
+
+  await act(async () => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
+  await waitFor(() => discover.answers.length === 1)
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(discover.answers.length).toBe(1)
+
+  await act(async () => discover.answers[0]!(inbox()))
+  await says(container, 'Inbox')
+
+  expect(buttonNamed(form, 'Connect')!.disabled).toBe(true)
+  await act(async () => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(connectPayloads).toHaveLength(0)
+
+  await tick(shareChoice(form)!)
+  expect(buttonNamed(form, 'Connect')!.disabled).toBe(true)
+  await act(async () => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(connectPayloads).toHaveLength(0)
+
+  const replaceBox = [...form.querySelectorAll('label')].find((label) =>
+    label.textContent.startsWith('Replace the account'),
+  )!
+  await tick(replaceBox)
+  expect(buttonNamed(form, 'Connect')!.disabled).toBe(false)
+  await act(async () => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
+  await waitFor(() => connectPayloads.length === 1)
+  expect(connectPayloads[0]?.share_with_workspace).toBe(true)
+
+  await type(container, 'JMAP host', 'https://offline.example')
+  await type(container, 'API token', 'cleared-secret')
+  const discoverBeforeOffline = discover.answers.length
+  try {
+    onlineManager.setOnline(false)
+    await click(buttonNamed(form, 'Find mailboxes')!)
+    await waitFor(() => discover.answers.length === discoverBeforeOffline + 1)
+    await act(async () =>
+      discover.answers[discoverBeforeOffline]!(
+        refused(503, 'offline failure')(),
+      ),
+    )
+    await says(container, 'offline failure')
+    await type(container, 'API token', '')
+    onlineManager.setOnline(true)
+    await act(() => new Promise((done) => setTimeout(done, 30)))
+    expect(discover.answers.length).toBe(discoverBeforeOffline + 1)
+  } finally {
+    onlineManager.setOnline(true)
+  }
+})
+
+test('batch 2 getting 403 after a same-person focus refresh retries and saves all messages (#291 R2)', async () => {
+  const ALICE_KEY = `sha256:${'e'.repeat(64)}`
+  let principal = 'alice-1'
+  let csrf = 'csrf-1'
+  const batch2 = held()
+  let syncCalls = 0
+  const container = await open(
+    {
+      jmap_connections: oneAccount,
+      jmap_sync: () => {
+        syncCalls += 1
+        if (syncCalls === 1) return { ingested: 10, more: true }
+        if (syncCalls === 2) return batch2.tool()
+        return { ingested: 15, more: false }
+      },
+    },
+    {
+      routes: {
+        'GET /api/chat/v1/bootstrap': () => ({
+          schema: 'theorem.chat.bootstrap.v1',
+          tenantId: 't-1',
+          csrfToken: csrf,
+          principalId: principal,
+          personKey: ALICE_KEY,
+          projects: { items: [] },
+        }),
+      },
+    },
+  )
+
+  await click(buttonNamed(await waitFor(() => row(container, 'a')), 'Sync')!)
+  await waitFor(() => batch2.answers.length === 1)
+
+  // Same person rotates credential and focuses the tab while batch 2 is in flight.
+  principal = 'alice-2'
+  csrf = 'csrf-2'
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'))
+  })
+  await act(() => new Promise((done) => setTimeout(done, 30)))
+
+  // Batch 2 gets 403 -> retries once with fresh CSRF and finishes saving all 25 messages.
+  await act(async () =>
+    batch2.answers[0]!(problem(403, 'csrf_invalid', 'stale csrf')),
+  )
+  await says(container, '25 messages saved.')
+  await waitFor(() => !buttonNamed(row(container, 'a')!, 'Sync')!.disabled)
+  expect(syncCalls).toBe(3)
+  expect(row(container, 'a')!.querySelector('[role="alert"]')).toBeNull()
+})
+
+test('unexpected StaleRequestError is shown as the run error while local Connect superseding stays silent (#291 R2)', async () => {
+  const ALICE_KEY = `sha256:${'f'.repeat(64)}`
+  let holdRetryBootstrap = false
+  const retryGate = Promise.withResolvers<void>()
+  const retryEntered = Promise.withResolvers<void>()
+  const batch1 = held()
+  let bootCount = 0
+  const container = await open(
+    {
+      jmap_connections: oneAccount,
+      jmap_sync: batch1.tool,
+    },
+    {
+      routes: {
+        'GET /api/chat/v1/bootstrap': async () => {
+          bootCount += 1
+          const currentBoot = bootCount
+          if (holdRetryBootstrap) {
+            holdRetryBootstrap = false
+            retryEntered.resolve()
+            await retryGate.promise
+          }
+          return {
+            schema: 'theorem.chat.bootstrap.v1',
+            tenantId: 't-1',
+            csrfToken: `csrf-${currentBoot}`,
+            principalId: 'alice-1',
+            personKey: ALICE_KEY,
+            projects: { items: [] },
+          }
+        },
+      },
+    },
+  )
+
+  await syncAccount(container, batch1)
+  holdRetryBootstrap = true
+  // Trigger a 403 so mutate() calls bootstrap(true) for the retry, then supersede that bootstrap.
+  await act(async () =>
+    batch1.answers[0]!(problem(403, 'csrf_invalid', 'stale csrf')),
+  )
+  await retryEntered.promise
+  const superseding = bootstrap(true)
+  retryGate.resolve()
+  await superseding
+
+  await says(
+    container,
+    'Your sign-in refreshed while this request was starting. Try again.',
+  )
+  expect(
+    row(container, 'a')!.querySelector('[role="alert"]')?.textContent,
+  ).toContain(
+    'Your sign-in refreshed while this request was starting. Try again.',
+  )
+  expect(container.textContent).not.toContain('The signed-in account changed.')
+})
+
+test('settings changed before the first batch shows a short note and updates the row (#291 O2)', async () => {
+  let mailboxes = ['inbox']
+  let syncCalls = 0
+  const container = await open({
+    jmap_connections: () => ({
+      connections: [{ ...mailAccount('a', 'healthy'), mailbox_ids: mailboxes }],
+    }),
+    jmap_sync: () => {
+      syncCalls += 1
+      return { ingested: 4, more: false }
+    },
+  })
+  await waitFor(() => row(container, 'a'))
+
+  // Another tab changes mailboxes before the user presses Sync.
+  mailboxes = ['inbox', 'archive']
+  await click(buttonNamed(row(container, 'a')!, 'Sync')!)
+  await says(container, "This account's settings changed. Press Sync again.")
+  expect(syncCalls).toBe(0)
+
+  // Positive control: pressing Sync again with the refreshed settings succeeds.
+  await click(buttonNamed(row(container, 'a')!, 'Sync')!)
+  await says(container, '4 messages saved.')
+  expect(syncCalls).toBe(1)
 })

@@ -5,17 +5,18 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   bootstrap,
+  currentSessionOwner,
   isSignedOut,
   ownerOf,
+  SessionOwnerChangedError,
   subscribeSessionOwner,
+  theorem,
+  validPersonKey,
 } from './client'
 import type { OwnerIdentity } from './client'
 
 export { ownerOf } from './client'
 export type { OwnerIdentity } from './client'
-
-/** Valid `personKey` format (`sha256:` + 64 lowercase hex). */
-const PERSON_KEY = /^sha256:[0-9a-f]{64}$/
 
 export type CurrentSessionOwner = {
   owner: string
@@ -25,31 +26,57 @@ export type CurrentSessionOwner = {
 }
 
 /**
+ * One read for the person the screen was built for. Checks who is signed in
+ * before and after the read past the shared bootstrap cache so an answer for
+ * another account is neither dispatched nor cached.
+ */
+export async function readForOwner<T>(
+  owner: string,
+  read: () => Promise<T>,
+  onMismatch: () => Error = () =>
+    new SessionOwnerChangedError('The signed-in account changed.'),
+): Promise<T> {
+  const confirm = async () => {
+    const session = await theorem().session.bootstrap(
+      {},
+      { timeoutInSeconds: 30, maxRetries: 0 },
+    )
+    if (ownerOf(session) === owner) return
+    // Tells the screen, which moves to whoever is signed in now.
+    void bootstrap(true).catch(() => undefined)
+    throw onMismatch()
+  }
+  await confirm()
+  const answer = await read().catch(async (error: unknown) => {
+    await confirm()
+    throw error
+  })
+  await confirm()
+  return answer
+}
+
+/**
  * Who is signed in, asked again when the window is returned to: another tab may
  * have signed someone else in. A check that fails for any reason but a sign-out
  * keeps the last answer; every read and write asks again for itself. What was
  * cached under `cacheRoots` for a person who is no longer signed in is dropped.
  */
 export function useSessionOwner(cacheRoots: ReadonlyArray<string> = []) {
-  const [owner, setOwner] = useState<string>()
   const [session, setSession] = useState<CurrentSessionOwner>()
   const [error, setError] = useState<unknown>()
   const [switched, setSwitched] = useState(false)
+  const owner = session?.owner
   const seen = useRef<string>(undefined)
+  const checking = useRef(false)
   const adopt = useCallback((nextSession: OwnerIdentity) => {
     const next = ownerOf(nextSession)
     if (seen.current !== undefined && seen.current !== next) setSwitched(true)
     seen.current = next
-    setOwner(next)
     setSession({
       owner: next,
       tenantId: nextSession.tenantId ?? '',
       principalId: nextSession.principalId ?? '',
-      personKey:
-        typeof nextSession.personKey === 'string' &&
-        PERSON_KEY.test(nextSession.personKey)
-          ? nextSession.personKey
-          : undefined,
+      personKey: validPersonKey(nextSession.personKey),
     })
     setError(undefined)
   }, [])
@@ -68,8 +95,9 @@ export function useSessionOwner(cacheRoots: ReadonlyArray<string> = []) {
     }
     held.current = owner
   }, [client, owner])
-  const check = useCallback(
-    () =>
+  const check = useCallback(() => {
+    checking.current = true
+    return (
       bootstrap(true)
         // A newer check may have replaced this one; its answer is the one kept.
         .then(() => bootstrap())
@@ -77,28 +105,46 @@ export function useSessionOwner(cacheRoots: ReadonlyArray<string> = []) {
           (next) => adopt(next as OwnerIdentity),
           (failure: unknown) => {
             if (seen.current !== undefined && !isSignedOut(failure)) return
-            setOwner(undefined)
             setSession(undefined)
             setError(failure)
           },
-        ),
-    [adopt],
-  )
+        )
+        .finally(() => {
+          checking.current = false
+        })
+    )
+  }, [adopt])
   useEffect(() => {
     // Asked first, so the subscription cannot hand back an earlier answer.
     void check()
     const unsubscribe = subscribeSessionOwner((next) => {
-      if (next) adopt(next)
+      if (next) {
+        adopt(next)
+        return
+      }
+      // A 401 anywhere clears the shared owner; re-verify once without looping.
+      if (
+        !checking.current &&
+        held.current !== undefined &&
+        currentSessionOwner() === null
+      ) {
+        void check()
+      }
     })
     const returned = () => {
       if (document.visibilityState !== 'hidden') void check()
     }
+    const shown = (event: PageTransitionEvent) => {
+      if (event.persisted) void check()
+    }
     window.addEventListener('focus', returned)
     document.addEventListener('visibilitychange', returned)
+    window.addEventListener('pageshow', shown)
     return () => {
       unsubscribe()
       window.removeEventListener('focus', returned)
       document.removeEventListener('visibilitychange', returned)
+      window.removeEventListener('pageshow', shown)
     }
   }, [adopt, check])
   return { owner, session, error, switched, retry: check }

@@ -127,6 +127,11 @@ let activeSessionOwner: string | null = null
 /** A `personKey` as the engine writes one: `sha256:` and 64 lowercase hex. */
 const PERSON_KEY = /^sha256:[0-9a-f]{64}$/
 
+/** Returns `value` when it is a valid engine `personKey`, otherwise `undefined`. */
+export function validPersonKey(value: unknown): string | undefined {
+  return typeof value === 'string' && PERSON_KEY.test(value) ? value : undefined
+}
+
 export type OwnerIdentity = Partial<
   Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>
 > & {
@@ -145,15 +150,30 @@ export function ownerOf({
   principalId = '',
   personKey,
 }: OwnerIdentity) {
+  const key = validPersonKey(personKey)
   return JSON.stringify(
-    typeof personKey === 'string' && PERSON_KEY.test(personKey)
-      ? [tenantId, 'person', personKey]
-      : [tenantId, 'principal', principalId],
+    key ? [tenantId, 'person', key] : [tenantId, 'principal', principalId],
   )
 }
 
-export function sameSessionOwner(a: OwnerIdentity, b: OwnerIdentity): boolean {
-  return ownerOf(a) === ownerOf(b)
+/**
+ * Compares a live session against a `MutationGuard`'s expected owner. If the
+ * guard carries a valid `personKey`, both must resolve to the same `ownerOf`;
+ * otherwise tenant and principal must both match, preserving the exact contract
+ * for callers that do not track `personKey`.
+ */
+function matchesGuardOwner(
+  session: OwnerIdentity,
+  expected: MutationGuard['owner'],
+): boolean {
+  if (!expected.tenantId || !expected.principalId) return false
+  if (validPersonKey(expected.personKey)) {
+    return ownerOf(session) === ownerOf(expected)
+  }
+  return (
+    session.tenantId === expected.tenantId &&
+    session.principalId === expected.principalId
+  )
 }
 
 /** Comparable owner key for the active session, or null when unknown/signed out. */
@@ -303,12 +323,7 @@ export async function mutate<T>(
   }
   const dispatch = async (session: Theorem.Bootstrap) => {
     checkSession(session)
-    if (
-      guard &&
-      (!guard.owner.tenantId ||
-        !guard.owner.principalId ||
-        !sameSessionOwner(session, guard.owner))
-    ) {
+    if (guard && !matchesGuardOwner(session, guard.owner)) {
       throw new SessionOwnerChangedError(guard.accountChangedMessage)
     }
     return run({ 'X-CSRF-Token': session.csrfToken, 'Idempotency-Key': key })
@@ -318,7 +333,8 @@ export async function mutate<T>(
   const result = await dispatch(session).catch((error: unknown) => {
     // Only a refusal from the dispatch itself can trigger a retry.
     if (!hasStatus(error, 403)) throw error
-    checkSession(session)
+    if (verifiedSession || !guard) checkSession(session)
+    else checkCurrent()
     return bootstrap(true).then(dispatch)
   })
   checkCurrent()
@@ -328,7 +344,7 @@ export async function mutate<T>(
     // make the acknowledgment applicable to this view.
     const latest = await bootstrap()
     checkSession(latest)
-    if (!guard || !sameSessionOwner(latest, guard.owner)) {
+    if (!guard || !matchesGuardOwner(latest, guard.owner)) {
       throw new StaleRequestError(guard?.staleMessage)
     }
   }
