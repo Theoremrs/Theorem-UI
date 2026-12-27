@@ -15,10 +15,64 @@ import type {
   SideChat,
 } from './conversation'
 
+export type AgentSideChatStorage = Pick<
+  Storage,
+  'getItem' | 'setItem' | 'removeItem'
+> & {
+  readonly length?: number
+  key?: (index: number) => string | null
+}
+
+/** Per-account storage prefix for side chats opened by an agent in this browser. */
+export const AGENT_SIDE_CHATS_KEY_PREFIX = 'theorem.workbench.agentSideChats.1:'
+/** Maximum number of agent-opened side chat ids kept per account (newest first). */
+export const MAX_AGENT_SIDE_CHATS = 200
+
+const agentSideChatsKey = (account: string) =>
+  `${AGENT_SIDE_CHATS_KEY_PREFIX}${account}`
+
+const defaultBrowserStorage = (): AgentSideChatStorage | undefined => {
+  try {
+    return typeof globalThis.localStorage !== 'undefined'
+      ? globalThis.localStorage
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Drops the stored list of agent-opened side chats for one account (or all accounts when omitted). */
+export function clearAgentSideChats(
+  account?: string,
+  storage: AgentSideChatStorage | undefined = defaultBrowserStorage(),
+): void {
+  if (!storage) return
+  try {
+    if (account !== undefined) {
+      if (account) storage.removeItem(agentSideChatsKey(account))
+      return
+    }
+    if (typeof storage.length === 'number' && typeof storage.key === 'function') {
+      const keys: string[] = []
+      for (let i = 0; i < storage.length; i += 1) {
+        const k = storage.key(i)
+        if (k && k.startsWith(AGENT_SIDE_CHATS_KEY_PREFIX)) keys.push(k)
+      }
+      for (const k of keys) storage.removeItem(k)
+    }
+  } catch {
+    // Storage disabled or unavailable.
+  }
+}
+
 export interface ConversationPortOptions {
   conversation: Conversation
   /** The project the conversation belongs to: the wire names a conversation by project and thread. */
   project: string
+  /** Signed-in account id used to scope persisted agent-opened side chat marks in this browser. */
+  account?: string
+  /** Browser storage for per-account agent-opened side chat marks. Defaults to `localStorage`. */
+  storage?: AgentSideChatStorage
   /** Watches the side chats an agent run acted on; the page's one watch unless a test gives its own. */
   sessions?: SessionWatch
 }
@@ -62,6 +116,8 @@ const attachment = ({ id, name, contentType }: AttachmentRef) => ({
 export function createConversationPort({
   conversation,
   project,
+  account,
+  storage = defaultBrowserStorage(),
   sessions = sessionWatch,
 }: ConversationPortOptions): OwnerPort<Of<'conversation'>> & {
   /** The side chats open now: a side chat's id is the one `conversationSideOpened` gave. */
@@ -76,15 +132,87 @@ export function createConversationPort({
   canPickModel: boolean
   /** Adds pasted or dropped files to the draft, the way the file chooser's are added. */
   addFiles: Conversation['addFiles']
+  /** Drops this account's browser-stored agent side-chat marks on sign-out. */
+  clearStoredMarks: () => void
 } {
   /** Side chats by the id announced when they opened; that id never changes, whatever the thread behind it is called. */
   const sides = new Map<string, { chat: SideChat; stop: () => void }>()
   const mainId = () => conversation.snapshot().conversationId
   const listeners = new Set<(message: HostMessage) => void>()
+  /** Fallback in-memory list when no account or storage is available. */
+  let memoryAgentChats: string[] = []
+  const storageKey = account ? agentSideChatsKey(account) : undefined
+
+  const readAgentChats = (): string[] => {
+    if (!storageKey || !storage) return memoryAgentChats
+    try {
+      const raw = storage.getItem(storageKey)
+      if (!raw) return []
+      const parsed: unknown = JSON.parse(raw)
+      if (!Array.isArray(parsed)) return []
+      const seen = new Set<string>()
+      const valid: string[] = []
+      for (const entry of parsed) {
+        if (typeof entry === 'string' && entry.length > 0 && !seen.has(entry)) {
+          seen.add(entry)
+          valid.push(entry)
+          if (valid.length >= MAX_AGENT_SIDE_CHATS) break
+        }
+      }
+      return valid
+    } catch {
+      return []
+    }
+  }
+
+  const writeAgentChats = (ids: string[]) => {
+    const trimmed = ids.slice(0, MAX_AGENT_SIDE_CHATS)
+    memoryAgentChats = trimmed
+    if (!storageKey || !storage) return
+    try {
+      if (trimmed.length) storage.setItem(storageKey, JSON.stringify(trimmed))
+      else storage.removeItem(storageKey)
+    } catch {
+      // Storage disabled, full, or unavailable.
+    }
+  }
+
+  const hasAgentChat = (id: string | undefined): boolean =>
+    Boolean(id && readAgentChats().includes(id))
+
+  const recordAgentChat = (id: string | undefined) => {
+    if (!id) return
+    const next = [id, ...readAgentChats().filter((entry) => entry !== id)]
+    writeAgentChats(next)
+  }
+
+  const threadIdOfSide = (id: string): string | undefined =>
+    conversation.sideChats().find((entry) => entry.conversationId === id)
+      ?.threadId
+
+  const isAgentSideChat = (id: string): boolean => {
+    if (hasAgentChat(id)) return true
+    const stored = threadIdOfSide(id)
+    if (stored && hasAgentChat(stored)) {
+      recordAgentChat(id)
+      return true
+    }
+    return false
+  }
 
   /** A side chat's snapshot, named by its announced id and carrying its own revision sequence. */
-  const sideMessage = (id: string, snapshot: ConversationSnapshot) =>
-    snapshotMessage(project, { ...snapshot, conversationId: id })
+  const sideMessage = (id: string, snapshot: ConversationSnapshot) => {
+    const codingAgent = isAgentSideChat(id)
+    if (codingAgent) {
+      const stored = threadIdOfSide(id)
+      if (stored && !hasAgentChat(stored)) recordAgentChat(stored)
+    }
+    return snapshotMessage(project, {
+      ...snapshot,
+      conversationId: id,
+      codingAgent,
+    })
+  }
 
   const emit = (message: HostMessage) => {
     for (const listener of [...listeners]) listener(message)
@@ -97,6 +225,10 @@ export function createConversationPort({
     canAttach: conversation.canAttach,
     canPickModel: conversation.canPickModel,
     addFiles: (files) => conversation.addFiles(files),
+    clearStoredMarks: () => {
+      memoryAgentChats = []
+      if (account) clearAgentSideChats(account, storage)
+    },
 
     async perform(effect, requestId) {
       const thread = threadOf(effect.resource)
@@ -137,6 +269,16 @@ export function createConversationPort({
           if (done.outcome !== 'accepted') return reply(done)
           const chat = done.value
           const id = chat.conversationId
+          const openedByAgent =
+            effect.actor?.type === 'agent' && !effect.payload.reopen
+          const codingAgent =
+            openedByAgent ||
+            hasAgentChat(effect.payload.reopen) ||
+            hasAgentChat(id)
+          if (codingAgent) {
+            recordAgentChat(id)
+            recordAgentChat(threadIdOfSide(id))
+          }
           if (effect.actor?.type === 'agent')
             sessions.acted(id, effect.actor.runId, SIDE_CHAT)
           const stopSnapshots = chat.conversation.subscribe((snapshot) => {
@@ -160,7 +302,11 @@ export function createConversationPort({
           emit(sideMessage(id, chat.conversation.snapshot()))
           return {
             outcome: 'accepted',
-            value: { type: 'conversationSideOpened', conversationId: id },
+            value: {
+              type: 'conversationSideOpened',
+              conversationId: id,
+              ...(codingAgent ? { codingAgent: true } : {}),
+            },
           }
         }
         case 'conversationSideList':

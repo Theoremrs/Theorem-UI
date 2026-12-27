@@ -3,7 +3,12 @@ import { describe, expect, test } from 'bun:test'
 import type { Effect, HostMessage, ResourceRef } from '../wire'
 import { useRunInputs } from '@/lib/theorem/run-input-store'
 import { createConversation } from './conversation'
-import { createConversationPort } from './port'
+import {
+  AGENT_SIDE_CHATS_KEY_PREFIX,
+  MAX_AGENT_SIDE_CHATS,
+  clearAgentSideChats,
+  createConversationPort,
+} from './port'
 import { createSessionWatch } from '../agent/sessions'
 import type { SessionNotice } from '../agent/sessions'
 import {
@@ -834,5 +839,235 @@ describe('followed runs', () => {
     stub.messages = [assistant('m1', 'working', { runId: 'run-1' })]
     stub.emit()
     expect(followed(heard)).toEqual([[]])
+  })
+})
+
+describe('agent-opened side chat marks', () => {
+  function makeStorage() {
+    const data = new Map<string, string>()
+    return {
+      data,
+      get length() {
+        return data.size
+      },
+      key: (index: number) => [...data.keys()][index] ?? null,
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => void data.set(key, value),
+      removeItem: (key: string) => void data.delete(key),
+    }
+  }
+
+  function makePort(options: {
+    account?: string
+    storage?: ReturnType<typeof makeStorage>
+    session?: ReturnType<typeof createMemoryStorage>
+    nextId?: () => string
+    threadIdFor?: (id: string) => string | undefined
+  }) {
+    const stub = new StubRuntime()
+    let counter = 0
+    const conversation = createConversation({
+      runtime: stub.runtime,
+      services: {
+        answerApproval: async () => {},
+        sendInput: async () => undefined,
+      },
+      sideChats: {
+        open: async ({ reopen }) => {
+          counter += 1
+          const side = new StubRuntime()
+          const next = reopen ?? options.nextId?.() ?? `side-${counter}`
+          side.threadId = next
+          side.remoteId = next
+          return {
+            runtime: side.runtime,
+            threadId: () => options.threadIdFor?.(next) ?? next,
+            close: () => {},
+          }
+        },
+      },
+      workspaceId: 'w1',
+      storage: options.session ?? createMemoryStorage(),
+      schedule: (cb) => {
+        cb()
+        return () => {}
+      },
+    })
+    const port = createConversationPort({
+      conversation,
+      project: 'p1',
+      account: options.account,
+      storage: options.storage,
+    })
+    const heard: HostMessage[] = []
+    port.subscribe?.((msg) => heard.push(msg))
+    let reqId = 0
+    const openSide = (
+      payload: { scope?: 'fresh' | 'continued' | 'forked'; reopen?: string },
+      actor?: { type: 'agent'; runId: string },
+    ) =>
+      port.perform(
+        {
+          id: (reqId += 1),
+          resource: thread('remote-1'),
+          kind: 'conversationSideChat',
+          payload,
+          ...(actor ? { actor } : {}),
+        } as never,
+        `req-${reqId}`,
+      )
+    const closeSide = (id: string) =>
+      port.perform(
+        {
+          id: (reqId += 1),
+          resource: thread(id),
+          kind: 'conversationSideClose',
+        } as never,
+        `req-${reqId}`,
+      )
+    const lastSnapshotFor = (id: string) => {
+      const snaps = heard.filter(
+        (m): m is Extract<HostMessage, { type: 'conversationSnapshot' }> =>
+          m.type === 'conversationSnapshot' && m.conversationId === id,
+      )
+      return snaps.length
+        ? (JSON.parse(snaps.at(-1)!.snapshot) as { codingAgent?: boolean })
+        : undefined
+    }
+    return { port, heard, openSide, closeSide, lastSnapshotFor }
+  }
+
+  test('marks an agent-opened side chat, omits the mark for a person, and survives reload per account', async () => {
+    const storage = makeStorage()
+    const session = createMemoryStorage()
+    const agent = { type: 'agent' as const, runId: 'r1' }
+
+    const first = makePort({
+      account: 'acct-a',
+      storage,
+      session,
+      nextId: () => 'side-agent-1',
+    })
+    const openedAgent = await first.openSide({ scope: 'fresh' }, agent)
+    expect(openedAgent).toEqual({
+      outcome: 'accepted',
+      value: {
+        type: 'conversationSideOpened',
+        conversationId: 'side-agent-1',
+        codingAgent: true,
+      },
+    })
+    expect(first.lastSnapshotFor('side-agent-1')?.codingAgent).toBe(true)
+    await first.closeSide('side-agent-1')
+
+    const personSide = makePort({
+      account: 'acct-a',
+      storage,
+      session,
+      nextId: () => 'side-person-1',
+    })
+    const openedPerson = await personSide.openSide({ scope: 'fresh' })
+    expect(openedPerson).toEqual({
+      outcome: 'accepted',
+      value: {
+        type: 'conversationSideOpened',
+        conversationId: 'side-person-1',
+      },
+    })
+    expect(personSide.lastSnapshotFor('side-person-1')?.codingAgent).toBe(false)
+    await personSide.closeSide('side-person-1')
+
+    // Reload for the same account keeps the mark on reopen.
+    const reloaded = makePort({ account: 'acct-a', storage, session })
+    const reopenedAgent = await reloaded.openSide({ reopen: 'side-agent-1' })
+    expect(reopenedAgent).toEqual({
+      outcome: 'accepted',
+      value: {
+        type: 'conversationSideOpened',
+        conversationId: 'side-agent-1',
+        codingAgent: true,
+      },
+    })
+    expect(reloaded.lastSnapshotFor('side-agent-1')?.codingAgent).toBe(true)
+    await reloaded.closeSide('side-agent-1')
+
+    // Reopening a person's side chat (even as an agent) never marks it.
+    const reopenedPerson = await reloaded.openSide(
+      { reopen: 'side-person-1' },
+      agent,
+    )
+    expect(reopenedPerson).toEqual({
+      outcome: 'accepted',
+      value: {
+        type: 'conversationSideOpened',
+        conversationId: 'side-person-1',
+      },
+    })
+    expect(reloaded.lastSnapshotFor('side-person-1')?.codingAgent).toBe(false)
+
+    // Another account does not inherit acct-a's marks.
+    const otherAccount = makePort({ account: 'acct-b', storage, session })
+    const otherOpen = await otherAccount.openSide({ reopen: 'side-agent-1' })
+    expect(otherOpen).toEqual({
+      outcome: 'accepted',
+      value: {
+        type: 'conversationSideOpened',
+        conversationId: 'side-agent-1',
+      },
+    })
+    expect(otherAccount.lastSnapshotFor('side-agent-1')?.codingAgent).toBe(
+      false,
+    )
+    await otherAccount.closeSide('side-agent-1')
+
+    // Sign-out clears stored marks.
+    clearAgentSideChats(undefined, storage)
+    expect(storage.data.size).toBe(0)
+    const afterSignOut = makePort({ account: 'acct-a', storage, session })
+    const afterOpen = await afterSignOut.openSide({ reopen: 'side-agent-1' })
+    expect(afterOpen).toEqual({
+      outcome: 'accepted',
+      value: {
+        type: 'conversationSideOpened',
+        conversationId: 'side-agent-1',
+      },
+    })
+    expect(afterSignOut.lastSnapshotFor('side-agent-1')?.codingAgent).toBe(
+      false,
+    )
+  })
+
+  test('bounds the stored list to the newest 200 entries and tolerates broken storage', async () => {
+    const storage = makeStorage()
+    const key = `${AGENT_SIDE_CHATS_KEY_PREFIX}acct-c`
+    storage.setItem(key, '{not valid json')
+    const p = makePort({
+      account: 'acct-c',
+      storage,
+      nextId: () => 'unknown',
+    })
+    const agent = { type: 'agent' as const, runId: 'r1' }
+
+    let n = 0
+    const bounded = makePort({
+      account: 'acct-c',
+      storage,
+      nextId: () => `side-${(n += 1)}`,
+    })
+    // Broken value does not throw and treats a person-opened chat as unmarked.
+    const probe = await p.openSide({ scope: 'fresh' })
+    expect(probe).toEqual({
+      outcome: 'accepted',
+      value: { type: 'conversationSideOpened', conversationId: 'unknown' },
+    })
+    expect(p.lastSnapshotFor('unknown')?.codingAgent).toBe(false)
+
+    for (let i = 0; i < MAX_AGENT_SIDE_CHATS + 15; i += 1) {
+      await bounded.openSide({ scope: 'fresh' }, agent)
+    }
+    const stored = JSON.parse(storage.getItem(key)!) as string[]
+    expect(stored).toHaveLength(MAX_AGENT_SIDE_CHATS)
+    expect(stored[0]).toBe(`side-${MAX_AGENT_SIDE_CHATS + 15}`)
+    expect(stored).not.toContain('side-1')
   })
 })
