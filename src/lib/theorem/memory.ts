@@ -213,6 +213,8 @@ export interface SourcePreviewResponse {
     judged: number
     notJudged: number
     byLocalModel: boolean
+    /** Why a model on this machine that was asked answered about no session. */
+    couldNotCheck?: string
   }
 }
 

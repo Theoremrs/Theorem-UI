@@ -24,7 +24,7 @@ export const STARTING_CHOICES: readonly StartingChoiceMeta[] = [
     permits:
       'Coding tools, repositories, sessions, your instructions, edits and test results, to learn how you build.',
     leavesOut:
-      'General chats and a profile of your life. Personal material mixed in is marked so you can leave it out, and nothing is inferred from it.',
+      'General chats and a profile of your life. Before connecting you can leave out any listed session; personal material is marked where it could be checked.',
     defaultPurposes: ['coding_context', 'engineering_practices'],
   },
   {
