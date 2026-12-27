@@ -12,7 +12,12 @@ import { writeRunMemory } from '@/lib/patch/run-memory'
 import { createLocalHost } from '@/lib/patch/local-host'
 import { createPatchStore, PatchStoreContext } from '@/lib/patch/store'
 import type { PatchStore } from '@/lib/patch/store'
-import type { Patch, PendingProgramRun } from '@/lib/patch/types'
+import type {
+  Patch,
+  PatchRequest,
+  PatchResponse,
+  PendingProgramRun,
+} from '@/lib/patch/types'
 import { NodeProgramApproval } from './node-program-approval'
 import { PROGRAM_POLL, ProgramRunFollowers } from './program-run-follower'
 
@@ -528,5 +533,81 @@ describe('W1: an interrupted run is not a final failure', () => {
       () => store.getState().view?.status.gen?.freshness === 'current',
     )
     expect(adoptions(host)).toHaveLength(1)
+  })
+})
+
+describe('X4: a picture that could not be filed is tried again, a refusal is not', () => {
+  const slow = { ...PROGRAM_POLL }
+  afterEach(() => {
+    Object.assign(PROGRAM_POLL, slow)
+  })
+
+  async function mountFlaky(fail: (count: number) => PatchResponse | Error | undefined) {
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed(PATCH)
+    let adopts = 0
+    const send = async (request: PatchRequest): Promise<PatchResponse> => {
+      if (request.action === 'adopt_program_run') {
+        adopts += 1
+        const failure = fail(adopts)
+        if (failure instanceof Error) throw failure
+        if (failure) return failure
+      }
+      return host.send(request)
+    }
+    const store = createPatchStore({ send, pollMs: 0 })
+    stores.push(store)
+    await store.getState().load('p-follow')
+    store.getState().setPendingProgram('gen', RUNNING)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    await render(
+      <QueryClientProvider client={client}>
+        <PatchStoreContext.Provider value={store}>
+          <ProgramRunFollowers />
+        </PatchStoreContext.Provider>
+      </QueryClientProvider>,
+    )
+    return { store, adopts: () => adopts }
+  }
+
+  test('a failure of the host is tried again, spaced, until the picture is filed once', async () => {
+    PROGRAM_POLL.unread = 30
+    fakeFinishedRun()
+    const { store, adopts } = await mountFlaky((count) =>
+      count <= 2 ? new Error('503 Service Unavailable') : undefined,
+    )
+    await waitFor(
+      () => store.getState().view?.status.gen?.freshness === 'current',
+    )
+    expect(adopts()).toBe(3)
+    expect(store.getState().pendingPrograms.gen).toBeUndefined()
+    expect(store.getState().adoptErrors.gen).toBeUndefined()
+  })
+
+  test('after a few tries it stops and leaves the error for the card', async () => {
+    PROGRAM_POLL.unread = 20
+    fakeFinishedRun()
+    const { store, adopts } = await mountFlaky(() => new Error('503 Service Unavailable'))
+    await waitFor(() => adopts() >= 4)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const total = adopts()
+    expect(total).toBeLessThanOrEqual(5)
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(adopts()).toBe(total)
+    expect(store.getState().adoptErrors.gen).toMatch(/503/)
+    expect(store.getState().pendingPrograms.gen).toBeDefined()
+  })
+
+  test('a definite refusal of the host is not repeated', async () => {
+    PROGRAM_POLL.unread = 20
+    fakeFinishedRun()
+    const { store, adopts } = await mountFlaky(() => ({
+      result: 'refused',
+      code: 'stale_run',
+      message: 'That run is not this block\'s.',
+    }))
+    await waitFor(() => store.getState().adoptErrors.gen !== undefined)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(adopts()).toBe(1)
   })
 })

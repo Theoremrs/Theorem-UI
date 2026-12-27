@@ -23,6 +23,9 @@ import { startApprovedRun } from './start-program-run'
 /** Milliseconds between reads: while the run is live, and while no read has ever worked. */
 export const PROGRAM_POLL = { live: 1200, unread: 5000 }
 
+/** How many times a finished run's picture is filed before the card is left to say why not. */
+const ADOPT_TRIES = 4
+
 /**
  * The run a pending entry is about, and what the host says of it. A request not yet
  * approved has no run; anything past approval falls back to the program's last run.
@@ -116,7 +119,19 @@ function ProgramRunFollower({
     )
   }, [nodeId, pending, store])
 
-  // A finished run is filed on its block exactly once from here.
+  // A finished run is filed on its block from here, one attempt at a time. A failure of the host
+  // or the network is tried again, spaced, a few times: the run is paid for and the picture must
+  // not be left behind by one blip. A refusal of the host is final, and what is still wrong after
+  // the last try is left to the card (its error and Retry).
+  const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const gone = useRef(false)
+  useEffect(() => {
+    gone.current = false
+    return () => {
+      gone.current = true
+      clearTimeout(retry.current)
+    }
+  }, [])
   useEffect(() => {
     if (!runId || status !== 'finished' || tried.current === runId) return
     tried.current = runId
@@ -126,7 +141,23 @@ function ProgramRunFollower({
         .abandonProgramRun(nodeId, 'The run finished without a picture.')
       return
     }
-    void store.getState().adoptProgramRun(nodeId, runId, pending.programNodeId)
+    const attempt = async (made: number) => {
+      const view = await store
+        .getState()
+        .adoptProgramRun(nodeId, runId, pending.programNodeId)
+      if (view || gone.current) return
+      const held = store.getState()
+      // Nothing said: the canvas was loading or gone. An error said: refused is final.
+      const passing = held.adoptErrors[nodeId]
+        ? held.adoptRetryable[nodeId] !== false
+        : Boolean(held.pendingPrograms[nodeId])
+      if (!passing || made >= ADOPT_TRIES) return
+      retry.current = setTimeout(
+        () => void attempt(made + 1),
+        PROGRAM_POLL.unread,
+      )
+    }
+    void attempt(1)
   }, [
     nodeId,
     pending.programNodeId,

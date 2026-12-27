@@ -74,6 +74,11 @@ export type PatchState = {
   pendingPrograms: Record<string, PendingProgramRun>
   /** Why a finished run's picture could not be filed on its block, by node. */
   adoptErrors: Record<string, string>
+  /**
+   * Whether the failure in `adoptErrors` may pass: the host or the network failed (true), as
+   * against the host refusing this adoption outright (false, so asking again changes nothing).
+   */
+  adoptRetryable: Record<string, boolean>
   /** Why a run a grant already covered could not be started, by node. */
   startErrors: Record<string, string>
   /** The runs whose made pictures were kept on the canvas (`node:run`): kept once, not again. */
@@ -989,6 +994,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           lastRun: nextLastRun,
           outputHistory,
           adoptErrors: without(get().adoptErrors, nodeId),
+          adoptRetryable: without(get().adoptRetryable, nodeId),
           error: undefined,
         })
         adopt(view, 'write')
@@ -1009,6 +1015,10 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           set({
             error: describe(error),
             adoptErrors: { ...get().adoptErrors, [nodeId]: describe(error) },
+            adoptRetryable: {
+              ...get().adoptRetryable,
+              [nodeId]: !(error instanceof PatchRefused),
+            },
           })
         return undefined
       }
@@ -1022,6 +1032,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       lastRun: {},
       pendingPrograms: {},
       adoptErrors: {},
+      adoptRetryable: {},
       startErrors: {},
       keptRuns: {},
       outputHistory: {},
@@ -1056,6 +1067,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
               lastRun: {},
               pendingPrograms: {},
               adoptErrors: {},
+              adoptRetryable: {},
               startErrors: {},
               keptRuns: {},
               outputHistory: {},
@@ -1263,6 +1275,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
               : {}
             : {
                 adoptErrors: without(get().adoptErrors, nodeId),
+                adoptRetryable: without(get().adoptRetryable, nodeId),
                 startErrors: without(get().startErrors, nodeId),
                 // What it said ("Approve this image run") goes with the request.
                 ...(stale && readPendingProgramRun(stale.detail)
