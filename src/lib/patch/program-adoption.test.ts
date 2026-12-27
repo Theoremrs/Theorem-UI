@@ -78,7 +78,7 @@ describe('MG-P0-03: patch program_run pending state, adoption, recovery & pollin
     })
   })
 
-  test('captures pending program_run from NodeRun.detail, persists across reload, and continues downstream after adoption', async () => {
+  test('captures pending program_run from NodeRun.detail, persists across reload, and does not continue downstream on its own after adoption', async () => {
     const host = createLocalHost({ delayMs: 0 })
     host.seed(EDIT_PATCH)
     let interceptedRun = false
@@ -168,18 +168,19 @@ describe('MG-P0-03: patch program_run pending state, adoption, recovery & pollin
     await store2.getState().load('p-media')
 
     expect(store2.getState().pendingPrograms.edit?.proposalId).toBe('prop-42')
-    expect(store2.getState().pendingPrograms.edit?.continuationTargetId).toBe(
-      'downstream',
-    )
+    // X3: what was restored never carries on by itself. The run that was asked for in the earlier
+    // session is still collected, but the block after it is pressed again, not spent for.
+    expect(
+      store2.getState().pendingPrograms.edit?.continuationTargetId,
+    ).toBeUndefined()
 
-    // Adopting the completed program run clears pending state and continues downstream
+    // Adopting the completed program run clears pending state and stops there
     const adopted = await store2
       .getState()
       .adoptProgramRun('edit', 'prog-run-42')
     expect(adopted?.status.edit?.freshness).toBe('current')
     expect(store2.getState().pendingPrograms.edit).toBeUndefined()
 
-    // Downstream continuation run should have been triggered and settled
     await new Promise((resolve) => setTimeout(resolve, 25))
     const downstreamRuns = host.requests.filter(
       (req) =>
@@ -187,8 +188,10 @@ describe('MG-P0-03: patch program_run pending state, adoption, recovery & pollin
         req.target?.target === 'node' &&
         req.target.node_id === 'downstream',
     )
-    expect(downstreamRuns.length).toBeGreaterThanOrEqual(1)
-    expect(store2.getState().view?.status.downstream?.freshness).toBe('current')
+    expect(downstreamRuns).toHaveLength(0)
+    expect(store2.getState().view?.status.downstream?.freshness).not.toBe(
+      'current',
+    )
   })
 
   test('reconciles operation_not_running during run_status polling against get without showing a raw error', async () => {
