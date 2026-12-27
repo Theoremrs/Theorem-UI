@@ -170,8 +170,8 @@ test('E-07: a failed preview shows why', async () => {
   )
   const { container } = await mount()
   await click(buttonNamed(container, 'Preview')!)
-  await waitFor(() => container.querySelector('[role="alert"]'))
-  expect(container.textContent).toContain('Nothing to leave out')
+  // The unanswered sources list raises an alert of its own, sometimes first.
+  await waitFor(() => container.textContent.includes('Nothing to leave out'))
 })
 
 const open = async (
