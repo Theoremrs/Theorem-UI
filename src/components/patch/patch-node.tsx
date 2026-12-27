@@ -554,7 +554,7 @@ function StepFace({
   const lastRun = usePatch((state) => state.lastRun[nodeId])
   const pendingProgram = usePatch((state) => state.pendingPrograms[nodeId])
   const running = usePatch((state) => nodeId in state.running)
-  const runGoing = useRunGoing(nodeId)
+  const runGoing = useRunGoing(nodeId, spec?.effect)
   const queryClient = useContext(QueryClientContext)
   const diagnostics = usePatch((state) => state.view?.diagnostics)
   const wiring = useConnection((connection) => connection.inProgress)

@@ -298,6 +298,7 @@ export function CanvasContextHeader({
               (hasRunGoing(
                 { running: runningMap, pendingPrograms, starting },
                 singleSelected.id,
+                store.getState().specFor(singleSelected.op)?.effect,
               ) ? (
                 <Button
                   type="button"

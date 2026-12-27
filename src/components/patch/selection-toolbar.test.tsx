@@ -23,6 +23,7 @@ const PATCH: Patch = {
   nodes: [
     { id: 'src', op: 'input', label: 'Prompt', params: { items: ['A cabin'] } },
     { id: 'gen', op: 'demo.generate', label: 'Cabin art', params: { style: 'warm' } },
+    { id: 'cmp', op: 'compare', label: 'Compare' },
   ],
   wires: [
     { id: 'w1', from: { node: 'src' }, to: { node: 'gen', port: 'prompt' } },
@@ -170,6 +171,35 @@ describe('MG-P2-01: screen-space SelectionToolbar & BlockInspector', () => {
     const card = container.querySelector('[data-slot="node-program-approval"]')
     expect(card).not.toBeNull()
     expect(card!.textContent).toContain('Approve and run')
+  })
+
+  test('X8c: a pure block that is evaluating offers no Cancel run, a block that makes things does', async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed(PATCH)
+    const store = createPatchStore({ send: host.send, pollMs: 0 })
+    stores.push(store)
+    await store.getState().load('p-sel')
+    store.setState({ running: { cmp: 'run-1', gen: 'run-2' } })
+    const namesFor = async (id: string) => {
+      const { container } = await render(
+        <PatchStoreContext.Provider value={store}>
+          <SelectionToolbar
+            selectedIds={[id]}
+            inspectorOpen={false}
+            onToggleInspector={() => {}}
+            onDuplicate={() => {}}
+            onBranchOutput={() => {}}
+            onCombineOrCompare={() => {}}
+          />
+        </PatchStoreContext.Provider>,
+      )
+      return [...container.querySelectorAll('button')].map(
+        (b) => b.getAttribute('aria-label') ?? b.textContent.trim(),
+      )
+    }
+    expect(await namesFor('cmp')).not.toContain('Cancel run')
+    await cleanup()
+    expect(await namesFor('gen')).toContain('Cancel run')
   })
 
   test.each(['started', 'running', 'parked'] as const)(

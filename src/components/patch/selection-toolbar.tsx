@@ -63,7 +63,11 @@ export function SelectionToolbar({
   const hasOutput = single && Boolean(resultItems(statusMap?.[primary.id]))
 
   const going = selectedNodes.filter((node) =>
-    hasRunGoing({ running, pendingPrograms, starting }, node.id),
+    hasRunGoing(
+      { running, pendingPrograms, starting },
+      node.id,
+      store.getState().specFor(node.op)?.effect,
+    ),
   )
   const runSelected = (force: 'none' | 'target') => {
     for (const node of selectedNodes)

@@ -12,19 +12,29 @@ import { cancelRun, programKeys } from '@/lib/program/api'
 type RunState = Pick<PatchState, 'running' | 'pendingPrograms' | 'starting'>
 
 /** Does this block have a run going that Run would only repeat and pay for twice? */
-export const hasRunGoing = (state: RunState, nodeId: string) =>
-  nodeId in state.running ||
-  isLiveProgramRun(state.pendingPrograms[nodeId]) ||
-  // Approve, Grant & start or an auto-start is under way: its run is about to exist.
-  Boolean(state.starting[nodeId]) ||
-  isGrantedAndStarting(state.pendingPrograms[nodeId])
+export const hasRunGoing = (
+  state: RunState,
+  nodeId: string,
+  /** The block's effect, when the caller knows it: a `pure` block costs nothing and ends by itself. */
+  effect?: string,
+) =>
+  effect !== 'pure' &&
+  (nodeId in state.running ||
+    isLiveProgramRun(state.pendingPrograms[nodeId]) ||
+    // Approve, Grant & start or an auto-start is under way: its run is about to exist.
+    Boolean(state.starting[nodeId]) ||
+    isGrantedAndStarting(state.pendingPrograms[nodeId]))
 
 /** A request a grant covers: the follower is starting it, though no press is under way. */
-const isGrantedAndStarting = (pending: RunState['pendingPrograms'][string] | undefined) =>
-  pending?.state === 'awaiting_approval' && !pending.runId && pending.granted === true
+const isGrantedAndStarting = (
+  pending: RunState['pendingPrograms'][string] | undefined,
+) =>
+  pending?.state === 'awaiting_approval' &&
+  !pending.runId &&
+  pending.granted === true
 
-export const useRunGoing = (nodeId: string) =>
-  usePatch((state) => hasRunGoing(state, nodeId))
+export const useRunGoing = (nodeId: string, effect?: string) =>
+  usePatch((state) => hasRunGoing(state, nodeId, effect))
 
 /** Stop what a block is running: its media run if it has one, else its patch run. */
 export async function cancelBlockRun(

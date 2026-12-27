@@ -1071,6 +1071,27 @@ try {
       threeDState.controlsUpright,
     JSON.stringify({ ...threeDState, matrix: threeDState.matrix.slice(0, 48) }),
   )
+  // A free, automatic evaluation (Compare) that already shows Current must not still offer to
+  // cancel a run: either it is only passing through, or it is stuck. Say which.
+  const cancelStillOffered = () =>
+    page
+      .locator('[data-slot="selection-toolbar"]')
+      .getByRole('button', { name: /Cancel run/ })
+      .count()
+  const cancelSeenAt = Date.now()
+  let cancelGoneAfter = null
+  for (let waited = 0; waited < 10_000; waited += 250) {
+    if ((await cancelStillOffered()) === 0) {
+      cancelGoneAfter = Date.now() - cancelSeenAt
+      break
+    }
+    await page.waitForTimeout(250)
+  }
+  check(
+    'a block that shows Current does not keep offering Cancel run',
+    cancelGoneAfter !== null,
+    cancelGoneAfter === null ? 'Cancel run still offered after 10 s' : `gone after ${cancelGoneAfter} ms`,
+  )
   await shot(page, '06-3d-mode')
 
   // Tilted-ground double-click opens creation palette cleanly.
