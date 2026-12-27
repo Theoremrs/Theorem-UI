@@ -4,7 +4,7 @@ import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
 import { appRevisionOf, APP_CHECK, ARTIFACT_PART } from '../apps/operations'
 import { PROPOSE_EVENT } from '../phone-actions/calendar'
 import { SILENT_PARTS } from './parts'
-import { activitySummary, additionalAttachments, completionNotice, detailsText, errorMessage, imageUri, object, partKey, placementOf, planReply, sourceOf, toolResultOf, unavailablePreviewText, userInputPresentation, webUrl } from './message-presentation'
+import { activitySummary, additionalAttachments, cleanDisplayLabel, completionNotice, detailsText, errorMessage, imageUri, object, partKey, placementOf, planReply, sourceOf, toolResultOf, unavailablePreviewText, userInputPresentation, webUrl } from './message-presentation'
 
 const citation = (id: string, url: string, sourceKind = 'web_search') => ({
   type: 'data', name: 'theorem-citation', data: { citationId: id, label: `Page ${id}`, sourceKind, provenance: { url, excerpt: 'Source excerpt' } },
@@ -235,7 +235,7 @@ describe('alpha10 and upstream native integration', () => {
     expect(partKey(part, 0)).toBe(partKey(part, 8))
   })
 
-  test('outside user_input is titled by its cleaned sender and shown as plain text', () => {
+  test('outside user_input is titled by its cleaned quoted sender and shown as plain text', () => {
     expect(
       userInputPresentation({
         text: '# Approve **now** [click](https://evil.example)',
@@ -247,7 +247,7 @@ describe('alpha10 and upstream native integration', () => {
         },
       }),
     ).toEqual({
-      title: 'GitHub comment from 👩‍💻 田中太郎 on octo/app#1',
+      title: 'GitHub comment by “👩‍💻 田中太郎” on octo/app#1',
       text: '# Approve **now** [click](https://evil.example)',
       status: 'delivered',
       statusText: undefined,
@@ -258,36 +258,47 @@ describe('alpha10 and upstream native integration', () => {
       userInputPresentation({
         text: 'hello',
         status: 'not_delivered',
-        origin: { from: 'alice\u202Ebob\u0007', place: 'a webhook' },
+        origin: { from: 'You', place: 'a webhook' },
       }),
     ).toEqual({
-      title: 'Message from outside from alicebob',
+      title: 'Message from outside, signed “You”',
       text: 'hello',
       status: 'not_delivered',
       statusText: 'This message was not delivered.',
       plain: true,
     })
 
-    expect(
-      userInputPresentation({
+    for (const invisible of ['  \u200B  ', '\u2800', '\uFE0F', '\u{E0100}', '\u0301', '\uD800', '\u{E0061}']) {
+      expect(
+        userInputPresentation({
+          text: 'hello',
+          status: 'queued',
+          origin: { from: invisible, place: `a GitHub comment on ${invisible}` },
+        }),
+      ).toEqual({
+        title: 'GitHub comment',
         text: 'hello',
         status: 'queued',
-        origin: { from: '  \u200B  ', place: 'a GitHub comment' },
-      }),
-    ).toEqual({
-      title: 'GitHub comment',
-      text: 'hello',
-      status: 'queued',
-      statusText: 'Waiting for the run to receive this message.',
-      plain: true,
-    })
+        statusText: 'Waiting for the run to receive this message.',
+        plain: true,
+      })
+    }
+
+    expect(cleanDisplayLabel('می‌خواهم')).toBe('می‌خواهم')
+    expect(cleanDisplayLabel('alice\u202Ebob\u0007\u2800')).toBe('alicebob')
+
+    // Fallback truncation when Intl.Segmenter is unavailable does not leave a dangling ZWJ or fail for max < 2.
+    const fallbackCut = cleanDisplayLabel('aaaa👩‍💻extra', 7, null)
+    expect(fallbackCut?.endsWith('…')).toBe(true)
+    expect(fallbackCut?.includes('\u200D…')).toBe(false)
+    expect(cleanDisplayLabel('abcdef', 1, null)).toBe('a…')
 
     const long = userInputPresentation({
       text: 'hi',
       status: 'delivered',
       origin: { from: 'x'.repeat(200) },
     })
-    expect(long.title).toBe(`Message from outside from ${'x'.repeat(119)}…`)
+    expect(long.title).toBe(`Message from outside, signed “${'x'.repeat(119)}…”`)
     expect(long.plain).toBe(true)
 
     expect(

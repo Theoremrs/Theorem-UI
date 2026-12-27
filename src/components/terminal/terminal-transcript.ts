@@ -14,7 +14,10 @@ import {
 import type { CodePart, Open, Output, ProsePart, Token } from './terminal-code'
 import { approvalOutcome, readApproval } from '@/components/chat/theorem-parts'
 import { describeError } from '@/lib/theorem/client'
-import { outsideHeading } from '@/lib/theorem/outside-origin'
+import {
+  outsideHeading,
+  splitOutsideBodyLines,
+} from '@/lib/theorem/outside-origin'
 import { presentedViewSources } from '@/lib/generative/view-reference'
 
 export type Approval = {
@@ -128,6 +131,8 @@ function toolSummary(args: Record<string, unknown>, argsText: string) {
   return (typeof first === 'string' ? first : argsText).replace(/\s+/g, ' ')
 }
 
+const MAX_OUTSIDE_LINES = 40
+
 /**
  * The thread as the terminal draws it, plus the run's pending approval.
  * `references` names what the next turn carries, shown over the prompt.
@@ -176,13 +181,28 @@ export function snapshotOf(
                 ? 'not delivered'
                 : 'queued'
           const header = note ? `${heading} · ${note}` : heading
+          const bar: Token = { t: '│ ', c: 'comment' }
+          const bodyLines = splitOutsideBodyLines(input.text)
+          const shown = bodyLines.slice(0, MAX_OUTSIDE_LINES)
+          const remaining = bodyLines.length - shown.length
           return [
             {
               type: 'code',
               lang: '',
               lines: [
-                [{ t: header, c: 'comment' }],
-                ...input.text.split(/\r?\n/).map((line) => [{ t: line }]),
+                [bar, { t: header, c: 'comment' }],
+                ...shown.map((line) => [bar, { t: line, c: 'comment' }]),
+                ...(remaining > 0
+                  ? [
+                      [
+                        bar,
+                        {
+                          t: `… ${remaining} more ${remaining === 1 ? 'line' : 'lines'}`,
+                          c: 'comment',
+                        },
+                      ],
+                    ]
+                  : []),
               ],
             },
           ]

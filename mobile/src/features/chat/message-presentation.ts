@@ -177,27 +177,73 @@ export function completionNotice(data: unknown): string | undefined {
   return reason && labels[reason] ? string(value.detail) ?? labels[reason] : undefined
 }
 
-const OUTSIDE_CONTROL_OR_INVISIBLE =
-  /[\p{Cc}\p{Cs}]|\u034F|\u115F|\u1160|\u17B4|\u17B5|\u180E|\u3164|\uFFA0|(?!\u200D)\p{Cf}|(?<!\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)\u200D|\u200D(?!\p{Extended_Pictographic})/gu
+const OUTSIDE_COMPLEX_SCRIPT =
+  /[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Myanmar}\p{Script=Khmer}]/u
+
+const OUTSIDE_ALWAYS_STRIP =
+  /[\p{Cc}\p{Cs}]|[\u{E0000}-\u{E007F}]|\u034F|\u115F|\u1160|\u17B4|\u17B5|\u180E|\u2800|\u3164|\uFFA0|(?!\u200C|\u200D)\p{Cf}/gu
+
+const OUTSIDE_EMOJI_BEFORE_ZWJ = /\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?$/u
+const OUTSIDE_EMOJI_AFTER_ZWJ = /^\p{Extended_Pictographic}/u
+const OUTSIDE_VISIBLE_BASE = /[^\s\p{Mn}\p{Me}\u2800]/u
+const TRAILING_INCOMPLETE_JOIN = /(?:\u200D|\u200C|\uFE0F|\p{Emoji_Modifier}|\p{Mn}|\p{Me})+$/u
 
 const OUTSIDE_GRAPHEMES =
   typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
     ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
     : undefined
 
-function cleanOutsideLabel(value: unknown, max = 120): string | undefined {
+function stripDisallowedOutsideChars(text: string): string {
+  const stripped = text.replace(OUTSIDE_ALWAYS_STRIP, '')
+  if (!stripped.includes('\u200C') && !stripped.includes('\u200D')) return stripped
+  const points = Array.from(stripped)
+  let out = ''
+  for (let i = 0; i < points.length; i++) {
+    const ch = points[i]!
+    if (ch !== '\u200C' && ch !== '\u200D') {
+      out += ch
+      continue
+    }
+    const prev = points[i - 1] ?? ''
+    const next = points[i + 1] ?? ''
+    if (!prev || !next) continue
+    if (ch === '\u200D') {
+      const before = points.slice(Math.max(0, i - 2), i).join('')
+      if (
+        (OUTSIDE_EMOJI_BEFORE_ZWJ.test(before) && OUTSIDE_EMOJI_AFTER_ZWJ.test(next)) ||
+        (OUTSIDE_COMPLEX_SCRIPT.test(prev) && OUTSIDE_COMPLEX_SCRIPT.test(next))
+      ) {
+        out += ch
+      }
+      continue
+    }
+    if (OUTSIDE_COMPLEX_SCRIPT.test(prev) && OUTSIDE_COMPLEX_SCRIPT.test(next)) {
+      out += ch
+    }
+  }
+  return out
+}
+
+export function cleanDisplayLabel(
+  value: unknown,
+  max = 120,
+  segmenter: Intl.Segmenter | null | undefined = OUTSIDE_GRAPHEMES,
+): string | undefined {
   if (typeof value !== 'string') return undefined
-  const cleaned = value
-    .replace(/\s+/g, ' ')
-    .replace(OUTSIDE_CONTROL_OR_INVISIBLE, '')
+  const cleaned = stripDisallowedOutsideChars(value.replace(/\s+/g, ' '))
     .replace(/\s+/g, ' ')
     .trim()
-  if (!cleaned) return undefined
-  const graphemes = OUTSIDE_GRAPHEMES
-    ? [...OUTSIDE_GRAPHEMES.segment(cleaned)].map((entry) => entry.segment)
-    : Array.from(cleaned)
-  if (graphemes.length <= max) return cleaned
-  return `${graphemes.slice(0, max - 1).join('').trimEnd()}…`
+  if (!cleaned || !OUTSIDE_VISIBLE_BASE.test(cleaned)) return undefined
+  const limit = Math.max(2, max)
+  if (segmenter) {
+    const graphemes = [...segmenter.segment(cleaned)].map((entry) => entry.segment)
+    if (graphemes.length <= limit) return cleaned
+    return `${graphemes.slice(0, limit - 1).join('').trimEnd()}…`
+  }
+  const points = Array.from(cleaned)
+  if (points.length <= limit) return cleaned
+  const cut = points.slice(0, limit - 1).join('').replace(TRAILING_INCOMPLETE_JOIN, '').trimEnd()
+  return cut ? `${cut}…` : '…'
 }
 
 function outsideTitle(origin: unknown): string {
@@ -207,12 +253,15 @@ function outsideTitle(origin: unknown): string {
   const match = github
     ? /^a GitHub comment on ([^();]+?)(?:\s+\(([^;]*)\))?(?:;|$)/.exec(where)
     : null
-  const from = cleanOutsideLabel(source.from)
-  const item = match ? cleanOutsideLabel(match[1]) : undefined
-  let title = github ? 'GitHub comment' : 'Message from outside'
-  if (from) title += ` from ${from}`
-  if (item) title += ` on ${item}`
-  return title
+  const from = cleanDisplayLabel(source.from)
+  const item = match ? cleanDisplayLabel(match[1]) : undefined
+  if (github) {
+    let title = 'GitHub comment'
+    if (from) title += ` by “${from}”`
+    if (item) title += ` on ${item}`
+    return title
+  }
+  return from ? `Message from outside, signed “${from}”` : 'Message from outside'
 }
 
 export type UserInputPresentation = {

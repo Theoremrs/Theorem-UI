@@ -28,6 +28,7 @@ import type { FC, ReactNode } from 'react'
 import { ApprovalCard } from '@/components/assistant-ui/elements/approval-card'
 import type { ApprovalState } from '@/components/assistant-ui/elements/approval-card'
 import { CodeFile } from '@/components/assistant-ui/elements/code-file'
+import { ChatCollapsibleMessage } from '@/components/coss/chat/chat-collapsible-message'
 import {
   Collapsible,
   CollapsiblePanel,
@@ -1260,8 +1261,9 @@ const OutsideInput: FC<{
         {github ? 'GitHub comment' : 'Message from outside'}
         {from && (
           <>
-            {' from '}
+            {github ? ' by “' : ', signed “'}
             <bdi className="font-medium text-ink">{from}</bdi>
+            {'”'}
           </>
         )}
         {item && (
@@ -1282,12 +1284,20 @@ const OutsideInput: FC<{
           </>
         )}
       </p>
-      <p
-        dir="auto"
-        className={`overflow-hidden whitespace-pre-wrap break-words ${status === 'delivered' ? 'text-ink' : 'text-ink-muted'}`}
-      >
-        {text}
-      </p>
+      <ChatCollapsibleMessage
+        text={text}
+        side="incoming"
+        showMoreLabel="Show more"
+        showLessLabel="Show less"
+        renderText={(shown) => (
+          <p
+            dir="auto"
+            className={`overflow-hidden whitespace-pre-wrap break-words ${status === 'delivered' ? 'text-ink' : 'text-ink-muted'}`}
+          >
+            {shown}
+          </p>
+        )}
+      />
       {note && <p className="mt-1 text-xs text-ink-faint">{note}</p>}
     </div>
   )

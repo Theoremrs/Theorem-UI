@@ -7,7 +7,13 @@ import {
 } from '@assistant-ui/react'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { TheoremPartRenderers } from './theorem-parts'
-import { cleanup, render, waitFor } from '../../../test/blocks/render'
+import {
+  buttonNamed,
+  cleanup,
+  click,
+  render,
+  waitFor,
+} from '../../../test/blocks/render'
 
 afterEach(cleanup)
 
@@ -121,7 +127,7 @@ test('a GitHub comment names its author and item and links real GitHub item addr
     'https://github.com/octo/app/commit/a1b2c3d#commitcomment-5',
   ]) {
     const { box, heading, links } = await outside(github(url))
-    expect(heading).toBe('GitHub comment from hubot on octo/app#1')
+    expect(heading).toBe('GitHub comment by “hubot” on octo/app#1')
     expect(links).toEqual([url])
     expect(box.querySelector('a')?.className).toContain(
       'focus-visible:outline-2',
@@ -147,7 +153,7 @@ for (const address of [
 ]) {
   test(`an item with the address "${address}" is named without a link`, async () => {
     const { heading, links } = await outside(github(address))
-    expect(heading).toBe('GitHub comment from hubot on octo/app#1')
+    expect(heading).toBe('GitHub comment by “hubot” on octo/app#1')
     expect(links).toEqual([])
   })
 }
@@ -157,25 +163,33 @@ test('a GitHub comment without a parenthesized address still names its item', as
     from: 'hubot',
     place: 'a GitHub comment on app#1',
   })
-  expect(heading).toBe('GitHub comment from hubot on app#1')
+  expect(heading).toBe('GitHub comment by “hubot” on app#1')
   expect(links).toEqual([])
 })
 
 test('sender and item labels are cleaned, bounded, and never leave dangling clauses or empty links', async () => {
-  const blank = await outside({
-    from: '   \u200B  ',
-    place: 'a GitHub comment on    (https://github.com/octo/app/issues/1)',
-  })
-  expect(blank.heading).toBe('GitHub comment')
-  expect(blank.links).toEqual([])
-  await cleanup()
+  for (const blankVal of [
+    '   \u200B  ',
+    '\u2800',
+    '\uFE0F',
+    '\u{E0100}',
+    '\u0301',
+  ]) {
+    const blank = await outside({
+      from: blankVal,
+      place: `a GitHub comment on ${blankVal} (https://github.com/octo/app/issues/1)`,
+    })
+    expect(blank.heading).toBe('GitHub comment')
+    expect(blank.links).toEqual([])
+    await cleanup()
+  }
 
   const dirty = await outside({
     from: 'alice\u202Ebob\u0007\nnext',
     place:
       'a GitHub comment on octo/app#1\u202E (https://github.com/octo/app/issues/1)',
   })
-  expect(dirty.heading).toBe('GitHub comment from alicebob next on octo/app#1')
+  expect(dirty.heading).toBe('GitHub comment by “alicebob next” on octo/app#1')
   expect(dirty.links).toEqual(['https://github.com/octo/app/issues/1'])
   await cleanup()
 
@@ -183,7 +197,7 @@ test('sender and item labels are cleaned, bounded, and never leave dangling clau
     from: 'x'.repeat(5000),
     place: 'a GitHub comment',
   })
-  expect(long.heading).toBe(`GitHub comment from ${'x'.repeat(119)}…`)
+  expect(long.heading).toBe(`GitHub comment by “${'x'.repeat(119)}…”`)
   await cleanup()
 
   const intl = await outside({
@@ -191,7 +205,7 @@ test('sender and item labels are cleaned, bounded, and never leave dangling clau
     place:
       'a GitHub comment on أحمد/app#1 (https://github.com/octo/app/issues/1)',
   })
-  expect(intl.heading).toBe('GitHub comment from 👩‍💻 田中太郎 on أحمد/app#1')
+  expect(intl.heading).toBe('GitHub comment by “👩‍💻 田中太郎” on أحمد/app#1')
   expect(intl.links).toEqual(['https://github.com/octo/app/issues/1'])
 })
 
@@ -200,17 +214,44 @@ test('a GitHub comment that names no item still names its author', async () => {
     from: 'hubot',
     place: 'a GitHub comment',
   })
-  expect(heading).toBe('GitHub comment from hubot')
+  expect(heading).toBe('GitHub comment by “hubot”')
   expect(links).toEqual([])
 })
 
-test('an unknown source is a message from outside, with no link', async () => {
+test('an unknown source is a message from outside with a quoted name and no link', async () => {
   const { heading, links } = await outside({
-    from: 'Build bot',
+    from: 'You',
     place: 'a build report on app (https://github.com/octo/app)',
   })
-  expect(heading).toBe('Message from outside from Build bot')
+  expect(heading).toBe('Message from outside, signed “You”')
   expect(links).toEqual([])
+})
+
+test('a long outside message folds like the person’s own turns and expands as plain text', async () => {
+  const longBody = Array.from(
+    { length: 60 },
+    (_, i) =>
+      `Line ${i + 1}: **keep plain** [not a link](https://evil.example)`,
+  ).join('\n')
+  const { container } = await render(
+    <Harness
+      status="delivered"
+      extra={{
+        text: longBody,
+        origin: { from: 'hubot', place: 'a GitHub comment' },
+      }}
+    />,
+  )
+  const box = await waitFor(() =>
+    container.querySelector('[data-slot="theorem-outside-input"]'),
+  )
+  const showMore = buttonNamed(box, 'Show more')
+  expect(showMore).toBeDefined()
+  expect(box.querySelector('strong, a')).toBeNull()
+  await click(showMore!)
+  await waitFor(() => buttonNamed(box, 'Show less'))
+  expect(box.querySelector('strong, a')).toBeNull()
+  expect(box.textContent).toContain('Line 60:')
 })
 
 for (const origin of [{}, '', 'github', 0, false, [], { from: 5, place: 7 }]) {

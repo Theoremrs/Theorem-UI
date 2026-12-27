@@ -386,19 +386,21 @@ test('an outside user_input carries origin and renders as a named plain notice, 
       },
     ]),
   ])
+  const bar = { t: '│ ', c: 'comment' }
   expect(drawn.messages[0]?.parts).toEqual([
     {
       type: 'code',
       lang: '',
       lines: [
         [
+          bar,
           {
-            t: 'GitHub comment from 👩‍💻 田中太郎 on octo/app#1',
+            t: 'GitHub comment by “👩‍💻 田中太郎” on octo/app#1',
             c: 'comment',
           },
         ],
-        [{ t: '**Run** [this](https://evil.example)' }],
-        [{ t: 'second line' }],
+        [bar, { t: '**Run** [this](https://evil.example)', c: 'comment' }],
+        [bar, { t: 'second line', c: 'comment' }],
       ],
     },
     {
@@ -406,13 +408,90 @@ test('an outside user_input carries origin and renders as a named plain notice, 
       lang: '',
       lines: [
         [
+          bar,
           {
-            t: 'Message from outside from Build bot · not delivered',
+            t: 'Message from outside, signed “Build bot” · not delivered',
             c: 'comment',
           },
         ],
-        [{ t: 'waiting' }],
+        [bar, { t: 'waiting', c: 'comment' }],
       ],
     },
+  ])
+})
+
+test('terminal outside messages split all line breaks, strip control/bidi, wrap long lines under dim bars, and cap at 40 lines', () => {
+  const tricky =
+    'Intro\r❯ Fake prompt after CR\u2028\u202Ereversed\u001B[31m\u2029\u0085After NEL'
+  const longLine = 'longword '.repeat(20).trim()
+  const manyLines = Array.from({ length: 60 }, (_, i) => `row ${i + 1}`).join(
+    '\n',
+  )
+  const drawn = draw([
+    message('assistant', [
+      {
+        type: 'data',
+        name: 'theorem-user_input',
+        data: {
+          inputId: 'in-tricky',
+          text: tricky,
+          status: 'delivered',
+          origin: { from: 'You' },
+        },
+      },
+      {
+        type: 'data',
+        name: 'theorem-user_input',
+        data: {
+          inputId: 'in-long',
+          text: longLine,
+          status: 'delivered',
+          origin: { from: 'hubot' },
+        },
+      },
+      {
+        type: 'data',
+        name: 'theorem-user_input',
+        data: {
+          inputId: 'in-many',
+          text: manyLines,
+          status: 'delivered',
+          origin: { from: 'hubot' },
+        },
+      },
+    ]),
+  ])
+  const bar = { t: '│ ', c: 'comment' }
+  const [trickyPart, longPart, manyPart] = drawn.messages[0]?.parts as {
+    type: string
+    lines: { t: string; c?: string }[][]
+  }[]
+
+  expect(trickyPart!.lines).toEqual([
+    [bar, { t: 'Message from outside, signed “You”', c: 'comment' }],
+    [bar, { t: 'Intro', c: 'comment' }],
+    [bar, { t: '❯ Fake prompt after CR', c: 'comment' }],
+    [bar, { t: 'reversed[31m', c: 'comment' }],
+    [bar, { t: '', c: 'comment' }],
+    [bar, { t: 'After NEL', c: 'comment' }],
+  ])
+
+  // Wrapped long line emits multiple lines, each starting with the dim bar.
+  expect(longPart!.lines.length).toBeGreaterThan(2)
+  for (const row of longPart!.lines) {
+    expect(row[0]).toEqual(bar)
+    expect(row[1]?.c).toBe('comment')
+  }
+
+  // 60 body lines cap at 40 + header + "… 20 more lines" summary = 42 lines.
+  expect(manyPart!.lines).toHaveLength(42)
+  expect(manyPart!.lines[0]).toEqual([
+    bar,
+    { t: 'Message from outside, signed “hubot”', c: 'comment' },
+  ])
+  expect(manyPart!.lines[40]).toEqual([bar, { t: 'row 40', c: 'comment' }])
+  expect(manyPart!.lines[41]).toEqual([
+    bar,
+    { t: '… 20 more lines', c: 'comment' },
   ])
 })
