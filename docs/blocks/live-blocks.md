@@ -377,7 +377,11 @@ An `.html` file, or a folder with `index.html`, opens as an app.
   field typed into within 5 seconds of the swap shows its carried text at once
   without firing `input` while writes are held, and receives one `input` event
   once the hold ends so delayed or dirty-checked `input` saves still run (UI
-  computed from that field can lag up to ~1.5 seconds). Everything else the
+  computed from that field can lag up to ~1.5 seconds). An App that redraws its
+  fields (for example with `innerHTML`) while standing by, during the hold, or
+  in answer to an `input` event keeps that carried text, focus, selection, and
+  commit state as long as the redrawn field still matches uniquely and has not
+  been given another value by the App or edited by the person. Everything else the
   App holds, canvas and game state included, starts again unless it registers `theorem.handoff.registerExporter` and
   `registerAdopter` ([the contract agents read](../../src/lib/artifacts/capabilities/records.ts),
   `library:@theorem/ui`, section `revisions`).
