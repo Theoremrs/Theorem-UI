@@ -145,7 +145,6 @@ test('E-12: the change card in chat opens the belief by its issue even without a
   await click(buttonNamed(container, 'Open belief')!)
   await waitFor(() => buttonNamed(container, 'Used in'))
   expect(seen.some((r) => r.url.pathname.startsWith('/api/memory/v1/explain/'))).toBe(true)
-  expect(seen.some((r) => r.url.pathname === '/api/memory/v1/beliefs')).toBe(false)
 })
 
 test.each([

@@ -211,30 +211,45 @@ function AwaitingProcessor() {
   )
 }
 
+/** What a read of an issue's beliefs is asked by: its record field, else what it is about. */
+const askedBy = (now: BeliefAssessmentView) =>
+  now.crmFieldRef
+    ? { recordId: now.crmFieldRef.recordId, field: now.crmFieldRef.field }
+    : { subject: now.subjectId, predicate: now.predicate }
+
 /** The belief as it stood at the end of the chosen day. */
 function useAsOf(
   issueKey: string,
   { day, reading }: Open,
   now: BeliefAssessmentView | undefined,
 ) {
-  const ref = now?.crmFieldRef
   const cutoff = cutoffFor(day, reading)
   const then = useQuery({
     queryKey: ['theorem', 'memory', 'as-of', issueKey, cutoff],
-    queryFn: () =>
-      queryBeliefs({
-        ...(ref
-          ? { recordId: ref.recordId, field: ref.field }
-          : { subject: now!.subjectId, predicate: now!.predicate }),
-        ...cutoff,
-      }),
+    queryFn: () => queryBeliefs({ ...askedBy(now!), ...cutoff }),
     enabled: Boolean(day && now),
     retry: false,
   })
   return { then, cutoff }
 }
 
-/** The belief as it stands, or as it stood on the chosen day. */
+/** Every value accepted for the issue now, besides the one shown. */
+function useAlsoHeld(now: BeliefAssessmentView | undefined, day: string) {
+  const held = useQuery({
+    queryKey: ['theorem', 'memory', 'held', now?.issueKey],
+    queryFn: () => queryBeliefs(askedBy(now!)),
+    enabled: Boolean(!day && now),
+    retry: false,
+  })
+  return (
+    held.data?.beliefs?.filter(
+      (belief) =>
+        belief.issueKey === now?.issueKey &&
+        belief.assessmentId !== now.assessmentId,
+    ) ?? []
+  )
+}
+
 /** A day's answer, never replaced by today's; every value held is shown. */
 function readThen(issueKey: string, then: ReturnType<typeof useAsOf>['then']) {
   const [shown, ...others] =
@@ -256,11 +271,12 @@ function usePanelBelief(issueKey: string, asked: Open) {
     ? explained.data
     : question?.currentAssessment
   const { then, cutoff } = useAsOf(issueKey, asked, now)
+  const alsoHeld = useAlsoHeld(now, day)
   const read = day
     ? readThen(issueKey, then)
     : {
         shown: now,
-        others: [],
+        others: alsoHeld,
         error: explained.error,
         loading: !now && explained.isPending,
       }
@@ -319,6 +335,41 @@ function PanelNotices({
   )
 }
 
+/** The further values held for the same thing, each with what it rests on. */
+function OtherValues({
+  shown,
+  others,
+  day,
+}: {
+  shown: BeliefAssessmentView
+  others: readonly BeliefAssessmentView[]
+  day: string
+}) {
+  if (!others.length) return null
+  return (
+    <div className="flex flex-col gap-1.5 px-4 pb-3">
+      {/* A past day is read only, so nothing there is about to change. */}
+      {!day && (
+        <p className="text-xs text-ink-muted">
+          A change here affects {shown.displayValue}.
+        </p>
+      )}
+      <ul aria-label="Other values held" className="flex flex-col gap-1.5">
+        {others.map((other) => (
+          <li key={other.assessmentId} className="flex flex-col">
+            <span className="text-[13px] text-ink">
+              Also {other.displayValue}
+            </span>
+            <span className="text-xs text-ink-muted">
+              {sourceSentence(other)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 /** The value, or why there is none to show yet. */
 function Shown({ belief, day }: { belief: PanelBelief; day: string }) {
   const { shown, others, loading, error } = belief
@@ -326,18 +377,7 @@ function Shown({ belief, day }: { belief: PanelBelief; day: string }) {
     return (
       <>
         <Value assessment={shown} />
-        {others.length > 0 && (
-          <ul
-            aria-label="Other values held"
-            className="flex flex-col px-4 pb-3"
-          >
-            {others.map((other) => (
-              <li key={other.assessmentId} className="text-[13px] text-ink">
-                Also {other.displayValue}
-              </li>
-            ))}
-          </ul>
-        )}
+        <OtherValues shown={shown} others={others} day={day} />
       </>
     )
   if (loading)

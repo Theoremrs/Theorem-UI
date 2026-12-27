@@ -18,6 +18,7 @@
 //   POST /__standin/expire                        (every fork expires)
 //   POST /__standin/no-sources                    (an empty list: the first run)
 //   POST /__standin/reset                         (seed state, no failures)
+//   POST /__standin/second-value {"issueKey":"…","value":"…"}
 //   GET  /__standin/log
 import { createServer, request as forward } from 'node:http'
 import { createHash, randomUUID } from 'node:crypto'
@@ -356,6 +357,8 @@ function beliefs(query) {
       .filter((e) => (!knownAt || e.dates.lastChangedAt <= knownAt) && (!validOn || !e.dates.validFrom || e.dates.validFrom <= validOn))
       .at(-1)
   }).filter(Boolean)
+  // A predicate may hold several accepted values at once (/__standin/second-value).
+  for (const extra of state.alsoHeld ?? []) if (matching(extra)) found.push(extra)
   const filter = query.get('activityFilter')
   const record = query.get('recordId')
   const activity = state.activity.filter(
@@ -633,6 +636,10 @@ const read = async (req) => {
 function controlRoute(req, res, path, body) {
   if (path === '/__standin/reset') reset()
   else if (path === '/__standin/no-sources') state.sources = []
+  else if (path === '/__standin/second-value') {
+    const first = beliefByIssue(body.issueKey)
+    state.alsoHeld = [{ ...first, assessmentId: `assessment:${randomUUID().slice(0, 8)}`, value: body.value, displayValue: body.value, justifications: [{ id: 'just:also', ruleId: 'mention', status: 'active', premises: [{ evidenceId: 'ev:also', originFamily: 'note', sourceRef: 'note:1', speaker: 'Avery', occurredAt: daysAgo(3) }] }] }]
+  }
   else if (path === '/__standin/local') state.local = body.available !== false
   else if (path === '/__standin/expire') for (const fork of state.forks.values()) fork.expiresAt = daysAgo(1)
   else if (path === '/__standin/fail') failures.push({ times: 1, ...body })

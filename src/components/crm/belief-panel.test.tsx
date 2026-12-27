@@ -131,9 +131,15 @@ test('E-03 and E-04: "as of" a day asks for that day, says so, and History asks 
   await section(container, 'History')
   await enter(byLabel(container, 'As of')!, '2026-11-26')
   await waitFor(() => container.textContent.includes('Back to now'))
-  await waitFor(() => container.querySelector('h2')?.textContent === 'Wednesday, Dec 2')
+  await waitFor(
+    () => container.querySelector('h2')?.textContent === 'Wednesday, Dec 2',
+  )
   const knownAt = new Date('2026-11-26T23:59:59.999').toISOString()
-  const query = seen.find((r) => r.url.pathname === '/api/memory/v1/beliefs')!
+  const query = seen.find(
+    (r) =>
+      r.url.pathname === '/api/memory/v1/beliefs' &&
+      r.url.searchParams.has('validOn'),
+  )!
   expect(query.url.searchParams.get('knownAt')).toBe(knownAt)
   expect(query.url.searchParams.get('validOn')).toBe('2026-11-26')
   await waitFor(() =>
@@ -147,10 +153,12 @@ test('E-03 and E-04: "as of" a day asks for that day, says so, and History asks 
   expect(buttonNamed(container, 'Always wrong…')).toBeUndefined()
   expect(container.querySelector('[aria-label="More"]')).toBeNull()
   await click(buttonNamed(container, 'Back to now')!)
-  await waitFor(() => container.querySelector('h2')?.textContent === 'Friday, Dec 4')
+  await waitFor(
+    () => container.querySelector('h2')?.textContent === 'Friday, Dec 4',
+  )
 })
 
-test('E-03: a day with nothing known says so, and a failed day shows the failure, never today\'s value', async () => {
+test("E-03: a day with nothing known says so, and a failed day shows the failure, never today's value", async () => {
   let fails = false
   stubTheorem(({ url }) => {
     if (url.pathname.includes('/explain/')) return sampleAssessment()
@@ -171,8 +179,52 @@ test('E-03: a day with nothing known says so, and a failed day shows the failure
 
   fails = true
   await enter(byLabel(container, 'As of')!, '2026-11-02')
-  await waitFor(() => container.textContent.includes('Belief store unavailable'))
+  await waitFor(() =>
+    container.textContent.includes('Belief store unavailable'),
+  )
   expect(container.querySelector('h2')).toBeNull()
+})
+
+test('the present reading shows every accepted value, what each rests on, and which one a change affects', async () => {
+  const shown = sampleAssessment()
+  const second = sampleAssessment({
+    assessmentId: 'assessment:second',
+    value: 'Monday, Dec 7',
+    displayValue: 'Monday, Dec 7',
+    justifications: [
+      {
+        id: 'j2',
+        ruleId: 'rule',
+        status: 'active',
+        premises: [
+          {
+            evidenceId: 'e2',
+            originFamily: 'note',
+            sourceRef: 'note:2',
+            speaker: 'Avery',
+            occurredAt: '2026-11-25T10:00:00Z',
+          },
+        ],
+      },
+    ],
+  })
+  const seen = stubTheorem(({ url }) => {
+    if (url.pathname.includes('/explain/')) return shown
+    if (url.pathname === '/api/memory/v1/beliefs')
+      return { beliefs: [shown, second], activity: [], queryMeta: meta }
+    return undefined
+  })
+  const { container } = await open()
+  const others = await waitFor(() =>
+    container.querySelector('[aria-label="Other values held"]'),
+  )
+  expect(others.textContent).toContain('Monday, Dec 7')
+  expect(others.textContent).toContain('From your note on Nov 25, 2026')
+  expect(container.textContent).toContain(
+    'A change here affects Friday, Dec 4.',
+  )
+  const asked = seen.find((r) => r.url.pathname === '/api/memory/v1/beliefs')!
+  expect(asked.url.searchParams.get('knownAt')).toBeNull()
 })
 
 test('a failed History says why', async () => {
@@ -234,7 +286,6 @@ test('each thing in the menu says what it will do first, then sends it against t
   }
 })
 
-
 const asOfStubs = () =>
   stubTheorem(({ url }) => {
     if (url.pathname.includes('/explain/')) return sampleAssessment()
@@ -242,7 +293,10 @@ const asOfStubs = () =>
       return {
         beliefs: [
           sampleAssessment({ displayValue: 'Wednesday, Dec 2' }),
-          sampleAssessment({ assessmentId: 'assess:3', displayValue: 'Thursday, Dec 3' }),
+          sampleAssessment({
+            assessmentId: 'assess:3',
+            displayValue: 'Thursday, Dec 3',
+          }),
         ],
         activity: [],
         queryMeta: meta,
@@ -260,8 +314,12 @@ test('A8: the day is read as known then or as known now, and every active value 
   await enter(byLabel(container, 'As of')!, '2026-11-24')
   await waitFor(() => container.textContent.includes('Thursday, Dec 3'))
   expect(container.textContent).toContain('Wednesday, Dec 2')
-  const last = () => seen.filter((r) => r.url.pathname === '/api/memory/v1/beliefs').at(-1)!.url.searchParams
-  expect(last().get('knownAt')).toBe(new Date('2026-11-24T23:59:59.999').toISOString())
+  const last = () =>
+    seen.filter((r) => r.url.pathname === '/api/memory/v1/beliefs').at(-1)!.url
+      .searchParams
+  expect(last().get('knownAt')).toBe(
+    new Date('2026-11-24T23:59:59.999').toISOString(),
+  )
 
   await click(buttonNamed(container, 'What it knows now')!)
   await waitFor(() => last().get('knownAt') === null)
@@ -302,7 +360,9 @@ test('A10: a failed history can be tried again where it failed', async () => {
   const { container } = await open()
   await waitFor(() => buttonNamed(container, 'History'))
   await section(container, 'History')
-  await waitFor(() => container.textContent.includes('History store unavailable'))
+  await waitFor(() =>
+    container.textContent.includes('History store unavailable'),
+  )
   fails = false
   await click(buttonNamed(container, 'Try again')!)
   await waitFor(() => container.textContent.includes('Due date changed.'))
@@ -318,7 +378,9 @@ test('A10: a failed explanation can be tried again in the panel', async () => {
       : undefined,
   )
   const { container } = await open()
-  await waitFor(() => container.textContent.includes('Belief store unavailable'))
+  await waitFor(() =>
+    container.textContent.includes('Belief store unavailable'),
+  )
   fails = false
   await click(buttonNamed(container, 'Try again')!)
   await waitFor(() => container.textContent.includes('Friday, Dec 4'))
