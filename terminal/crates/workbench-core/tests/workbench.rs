@@ -5008,7 +5008,7 @@ fn an_agent_can_raise_the_delete_question_and_cannot_answer_it() {
     }
     // The person's Enter is what answers, so the fixture can delete.
     let mut m = asked();
-    agent(&mut m, delete());
+    action(&mut m, "picker.layout.delete");
     key(&mut m, Key::Enter, Mods::NONE);
     assert!(!kept(&mut m));
 }
