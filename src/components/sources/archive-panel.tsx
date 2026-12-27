@@ -189,18 +189,8 @@ function archiveProblem(error: unknown): string {
     : describeError(error)
 }
 
-/**
- * One preview, its confirmation and its restore, all of one file and one
- * passphrase. Any change to either starts again, and an answer for the old
- * ones shows nowhere.
- */
-function useRestore() {
-  const [generation, setGeneration] = useState(0)
-  const [passphrase, setPassphrase] = useState('')
-  const [confirmed, setConfirmed] = useState('')
-  const startAgain = () => setGeneration((n) => n + 1)
-  const file = useArchiveFile(startAgain)
-
+/** The check and the restore, and only the answers for this file and passphrase. */
+function useArchiveAnswers(generation: number) {
   const previewMut = useMutation({
     mutationFn: (asked: {
       generation: number
@@ -221,24 +211,43 @@ function useRestore() {
 
   const current = (asked: { generation: number } | undefined) =>
     asked?.generation === generation
-  const checking = previewMut.isPending && current(previewMut.variables)
-  const preview = current(previewMut.variables) ? previewMut.data : undefined
-  const restored = current(restoreMut.variables) ? restoreMut.data : undefined
+  return {
+    previewMut,
+    restoreMut,
+    checking: previewMut.isPending && current(previewMut.variables),
+    preview: current(previewMut.variables) ? previewMut.data : undefined,
+    restored: current(restoreMut.variables) ? restoreMut.data : undefined,
+    failed:
+      (current(previewMut.variables) ? previewMut.error : null) ??
+      (current(restoreMut.variables) ? restoreMut.error : null),
+  }
+}
+
+/**
+ * One preview, its confirmation and its restore, all of one file and one
+ * passphrase. Any change to either starts again, and an answer for the old
+ * ones shows nowhere.
+ */
+function useRestore() {
+  const [generation, setGeneration] = useState(0)
+  const [passphrase, setPassphrase] = useState('')
+  const [confirmed, setConfirmed] = useState('')
+  const startAgain = () => setGeneration((n) => n + 1)
+  const file = useArchiveFile(startAgain)
+
+  const answers = useArchiveAnswers(generation)
+  const { previewMut, restoreMut, preview, checking } = answers
   const confirmRemap = Boolean(preview) && confirmed === preview?.stagingId
-  const failed =
-    (current(previewMut.variables) ? previewMut.error : null) ??
-    (current(restoreMut.variables) ? restoreMut.error : null)
-  const error = file.readError ?? failed
 
   return {
     fileName: file.fileName,
     passphrase,
     checking,
     preview,
-    restored,
+    restored: answers.restored,
     confirmRemap,
     restoring: restoreMut.isPending,
-    error,
+    error: file.readError ?? answers.failed,
     canPreview: file.archiveBase64 !== '' && !checking && !restoreMut.isPending,
     chooseFile: file.chooseFile,
     changePassphrase: (next: string) => {

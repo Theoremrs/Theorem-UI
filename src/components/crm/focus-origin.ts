@@ -58,6 +58,15 @@ function heading(root: ParentNode, selector: string) {
   return node
 }
 
+/** The person has put the keyboard somewhere else since. */
+function movedOn(from: Element | null, ours: Element | undefined) {
+  const active = document.activeElement
+  return (
+    Boolean(active?.isConnected) &&
+    ![from, ours, document.body].includes(active)
+  )
+}
+
 /**
  * Focuses a control that may not be drawn or shown yet, and stays with it for a
  * moment, as a redraw may replace it; it stops once the person has moved on.
@@ -69,10 +78,8 @@ export function focusWhenShown(
   tries = 10,
   ours?: Element,
 ) {
-  const active = document.activeElement
   // They went somewhere since: nothing is taken from them.
-  if (active?.isConnected && ![from, ours, document.body].includes(active))
-    return
+  if (movedOn(from, ours)) return
   const node = target()
   node?.focus()
   const took = node && document.activeElement === node ? node : undefined

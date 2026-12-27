@@ -194,6 +194,23 @@ function compare(a: unknown, b: unknown) {
   })
 }
 
+/** The ids with a value in any of these records. */
+const valuedIn = (
+  ids: readonly string[],
+  records: readonly { values: Record<string, unknown> }[],
+) =>
+  new Set(
+    ids.filter((id) =>
+      records.some((record) => !isEmptyValue(record.values[id])),
+    ),
+  )
+
+/** The first id stays first; then those with a value, then the rest. */
+function valuedBefore(ids: readonly string[], valued: ReadonlySet<string>) {
+  const has = (id: string, at: number) => at === 0 || valued.has(id)
+  return [...ids.filter(has), ...ids.filter((id, at) => !has(id, at))]
+}
+
 /**
  * The default column order: fields with a value among the records first loaded,
  * then the empty ones. Settled on the first load, so an edit moves no column.
@@ -205,24 +222,12 @@ function useValuedFirst(
 ) {
   const [first, setFirst] = useState<{ key: string; valued: Set<string> }>()
   if (records?.length && first?.key !== key)
-    setFirst({
-      key,
-      valued: new Set(
-        ids.filter((id) =>
-          records.some((record) => !isEmptyValue(record.values[id])),
-        ),
-      ),
-    })
+    setFirst({ key, valued: valuedIn(ids, records) })
   const valued = first?.key === key ? first.valued : undefined
-  return useMemo(() => {
-    if (!valued) return [...ids]
-    const rank = (id: string, at: number) =>
-      at === 0 || valued.has(id) ? 0 : 1
-    return ids
-      .map((id, at) => ({ id, rank: rank(id, at) }))
-      .sort((a, b) => a.rank - b.rank)
-      .map((entry) => entry.id)
-  }, [ids, valued])
+  return useMemo(
+    () => (valued ? valuedBefore(ids, valued) : [...ids]),
+    [ids, valued],
+  )
 }
 
 /**
