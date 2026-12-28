@@ -385,19 +385,17 @@ check(
     cold.render.reusedFrames === 0,
   `scene ${cold.render.sceneDigest.slice(7, 19)}, frames ${cold.render.frameKeysDigest?.slice(7, 19)}, ${cold.render.reusedFrames} reused`,
 )
-// The frames, not the films: an encoder makes more of a rounding step than there is.
-// Blender draws with general GPU code until the code made for this scene is ready. On a busy
-// machine that can be the first frame after it starts, so a few of its pixels may be further off.
+// The frames, not the films: an encoder makes more of a rounding step than there is. Both
+// engines start at the same frame. A film that goes on after a stop may be further off.
 const pixels = cold.film.width * cold.film.height
-const [opening, ...rest] = drawnApart(drawn('home'), drawn('home-2'), pixels)
-const widest = Math.max(...rest.map((frame) => frame.most))
+const frames = drawnApart(drawn('home'), drawn('home-2'), pixels)
+const further = frames.flatMap(({ most, over }, at) =>
+  most > 1 ? [`frame ${at}: ${most} at most, ${over} of ${pixels} pixels over 1`] : [],
+)
 check(
-  'and no value of any pixel is more than one step of 255 away, but for a few in the first frame',
-  rest.length + 1 === cold.render.frames &&
-    widest <= 1 &&
-    opening.most <= 16 &&
-    opening.over <= pixels / 1000,
-  `${rest.length + 1} frames, ${widest} at most; in the first ${opening.most}, with ${opening.over} of ${pixels} pixels over 1`,
+  'and no value of any pixel of any frame is more than one step of 255 away',
+  frames.length === cold.render.frames && further.length === 0,
+  `${frames.length} frames${further.length ? `; ${further.join('; ')}` : ''}`,
 )
 check(
   'and its recording says the same places',
@@ -411,6 +409,6 @@ save('summary.json', {
   changed,
   moved,
   apart,
-  drawnApart: { opening, widest },
+  drawnApart: frames,
 })
 finish()
