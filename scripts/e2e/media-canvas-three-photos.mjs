@@ -226,6 +226,26 @@ async function renameNode(page, nodeLocator, newName) {
   await settle(page, 300)
 }
 
+/** One screenshot at the desktop size and one at a phone's, the window put back after. */
+async function shotAtTwoSizes(page, name) {
+  await shot(page, name)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await settle(page, 600)
+  await shot(page, `${name}-390`)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await settle(page, 600)
+}
+
+/** Press the canvas's Fit view control and show how the blocks sit above the message box. */
+async function shotFitView(page, name) {
+  const fit = page.getByRole('button', { name: /fit view/i }).first()
+  if (await fit.isVisible().catch(() => false)) {
+    await fit.click()
+    await settle(page, 800)
+  }
+  await shotAtTwoSizes(page, name)
+}
+
 /** How many programs the "Saved graphs" list holds: the same read the sidebar makes. */
 async function savedGraphCount(page) {
   const answer = await readTool(page, 'programmable_graph', { action: 'list' })
@@ -1071,26 +1091,44 @@ try {
       threeDState.controlsUpright,
     JSON.stringify({ ...threeDState, matrix: threeDState.matrix.slice(0, 48) }),
   )
-  // A free, automatic evaluation (Compare) that already shows Current must not still offer to
-  // cancel a run: either it is only passing through, or it is stuck. Say which.
-  const cancelStillOffered = () =>
-    page
-      .locator('[data-slot="selection-toolbar"]')
-      .getByRole('button', { name: /Cancel run/ })
-      .count()
-  const cancelSeenAt = Date.now()
-  let cancelGoneAfter = null
-  for (let waited = 0; waited < 10_000; waited += 250) {
-    if ((await cancelStillOffered()) === 0) {
-      cancelGoneAfter = Date.now() - cancelSeenAt
-      break
+  // A free, automatic evaluation (Compare) is not a run to cancel: Run it again and watch every
+  // change of the page for 2 s. Cancel run must not appear at any moment, not even briefly.
+  await page.evaluate(() => {
+    window.__cancelSeen = []
+    const look = () => {
+      for (const button of document.querySelectorAll('button')) {
+        if (/^\s*Cancel run\s*$/.test(button.textContent ?? '')) {
+          window.__cancelSeen.push(
+            button.closest('[data-slot]')?.getAttribute('data-slot') ?? 'page',
+          )
+        }
+      }
     }
-    await page.waitForTimeout(250)
+    window.__cancelWatch = new MutationObserver(look)
+    window.__cancelWatch.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true })
+    look()
+  })
+  let compareRunRequests = 0
+  const countRuns = (request) => {
+    if (request.method() === 'POST' && request.url().includes('/tools/patch/call') && /"action":"run"/.test(request.postData() ?? ''))
+      compareRunRequests += 1
   }
+  page.on('request', countRuns)
+  await page
+    .locator('[data-slot="selection-toolbar"]')
+    .getByRole('button', { name: /Run through block|Rerun/ })
+    .first()
+    .click()
+  await page.waitForTimeout(2000)
+  page.off('request', countRuns)
+  const cancelSeen = await page.evaluate(() => {
+    window.__cancelWatch.disconnect()
+    return window.__cancelSeen
+  })
   check(
-    'a block that shows Current does not keep offering Cancel run',
-    cancelGoneAfter !== null,
-    cancelGoneAfter === null ? 'Cancel run still offered after 10 s' : `gone after ${cancelGoneAfter} ms`,
+    'a free automatic evaluation (Compare) is run and never offers Cancel run',
+    compareRunRequests >= 1 && cancelSeen.length === 0,
+    `run requests=${compareRunRequests}, Cancel run seen in: ${JSON.stringify(cancelSeen)}`,
   )
   await shot(page, '06-3d-mode')
 
@@ -1652,7 +1690,7 @@ try {
   const farBlock = page.locator(`[data-slot="patch-node"][data-node-id="${smallEditId}"]`)
   const farTier = await farBlock.getAttribute('data-zoom-tier')
   const awaitingWords = await farBlock.locator('[data-slot="attention-label"]').innerText().catch(() => '')
-  await shot(page, '14d-far-zoom-awaiting-approval')
+  await shotAtTwoSizes(page, '14d-far-zoom-awaiting-approval')
   await zoomBack()
   provider.delayMs = 5_000
   await smallApproval.getByRole('button', { name: /Approve and run/i }).click()
@@ -1835,7 +1873,8 @@ try {
   const partialHasRetry = await partialCard.getByRole('button', { name: 'Try again' }).isVisible()
   const partialHasDismiss = await partialCard.getByRole('button', { name: 'Dismiss' }).isVisible()
   const partialMarkedDone = await editFlow.locator('.td-text [data-mark="done"]').count()
-  await shot(page, '14h-partial-batch-card')
+  await shotAtTwoSizes(page, '14h-partial-batch-card')
+  await shotFitView(page, '14h-fit-view')
   await partialCard.getByRole('button', { name: 'Keep the 2 pictures' }).click()
   await page.waitForFunction(
     (before) => document.querySelectorAll('[data-slot="patch-node"][data-face="input"]').length === before + 1,
