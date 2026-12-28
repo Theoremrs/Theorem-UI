@@ -176,13 +176,20 @@ describe('a replacement that does not report ready', () => {
     let refuse!: (outcome: { ok: false; reason: string }) => void
     const asked: Array<boolean> = []
     const next = view.begin(2, {
+      reopen: () => {
+        const fresh = view.begin(2, {
+          verifyReady: async (_signal, _active, options) => {
+            asked.push(options!.forced)
+            return { ok: false, reason: 'refused again' }
+          },
+        })
+        view.controller.openAnyway(fresh.generation)
+      },
       verifyReady: (_signal, _active, options) => {
         asked.push(options!.forced)
-        return options!.forced
-          ? Promise.resolve({ ok: false, reason: 'refused again' })
-          : new Promise((resolve) => {
-              refuse = resolve
-            })
+        return new Promise((resolve) => {
+          refuse = resolve
+        })
       },
     })
     view.controller.markConnected(next.slotId)
@@ -194,6 +201,7 @@ describe('a replacement that does not report ready', () => {
     refuse({ ok: false, reason: 'late' })
     await pause()
     expect(asked).toEqual([false, true])
+    expect(view.disposed).toEqual(['frame-2', 'frame-1'])
     expect(view.controller.active?.revision).toBe(2)
     expect(view.failures).toEqual([])
     view.controller.dispose()

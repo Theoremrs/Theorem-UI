@@ -442,28 +442,43 @@ for (const mode of [
         connected: Promise.resolve(rpcOver(port)),
       }) as unknown as FrameConnection
     let calls = 0
+    let camera = 1
+    const adopted: Array<unknown> = []
     serve<SandboxMethods, 'frame.export_state'>(
       old,
       'frame.export_state',
       () => ({
         hasExporter: true,
-        stateGeneration: 1,
-        state: { schema: 'world', payload: { deltaSeqWatermark: 1 } },
+        stateGeneration: camera,
+        state: {
+          schema: 'world',
+          payload: { camera, deltaSeqWatermark: camera },
+        },
       }),
     )
     serve<SandboxMethods, 'frame.state_generation'>(
       old,
       'frame.state_generation',
-      () => ({ stateGeneration: mode === 'unsupported' ? 1 : 2 }),
+      () => ({ stateGeneration: camera }),
     )
     if (mode !== 'unsupported')
       serve<SandboxMethods, 'frame.export_deltas_since'>(
         old,
         'frame.export_deltas_since',
-        () => [{ deltaId: 'd' }, { deltaId: 'e' }],
+        ({ sinceSeq }) =>
+          sinceSeq < camera ? [{ deltaId: 'd' }, { deltaId: 'e' }] : [],
       )
-    serve<SandboxMethods, 'frame.adopt_state'>(next, 'frame.adopt_state', () =>
-      mode === 'slow adopter' ? new Promise<never>(() => {}) : { ok: true },
+    serve<SandboxMethods, 'frame.adopt_state'>(
+      next,
+      'frame.adopt_state',
+      ({ snapshot }) => {
+        adopted.push(snapshot.payload.camera)
+        // The two journalled edits coincide with a camera move outside the journal.
+        if (mode !== 'unsupported') camera = 3
+        return mode === 'slow adopter'
+          ? new Promise<never>(() => {})
+          : { ok: true }
+      },
     )
     serve<SandboxMethods, 'frame.apply_deltas'>(
       next,
@@ -490,9 +505,11 @@ for (const mode of [
           ok: false,
           reason: 'Standby state adoption timed out.',
         })
+        expect(adopted).toHaveLength(1)
         expect(elapsed).toBeGreaterThanOrEqual(2900)
         expect(elapsed).toBeLessThan(4500)
       } else {
+        if (mode === 'confirmed') expect(adopted).toEqual([1, 3])
         expect(calls).toBe(mode === 'unsupported' ? 0 : 1)
         expect(result.ok).toBe(mode === 'confirmed' || mode === 'unsupported')
         if (mode === 'timeout') expect(elapsed).toBeLessThan(3000)
@@ -826,16 +843,7 @@ test('open anyway during a running check stops the stale check so the new frame 
   )
   const standby = '[data-slot=block-frame-standby] iframe'
   const v2 = await connectAppFrame(container, standby)
-  holdRestoreWrites(v2.rpc, () => v2Restoring)
-  serve<SandboxMethods, 'frame.restore_place'>(
-    v2.rpc,
-    'frame.restore_place',
-    () => {
-      v2Restores++
-      v2Restoring = true
-      return null
-    },
-  )
+  const abandoned = container.querySelector(standby)!
   await act(() =>
     call<PageMethods, 'frame.ready'>(v2.rpc, 'frame.ready', {
       hydrated: true,
@@ -849,6 +857,18 @@ test('open anyway during a running check stops the stale check so the new frame 
   await act(async () => {
     status!.stalled!.openAnyway()
   })
+  expect(abandoned.isConnected).toBe(false)
+  const fresh = await connectAppFrame(container, standby)
+  holdRestoreWrites(fresh.rpc, () => v2Restoring)
+  serve<SandboxMethods, 'frame.restore_place'>(
+    fresh.rpc,
+    'frame.restore_place',
+    () => {
+      v2Restores++
+      v2Restoring = true
+      return null
+    },
+  )
   await waitFor(() => status?.preparing === false)
   // Forced swap restored v2 once; simulate the person now using v2 (hold ended).
   expect(v2Restores).toBe(1)
@@ -861,7 +881,7 @@ test('open anyway during a running check stops the stale check so the new frame 
   expect(v2Restoring).toBe(false)
 
   // Later writes from the active v2 frame are saved cleanly.
-  await call<PageMethods, 'state.set'>(v2.rpc, 'state.set', {
+  await call<PageMethods, 'state.set'>(fresh.rpc, 'state.set', {
     name: 'recent',
     key: 'last',
     value: 'after open anyway',
@@ -870,4 +890,138 @@ test('open anyway during a running check stops the stale check so the new frame 
   expect(pushed.length).toBeGreaterThanOrEqual(1)
   v1.close()
   v2.close()
+  fresh.close()
 })
+
+for (const ending of [
+  'timeout',
+  'deadline',
+  'cancel',
+  'dispose',
+  'supersede',
+  'success',
+]) {
+  test(`opening during adoption isolates old callbacks through ${ending}`, async () => {
+    let status: SwapStatusSnapshot | undefined
+    const bridge = host()
+    const app = (rev: number, cancelled = false) => (
+      <BlockFrame
+        src={`https://blocks.test/v${rev}.html`}
+        host={bridge}
+        title="App"
+        doubleBuffer
+        stallAfterMs={10}
+        cancelled={cancelled}
+        onSwapStatus={(next) => {
+          status = next
+        }}
+      />
+    )
+    const { container, rerender, unmount } = await render(app(1))
+    const old = await resized(container, { height: 300 })
+    const standby = '[data-slot=block-frame-standby] iframe'
+    const active = '[data-slot=block-frame-active] iframe'
+    const first = container.querySelector(active)
+    const release = Promise.withResolvers<void>()
+    const blocked = Promise.withResolvers<void>()
+    const forced = Promise.withResolvers<void>()
+    const frames = [old]
+    try {
+      serve<SandboxMethods, 'frame.export_state'>(
+        old.rpc,
+        'frame.export_state',
+        () => ({
+          hasExporter: true,
+          stateGeneration: 1,
+          state: { schema: 'scene', payload: { pos: 1 } },
+        }),
+      )
+      serve<SandboxMethods, 'frame.state_generation'>(
+        old.rpc,
+        'frame.state_generation',
+        () => ({ stateGeneration: 1 }),
+      )
+      await rerender(app(2))
+      const original = container.querySelector<HTMLIFrameElement>(standby)!
+      const next = await connectAppFrame(container, standby)
+      frames.push(next)
+      serve<SandboxMethods, 'frame.adopt_state'>(
+        next.rpc,
+        'frame.adopt_state',
+        async () => {
+          blocked.resolve()
+          await release.promise
+          original.dataset.position = '1'
+          return { ok: true }
+        },
+      )
+      await act(() =>
+        call<PageMethods, 'frame.ready'>(next.rpc, 'frame.ready', {
+          hydrated: true,
+        }),
+      )
+      await blocked.promise
+      await waitFor(() => status?.stalled)
+      const start = performance.now()
+      await act(async () => status!.stalled!.openAnyway())
+      expect(original.isConnected).toBe(false)
+      const fresh = container.querySelector<HTMLIFrameElement>(standby)!
+      expect(fresh.src).toBe(original.src)
+      const replacement = await connectAppFrame(container, standby)
+      frames.push(replacement)
+      if (ending === 'deadline')
+        serve<SandboxMethods, 'frame.await_adopter'>(
+          replacement.rpc,
+          'frame.await_adopter',
+          async () => {
+            await new Promise((resolve) => setTimeout(resolve, 2200))
+            return { waited: true }
+          },
+        )
+      serve<SandboxMethods, 'frame.adopt_state'>(
+        replacement.rpc,
+        'frame.adopt_state',
+        async () => {
+          forced.resolve()
+          if (ending !== 'success') await release.promise
+          fresh.dataset.position = '1'
+          return { ok: true }
+        },
+      )
+      await forced.promise
+      if (ending === 'cancel') await rerender(app(2, true))
+      if (ending === 'dispose') await unmount()
+      if (ending === 'supersede') await rerender(app(3))
+      if (
+        ending === 'timeout' ||
+        ending === 'deadline' ||
+        ending === 'success'
+      ) {
+        await waitFor(() => status?.preparing === false, 5500)
+        if (ending === 'deadline')
+          expect(performance.now() - start).toBeLessThan(4900)
+        const shown = container.querySelector<HTMLIFrameElement>(active)!
+        expect(shown.src).toBe(original.src)
+        expect(shown === fresh).toBe(ending === 'success')
+        shown.dataset.position = '99'
+        release.resolve()
+        await waitFor(() => original.dataset.position === '1')
+        expect(shown.dataset.position).toBe('99')
+      } else {
+        release.resolve()
+        await waitFor(() => fresh.dataset.position === '1')
+        expect(fresh.isConnected).toBe(false)
+        expect(container.querySelector(active) === first).toBe(
+          ending !== 'dispose',
+        )
+        if (ending === 'supersede')
+          expect(
+            container.querySelector<HTMLIFrameElement>(standby)?.src,
+          ).toContain('v3.html')
+      }
+    } finally {
+      release.resolve()
+      for (const frame of frames) frame.close()
+    }
+  }, 10000)
+}

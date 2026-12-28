@@ -645,3 +645,16 @@ test('a draft cut off before its call takes no App a script made', () => {
 test('byte counts', () => {
   expect(byteCount(1536)).toBe('1.5 KB')
 })
+
+test('an untitled draft belongs to its own call even when another script saves an App', () => {
+  const draft = data({ callId: 'write1', streaming: false })
+  const own = call({ toolCallId: 'write1' })
+  const later = script({
+    toolCallId: 'script2',
+    providerCallId: 'script2',
+    result: {},
+  })
+  const saved = artifact('other', 'Tide table')
+  expect(stateOf([draft, own, later, saved], false)).toBe('unsaved')
+  expect(stateOf([draft, own, saved], false)).toBe('settled')
+})
