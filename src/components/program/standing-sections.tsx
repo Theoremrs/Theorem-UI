@@ -19,6 +19,8 @@ import {
   NumberFieldInput,
 } from '@/components/coss/number-field'
 import { Button } from '@/components/ui/button'
+import { useAllowSettle } from '@/components/ui/use-allow-settle'
+import { VisibleText } from '@/components/ui/visible-text'
 import {
   activateProgram,
   dismissProposal,
@@ -55,9 +57,9 @@ function Fact({ label, value }: { label: string; value: string | undefined }) {
   if (!value) return null
   return (
     <div className="flex justify-between gap-3">
-      <dt>{label}</dt>
-      <dd className="min-w-0 truncate text-ink" title={value}>
-        {value}
+      <dt className="shrink-0">{label}</dt>
+      <dd className="min-w-0 break-words text-ink">
+        <VisibleText text={value} />
       </dd>
     </div>
   )
@@ -303,16 +305,31 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
     mutationFn: () => dismissProposal(proposal.id, 'Declined on the canvas'),
     onSettled: refresh,
   })
+  const settleFingerprint = JSON.stringify([
+    proposal.id,
+    proposal.what_changed,
+    proposal.effects ?? [],
+    proposal.disclosures,
+    proposal.risk_tier,
+    proposal.reversibility,
+    proposal.expires_at_ms,
+    program && !edited ? [program.nodes, tweaks] : null,
+  ])
+  const { blocked, allowButtonProps } = useAllowSettle(true, settleFingerprint)
   return (
     <li>
       <FramePanel className="flex flex-col gap-2 border-separator bg-raised p-2">
-        <p className="text-ink">{proposal.what_changed}</p>
+        <p className="break-words whitespace-pre-wrap text-ink">
+          <VisibleText text={proposal.what_changed} />
+        </p>
         <EffectQuotes
           quotes={proposal.effects ?? []}
           quoted={program && !edited ? { program, tweaks } : undefined}
         />
         {proposal.disclosures.map((disclosure) => (
-          <p key={disclosure.id}>{disclosure.text}</p>
+          <p key={disclosure.id} className="break-words whitespace-pre-wrap">
+            <VisibleText text={disclosure.text} />
+          </p>
         ))}
         <dl className="flex flex-col gap-1">
           <Fact label="Risk" value={formatDisplayLabel(proposal.risk_tier)} />
@@ -326,8 +343,7 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
         <div className="flex gap-1">
           <Button
             size="xs"
-            disabled={approve.isPending}
-            onClick={() => approve.mutate()}
+            {...allowButtonProps(() => approve.mutate(), approve.isPending)}
           >
             {manual ? 'Approve and run' : 'Approve'}
           </Button>
@@ -340,7 +356,13 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
             Decline
           </Button>
         </div>
-        {withinGrants && <GrantForm proposal={proposal} />}
+        {withinGrants && (
+          <GrantForm
+            proposal={proposal}
+            settleBlocked={blocked}
+            allowButtonProps={allowButtonProps}
+          />
+        )}
       </FramePanel>
     </li>
   )
@@ -419,7 +441,15 @@ function Count({
 }
 
 /** Repeats this request's quote without asking again, within a count and a money limit. */
-function GrantForm({ proposal }: { proposal: AgencyProposalRow }) {
+function GrantForm({
+  proposal,
+  settleBlocked,
+  allowButtonProps,
+}: {
+  proposal: AgencyProposalRow
+  settleBlocked: boolean
+  allowButtonProps: ReturnType<typeof useAllowSettle>['allowButtonProps']
+}) {
   const approval = useProgramDoc((doc) => doc.program!.approval)
   const client = useQueryClient()
   const quotes = proposal.effects ?? []
@@ -449,11 +479,22 @@ function GrantForm({ proposal }: { proposal: AgencyProposalRow }) {
     onSettled: () =>
       client.invalidateQueries({ queryKey: programKeys.grants() }),
   })
+  const invalid = !(
+    Number(runs) > 0 &&
+    Number(days) > 0 &&
+    dollarsLimit !== null
+  )
   return (
     <form
       className="flex flex-col gap-2 border-t border-separator pt-2"
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && (event.repeat || settleBlocked)) {
+          event.preventDefault()
+        }
+      }}
       onSubmit={(event) => {
         event.preventDefault()
+        if (settleBlocked || issue.isPending || invalid) return
         issue.mutate()
       }}
     >
@@ -479,10 +520,7 @@ function GrantForm({ proposal }: { proposal: AgencyProposalRow }) {
         type="submit"
         size="xs"
         variant="outline"
-        disabled={
-          issue.isPending ||
-          !(Number(runs) > 0 && Number(days) > 0 && dollarsLimit !== null)
-        }
+        {...allowButtonProps(() => {}, issue.isPending || invalid)}
       >
         Allow repeats without asking
       </Button>

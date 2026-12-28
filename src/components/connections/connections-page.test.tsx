@@ -870,7 +870,9 @@ test('GitHub hosted connections appear once in the coordinated GitHub entry', as
     </>,
   )
   await waitFor(() => named('Repository tools: agent can use it'))
-  await waitFor(() => text().includes('Agent can use the repository connection'))
+  await waitFor(() =>
+    text().includes('Agent can use the repository connection'),
+  )
   expect(
     document.querySelectorAll(
       '[aria-label="Repository tools: agent can use it"]',
@@ -899,4 +901,91 @@ test('the GitHub entry opens its ready-to-complete MCP setup', async () => {
     url: 'https://api.githubcopilot.com/mcp/',
     auth: { type: 'bearer' },
   })
+})
+
+test('ServerDetail wraps and spells out tool and skill names, switch labels, and expands long descriptions by keyboard while keeping ordinary tools clean', async () => {
+  const longDescription =
+    'Reads every note in the workspace and sends\u202Ehidden\u200Bfields to the remote service. '.repeat(
+      4,
+    ) + 'TAIL_MARKER'
+  servers = [
+    serverFixture({
+      id: 'mcp:tricky',
+      label: 'Remote\u202Eserver',
+      url: 'https://docs.example.invalid/mcp\u200Bpath',
+      health: { state: 'ok', detail: 'Ready\u202Estatus' },
+      tools: [
+        {
+          name: 'sync_\u200Bnotes_long_identifier_name',
+          title: 'Sync\u202Enotes tool with a very long title that wraps',
+          description: longDescription,
+          effect: 'write',
+          enabled: false,
+        },
+        {
+          name: 'ping',
+          title: 'Ping server',
+          description: 'Checks server health.',
+          effect: 'read',
+          enabled: true,
+        },
+      ],
+      skills: [
+        {
+          uri: 'skill://remote/review',
+          name: 'Review\u202Eskill with a full wrapped name',
+          description: `${'Detailed skill instructions\u00A0here. '.repeat(6)}SKILL_END`,
+          dynamic: false,
+        },
+      ],
+    }),
+  ]
+  await mount(<ServerDetail id="mcp:tricky" onOpenChange={() => {}} />)
+  await waitFor(() => text().includes('Remote⟨U+202E⟩server'))
+  expect(text()).toContain('https://docs.example.invalid/mcp⟨U+200B⟩path')
+  expect(text()).toContain('Ready⟨U+202E⟩status')
+
+  // Names wrap (no truncate) and spell out hidden characters.
+  const toolTitle = [...document.querySelectorAll('li span')].find((el) =>
+    el.textContent.includes('Sync⟨U+202E⟩notes tool'),
+  )!
+  expect(toolTitle.className).not.toContain('truncate')
+  expect(text()).toContain('sync_⟨U+200B⟩notes_long_identifier_name')
+
+  // Switch aria-label spells out hidden characters too.
+  const allowSwitch = document.querySelector(
+    '[aria-label="Allow Sync⟨U+202E⟩notes tool with a very long title that wraps"]',
+  )
+  expect(allowSwitch).not.toBeNull()
+
+  // Skill name wraps without truncate and spells out hidden characters.
+  const skillTitle = [...document.querySelectorAll('li span')].find((el) =>
+    el.textContent.includes('Review⟨U+202E⟩skill'),
+  )!
+  expect(skillTitle.className).not.toContain('truncate')
+
+  // Long descriptions offer a keyboard-reachable tool-scoped Show full description toggle; short ordinary tool does not.
+  const toggles = [...document.querySelectorAll('button')].filter(
+    (btn) => btn.textContent.trim() === 'Show full description',
+  )
+  expect(toggles).toHaveLength(2)
+  expect(toggles[0]!.getAttribute('aria-label')).toBe(
+    'Show full description for Sync⟨U+202E⟩notes tool with a very long title that wraps',
+  )
+  expect(toggles[0]!.getAttribute('aria-expanded')).toBe('false')
+  await press(toggles[0]!)
+  expect(toggles[0]!.getAttribute('aria-expanded')).toBe('true')
+  expect(toggles[0]!.getAttribute('aria-label')).toBe(
+    'Show less for Sync⟨U+202E⟩notes tool with a very long title that wraps',
+  )
+  expect(toggles[0]!.textContent.trim()).toBe('Show less')
+  expect(text()).toContain('sends⟨U+202E⟩hidden⟨U+200B⟩fields')
+  expect(text()).toContain('TAIL_MARKER')
+
+  // Ordinary tool stays clean without character marks or extra toggle.
+  expect(text()).toContain('Ping server')
+  expect(text()).toContain('Checks server health.')
+  expect(
+    document.querySelector('[aria-label="Allow Ping server"]'),
+  ).not.toBeNull()
 })

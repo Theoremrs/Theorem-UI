@@ -20,6 +20,7 @@ import {
   waitFor,
 } from '../../../test/blocks/render'
 import { SidebarProvider } from '@/components/coss/sidebar'
+import { programKeys } from '@/lib/program/api'
 import type { ProgramDefinition, ProgramNode } from '@/lib/program/contracts'
 import { outputsOfReceipt } from '@/lib/program/outputs'
 import { reattachProgramRun } from '@/lib/program/run'
@@ -259,11 +260,16 @@ test('the canvas approves and runs with the same two calls as chat', async () =>
   })
   open(program('authorization_commit', 'external'))
   const { container } = await view(<ApprovalSection />)
-  await waitFor(() => buttonNamed(container, 'Approve and run'))
+  const approveBtn = await waitFor(() => {
+    const found = buttonNamed(container, 'Approve and run')
+    return found && found.getAttribute('aria-disabled') !== 'true'
+      ? found
+      : undefined
+  })
   expect(container.textContent).toContain('No price limit is known')
   expect(fake.at('POST', RUNS)).toEqual([])
 
-  await click(buttonNamed(container, 'Approve and run')!)
+  await click(approveBtn)
   await waitFor(() => fake!.at('POST', RUNS).length === 1)
   expect(fake.at('POST', APPROVALS)[0]!.body.proposal_id).toBe('proposal-1')
   expect(fake.at('POST', RUNS)[0]!.body).toMatchObject({
@@ -489,7 +495,14 @@ test('a canvas closed while approval is answered still starts that graph, and on
   })
   open(program('authorization_commit', 'external'))
   const { container } = await view(<ApprovalSection />)
-  await click(await waitFor(() => buttonNamed(container, 'Approve and run')))
+  await click(
+    await waitFor(() => {
+      const found = buttonNamed(container, 'Approve and run')
+      return found && found.getAttribute('aria-disabled') !== 'true'
+        ? found
+        : undefined
+    }),
+  )
   await waitFor(() => asked)
   await cleanup()
   // Another graph is opened before the approval comes back.
@@ -568,7 +581,12 @@ test('a grant is offered only to a program that runs within grants, and is named
     approval: { mode: 'preapproved_within_grants', grant_ids: [] },
   })
   const { container } = await view(<ApprovalSection />)
-  const allow = await waitFor(() => buttonNamed(container, offered))
+  const allow = await waitFor(() => {
+    const found = buttonNamed(container, offered)
+    return found && found.getAttribute('aria-disabled') !== 'true'
+      ? found
+      : undefined
+  })
   await act(async () => {
     allow.closest('form')!.requestSubmit()
   })
@@ -898,4 +916,139 @@ test('a result is called what the person titled it, else what its block is calle
     'Compose Mixed Artifact',
     'Courtyard poster',
   ])
+})
+
+test('ApprovalSection spells out hidden characters in what changed and disclosures, holds Approve until settled, and lets Decline work at once', async () => {
+  let dismissed = false
+  const trickyProposal = {
+    ...proposal,
+    what_changed: 'Run\u202ECourtyard\nwith extra step',
+    disclosures: [{ id: 'd1', text: 'Sends\u00A0data\u200Boutside' }],
+  }
+  fake = installMediaFake({
+    tools: {
+      agency_proposals: () => ({ proposals: [trickyProposal] }),
+      agency_dismiss: () => {
+        dismissed = true
+        return {}
+      },
+    },
+    routes: {
+      [`POST ${APPROVALS}`]: () => ({ approval_receipt_id: 'receipt-x' }),
+      [`POST ${RUNS}`]: () => ({ run_id: 'run-x' }),
+    },
+  })
+  open(program('authorization_commit', 'external'))
+  const { container } = await view(<ApprovalSection />)
+  await waitFor(() => buttonNamed(container, 'Approve and run'))
+  expect(container.textContent).toContain(
+    'Run⟨U+202E⟩Courtyard\nwith extra step',
+  )
+  expect(container.textContent).toContain('Sends⟨U+00A0⟩data⟨U+200B⟩outside')
+
+  // Approve and run is held during the 500 ms settle window.
+  const approveBtn = buttonNamed(container, 'Approve and run')!
+  expect(approveBtn.getAttribute('aria-disabled')).toBe('true')
+  expect(container.querySelector('dt')?.className).toContain('shrink-0')
+  await click(approveBtn)
+  expect(fake.at('POST', APPROVALS)).toEqual([])
+
+  // Decline works immediately without waiting for settle.
+  await click(buttonNamed(container, 'Decline')!)
+  await waitFor(() => dismissed)
+})
+
+test('GrantForm holds repeats until settled, blocks Space-before-settle and Enter in inputs during wait, and re-arms when expires_at_ms changes', async () => {
+  let currentProposal = {
+    ...proposal,
+    expires_at_ms: Date.now() + 60_000,
+    effects: [{ ...proposal.effects[0]!, maxCostMicroUsd: 40_000 }],
+  }
+  fake = installMediaFake({
+    tools: {
+      agency_proposals: () => ({ proposals: [currentProposal] }),
+    },
+    routes: {
+      'POST /api/environment/v1/program-grants': () => ({ grant_id: 'g-new' }),
+      'GET /api/environment/v1/program-grants': () => ({ grants: [] }),
+    },
+  })
+  open({
+    ...program('authorization_commit', 'external'),
+    approval: { mode: 'preapproved_within_grants', grant_ids: [] },
+  })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const { container } = await render(
+    <QueryClientProvider client={client}>
+      <SidebarProvider>
+        <ApprovalSection />
+      </SidebarProvider>
+    </QueryClientProvider>,
+  )
+  const grantBtn = await waitFor(() =>
+    buttonNamed(container, 'Allow repeats without asking'),
+  )
+  const form = grantBtn.closest('form')!
+  const numberInput = form.querySelector('input')!
+
+  // Blocked initially: clicking or pressing Enter in a number input does nothing.
+  expect(grantBtn.getAttribute('aria-disabled')).toBe('true')
+  await click(grantBtn)
+  let enterPrevented = false
+  await act(async () => {
+    const ev = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+    })
+    numberInput.dispatchEvent(ev)
+    enterPrevented = ev.defaultPrevented
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
+  expect(enterPrevented).toBe(true)
+  expect(fake.at('POST', '/api/environment/v1/program-grants')).toHaveLength(0)
+
+  // Space pressed down before settle and released after settle stays blocked.
+  await act(async () => {
+    grantBtn.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: ' ',
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  })
+  await waitFor(() => grantBtn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    // Browsers click on Space keyup only when the page didn't cancel it.
+    const clicks = grantBtn.dispatchEvent(
+      new KeyboardEvent('keyup', {
+        key: ' ',
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+    expect(clicks).toBe(false)
+  })
+  expect(fake.at('POST', '/api/environment/v1/program-grants')).toHaveLength(0)
+
+  // Changing expires_at_ms re-arms the settle wait.
+  currentProposal = { ...currentProposal, expires_at_ms: Date.now() + 120_000 }
+  await act(async () => {
+    await client.invalidateQueries({
+      queryKey: programKeys.approvals('content-1'),
+    })
+  })
+  await waitFor(() => grantBtn.getAttribute('aria-disabled') === 'true')
+  await waitFor(() => grantBtn.getAttribute('aria-disabled') !== 'true')
+
+  // Submitting after settle issues the grant once.
+  await act(async () => {
+    form.requestSubmit()
+  })
+  await waitFor(
+    () => fake!.at('POST', '/api/environment/v1/program-grants').length === 1,
+  )
 })

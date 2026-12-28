@@ -7,6 +7,7 @@ import { useState } from 'react'
 import { Pressable, StyleSheet } from 'react-native'
 import { router, Stack } from 'expo-router'
 import { describeError } from '@/lib/theorem'
+import { useActiveSettle } from '@/lib/use-active-settle'
 import { useShowTerminal } from '@/lib/preferences'
 import { radius, space } from '@/theme/tokens'
 import { Text } from '@/ui/text'
@@ -15,6 +16,7 @@ import { computers } from '../../../modules/theorem-session'
 import { ConversationSurface, EmptyConversation, type SurfaceNote } from '../chat/conversation-surface'
 import { computerById } from './computers'
 import { folderName } from './discovery'
+import { formatHostKeyPrompt, hostKeySettleKey } from './host-key'
 import { HostKeyError } from './remote'
 import { useAgentConversation, type AgentTarget } from './runtime'
 import { agentName } from './shell'
@@ -31,22 +33,27 @@ export function AgentPane({ target, titled }: { target: AgentTarget; titled?: bo
   const pane = view.liveness?.kind === 'live' ? view.liveness.pane : undefined
 
   const openTerminal = pane
-    ? () => router.push({ pathname: '/terminal', params: { computer: target.computerId, session: pane.session } })
+    ? () =>
+        router.push({ pathname: '/terminal', params: { computer: target.computerId, session: pane.session } })
     : undefined
 
   const notes: SurfaceNote[] = []
   const { error } = view
+  const hostKeyChallenge = error instanceof HostKeyError ? error.challenge : undefined
+  const hostKeySettled = useActiveSettle(hostKeyChallenge ? hostKeySettleKey(hostKeyChallenge) : null)
   if (error instanceof HostKeyError) {
     const { challenge } = error
     notes.push({
       tone: challenge.kind === 'changed' ? 'error' : 'attention',
-      text:
-        challenge.kind === 'changed'
-          ? `${challenge.host} now presents a different host key (${challenge.keyType} ${challenge.fingerprint}). Someone may be intercepting the connection. Trust it only if you changed the computer's key.`
-          : `${challenge.host} is not trusted on this device yet. Its key is ${challenge.keyType} ${challenge.fingerprint}. Trust it if this matches the computer's key.`,
+      text: formatHostKeyPrompt(challenge, 'connect'),
       action: {
         label: trusting ? 'Trusting…' : 'Trust',
+        disabled: trusting || !hostKeySettled,
+        accessibilityHint: !hostKeySettled
+          ? 'Wait a moment to review the host key before trusting.'
+          : undefined,
         onPress: async () => {
+          if (trusting || !hostKeySettled) return
           setTrusting(true)
           try {
             await computers()?.trustHostKey(error.computerId, challenge.fingerprint)
@@ -58,7 +65,11 @@ export function AgentPane({ target, titled }: { target: AgentTarget; titled?: bo
       },
     })
   } else if (error) {
-    notes.push({ tone: 'error', text: describeError(error), action: { label: 'Try again', onPress: view.retry } })
+    notes.push({
+      tone: 'error',
+      text: describeError(error),
+      action: { label: 'Try again', onPress: view.retry },
+    })
   } else if (view.reading === 'loading') {
     notes.push({ tone: 'muted', text: `Reading the conversation on ${computerName}…` })
   } else if (view.reading === 'missing') {

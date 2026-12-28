@@ -5,6 +5,9 @@ import type { ReactNode } from 'react'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { TextDiff } from '@/components/ui/text-diff'
+import { useAllowSettle } from '@/components/ui/use-allow-settle'
+import { VisibleText } from '@/components/ui/visible-text'
+import { visibleText } from '@/lib/theorem/visible-text'
 
 export function Panel({
   id,
@@ -52,10 +55,11 @@ function Exact({ label, text }: { label: string; text: string | null }) {
       <p className="text-sm text-ink-muted">{label}</p>
       <pre
         tabIndex={0}
+        role="region"
         aria-label={`${label}, exact text`}
         className="max-h-48 overflow-auto rounded-md border border-separator p-2 text-xs wrap-break-word whitespace-pre-wrap focus-visible:outline-2 focus-visible:outline-focus"
       >
-        {text ?? 'No file'}
+        {text !== null ? <VisibleText text={text} /> : 'No file'}
       </pre>
     </div>
   )
@@ -94,7 +98,13 @@ export function Compare({
               {showDiff ? 'Hide line changes' : 'Show line changes'}
             </Button>
           </div>
-          {showDiff && <TextDiff before={before} after={after} name={name} />}
+          {showDiff && (
+            <TextDiff
+              before={visibleText(before)}
+              after={visibleText(after)}
+              name={name}
+            />
+          )}
         </>
       )}
     </div>
@@ -134,28 +144,32 @@ export function ConfirmAction({
   confirmLabel,
   explanation,
   disabled,
+  settleKey,
   onConfirm,
 }: {
   label: string
   confirmLabel: string
   explanation: ReactNode
   disabled?: boolean
+  /** When set, restarts a 500 ms visible-settle wait each time the confirm step opens. */
+  settleKey?: string
   onConfirm: () => void
 }) {
   const [asking, setAsking] = useState(false)
   const explains = useId()
   const confirm = useRef<HTMLButtonElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
-  const returning = useRef(false)
+  const prevAsking = useRef(false)
   useEffect(() => {
     if (asking) confirm.current?.focus()
-    else if (returning.current) trigger.current?.focus()
-    returning.current = false
+    else if (prevAsking.current) trigger.current?.focus()
+    prevAsking.current = asking
   }, [asking])
-  const close = () => {
-    returning.current = true
-    setAsking(false)
-  }
+  const close = () => setAsking(false)
+  const { allowButtonProps } = useAllowSettle(
+    Boolean(settleKey) && asking,
+    settleKey ?? '',
+  )
   if (!asking)
     return (
       <Button
@@ -186,12 +200,19 @@ export function ConfirmAction({
         <Button
           ref={confirm}
           size="sm"
-          disabled={disabled}
           aria-describedby={explains}
-          onClick={() => {
-            close()
-            onConfirm()
-          }}
+          {...(settleKey
+            ? allowButtonProps(() => {
+                close()
+                onConfirm()
+              }, disabled)
+            : {
+                disabled,
+                onClick: () => {
+                  close()
+                  onConfirm()
+                },
+              })}
         >
           {confirmLabel}
         </Button>
