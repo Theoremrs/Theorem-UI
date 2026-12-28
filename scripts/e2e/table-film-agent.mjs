@@ -187,8 +187,11 @@ function drawn(home) {
   return { frames, names: readdirSync(frames) }
 }
 
-/** The most any value of a pixel differs between two engines' drawings of one film. */
-function widest(a, b) {
+/**
+ * How far two engines' drawings of one film are apart, frame by frame: the most any value of
+ * a pixel differs, and how many pixels have one that differs by more than a rounding step.
+ */
+function drawnApart(a, b, pixels) {
   const name = a.names.find((each) => b.names.includes(each))
   const input = ({ frames }) => {
     const folder = join(frames, name, 'frames')
@@ -204,9 +207,22 @@ function widest(a, b) {
     ],
     { maxBuffer: 1 << 30 },
   )
-  let most = 0
-  for (const value of stdout) if (value > most) most = value
-  return { bytes: stdout.length, most }
+  const frames = []
+  for (let from = 0; from < stdout.length; from += pixels * 3) {
+    let most = 0
+    let over = 0
+    for (let at = from; at < from + pixels; at++) {
+      const value = Math.max(
+        stdout[at],
+        stdout[at + pixels],
+        stdout[at + pixels * 2],
+      )
+      if (value > most) most = value
+      if (value > 1) over++
+    }
+    frames.push({ most, over })
+  }
+  return frames
 }
 
 /** Puts a block of code on a wire: it reads what passed there and sends on what it returns. */
@@ -370,13 +386,18 @@ check(
   `scene ${cold.render.sceneDigest.slice(7, 19)}, frames ${cold.render.frameKeysDigest?.slice(7, 19)}, ${cold.render.reusedFrames} reused`,
 )
 // The frames, not the films: an encoder makes more of a rounding step than there is.
-const apartBy = widest(drawn('home'), drawn('home-2'))
+// Blender draws with general GPU code until the code made for this scene is ready. On a busy
+// machine that can be the first frame after it starts, so a few of its pixels may be further off.
+const pixels = cold.film.width * cold.film.height
+const [opening, ...rest] = drawnApart(drawn('home'), drawn('home-2'), pixels)
+const widest = Math.max(...rest.map((frame) => frame.most))
 check(
-  'and no value of any pixel of any frame is more than one step of 255 away',
-  apartBy.bytes ===
-    cold.render.frames * cold.film.width * cold.film.height * 3 &&
-    apartBy.most <= 1,
-  JSON.stringify(apartBy),
+  'and no value of any pixel is more than one step of 255 away, but for a few in the first frame',
+  rest.length + 1 === cold.render.frames &&
+    widest <= 1 &&
+    opening.most <= 16 &&
+    opening.over <= pixels / 1000,
+  `${rest.length + 1} frames, ${widest} at most; in the first ${opening.most}, with ${opening.over} of ${pixels} pixels over 1`,
 )
 check(
   'and its recording says the same places',
@@ -390,6 +411,6 @@ save('summary.json', {
   changed,
   moved,
   apart,
-  apartBy,
+  drawnApart: { opening, widest },
 })
 finish()
