@@ -1,0 +1,197 @@
+// SOURCING: bun:test over happy-dom with the repo's render helpers (test/blocks/render);
+// the real useWritingView over an assistant-ui external-store runtime, with a ResizeObserver
+// the test drives by hand so the observer's lifetime and what it reports can be counted.
+import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { act, useEffect, useRef, useState } from 'react'
+import {
+  AssistantRuntimeProvider,
+  useAui,
+  useExternalStoreRuntime,
+} from '@assistant-ui/react'
+import type { ThreadMessageLike } from '@assistant-ui/react'
+import { cleanup, render } from '../../../test/blocks/render'
+import { useWritingView } from './use-writing-view'
+
+const LINE = 24
+
+class FakeResizeObserver {
+  static created = 0
+  static live = new Set<FakeResizeObserver>()
+  targets = new Set<Element>()
+  constructor(private callback: ResizeObserverCallback) {
+    FakeResizeObserver.created++
+    FakeResizeObserver.live.add(this)
+  }
+  observe(target: Element) {
+    this.targets.add(target)
+  }
+  unobserve(target: Element) {
+    this.targets.delete(target)
+  }
+  disconnect() {
+    this.targets.clear()
+    FakeResizeObserver.live.delete(this)
+  }
+  fire() {
+    this.callback([], this as unknown as ResizeObserver)
+  }
+}
+
+const NativeResizeObserver = globalThis.ResizeObserver
+beforeEach(() => {
+  FakeResizeObserver.created = 0
+  FakeResizeObserver.live.clear()
+  globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver
+})
+afterEach(async () => {
+  globalThis.ResizeObserver = NativeResizeObserver
+  await cleanup()
+})
+
+/** The block's height is what the test says it is, and every read is counted. */
+let heightReads = 0
+function block(lines: number) {
+  const element = document.createElement('p')
+  Object.defineProperty(element, 'offsetHeight', {
+    configurable: true,
+    get: () => {
+      heightReads++
+      return lines * LINE
+    },
+  })
+  return element
+}
+
+let composer: ReturnType<typeof useAui>['composer']
+let writing: ReturnType<typeof useWritingView>
+let swap: (editorKey: string) => void
+
+function Probe() {
+  const aui = useAui()
+  const shellRef = useRef<HTMLDivElement>(null)
+  const trackRef = useRef<HTMLDivElement>(null)
+  const [key, setKey] = useState('a')
+  swap = setKey
+  writing = useWritingView({ shellRef, trackRef, lineBudget: 6 })
+  useEffect(() => {
+    composer = aui.composer
+  }, [aui])
+  return (
+    <div ref={shellRef}>
+      <div ref={trackRef}>
+        <div key={key} className="theorem-composer-engine" data-editor={key} />
+      </div>
+    </div>
+  )
+}
+
+function Harness() {
+  const runtime = useExternalStoreRuntime({
+    messages: [],
+    convertMessage: (message: ThreadMessageLike) => message,
+    onNew: async () => {},
+  })
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <Probe />
+    </AssistantRuntimeProvider>
+  )
+}
+
+/** Delivers an observer report as the browser does, outside any act() batch. */
+function report() {
+  const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+  const was = env.IS_REACT_ACT_ENVIRONMENT
+  env.IS_REACT_ACT_ENVIRONMENT = false
+  try {
+    ;[...FakeResizeObserver.live][0]!.fire()
+  } finally {
+    env.IS_REACT_ACT_ENVIRONMENT = was
+  }
+}
+
+const observer = () => [...FakeResizeObserver.live][0]!
+const editor = (container: HTMLElement) =>
+  container.querySelector<HTMLElement>('.theorem-composer-engine')!
+
+test('typing does not rebuild the observer or read block heights', async () => {
+  const { container } = await render(<Harness />)
+  const surface = editor(container)
+  surface.append(block(1))
+  await act(async () => {
+    observer().fire()
+  })
+  const created = FakeResizeObserver.created
+  expect(FakeResizeObserver.live.size).toBe(1)
+  // The first character leaves the empty state, which is one real re-measure.
+  await act(async () => composer.setText('h'))
+  heightReads = 0
+  const afterFirst = FakeResizeObserver.created
+  for (const text of ['he', 'hel', 'hell', 'hello', 'hello ', 'hello w']) {
+    await act(async () => composer.setText(text))
+  }
+  expect(FakeResizeObserver.created).toBe(afterFirst)
+  expect(afterFirst).toBeGreaterThanOrEqual(created)
+  expect(FakeResizeObserver.live.size).toBe(1)
+  expect(heightReads).toBe(0)
+})
+
+test('a pasted long draft switches to the writing view inside the observer callback', async () => {
+  const { container } = await render(<Harness />)
+  const surface = editor(container)
+  surface.append(block(1))
+  await act(async () => composer.setText('x'))
+  expect(writing.view).toBe('compact')
+  // The paste lands as a tall block; the next observer report is committed
+  // synchronously, so no clipped frame is painted before the view changes.
+  surface.append(block(20))
+  report()
+  expect(writing.view).toBe('full')
+  expect(writing.lines).toBe(21)
+})
+
+test('a swapped editor is observed, and a long draft in it still switches the view', async () => {
+  const { container } = await render(<Harness />)
+  const first = editor(container)
+  first.append(block(1))
+  await act(async () => composer.setText('x'))
+  expect(writing.view).toBe('compact')
+  expect(observer().targets.has(first)).toBe(true)
+
+  await act(async () => swap('b'))
+  const second = editor(container)
+  expect(second).not.toBe(first)
+  expect(second.dataset.editor).toBe('b')
+  // Let the structure observer see the swap.
+  await act(async () => {
+    await Promise.resolve()
+  })
+  expect(observer().targets.has(second)).toBe(true)
+  expect(observer().targets.has(first)).toBe(false)
+
+  second.append(block(30))
+  report()
+  expect(writing.view).toBe('full')
+})
+
+test('blocks added to the editor are observed and removed ones are released', async () => {
+  const { container } = await render(<Harness />)
+  const surface = editor(container)
+  const one = block(1)
+  surface.append(one)
+  await act(async () => {
+    await Promise.resolve()
+  })
+  expect(observer().targets.has(one)).toBe(true)
+  const two = block(2)
+  await act(async () => {
+    surface.append(two)
+    await Promise.resolve()
+  })
+  expect(observer().targets.has(two)).toBe(true)
+  await act(async () => {
+    one.remove()
+    await Promise.resolve()
+  })
+  expect(observer().targets.has(one)).toBe(false)
+})

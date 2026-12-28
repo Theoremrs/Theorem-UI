@@ -1,6 +1,7 @@
 // SOURCING: React (useReducer, useLayoutEffect, ResizeObserver) over the writing-view state machine (./writing-view); assistant-ui's composer text and composer.send event. CDF 1.3 C13-10: the same live editor throughout, so the caret, selection, undo stack, IME session and attachments survive every switch.
 import { useAuiEvent, useAuiState } from '@assistant-ui/react'
 import { useCallback, useLayoutEffect, useReducer, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import type { RefObject } from 'react'
 import {
   INITIAL_WRITING_VIEW,
@@ -41,10 +42,18 @@ export function useWritingView({
 
   // Measure before paint, so a draft past its budget is never shown clipped
   // or with a scrollbar of its own: it becomes the writing view instead.
+  //
+  // The line count can only change when the editor's height changes, which the
+  // observer reports (the editor, its blocks and the track), so a keystroke
+  // does not run this effect: it is not keyed on the draft text. A swapped editor
+  // (a new `key` on the composer) is found by watching the track's structure, and
+  // its box and blocks are observed in turn. A change the observer reports lands
+  // before the frame is painted, and is committed synchronously so a pasted long
+  // draft never shows one clipped frame.
   useLayoutEffect(() => {
     const track = trackRef.current
     if (!track || typeof ResizeObserver === 'undefined') return
-    const measure = () => {
+    const measure = (fromObserver: boolean) => {
       if (state.view === 'excerpt') return
       const editable = track.querySelector<HTMLElement>(EDITABLE) ?? track
       const style = window.getComputedStyle(editable)
@@ -69,22 +78,65 @@ export function useWritingView({
         viewport?.clientHeight ?? window.innerHeight,
         lineHeight,
       )
-      setLines(contentLines)
-      setBudget(nextBudget)
-      dispatch({
-        type: 'measured',
-        overBudget: contentLines > nextBudget,
-        empty,
-        composing: composingRef.current,
-      })
+      const commit = () => {
+        setLines(contentLines)
+        setBudget(nextBudget)
+        dispatch({
+          type: 'measured',
+          overBudget: contentLines > nextBudget,
+          empty,
+          composing: composingRef.current,
+        })
+      }
+      if (fromObserver) flushSync(commit)
+      else commit()
     }
-    measure()
-    const observer = new ResizeObserver(measure)
+    const observer = new ResizeObserver(() => measure(true))
     observer.observe(track)
-    const editable = track.querySelector(EDITABLE)
-    if (editable) observer.observe(editable)
-    return () => observer.disconnect()
-  }, [trackRef, shellRef, lineBudget, empty, draftText, state.view])
+    let observed: Element | null = null
+    let blocks = new Set<Element>()
+    // Observes the current editor and its blocks; true when either changed.
+    const follow = () => {
+      const editable = track.querySelector(EDITABLE)
+      const next = new Set<Element>(editable ? Array.from(editable.children) : [])
+      let changed = editable !== observed
+      if (editable !== observed) {
+        if (observed) observer.unobserve(observed)
+        if (editable) observer.observe(editable)
+        observed = editable
+      }
+      for (const block of blocks)
+        if (!next.has(block)) {
+          observer.unobserve(block)
+          changed = true
+        }
+      for (const block of next)
+        if (!blocks.has(block)) {
+          observer.observe(block)
+          changed = true
+        }
+      blocks = next
+      return changed
+    }
+    follow()
+    measure(false)
+    const structure = new MutationObserver((records) => {
+      // Only the editor and what holds it matter; text edits inside a block do not.
+      const relevant = records.some(
+        (record) =>
+          !observed ||
+          !observed.isConnected ||
+          record.target === observed ||
+          record.target.contains(observed),
+      )
+      if (relevant && follow()) measure(true)
+    })
+    structure.observe(track, { childList: true, subtree: true })
+    return () => {
+      observer.disconnect()
+      structure.disconnect()
+    }
+  }, [trackRef, shellRef, lineBudget, empty, state.view])
 
   useAuiEvent('composer.send', () => dispatch({ type: 'sent' }))
 
