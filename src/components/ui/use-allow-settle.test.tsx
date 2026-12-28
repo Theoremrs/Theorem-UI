@@ -265,18 +265,26 @@ test('usePressGuard blocks pointer presses started while blocked or before a cha
   })
   expect(calls).toBe(4)
 
-  // Releasing Space ends its record so a stray Space repeat or stray keyup on
-  // the same revision is cancelled and never acts a second time.
+  // Releasing Space ends its record on keyup (even before any click runs) so a
+  // stray Space repeat or stray keyup on the same revision is cancelled and
+  // never acts a second time.
+  await act(async () => {
+    expect(key(btn, 'keydown', ' ')).toBe(true)
+    expect(key(btn, 'keyup', ' ')).toBe(true)
+    expect(key(btn, 'keydown', ' ', true)).toBe(false)
+    expect(key(btn, 'keyup', ' ')).toBe(false)
+  })
+  expect(calls).toBe(4)
+
+  // A normal Space press-and-release acts once and leaves no stray Space record.
   await act(async () => {
     press(btn, ' ')
     release(btn, ' ')
   })
   expect(calls).toBe(5)
   await act(async () => {
-    const strayRepeat = key(btn, 'keydown', ' ', true)
-    expect(strayRepeat).toBe(false)
-    const strayUp = key(btn, 'keyup', ' ')
-    expect(strayUp).toBe(false)
+    expect(key(btn, 'keydown', ' ', true)).toBe(false)
+    expect(key(btn, 'keyup', ' ')).toBe(false)
   })
   expect(calls).toBe(5)
 })
