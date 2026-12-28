@@ -568,11 +568,16 @@ async function capabilityOutcome(
 
 // Keep only the keys touched during overlapping drains. A later frame's
 // edit takes precedence even if the previous port delivers its save last.
-const drains = new WeakMap<object, Set<Set<string>>>()
+// Number drains in closing order so a write checks one key regardless of
+// how many recently removed frames have yet to finish.
+const drains = new WeakMap<
+  object,
+  { next: number; count: number; latest: Map<string, number> }
+>()
 
 export function frameWrites(state: StateCollections) {
   const owner = state.owner ?? state
-  let draining: Set<string> | undefined
+  let order: number | undefined
   let target = state
   const saving = new Set<Promise<void>>()
   function track(saved: void | Promise<void>) {
@@ -588,33 +593,38 @@ export function frameWrites(state: StateCollections) {
       const allowed = state.drainTarget ? state.drainTarget() : state
       if (!allowed) return false
       target = allowed
-      draining = new Set()
-      const pending = drains.get(owner) ?? new Set<Set<string>>()
-      pending.add(draining)
+      const pending = drains.get(owner) ?? {
+        next: 0,
+        count: 0,
+        latest: new Map<string, number>(),
+      }
+      order = pending.next++
+      pending.count++
       drains.set(owner, pending)
       return true
     },
     finished: () => Promise.allSettled(saving),
     stopDrain() {
-      if (draining) drains.get(owner)?.delete(draining)
+      const pending = drains.get(owner)
+      if (order === undefined || !pending) return
+      order = undefined
+      if (--pending.count === 0) drains.delete(owner)
     },
     write(
-      name: string,
+      collectionName: string,
       key: string,
       apply: (to: StateCollections) => void | Promise<void>,
     ) {
       const pending = drains.get(owner)
-      if (!pending?.size) return track(apply(target))
-      const path = JSON.stringify([name, key])
-      if (draining?.has(path))
+      if (!pending) return track(apply(target))
+      const path = JSON.stringify([collectionName, key])
+      const writer = order ?? pending.next
+      if ((pending.latest.get(path) ?? -1) > writer)
         throw new BridgeDenied('A newer frame already edited this entry.')
       // The authority check and the replica change are synchronous. A
       // refused operation must not invalidate an earlier authorised save.
       const saved = track(apply(target))
-      for (const older of pending) {
-        if (older === draining) break
-        older.add(path)
-      }
+      pending.latest.set(path, writer)
       return saved
     },
   }
