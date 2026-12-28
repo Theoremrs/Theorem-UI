@@ -67,7 +67,21 @@ const {
 const STARTER = "Film a table's history"
 const page = await open({ viewport: { width: 1600, height: 1000 } })
 
-const graphTool = (args) => readTool(page, 'programmable_graph', args)
+/**
+ * A read of a graph or a run. A film takes long enough for the page's development server to
+ * lose a connection to the engine now and then. Asking again is what the page does as well.
+ */
+async function graphTool(args) {
+  for (let lost = 1; ; lost++)
+    try {
+      return await readTool(page, 'programmable_graph', args)
+    } catch (error) {
+      if (lost === 5) throw error
+      const why = error.message.replace(/\s+/g, ' ').slice(0, 120)
+      console.log(`lost read ${lost} of ${args.action}: ${why}`)
+      await page.waitForTimeout(3000)
+    }
+}
 const save = (name, value) =>
   writeFileSync(
     join(OUT, name),
