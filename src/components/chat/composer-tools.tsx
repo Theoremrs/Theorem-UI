@@ -20,45 +20,11 @@ import { OutputSettingsDialog } from '@/components/chat/response-control'
 import { Icon } from '@/components/icons'
 import { useShell } from '@/components/shell/shell-state'
 import {
-  ACCESS_DRAFT,
   resolveEffectiveAccess,
   useAccessOverrides,
 } from '@/lib/theorem/access'
 import { searchTools, useToolCatalog } from '@/lib/theorem/tools'
 import type { NativeTool, ToolCatalogState } from '@/lib/theorem/tools'
-
-type WebSearchState = { on: boolean; toggle: () => void }
-
-/**
- * Backward-compatible facade for legacy callers/tests that toggle Web Research.
- * Delegates to the layered `access.ts` store (`webMode: 'research' | 'auto'`).
- */
-export const useWebSearch = create<WebSearchState>()((set) => ({
-  on: false,
-  toggle: () =>
-    set((state) => {
-      const next = !state.on
-      useAccessOverrides.getState().change(ACCESS_DRAFT, {
-        webMode: next ? 'research' : 'auto',
-      })
-      return { on: next }
-    }),
-}))
-
-/**
- * Request research at send time while retaining the turn's other admitted
- * tools. Explicit capability scopes remain an independent server restriction.
- */
-export const webTurnOptions = (): { webResearch?: true } => {
-  const { webMode, webModeSource } = resolveEffectiveAccess({
-    threadKey: ACCESS_DRAFT,
-    projectId: useShell.getState().projectId,
-  })
-  return webMode === 'research' ||
-    (webModeSource === 'default' && useWebSearch.getState().on)
-    ? { webResearch: true }
-    : {}
-}
 
 type ThreadModeState = {
   /** The conversations with the mode on, by the composer's thread key. */
@@ -248,7 +214,6 @@ function useActionCommands(): readonly Unstable_SlashCommand[] {
           const { webMode } = resolveEffectiveAccess({ threadKey, projectId })
           const next = webMode === 'research' ? 'auto' : 'research'
           useAccessOverrides.getState().change(threadKey, { webMode: next })
-          useWebSearch.setState({ on: next === 'research' })
         },
       },
       {
@@ -261,7 +226,6 @@ function useActionCommands(): readonly Unstable_SlashCommand[] {
           const { webMode } = resolveEffectiveAccess({ threadKey, projectId })
           const next = webMode === 'off' ? 'auto' : 'off'
           useAccessOverrides.getState().change(threadKey, { webMode: next })
-          useWebSearch.setState({ on: false })
         },
       },
       {

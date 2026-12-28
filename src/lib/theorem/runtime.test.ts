@@ -20,7 +20,7 @@ import type { ChatModelRunOptions, ChatModelRunResult } from '@assistant-ui/reac
 import { act, createElement, useEffect, useState } from 'react'
 import { cleanup, render, waitFor } from '../../../test/workspace'
 import { ComposerSavedSend } from '@/components/chat/composer-saved-send'
-import { usePlanning, useWebSearch } from '@/components/chat/composer-tools'
+import { usePlanning } from '@/components/chat/composer-tools'
 import {
   useAccessDefaults,
   useAccessOverrides,
@@ -389,7 +389,6 @@ beforeEach(() => {
   runSnapshotHandlers = []
   eventRequests = []
   cancels = []
-  useWebSearch.setState({ on: false })
   useAccessDefaults.setState({ defaults: {}, onServer: undefined, saved: undefined })
   useProjectAccess.setState({ byProject: {} })
   useAccessOverrides.setState({ byThread: {}, unsaved: {} })
@@ -750,8 +749,8 @@ test.each<[boolean, boolean]>([
   [false, true],
   [false, false],
 ])('a send with Web %p and Plan %p keeps research additive', async (on, planning) => {
-  useWebSearch.setState({ on })
   const threadId = `thread-${crypto.randomUUID()}`
+  if (on) useAccessOverrides.getState().change(threadId, { webMode: 'research' })
   usePlanning.getState().set(threadId, planning)
   function Sender() {
     const aui = useAui()
@@ -2063,13 +2062,18 @@ test('tailRun settles tool_approval on CHAT.APPROVAL.DECIDED during live SSE and
   }
 })
 
-test('sending with webMode off or explicit auto never re-injects webResearch from legacy useWebSearch', async () => {
-  for (const mode of ['off', 'auto'] as const) {
+test('what one conversation chose is not what another sends', async () => {
+  for (const mode of ['off', 'auto', undefined] as const) {
     sends = []
     wireSends = []
-    useWebSearch.setState({ on: true })
+    // Another conversation, and a new one not sent yet, both opened wide.
+    for (const other of ['thread-other', '__LOCALID_draft', ''])
+      useAccessOverrides.getState().change(other, {
+        webMode: 'research',
+        permissionMode: 'full_access',
+      })
     const threadId = `thread-${crypto.randomUUID()}`
-    useAccessOverrides.getState().change(threadId, { webMode: mode })
+    if (mode) useAccessOverrides.getState().change(threadId, { webMode: mode })
 
     function Sender() {
       const aui = useAui()
@@ -2090,7 +2094,8 @@ test('sending with webMode off or explicit auto never re-injects webResearch fro
     )
     await waitFor(() => wireSends.length === 1)
     const payload = JSON.parse(wireSends[0]!.body) as Record<string, unknown>
-    expect(payload.webMode).toBe(mode)
+    expect(payload.webMode).toBe(mode ?? 'auto')
+    expect(payload.permissionMode).toBe('auto')
     expect(payload.webResearch).toBeUndefined()
     await cleanup()
   }

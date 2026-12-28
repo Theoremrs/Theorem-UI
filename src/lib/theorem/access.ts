@@ -8,7 +8,8 @@ import type {
 import { z } from 'zod'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { mutateProject, mutateThread, theorem } from './client'
+import { toastManager } from '@/components/coss/toast'
+import { describeError, mutateProject, mutateThread, theorem } from './client'
 
 export type { AccessPolicyOverride, AccessSource, PermissionMode, WebMode }
 
@@ -112,9 +113,6 @@ function withOverride(
     : without(map, key)
 }
 
-/** Key for a draft conversation before it has a durable thread id. */
-export const ACCESS_DRAFT = ''
-
 type AccessDefaultsState = {
   defaults: AccessPolicyOverride
   onServer: boolean | undefined
@@ -179,12 +177,17 @@ export function takeProjectsAccess(
   }
 }
 
+/**
+ * Saves a project's access. It shows at once; one that Theorem did not take
+ * is put back and said, so a default never looks kept when it was not.
+ */
 export async function saveProjectAccess(
   projectId: string,
   change: AccessPolicyChange,
 ) {
-  const store = useProjectAccess.getState()
-  store.change(projectId, change)
+  const { byProject, change: apply, take } = useProjectAccess.getState()
+  const before = byProject[projectId]
+  apply(projectId, change)
   const access = useProjectAccess.getState().byProject[projectId] ?? {}
   try {
     await mutateProject(projectId, (headers) =>
@@ -194,8 +197,15 @@ export async function saveProjectAccess(
         access,
       }),
     )
-  } catch {
-    // Graceful fallback if an older server does not support `project.access`.
+  } catch (error) {
+    // A later choice is its own write's to answer for.
+    if (same(useProjectAccess.getState().byProject[projectId], access))
+      take(projectId, before)
+    toastManager.add({
+      type: 'error',
+      title: 'Could not save the project’s access',
+      description: describeError(error),
+    })
   }
 }
 
@@ -204,7 +214,8 @@ type AccessOverridesState = {
   unsaved: Readonly<Record<string, true>>
   change: (thread: string, change: AccessPolicyChange) => void
   reset: (thread: string) => void
-  adopt: (thread: string, from?: string) => void
+  /** Moves what was chosen before the conversation had its durable id. */
+  adopt: (thread: string, from: string) => void
   take: (thread: string, access: AccessPolicyOverride | undefined) => void
   markSaved: (thread: string, saved: AccessPolicyOverride) => void
 }
@@ -229,21 +240,13 @@ export const useAccessOverrides = create<AccessOverridesState>()(
           byThread: without(byThread, thread),
           unsaved: { ...unsaved, [thread]: true },
         })),
-      adopt: (thread, from = ACCESS_DRAFT) =>
+      adopt: (thread, from) =>
         set(({ byThread, unsaved }) => {
-          const draft =
-            byThread[from] ??
-            (from !== ACCESS_DRAFT ? byThread[ACCESS_DRAFT] : undefined)
-          if (!draft) return {}
-          let nextByThread = without(byThread, from)
-          let nextUnsaved = without(unsaved, from)
-          if (from !== ACCESS_DRAFT) {
-            nextByThread = without(nextByThread, ACCESS_DRAFT)
-            nextUnsaved = without(nextUnsaved, ACCESS_DRAFT)
-          }
+          const draft = byThread[from]
+          if (!draft || thread === from) return {}
           return {
-            byThread: { ...nextByThread, [thread]: draft },
-            unsaved: { ...nextUnsaved, [thread]: true },
+            byThread: { ...without(byThread, from), [thread]: draft },
+            unsaved: { ...without(unsaved, from), [thread]: true },
           }
         }),
       take: (thread, access) =>
@@ -348,18 +351,16 @@ function resolveWithLayers(
 /**
  * Resolve effective Web and Permission modes using Theorem's layered precedence:
  * `Thread override -> Project override -> Account default -> Theorem default ('auto')`.
+ * What another conversation chose, sent or not, is never one of them.
  */
 export function resolveEffectiveAccess({
-  threadKey = ACCESS_DRAFT,
+  threadKey,
   projectId,
 }: {
-  threadKey?: string
-  projectId?: string
-} = {}): EffectiveAccessResolution {
-  const overrides = useAccessOverrides.getState().byThread
-  const threadOverride =
-    overrides[threadKey] ??
-    (threadKey !== ACCESS_DRAFT ? overrides[ACCESS_DRAFT] : undefined)
+  threadKey: string
+  projectId?: string | undefined
+}): EffectiveAccessResolution {
+  const threadOverride = useAccessOverrides.getState().byThread[threadKey]
   const projectOverride = projectId
     ? useProjectAccess.getState().byProject[projectId]
     : undefined
@@ -369,14 +370,10 @@ export function resolveEffectiveAccess({
 
 /** Reactive hook returning effective access, inherited defaults, and conversation override. */
 export function useEffectiveAccess(
-  threadKey: string = ACCESS_DRAFT,
+  threadKey: string,
   projectId?: string,
 ) {
-  const threadOverride = useAccessOverrides(
-    (s) =>
-      s.byThread[threadKey] ??
-      (threadKey !== ACCESS_DRAFT ? s.byThread[ACCESS_DRAFT] : undefined),
-  )
+  const threadOverride = useAccessOverrides((s) => s.byThread[threadKey])
   const projectOverride = useProjectAccess((s) =>
     projectId ? s.byProject[projectId] : undefined,
   )
@@ -403,7 +400,7 @@ export function useEffectiveAccess(
 
 /** Wire turn options for `webMode`, `permissionMode`, and backward-compatible `webResearch`. */
 export function accessTurnOptions(
-  threadKey: string = ACCESS_DRAFT,
+  threadKey: string,
   projectId?: string,
 ): {
   webMode: WebMode
@@ -423,7 +420,7 @@ export function accessTurnOptions(
 
 /** Immediately revert whichever scope is granting `full_access` back to `auto`. */
 export function revokeFullAccess(
-  threadKey: string = ACCESS_DRAFT,
+  threadKey: string,
   projectId?: string,
 ) {
   const resolved = resolveEffectiveAccess({ threadKey, projectId })
@@ -436,17 +433,12 @@ export function revokeFullAccess(
     )
     const nextMode: PermissionMode | undefined =
       inherited.permissionMode === 'full_access' ? 'auto' : undefined
-    const overrides = useAccessOverrides.getState()
-    overrides.change(threadKey, { permissionMode: nextMode })
-    if (
-      threadKey !== ACCESS_DRAFT &&
-      overrides.byThread[ACCESS_DRAFT]?.permissionMode === 'full_access'
-    ) {
-      overrides.change(ACCESS_DRAFT, { permissionMode: undefined })
-    }
-    if (threadKey !== ACCESS_DRAFT) {
-      void saveThreadAccess(threadKey)
-    }
+    useAccessOverrides
+      .getState()
+      .change(threadKey, { permissionMode: nextMode })
+    // Saved now rather than with the next send. A conversation with no
+    // durable id yet has nothing to save to, and stays unsaved.
+    void saveThreadAccess(threadKey)
     return
   }
   if (resolved.permissionModeSource === 'project' && projectId) {

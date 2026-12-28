@@ -666,16 +666,14 @@ test('settled approvals and commands fold into unified Activity with continuous 
   const panel = await waitFor(() =>
     line.querySelector('[data-slot="activity-details"]'),
   )
-  const transcript = panel.querySelector(
-    '[data-slot="activity-terminal-transcript"]',
-  )
-  expect(transcript).not.toBeNull()
-  expect(transcript?.textContent).toContain('$ git status --short')
-  expect(transcript?.textContent).toContain('M README.md')
-  expect(transcript?.textContent).toContain('$ pytest -q')
-  expect(transcript?.textContent).toContain('Exit 1')
-  expect(transcript?.textContent).toContain('$ ls -la')
-  expect(buttonNamed(panel, 'Open in workbench')).toBeDefined()
+  const list = panel.querySelector('[data-slot="activity-timeline"]')
+  expect(list).not.toBeNull()
+  expect(list?.textContent).toContain('$ git status --short')
+  expect(list?.textContent).toContain('M README.md')
+  expect(list?.textContent).toContain('$ pytest -q')
+  expect(list?.textContent).toContain('Exit 1')
+  expect(list?.textContent).toContain('$ ls -la')
+  expect(panel.querySelector('[aria-label="Open in workbench"]')).not.toBeNull()
 
   // Open Details instrumentation section.
   const detailsSummary = [...panel.querySelectorAll('summary')].find((el) =>

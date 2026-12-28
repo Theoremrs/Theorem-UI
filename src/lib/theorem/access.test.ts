@@ -1,9 +1,11 @@
 import { afterEach, expect, spyOn, test } from 'bun:test'
+import { toastManager } from '@/components/coss/toast'
+import * as client from './client'
 import {
-  ACCESS_DRAFT,
   accessTurnOptions,
   readAccessPolicy,
   resolveEffectiveAccess,
+  saveProjectAccess,
   revokeFullAccess,
   useAccessDefaults,
   useAccessOverrides,
@@ -95,12 +97,17 @@ test('accessTurnOptions includes webMode, permissionMode, and backward-compatibl
 })
 
 test('draft override adopts onto durable thread id and resets cleanly', () => {
-  useAccessOverrides.getState().change(ACCESS_DRAFT, {
+  useAccessOverrides.getState().change('local-1', {
     webMode: 'off',
     permissionMode: 'full_access',
   })
-  useAccessOverrides.getState().adopt('thread-9')
-  expect(useAccessOverrides.getState().byThread[ACCESS_DRAFT]).toBeUndefined()
+  // Until it is sent it is that draft's alone.
+  expect(accessTurnOptions('thread-9')).toEqual({
+    webMode: 'auto',
+    permissionMode: 'auto',
+  })
+  useAccessOverrides.getState().adopt('thread-9', 'local-1')
+  expect(useAccessOverrides.getState().byThread['local-1']).toBeUndefined()
   expect(useAccessOverrides.getState().byThread['thread-9']).toEqual({
     webMode: 'off',
     permissionMode: 'full_access',
@@ -158,7 +165,7 @@ test('revokeFullAccess reverts the active scope holding full_access back to auto
   ).toBe('auto')
 })
 
-test('revokeFullAccess on a durable thread clears ACCESS_DRAFT fallback and persists immediately', async () => {
+test('revokeFullAccess on a durable thread is saved without waiting for a send', async () => {
   const patches: Array<{ url: string; body: Record<string, unknown> }> = []
   const happyDOM = (
     window as unknown as { happyDOM?: { setURL: (url: string) => void } }
@@ -209,34 +216,14 @@ test('revokeFullAccess on a durable thread clears ACCESS_DRAFT fallback and pers
   }) as typeof fetch)
 
   try {
-    // Full access was set on the draft composer before durable threadKey existed;
-    // durable thread has no explicit entry in byThread yet.
-    useAccessOverrides.getState().change(ACCESS_DRAFT, {
+    useAccessOverrides.getState().change('thread-durable', {
       webMode: 'research',
       permissionMode: 'full_access',
     })
+    revokeFullAccess('thread-durable', 'p1')
     expect(
       resolveEffectiveAccess({ threadKey: 'thread-durable', projectId: 'p1' }),
-    ).toMatchObject({
-      webMode: 'research',
-      permissionMode: 'full_access',
-      permissionModeSource: 'conversation',
-    })
-
-    revokeFullAccess('thread-durable', 'p1')
-
-    // Effective permission mode must immediately drop back to auto (not stuck via ACCESS_DRAFT fallback).
-    expect(
-      resolveEffectiveAccess({ threadKey: 'thread-durable', projectId: 'p1' })
-        .permissionMode,
-    ).toBe('auto')
-    expect(
-      useAccessOverrides.getState().byThread[ACCESS_DRAFT]?.permissionMode,
-    ).toBeUndefined()
-    // Preserves non-permission draft fields like webMode.
-    expect(useAccessOverrides.getState().byThread[ACCESS_DRAFT]?.webMode).toBe(
-      'research',
-    )
+    ).toMatchObject({ webMode: 'research', permissionMode: 'auto' })
 
     // Revocation on durable thread persists immediately via PATCH /api/chat/v1/threads/:threadId.
     const deadline = Date.now() + 500
@@ -246,7 +233,7 @@ test('revokeFullAccess on a durable thread clears ACCESS_DRAFT fallback and pers
     expect(patches).toHaveLength(1)
     expect(patches[0]).toEqual({
       url: '/api/chat/v1/threads/thread-durable',
-      body: { access: {} },
+      body: { access: { webMode: 'research' } },
     })
     expect(
       useAccessOverrides.getState().unsaved['thread-durable'],
@@ -254,5 +241,25 @@ test('revokeFullAccess on a durable thread clears ACCESS_DRAFT fallback and pers
   } finally {
     fetchSpy.mockRestore()
     if (previousHref) happyDOM?.setURL(previousHref)
+  }
+})
+
+test('a project default Theorem refuses is put back, and said', async () => {
+  const update = spyOn(client, 'mutateProject').mockRejectedValue(
+    new Error('offline'),
+  )
+  const toast = spyOn(toastManager, 'add')
+  try {
+    useProjectAccess.getState().take('p1', { permissionMode: 'ask' })
+    const saving = saveProjectAccess('p1', { permissionMode: 'full_access' })
+    expect(useProjectAccess.getState().byProject.p1?.permissionMode).toBe(
+      'full_access',
+    )
+    await saving
+    expect(useProjectAccess.getState().byProject.p1?.permissionMode).toBe('ask')
+    expect(toast).toHaveBeenCalledTimes(1)
+  } finally {
+    update.mockRestore()
+    toast.mockRestore()
   }
 })

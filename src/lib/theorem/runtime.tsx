@@ -39,7 +39,7 @@ import type { RefreshCursor } from './conversation-refresh'
 import type { ReactNode } from 'react'
 import { toastManager } from '@/components/coss/toast'
 import { useComposerReferences } from '@/components/chat/composer-references'
-import { codingTurnOptions, planningTurnOptions, useCodeMode, usePlanning, useWebSearch } from '@/components/chat/composer-tools'
+import { codingTurnOptions, planningTurnOptions, useCodeMode, usePlanning } from '@/components/chat/composer-tools'
 import { skillTurnOptions } from './skill-selection'
 import { connectionTurnOptions } from './tool-selection'
 import { DRAFT_PLAN } from './plans'
@@ -79,7 +79,6 @@ import { generationTurnOptions, requestedEffort, useGenerationOverrides } from '
 import { saveThreadGeneration, takeThreadGeneration } from './thread-generation'
 import {
   accessTurnOptions,
-  resolveEffectiveAccess,
   saveThreadAccess,
   takeThreadAccess,
   useAccessOverrides,
@@ -1365,19 +1364,7 @@ function useTheoremThreadRuntime() {
           // The skills picked in the draft ride as structured ids, so the harness loads them.
           const draftText = options.messages.at(-1)?.content.map((part) => part.type === 'text' ? part.text : '').join('\n') ?? ''
           const projectId = useShell.getState().projectId
-          const resolvedAccess = resolveEffectiveAccess({
-            threadKey: remoteId,
-            projectId,
-          })
-          const access =
-            resolvedAccess.webModeSource === 'default' &&
-            useWebSearch.getState().on
-              ? {
-                  ...accessTurnOptions(remoteId, projectId),
-                  webMode: 'research' as const,
-                  webResearch: true as const,
-                }
-              : accessTurnOptions(remoteId, projectId)
+          const access = accessTurnOptions(remoteId, projectId)
           const added = {...(references.length ? {contextReferences:references} : {}),...access,...planningTurnOptions(localId,remoteId),...codingTurnOptions(localId,remoteId),...clientSurfaceTurnOptions(),...connectionTurnOptions(localId,remoteId),...skillTurnOptions(draftText),...generationTurnOptions(remoteId),...recipient,...style}
           const composed = Object.keys(added).length ? {
             ...options,

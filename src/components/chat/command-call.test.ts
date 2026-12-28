@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   copiedText,
   outputShows,
+  plainText,
   printedAnything,
   readCommand,
   readHostCommand,
@@ -9,7 +10,6 @@ import {
 } from '@/components/terminal/command-terminal'
 import {
   isStandaloneToolCall,
-  toolCallEntries,
   toolCallState,
 } from './theorem-parts'
 
@@ -276,12 +276,6 @@ describe('the output under a command', () => {
 })
 
 describe('a command the agent runs on the host', () => {
-  const hostCall = (data: Record<string, unknown>) => ({
-    type: 'data',
-    name: 'theorem-host_call',
-    data: { name: 'terminal', effect: 'Write', ...data },
-  })
-
   test('shows what it has printed while it runs', () => {
     expect(
       readHostCommand({
@@ -315,27 +309,15 @@ describe('a command the agent runs on the host', () => {
     expect(readHostCommand({ name: 'search_memory' })).toBeUndefined()
     expect(readHostCommand({ terminal: { command: '' } })).toBeUndefined()
   })
-
-  test('stands in the reply in its terminal rather than as a row of the tool calls', () => {
-    const content = [
-      hostCall({ state: 'pending', terminal: { command: 'ls', stdout: '' } }),
-      hostCall({ name: 'search_memory', state: 'resolved' }),
-    ]
-    expect(
-      toolCallEntries(content, true).map(({ message }) => message),
-    ).toEqual(['Searched memory'])
-  })
-
-  test('a host call that ran a command before calls carried it keeps its row', () => {
-    expect(
-      toolCallEntries([hostCall({ state: 'resolved' })], false).map(
-        ({ message }) => message,
-      ),
-    ).toEqual(['Terminal'])
-  })
 })
 
 describe('the copy', () => {
+  test('reads a redrawn progress line as it was last drawn', () => {
+    expect(plainText('fetching 10%\rfetching 100%\r\n\x1b[32mdone\x1b[0m\n')).toBe(
+      'fetching 100%\ndone\n',
+    )
+  })
+
   test('takes the command and what it printed, as plain text', () => {
     expect(
       copiedText({

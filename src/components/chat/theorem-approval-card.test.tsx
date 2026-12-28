@@ -150,8 +150,8 @@ test('the wrap points the server writes into a summary are not shown as hidden c
   )
 })
 
-test('an allowed approval that failed draws as failed with its reason instead of finished', async () => {
-  const { container, rerender } = await render(
+test('an allowed approval that failed is a failed row with its reason, and no card', async () => {
+  const { container } = await render(
     <Harness
       messages={approvalMessages('ap-fail', 'Run workspace script', {
         status: 'failed',
@@ -160,40 +160,40 @@ test('an allowed approval that failed draws as failed with its reason instead of
       })}
     />,
   )
-  // A settled approval sits inside the activity Details sheet; open it to inspect the drawn card.
-  const detailsButton = await waitFor(() =>
+  const show = await waitFor(() =>
     Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent.includes('Details'),
+      b.textContent.includes('Show activity'),
     ),
   )
-  await click(detailsButton)
-  const card = await waitFor(() =>
-    document.body.querySelector('[data-slot="approval-card"]'),
+  await click(show)
+  const row = await waitFor(() =>
+    container.querySelector('[data-slot="activity-command"]'),
   )
-  expect(card.textContent).toContain('Run workspace script')
-  expect(card.textContent).toContain('Workspace refused the command')
-  expect(card.textContent).not.toContain('Finished')
-  expect(card.textContent).not.toContain('Approved, running')
-  expect(
-    card.querySelector('[data-slot="approval-card-allow-once"]'),
-  ).toBeNull()
-  expect(card.querySelector('[data-slot="approval-card-deny"]')).toBeNull()
+  expect(row.textContent).toContain('echo hi')
+  expect(row.textContent).toContain('Failed')
+  expect(row.textContent).toContain('Workspace refused the command')
+  expect(row.textContent).not.toContain('Approved')
+  expect(container.querySelector('[data-slot="approval-card"]')).toBeNull()
+})
 
-  // Without a server reason, the drawn card falls back to "The request failed".
-  await rerender(
+test('a request still open when the run stopped is not asked again', async () => {
+  const [stopped] = approvalMessages('ap-1', 'Run workspace script')
+  const { container } = await render(
     <Harness
-      messages={approvalMessages('ap-fail-2', 'Run second script', {
-        status: 'failed',
-        approved: true,
-      })}
+      messages={[
+        { ...stopped!, status: { type: 'incomplete', reason: 'cancelled' } },
+      ]}
     />,
   )
-  await waitFor(() =>
-    document.body
-      .querySelector('[data-slot="approval-card"]')
-      ?.textContent.includes('The request failed'),
+  const show = await waitFor(() =>
+    Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent.includes('Show activity'),
+    ),
   )
-  const secondCard = document.body.querySelector('[data-slot="approval-card"]')!
-  expect(secondCard.textContent).toContain('The request failed')
-  expect(secondCard.textContent).not.toContain('Finished')
+  expect(container.querySelector('[data-slot="approval-card"]')).toBeNull()
+  await click(show)
+  const row = await waitFor(() =>
+    container.querySelector('[data-slot="activity-command"]'),
+  )
+  expect(row.textContent).toContain('No answer yet')
 })

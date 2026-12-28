@@ -7,6 +7,7 @@ import {
   beforeEach,
   expect,
   test,
+  spyOn,
 } from 'bun:test'
 import {
   AssistantRuntimeProvider,
@@ -33,8 +34,6 @@ import {
   planningTurnOptions,
   useCodeMode,
   usePlanning,
-  useWebSearch,
-  webTurnOptions,
 } from './composer-tools'
 import {
   accessTurnOptions,
@@ -49,6 +48,7 @@ import {
   useGenerationOverrides,
 } from '@/lib/theorem/generation'
 import { usePickedModels } from '@/lib/theorem/models'
+import * as theoremClient from '@/lib/theorem/client'
 import { useShell } from '@/components/shell/shell-state'
 
 /** What GET /api/environment/v1/tools answers: MCP-shaped native descriptors. */
@@ -118,7 +118,6 @@ beforeEach(() => {
 afterEach(async () => {
   await cleanup()
   window.fetch = realFetch
-  useWebSearch.setState({ on: false })
   useAccessDefaults.setState({
     defaults: {},
     onServer: undefined,
@@ -324,18 +323,18 @@ test('Enter picks the highlighted tool, and the message names it for the turn', 
 test('an action command runs and strips its trigger text, leaving no chip', async () => {
   const { container } = await mount(<Harness text="" sent={[]} />)
   const input = inputOf(container)
-  const before = useWebSearch.getState().on
   await type(input, '/web')
   await waitFor(() => options()[0]?.textContent.startsWith('web'))
   await press(input, 'Enter')
   await waitFor(() => !options().length)
-  expect(useWebSearch.getState().on).toBe(!before)
+  expect(Object.values(useAccessOverrides.getState().byThread)).toEqual([
+    { webMode: 'research' },
+  ])
   // No directive chip is left behind, and the draft holds only whitespace.
   expect(
     container.querySelector('[data-slot="directive-text-chip"]'),
   ).toBeNull()
   expect(composerText().replace(/&#x20;|\s/g, '')).toBe('')
-  useWebSearch.setState({ on: before })
 })
 
 test('a slash typed at the end of bold text still lists and picks a tool', async () => {
@@ -552,7 +551,6 @@ test('Web mode in the + menu supports Auto, Research, and Off with visible chips
   // Auto is the default with no distracting chip.
   expect(chipOf(container, 'web')).toBeNull()
   expect(chipOf(container, 'web-off')).toBeNull()
-  expect(webTurnOptions()).toEqual({})
 
   // Pick Research from the Web submenu.
   const research = await plusItem(container, 'Research', 'Web')
@@ -964,6 +962,7 @@ test('output settings access defaults use segmented controls and include project
   useShell.setState({ projectId: 'proj_access_1' })
   useAccessDefaults.setState({ defaults: {} })
   useProjectAccess.setState({ byProject: {} })
+  const saved = spyOn(theoremClient, 'mutateProject').mockResolvedValue({})
 
   const { container } = await mount(<Harness text="" sent={[]} />)
   const input = inputOf(container)
@@ -1011,5 +1010,7 @@ test('output settings access defaults use segmented controls and include project
   await act(() => buttonNamed(projectPerm, 'Full access')!.click())
   expect(
     useProjectAccess.getState().byProject.proj_access_1?.permissionMode,
-  ).toBe('full_access')
+  ).toBe('full_access')  // Each choice is its own write.
+  expect(saved).toHaveBeenCalledTimes(3)
+  saved.mockRestore()
 })

@@ -1,5 +1,5 @@
 // SOURCING: none: the list /stories.json serves and the story route looks up, kept free of components so the server route can read it. Each story's lane and reference are the license ledger's, docs/plans/evidence/ledger.md.
-import { ACTIVITY_STATES } from './fixtures/activity'
+import { ACTIVITY_STATES, TRANSCRIPT_STATES } from './fixtures/activity'
 import { ARTIFACT_STORIES } from './fixtures/artifacts'
 import { SCENE_STORIES } from './fixtures/scenes'
 import type { StoryRouteOptions } from './routes'
@@ -746,6 +746,24 @@ export const STORIES: readonly StoryMeta[] = [
     lane: 'original',
     viewport: { width: 760, height: 560 },
   })),
+  ...TRANSCRIPT_STATES.map((state): StoryMeta => ({
+    id: `activity-transcript-${state}`,
+    title: `Activity: a long run of commands, ${state}`,
+    lane: 'original',
+    viewport: { width: 1000, height: 820 },
+  })),
+  {
+    id: 'activity-transcript-streaming',
+    title: 'Activity: a long run of commands, arriving',
+    lane: 'original',
+    viewport: { width: 1000, height: 820 },
+  },
+  {
+    id: 'activity-library-reads',
+    title: 'Activity: 45 recorded steps that read 9 library files',
+    lane: 'original',
+    viewport: { width: 1000, height: 820 },
+  },
   {
     id: 'activity-approval-high',
     title: 'Activity line: an approval Theorem marks high risk',

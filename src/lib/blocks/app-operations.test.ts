@@ -288,6 +288,7 @@ describe('answering a check', () => {
       'design',
       'library',
       'file',
+      'files',
     ])
     // The server refuses a declaration whose description is over 1024 bytes.
     expect(
@@ -639,6 +640,53 @@ describe('reading the declarations an App is checked against', () => {
       file: 'app-bridge.d.ts',
     })
     expect((bridge.result as { text: string }).text).toContain('artifacts: {')
+  })
+
+  test('several files are read at once, each as a read of it alone', async () => {
+    const files = ['index.d.ts', 'operations.d.ts']
+    const { outcome, result } = await ask({
+      library: '@theorem/runtime',
+      files: [...files, 'operations.d.ts', 'gone.d.ts'],
+    })
+    expect(outcome).toBe('applied')
+    const held = libraryDeclarations['@theorem/runtime']!
+    expect(result).toMatchObject({
+      library: '@theorem/runtime',
+      reads: files.map((file) => ({ file, text: held[file] })),
+      missing: ['gone.d.ts'],
+    })
+    // The digest is the library's, so a read of one file names the same one.
+    const alone = await ask({ library: '@theorem/runtime' })
+    expect((result as { digest: string }).digest).toBe(
+      (alone.result as { digest: string }).digest,
+    )
+    // One that found none of its files is refused as a single read is.
+    const none = await ask({
+      library: '@theorem/runtime',
+      files: ['gone.d.ts'],
+    })
+    expect(none.outcome).toBe('rejected')
+    expect(none.reason).toContain('has no file gone.d.ts')
+  })
+
+  test('a read of more than one answer holds names what it left out', async () => {
+    const [library, held] = Object.entries(libraryDeclarations).find(
+      ([, all]) =>
+        Object.values(all).reduce((sum, text) => sum + text.length, 0) >
+          96 * 1024 && Object.keys(all).length <= 32,
+    )!
+    const names = Object.keys(held)
+    const { result } = await ask({ library, files: names })
+    const { reads, omitted } = result as {
+      reads: Array<{ file: string; text: string }>
+      omitted: string[]
+    }
+    expect(omitted.length).toBeGreaterThan(0)
+    expect([...reads.map(({ file }) => file), ...omitted].sort()).toEqual(
+      [...names].sort(),
+    )
+    // Nothing is cut short: a file is whole or it is named.
+    for (const { file, text } of reads) expect(text).toBe(held[file]!)
   })
 
   test('a library or file that is not held is refused with what there is', async () => {

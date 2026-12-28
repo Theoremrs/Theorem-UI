@@ -14,7 +14,6 @@ import { insertInComposer } from '@/components/chat/composer-editor'
 import {
   useCodeMode,
   usePlanning,
-  useWebSearch,
 } from '@/components/chat/composer-tools'
 import { Link } from '@tanstack/react-router'
 import {
@@ -94,33 +93,17 @@ export function ComposerPlus() {
   const project = cachedProjects?.find((p) => p.projectId === projectId)
   const access = useEffectiveAccess(threadKey, projectId)
   const changeAccess = useAccessOverrides((state) => state.change)
-  const legacyWebOn = useWebSearch((state) => state.on)
-  const effectiveWebMode: WebMode =
-    access.threadOverride.webMode !== undefined
-      ? access.webMode
-      : legacyWebOn
-        ? 'research'
-        : access.webMode
-  const webMenuValue =
-    access.threadOverride.webMode ?? (legacyWebOn ? 'research' : 'default')
+  const webMenuValue = access.threadOverride.webMode ?? 'default'
   const permissionMenuValue = access.threadOverride.permissionMode ?? 'default'
-  const setWebMode = (value: string) => {
-    if (value === 'default') {
-      changeAccess(threadKey, { webMode: undefined })
-      useWebSearch.setState({ on: false })
-      return
-    }
-    const mode = value as WebMode
-    changeAccess(threadKey, { webMode: mode })
-    useWebSearch.setState({ on: mode === 'research' })
-  }
-  const setPermissionMode = (value: string) => {
-    if (value === 'default') {
-      changeAccess(threadKey, { permissionMode: undefined })
-      return
-    }
-    changeAccess(threadKey, { permissionMode: value as PermissionMode })
-  }
+  const setWebMode = (value: string) =>
+    changeAccess(threadKey, {
+      webMode: value === 'default' ? undefined : (value as WebMode),
+    })
+  const setPermissionMode = (value: string) =>
+    changeAccess(threadKey, {
+      permissionMode:
+        value === 'default' ? undefined : (value as PermissionMode),
+    })
   const plan = usePlanning((state) => state.byThread[threadKey] === true)
   const setPlan = usePlanning((state) => state.set)
   const code = useCodeMode((state) => state.byThread[threadKey] === true)
@@ -228,7 +211,7 @@ export function ComposerPlus() {
           <MenuPopup
             side="bottom"
             align="start"
-            className="composer-menu w-46"
+            className="composer-menu w-52"
             // An item that opens something else hands focus to it, not back here.
             finalFocus={() => next.current === undefined}
           >
@@ -237,7 +220,7 @@ export function ComposerPlus() {
                 <Icon.WebSearch />
                 <span className="min-w-0 flex-1">Web</span>
                 <span className="text-xs text-ink-muted">
-                  {WEB_MODE_INFO[effectiveWebMode].label}
+                  {WEB_MODE_INFO[access.webMode].label}
                 </span>
               </MenuSubTrigger>
               <MenuSubPopup className="composer-menu w-60">
@@ -462,7 +445,7 @@ export function ComposerPlus() {
           </MenuPopup>
         </Menu>
       </MenuGlass>
-      {effectiveWebMode === 'research' && (
+      {access.webMode === 'research' && (
         <ModeChip
           label="Research"
           chipKey="web"
@@ -471,7 +454,7 @@ export function ComposerPlus() {
           name="web research"
         />
       )}
-      {effectiveWebMode === 'off' && (
+      {access.webMode === 'off' && (
         <ModeChip
           label="Web off"
           chipKey="web-off"
