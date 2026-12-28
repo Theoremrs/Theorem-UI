@@ -483,14 +483,21 @@ function RestoreInputs({
 }
 
 /** The staged file is gone: said plainly, with the way to choose it again. */
-function PreviewEnded({ onChoose }: { onChoose: () => void }) {
+function PreviewEnded({
+  locked,
+  onChoose,
+}: {
+  /** The file input is off while the refused restore is still settling. */
+  locked: boolean
+  onChoose: () => void
+}) {
   return (
     <div className="flex flex-col items-start gap-1.5">
       <p role="alert" className="text-ochre-ink">
         This preview is over. Forgetting something removes every archive file
         waiting to be restored, so choose the file again.
       </p>
-      <Button size="xs" variant="outline" onClick={onChoose}>
+      <Button size="xs" variant="outline" disabled={locked} onClick={onChoose}>
         Choose the file again
       </Button>
     </div>
@@ -540,7 +547,9 @@ export function RestoreArchiveSection() {
       )}
 
       <RestoredSummary restored={restore.restored} />
-      {restore.ended && <PreviewEnded onChoose={chooseAgain} />}
+      {restore.ended && (
+        <PreviewEnded locked={restore.restoring} onChoose={chooseAgain} />
+      )}
       {Boolean(restore.checkError) && (
         <ArchiveFailure error={restore.checkError} />
       )}

@@ -307,7 +307,9 @@ test('a restore with no answer is treated as unfinished', async () => {
 
 /** Nothing of the old preview is left, and the file is asked for again. */
 async function askedForAgain(container: HTMLElement) {
-  await waitFor(() => buttonNamed(container, 'Choose the file again'))
+  await waitFor(
+    () => buttonNamed(container, 'Choose the file again')?.disabled === false,
+  )
   expect(container.textContent).toContain('Forgetting something removes')
   expect(container.textContent).not.toContain('Integrity verified')
   expect(container.textContent).not.toContain('memory.archive')
