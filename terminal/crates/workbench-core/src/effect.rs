@@ -768,7 +768,7 @@ pub struct SideChatOpen {
     pub reopen: Option<String>,
     /// True only when `code.start` asks to open a fresh coding side chat.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts", ts(optional))]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub coding_agent: bool,
 }
 
