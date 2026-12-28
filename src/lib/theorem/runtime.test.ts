@@ -10,6 +10,10 @@ import {
   spyOn,
   test,
 } from 'bun:test'
+import {
+  replaceStorageMethod,
+  saveProperty,
+} from '../../../test/restore-property'
 import { defaultDirectiveFormatter, useAui, useAuiState } from '@assistant-ui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ConversationRecipientProvider, useConversationRecipient } from './conversation-recipient'
@@ -2459,7 +2463,9 @@ test('refused origin send survives throwing storage in memory, drops on conversa
   await expect(drain(runTurn(brokenThread, brokenOpts))).rejects.toThrow()
   answers = [revisionConflict()]
   const realSet = window.sessionStorage.setItem.bind(window.sessionStorage)
-  const setSpy = spyOn(window.sessionStorage, 'setItem').mockImplementation(
+  const restoreSet = replaceStorageMethod(
+    window.sessionStorage,
+    'setItem',
     (key: string, value: string) => {
       if (key.startsWith('theorem.refused-origin:')) {
         throw new DOMException('Quota exceeded', 'QuotaExceededError')
@@ -2467,8 +2473,12 @@ test('refused origin send survives throwing storage in memory, drops on conversa
       return realSet(key, value)
     },
   )
-  const realRemove = window.sessionStorage.removeItem.bind(window.sessionStorage)
-  const removeSpy = spyOn(window.sessionStorage, 'removeItem').mockImplementation(
+  const realRemove = window.sessionStorage.removeItem.bind(
+    window.sessionStorage,
+  )
+  const restoreRemove = replaceStorageMethod(
+    window.sessionStorage,
+    'removeItem',
     (key: string) => {
       if (key.startsWith('theorem.refused-origin:')) {
         throw new DOMException('Blocked', 'SecurityError')
@@ -2492,8 +2502,8 @@ test('refused origin send survives throwing storage in memory, drops on conversa
     )
     await cleanup()
   } finally {
-    setSpy.mockRestore()
-    removeSpy.mockRestore()
+    restoreSet()
+    restoreRemove()
   }
 
   // 2. Deleting a conversation drops its refused message ONLY after delete succeeds.
@@ -2585,6 +2595,7 @@ test('refused origin send survives throwing storage in memory, drops on conversa
   const signOutKey = `theorem.refused-origin:${signOutThread}`
   expect(window.sessionStorage.getItem(signOutKey)).not.toBeNull()
   const assigned: string[] = []
+  const restoreLocation = saveProperty(window, 'location')
   const savedLocation = window.location
   const savedFetch = globalThis.fetch
   Object.defineProperty(window, 'location', {
@@ -2606,10 +2617,7 @@ test('refused origin send survives throwing storage in memory, drops on conversa
       document.body.querySelector('[data-slot="refused-origin-send"]'),
     )
     const signaledKeys: string[] = []
-    const savedLocalDesc = Object.getOwnPropertyDescriptor(
-      window,
-      'localStorage',
-    )
+    const restoreLocal = saveProperty(window, 'localStorage')
     const origLocal = window.localStorage
     Object.defineProperty(window, 'localStorage', {
       configurable: true,
@@ -2634,8 +2642,7 @@ test('refused origin send survives throwing storage in memory, drops on conversa
         await signOut()
       })
     } finally {
-      if (savedLocalDesc)
-        Object.defineProperty(window, 'localStorage', savedLocalDesc)
+      restoreLocal()
     }
     expect(window.sessionStorage.getItem(signOutKey)).toBeNull()
     expect(signaledKeys).toContain('theorem.session-sign-out')
@@ -2656,10 +2663,7 @@ test('refused origin send survives throwing storage in memory, drops on conversa
     await cleanup()
   } finally {
     globalThis.fetch = savedFetch
-    Object.defineProperty(window, 'location', {
-      configurable: true,
-      value: savedLocation,
-    })
+    restoreLocation()
   }
 
   // A cross-tab sign-out storage event clears both storage and any mounted card in another tab.
@@ -3594,16 +3598,16 @@ test.each(['full', 'saved', 'disconnected', 'disconnected first'])(
     const before = stored()
     let replaced: string | null = null
     const set = window.sessionStorage.setItem.bind(window.sessionStorage)
-    Object.defineProperty(window.sessionStorage, 'setItem', {
-      configurable: true,
-      writable: true,
-      value: (key: string, value: string) => {
+    const restoreSet = replaceStorageMethod(
+      window.sessionStorage,
+      'setItem',
+      (key: string, value: string) => {
         if (key.startsWith('theorem.refused-origin:')) replaced = stored()
         if (full && key.startsWith('theorem.refused-origin:'))
           throw new DOMException('Full', 'QuotaExceededError')
         set(key, value)
       },
-    })
+    )
     try {
       const refresh = bootstrap(true)
       if (mode === 'disconnected first') {
@@ -3641,11 +3645,7 @@ test.each(['full', 'saved', 'disconnected', 'disconnected first'])(
     } finally {
       release()
       session.mockRestore()
-      Object.defineProperty(window.sessionStorage, 'setItem', {
-        configurable: true,
-        writable: true,
-        value: set,
-      })
+      restoreSet()
     }
   },
 )
@@ -4301,24 +4301,20 @@ test('quota late accepted retry leaves replacement journal accessible', async ()
   await ui.pressRetry()
   await waitFor(() => wireSends.length === 1)
   const set = window.sessionStorage.setItem.bind(window.sessionStorage)
-  Object.defineProperty(window.sessionStorage, 'setItem', {
-    configurable: true,
-    writable: true,
-    value: (k: string, v: string) => {
+  const restoreSet = replaceStorageMethod(
+    window.sessionStorage,
+    'setItem',
+    (k: string, v: string) => {
       if (k.startsWith('theorem.refused-origin:'))
         throw new DOMException('Full', 'QuotaExceededError')
       set(k, v)
     },
-  })
+  )
   const owner = JSON.parse(ui.stored()!).owner
   try {
     await act(async () => dismissRefusedOriginSend(id))
   } finally {
-    Object.defineProperty(window.sessionStorage, 'setItem', {
-      configurable: true,
-      writable: true,
-      value: set,
-    })
+    restoreSet()
   }
   expect(document.body.textContent).toContain('Storage is full')
   const key = 'theorem.pending-send:' + id
@@ -4505,14 +4501,14 @@ test('a failed dismissal write leaves the card and recovery available', async ()
   const before = window.sessionStorage.getItem(slot)
   const notify = spyOn(toastManager, 'add').mockReturnValue('probe')
   const set = window.sessionStorage.setItem.bind(window.sessionStorage)
-  Object.defineProperty(window.sessionStorage, 'setItem', {
-    configurable: true,
-    writable: true,
-    value: (key: string, value: string) => {
+  const restoreSet = replaceStorageMethod(
+    window.sessionStorage,
+    'setItem',
+    (key: string, value: string) => {
       if (key === slot) throw new DOMException('Full', 'QuotaExceededError')
       set(key, value)
     },
-  })
+  )
   try {
     await act(async () => dismissRefusedOriginSend(id))
     expect(window.sessionStorage.getItem(slot)).toBe(before)
@@ -4523,11 +4519,7 @@ test('a failed dismissal write leaves the card and recovery available', async ()
       }),
     )
   } finally {
-    Object.defineProperty(window.sessionStorage, 'setItem', {
-      configurable: true,
-      writable: true,
-      value: set,
-    })
+    restoreSet()
     notify.mockRestore()
   }
 })
@@ -4970,15 +4962,15 @@ test.each([false, true])(
         reason: 'Refused',
       }),
     ).toBe(true)
-    Object.defineProperty(storage, 'setItem', {
-      configurable: true,
-      writable: true,
-      value: (name: string, value: string) => {
+    const restoreSet = replaceStorageMethod(
+      storage,
+      'setItem',
+      (name: string, value: string) => {
         if (name === key && (full || storage.getItem(slot)))
           throw new DOMException('Full', 'QuotaExceededError')
         set(name, value)
       },
-    })
+    )
     try {
       window.localStorage.setItem(key, marker)
       window.dispatchEvent(Object.assign(new Event('storage'), { key }))
@@ -4998,11 +4990,7 @@ test.each([false, true])(
         expect(currentRefusal(id)?.memoryOnly).toBe(false)
       }
     } finally {
-      Object.defineProperty(storage, 'setItem', {
-        configurable: true,
-        writable: true,
-        value: set,
-      })
+      restoreSet()
       await cleanup()
       clearRefusedOriginSend(id)
       clearSessionOnSignOut()

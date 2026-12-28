@@ -620,15 +620,44 @@ test('multi-file review opens every preview, spells out hidden characters, holds
   await click(diffToggle)
   expect(diffToggle.getAttribute('aria-expanded')).toBe('true')
 
-  // Apply reviewed changes is held during the 500 ms settle window.
+  // Restart the visible settle window and hold only its 500 ms callback.
+  // Other timers (including query notifications) keep running normally.
+  function holdSettle() {
+    const schedule = globalThis.setTimeout
+    const pending: Array<() => void> = []
+    const timer = spyOn(globalThis, 'setTimeout').mockImplementation(((
+      fn: (...args: unknown[]) => void,
+      ms?: number,
+      ...args: unknown[]
+    ) => {
+      if (ms !== 500) return schedule(fn, ms, ...args)
+      pending.push(() => fn(...args))
+      return undefined
+    }) as typeof setTimeout)
+    try {
+      act(() => {
+        window.dispatchEvent(new Event('pageshow'))
+      })
+    } finally {
+      timer.mockRestore()
+    }
+    expect(pending).toHaveLength(1)
+    return pending[0]!
+  }
+
   const applyBtn = offered(container)!
+  const settle = holdSettle()
   expect(applyBtn.getAttribute('aria-disabled')).toBe('true')
   await click(applyBtn)
   expect(operations.filter((op) => op.path.endsWith('/applications'))).toEqual(
     [],
   )
+  act(settle)
+  expect(applyBtn.hasAttribute('aria-disabled')).toBe(false)
 
-  // Discard review works immediately without waiting for settle.
+  // Discard still works while Apply is held.
+  holdSettle()
+  expect(applyBtn.getAttribute('aria-disabled')).toBe('true')
   await click(buttonNamed(container, 'Discard review')!)
   expect(offered(container)).toBeUndefined()
 })

@@ -471,7 +471,13 @@ export function cachedCsrfToken(): string | undefined {
 }
 
 /** Clears the cached session bootstrap and CSRF token (on page leave or fake-server swap). */
-export function resetSessionBootstrap(): void {
+export function resetSessionBootstrap(options?: { coldStart?: boolean }): void {
+  // A cold-start test shares a Bun process with earlier pages. Drop both
+  // the cached storage handle and the SDK client bound to its fetch.
+  if (options?.coldStart) {
+    client = undefined
+    sendRecovery = undefined
+  }
   bootstrapGeneration++
   authoritativeBootstrap = undefined
   bootstrapPromise = undefined

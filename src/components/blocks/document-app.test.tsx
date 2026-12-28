@@ -13,6 +13,7 @@ import { BLOCK_SANDBOX } from '@/lib/blocks/executor'
 import * as hosted from '@/lib/blocks/hosted-app'
 import { answerAppRequest } from '@/lib/blocks/app-operations'
 import { afterEach, expect, spyOn, test } from 'bun:test'
+import { saveProperty } from '../../../test/restore-property'
 import {
   AssistantRuntimeProvider,
   useExternalStoreRuntime,
@@ -1364,8 +1365,11 @@ test('AppAskConfirm renders one question at a time in one visible fixed place, h
     return false
   }
   const observed = new Map<Element, Set<ResizeObserverCallback>>()
-  const origRO = globalThis.ResizeObserver
-  const origRect = HTMLElement.prototype.getBoundingClientRect
+  const restoreObserver = saveProperty(globalThis, 'ResizeObserver')
+  const restoreRect = saveProperty(
+    HTMLElement.prototype,
+    'getBoundingClientRect',
+  )
   class LayoutResizeObserver {
     constructor(private readonly cb: ResizeObserverCallback) {}
     observe(target: Element) {
@@ -1543,8 +1547,8 @@ test('AppAskConfirm renders one question at a time in one visible fixed place, h
     expect(sent).toHaveLength(2)
     expect(askedText(sent[1]!)).toBe('Second app prompt')
   } finally {
-    globalThis.ResizeObserver = origRO
-    HTMLElement.prototype.getBoundingClientRect = origRect
+    restoreObserver()
+    restoreRect()
     timers?.restore()
     for (const frame of frames) frame.close()
     compile.mockRestore()
@@ -1894,8 +1898,11 @@ test('a composer slot first rendered in a detached portal, attached, moved, or h
   const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation((html) =>
     originalHosted(html, esbuild),
   )
-  const origRO = globalThis.ResizeObserver
-  const origRect = HTMLElement.prototype.getBoundingClientRect
+  const restoreObserver = saveProperty(globalThis, 'ResizeObserver')
+  const restoreRect = saveProperty(
+    HTMLElement.prototype,
+    'getBoundingClientRect',
+  )
   const observed = new Map<Element, Set<ResizeObserverCallback>>()
   class LayoutRO implements ResizeObserver {
     constructor(private readonly cb: ResizeObserverCallback) {}
@@ -2073,8 +2080,8 @@ test('a composer slot first rendered in a detached portal, attached, moved, or h
     expect(await askError).toContain('Cancel')
   } finally {
     for (const frame of frames) frame.close()
-    globalThis.ResizeObserver = origRO
-    HTMLElement.prototype.getBoundingClientRect = origRect
+    restoreObserver()
+    restoreRect()
     compile.mockRestore()
   }
 }, 30_000)
@@ -2120,12 +2127,20 @@ test('AppAskConfirm keeps Space blocked when it was pressed during the wait and 
 
 test('ComposerAppAsk reacts to ancestor style.visibility on a detached portal without inert or resize, does not mutate ancestors in a loop, and disconnects the shared inert observer when the last slot unmounts', async () => {
   const sent: Array<AppendMessage> = []
-  const origRect = HTMLElement.prototype.getBoundingClientRect
+  const restoreRect = saveProperty(
+    HTMLElement.prototype,
+    'getBoundingClientRect',
+  )
   HTMLElement.prototype.getBoundingClientRect = function () {
     return new DOMRect(0, 0, this.isConnected ? 600 : 0, 0)
   }
 
   // Track shared documentElement inert MutationObserver connections/disconnections.
+  const restoreObserve = saveProperty(MutationObserver.prototype, 'observe')
+  const restoreDisconnect = saveProperty(
+    MutationObserver.prototype,
+    'disconnect',
+  )
   const origObserve = MutationObserver.prototype.observe
   const origDisconnect = MutationObserver.prototype.disconnect
   const inertObservers = new Set<MutationObserver>()
@@ -2270,9 +2285,9 @@ test('ComposerAppAsk reacts to ancestor style.visibility on a detached portal wi
   } finally {
     watchOverlay?.disconnect()
     unpub?.()
-    MutationObserver.prototype.observe = origObserve
-    MutationObserver.prototype.disconnect = origDisconnect
-    HTMLElement.prototype.getBoundingClientRect = origRect
+    restoreObserve()
+    restoreDisconnect()
+    restoreRect()
   }
 })
 

@@ -13,6 +13,7 @@ import {
 import {
   bootstrap,
   readRefusedOriginSend,
+  resetSessionBootstrap,
   subscribeSessionOwner,
 } from '@/lib/theorem/client'
 import { ownerTransition } from './personal-context-owner'
@@ -214,6 +215,7 @@ function savedRefusal() {
 }
 
 test('cold sign-out cleanup survives blocked storage and finishes before Retry restores Alice', async () => {
+  resetSessionBootstrap({ coldStart: true })
   serve()
   const { id, slot } = savedRefusal()
   const key = 'theorem.session-sign-out'
@@ -248,6 +250,7 @@ test('cold sign-out cleanup survives blocked storage and finishes before Retry r
 })
 
 test('cold start with readable storage restores the verified owner’s refusal', async () => {
+  resetSessionBootstrap({ coldStart: true })
   serve()
   const { id, slot } = savedRefusal()
   const key = 'theorem.session-sign-out'

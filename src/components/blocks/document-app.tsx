@@ -1121,6 +1121,26 @@ interface WaitingAsk {
   readonly unpublish: () => void
 }
 
+function createDossierStore() {
+  let state = CLOSED
+  let said = JSON.stringify(state)
+  const listeners = new Set<(next: DossierState) => void>()
+  return {
+    set(next: DossierState) {
+      const saying = JSON.stringify(next)
+      if (saying === said) return
+      state = next
+      said = saying
+      for (const listener of listeners) listener(next)
+    },
+    state: () => state,
+    subscribe(listener: (next: DossierState) => void) {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+  }
+}
+
 /**
  * The page's conversation as an App's dossier reaches it: one conversation,
  * whichever part of the App a question is asked from. A question waits for
@@ -1199,9 +1219,6 @@ function useAppDossier(
   // still waiting come with it.
   const held = useQueued(conversation, app.documentId)
   const dossier = useMemo(() => {
-    let state = CLOSED
-    let said = JSON.stringify(state)
-    const listeners = new Set<(next: DossierState) => void>()
     const send = (question: Omit<Queued, 'id' | 'failed'>) => {
       const { aui: liveAui, elsewhere: isElsewhere, appRunning: isAppRunning } =
         runtimeRef.current
@@ -1241,18 +1258,7 @@ function useAppDossier(
       })
     }
     return {
-      set(next: DossierState) {
-        const saying = JSON.stringify(next)
-        if (saying === said) return
-        state = next
-        said = saying
-        for (const listener of listeners) listener(next)
-      },
-      state: () => state,
-      subscribe(listener: (next: DossierState) => void) {
-        listeners.add(listener)
-        return () => void listeners.delete(listener)
-      },
+      ...createDossierStore(),
       send,
       ask(
         text: string,

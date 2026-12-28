@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { replaceStorageMethod } from '../../../test/restore-property'
 import { TheoremError } from '@theoremharness/sdk'
 import {
   bootstrap,
@@ -221,6 +222,7 @@ test('a hidden refusal retries the marker after a pending send releases storage'
   )
   window.localStorage.setItem(key, marker)
   set(pending, JSON.stringify({ owner, key: id, body: '{}', revision: '1' }))
+  let restoreSet: (() => void) | undefined
   try {
     Object.defineProperty(window, 'sessionStorage', {
       configurable: true,
@@ -236,15 +238,15 @@ test('a hidden refusal retries the marker after a pending send releases storage'
       if (saved) Object.defineProperty(window, 'sessionStorage', saved)
       else Reflect.deleteProperty(window, 'sessionStorage')
     }
-    Object.defineProperty(storage, 'setItem', {
-      configurable: true,
-      writable: true,
-      value: (name: string, value: string) => {
+    restoreSet = replaceStorageMethod(
+      storage,
+      'setItem',
+      (name: string, value: string) => {
         if (name === key && storage.getItem(pending))
           throw new DOMException('Full', 'QuotaExceededError')
         set(name, value)
       },
-    })
+    )
     await bootstrap(true)
     window.dispatchEvent(new Event('pagehide'))
     const record = {
@@ -262,11 +264,7 @@ test('a hidden refusal retries the marker after a pending send releases storage'
     expect(storage.getItem(key)).toBe(marker)
     expect(storage.getItem(slot)).toContain(record.text)
   } finally {
-    Object.defineProperty(storage, 'setItem', {
-      configurable: true,
-      writable: true,
-      value: set,
-    })
+    restoreSet?.()
     storage.removeItem(pending)
     storage.removeItem(slot)
     window.location.href = url
