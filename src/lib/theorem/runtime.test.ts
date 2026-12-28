@@ -1248,7 +1248,10 @@ for (const count of [1, 2, 3]) {
             states.forEach(({ state }, i) => {
               const saved = (directSaves | scriptSaves) & (1 << i)
               if (!saved) expect(state).not.toBe('settled')
-              else if (withDoc || (count === 1 && drafts[i]?.callId))
+              else if (
+                (withDoc && directSaves & (1 << i)) ||
+                (count === 1 && (withDoc || drafts[i]?.callId))
+              )
                 expect(state).toBe('settled')
               else expect(['settled', 'unmatched']).toContain(state)
             })
@@ -1304,8 +1307,13 @@ for (const named of [false, true]) {
           ]
         : []),
     ]
-    const scriptPatch = (id: string, saved: boolean, kind = 'app') =>
-      patch(id, 'Lake', saved).map((part) =>
+    const scriptPatch = (
+      id: string,
+      saved: boolean,
+      kind = 'app',
+      doc = 'Lake',
+    ) =>
+      patch(id, doc, saved).map((part) =>
         part.type === 'artifact'
           ? { ...part, artifactKind: kind }
           : { ...part, toolName: 'codemode' },
@@ -1330,35 +1338,49 @@ for (const named of [false, true]) {
         }
       }
     }
-    // Each script patches Lake. Its progress may independently omit any
+    // Each script’s progress may independently omit any
     // combination of call id, document id and title. Only the save mask
     // determines which scripts actually published a revision.
     if (named) {
-      for (let fields = 0; fields < 64; fields++) {
-        const drafts = ['a', 'b'].map((id, i) => {
-          const bits = fields >> (3 * i)
-          return {
-            ...draft(id, 'Lake', i),
-            callId: bits & 1 ? 'model-' + id : undefined,
-            documentId: bits & 2 ? 'Lake' : undefined,
-            title: bits & 4 ? 'Lake' : undefined,
-          }
-        })
-        for (let mask = 0; mask < 4; mask++) {
-          const parts = [
-            ...drafts,
-            ...scriptPatch('a', Boolean(mask & 1)),
-            ...scriptPatch('b', Boolean(mask & 2)),
-          ]
-          for (const states of await appProjections(parts)) {
-            expect(states.length).toBe(2)
-            states.forEach(({ state }, i) => {
-              const saved = Boolean(mask & (1 << i))
-              if (drafts.every((one) => one.callId))
-                expect(state).toBe(saved ? 'settled' : 'unsaved')
-              else if (saved) expect(['settled', 'unmatched']).toContain(state)
-              else expect(state).not.toBe('settled')
-            })
+      // Also exercise computed ids and a last snapshot lost for either draft.
+      for (const computed of [false, true]) {
+        const docs = computed ? ['doc-7', 'doc-'] : ['Lake', 'Lake']
+        for (let fields = 0; fields < 64; fields++) {
+          const drafts = ['a', 'b'].map((id, i) => {
+            const bits = fields >> (3 * i)
+            const streaming = computed && Boolean(bits & 4)
+            return {
+              ...draft(id, docs[i]!, i),
+              callId: bits & 1 ? 'model-' + id : undefined,
+              documentId: bits & 2 ? docs[i] : computed ? 'doc-' : undefined,
+              title: !computed && bits & 4 ? 'Lake' : undefined,
+              streaming,
+              status: streaming ? 'running' : 'complete',
+            }
+          })
+          for (let mask = 0; mask < 4; mask++) {
+            const parts = [
+              ...drafts,
+              ...scriptPatch('a', Boolean(mask & 1), 'app', docs[0]),
+              ...scriptPatch('b', Boolean(mask & 2), 'app', docs[1]),
+            ]
+            for (const states of await appProjections(parts)) {
+              expect(states.length).toBe(2)
+              states.forEach(({ state }, i) => {
+                const saved = Boolean(mask & (1 << i))
+                if (drafts.every((one) => one.callId))
+                  expect(state).toBe(
+                    saved
+                      ? 'settled'
+                      : drafts[i]?.streaming
+                        ? 'interrupted'
+                        : 'unsaved',
+                  )
+                else if (saved)
+                  expect(['settled', 'unmatched']).toContain(state)
+                else expect(state).not.toBe('settled')
+              })
+            }
           }
         }
       }
@@ -1384,7 +1406,7 @@ for (const named of [false, true]) {
         for (const states of await appProjections(prefix))
           expect(states.map((one) => one.state)).toEqual([
             ...first,
-            'interrupted',
+            !named && firstSaved ? 'unmatched' : 'interrupted',
           ])
         for (const secondSaved of [false, true]) {
           const parts = [
@@ -1440,13 +1462,13 @@ for (const named of [false, true]) {
       // Both drafts predate the script. Its id cannot tell us whether Map
       // was also made by the script or belonged to the later failed call.
       const prefix = [lake, same, ...script]
-      await check([...prefix, ...failed], ['Lake settled', 'Map unsaved'])
+      await check([...prefix, ...failed], ['Lake unmatched', 'Map unmatched'])
       const revision = patch('second', 'Map', true).filter(
         (part) => part.type === 'artifact',
       )
       await check(
         [...prefix, ...revision, ...failed],
-        ['Lake settled', 'Map settled'],
+        ['Lake unmatched', 'Map unmatched'],
       )
       await check(
         [lake, same, ...patch('first', 'Lake', true), ...failed],

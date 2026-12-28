@@ -555,7 +555,7 @@ test('a program run and a print beside a call change neither its draft nor its o
           {
             ...beside[1]!,
             payload: { partId: 'print-1', artifactId: 'mixed:1', revision: 3 },
-          } as unknown as StoredPart,
+          },
         ],
       }}
     />,
@@ -1182,4 +1182,25 @@ test('an earlier refusal cannot reject the legacy draft that replaced it', async
   expect(outcomes()).toEqual(['No app was saved from this draft of Map.'])
   await click(await waitFor(() => buttonNamed(document.body, 'Details')))
   expect(buttonNamed(document.body, 'Failed tool: Write app')).toBeTruthy()
+})
+
+test('a saved script patch with a computed id leaves no unsaved notice', async () => {
+  await render(
+    ended([
+      draftOf(1, { toolName: 'patch_app', documentId: 'doc-' }),
+      {
+        type: 'tool_call',
+        partId: 'script',
+        payload: {
+          toolCallId: 'c1',
+          toolName: 'codemode_js',
+          providerCallId: 'c1',
+        },
+      },
+      appPart('doc-7', 'Dune field'),
+      resultOf(1, 'complete'),
+    ]),
+  )
+  await waitFor(() => buttonNamed(document.body, 'Details'))
+  expect(outcomes()).toEqual([])
 })

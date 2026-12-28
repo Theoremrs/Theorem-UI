@@ -171,7 +171,7 @@ test('what became of a call is read from what follows it, never from "complete" 
   expect(stateOf([data(sent), artifact('doc')], false)).toBe('unmatched')
   expect(
     stateOf([data({ ...sent, documentId: 'other' }), artifact('doc')]),
-  ).toBe('checking')
+  ).toBe('unmatched')
   // A part still being written has no revision yet, whatever follows it.
   expect(stateOf([data(), artifact('doc')])).toBe('writing')
 })
@@ -590,11 +590,11 @@ const appOf = (documentId: string, title: string): ContentPart => ({
 
 test('a streaming legacy draft needs a matching revision to establish a save', () => {
   expect(stateAt([old(), call({ result: {} }), artifact('doc')], 0)).toBe(
-    'interrupted',
+    'unmatched',
   )
   // A draft id alone cannot link a revision without its call or document.
   expect(stateAt([data({ callId: 'c1' }), artifact('doc')], 0)).toBe(
-    'interrupted',
+    'unmatched',
   )
   expect(
     stateAt(
@@ -697,7 +697,7 @@ test('an interrupted untitled draft cannot claim a later script’s saved App', 
   })
   expect(stateOf([draft, later, saved], false)).toBe('interrupted')
   const same = script({ providerCallId: 'write1', result: {} })
-  expect(stateOf([draft, same, saved], false)).toBe('settled')
+  expect(stateOf([draft, same, saved], false)).toBe('interrupted')
   const byDocument = data({
     callId: 'write1',
     documentId: 'other',
@@ -850,7 +850,7 @@ test('a streaming legacy sibling cannot claim a finished draft’s revision', ()
     appOf('doc2', 'Map'),
   ]
   expect([stateAt(content, 0), stateAt(content, 1)]).toEqual([
-    'interrupted',
+    'unmatched',
     'unmatched',
   ])
 })
@@ -891,18 +891,19 @@ test('an explicitly named direct call leaves an unnamed sibling unattributed', (
 })
 
 for (const toolName of ['patch_app', 'write_app'] as const) {
-  for (const interrupted of [true, false]) {
-    test(`one direct save for two legacy ${toolName} drafts, first interrupted=${interrupted}`, () => {
+  for (const streaming of [true, false]) {
+    test(`one direct save for two legacy ${toolName} drafts, first streaming=${streaming}`, () => {
       const draft = { toolName, documentId: 'doc', title: 'Map' }
       const content = [
-        old({ ...draft, ...(interrupted ? {} : received) }),
+        old({ ...draft, ...(streaming ? {} : received) }),
         old({ ...draft, ...received, partId: 'p2', callIndex: 1 }),
         call({ toolName, toolCallId: 'save', result: { saved: true } }),
         appOf('doc', 'Map'),
       ]
-      expect([stateAt(content, 0), stateAt(content, 1)]).toEqual(
-        interrupted ? ['interrupted', 'unmatched'] : ['unmatched', 'unmatched'],
-      )
+      expect([stateAt(content, 0), stateAt(content, 1)]).toEqual([
+        'unmatched',
+        'unmatched',
+      ])
     })
   }
 }
@@ -1006,8 +1007,8 @@ test('an unmatched direct call cannot assign separate revisions to different unf
     artifact('doc2'),
   ]
   expect([stateAt(content, 0), stateAt(content, 1)]).toEqual([
-    'interrupted',
-    'interrupted',
+    'unmatched',
+    'unmatched',
   ])
 })
 
@@ -1034,10 +1035,7 @@ test('titles alone cannot identify a revision without a provider id', () => {
     call({ toolCallId: 'a' }),
     artifact('doc', 'Map'),
   ]
-  expect([stateAt(msg, 0), stateAt(msg, 1)]).toEqual([
-    'interrupted',
-    'unmatched',
-  ])
+  expect([stateAt(msg, 0), stateAt(msg, 1)]).toEqual(['unmatched', 'unmatched'])
 })
 
 test('a stale saved revision does not settle a streaming replacement', () => {
@@ -1048,7 +1046,7 @@ test('a stale saved revision does not settle a streaming replacement', () => {
   ]
   const stale = recordStale(new Map(), msg)
   expect(progressState(msg, failedAt(msg, 0).progress, 0, false, stale)).toBe(
-    'interrupted',
+    'unmatched',
   )
 })
 
@@ -1128,14 +1126,60 @@ test('a save with no progress of its own cannot settle a draft by title', () => 
   )
 })
 
-test('matching call and document ids cannot override a contradiction in the other id', () => {
-  const draft = patchOf({ callId: 'a', documentId: 'lake' })
-  for (const [providerCallId, doc] of [
-    ['a', 'map'],
-    ['b', 'lake'],
-  ] as const) {
-    expect(stateAt([draft, script({ providerCallId }), artifact(doc)], 0)).toBe(
-      'unsaved',
-    )
-  }
+test('only a direct call rules out a different document id', () => {
+  const draft = patchOf({ callId: 'a', documentId: 'doc-' })
+  const saved = artifact('doc-7')
+  expect(stateAt([draft, patchCall('a'), saved], 0)).toBe('unsaved')
+  expect(stateAt([draft, script({ providerCallId: 'a' }), saved], 0)).toBe(
+    'settled',
+  )
+  expect(stateAt([draft, saved], 0)).toBe('unmatched')
+  expect(
+    stateAt([draft, script({ providerCallId: 'b' }), artifact('doc-')], 0),
+  ).toBe('unsaved')
+})
+
+test('a script literal can equal another document id without identifying its owner', () => {
+  const msg = [
+    patchOf({ callId: 'a', documentId: 'doc-' }),
+    patchOf({ partId: 'p2', callId: 'a', documentId: 'other' }),
+    script({ providerCallId: 'a' }),
+    artifact('doc-'),
+  ]
+  expect([stateAt(msg, 0), stateAt(msg, 1)]).toEqual(['unmatched', 'unmatched'])
+})
+
+test('an earlier step or different provider rules out a streaming draft', () => {
+  const draft = data({ callId: 'a' })
+  const next = data({ partId: 'p2', step: 2, callId: 'a', status: 'complete' })
+  const msg = [draft, next, script({ providerCallId: 'a' }), artifact('doc')]
+  expect(stateAt(msg, 0)).toBe('interrupted')
+  expect(stateAt(msg, 1)).toBe('settled')
+  expect(
+    stateAt([draft, script({ providerCallId: 'b' }), artifact('doc')], 0),
+  ).toBe('interrupted')
+  expect(stateAt([draft, call({ result: {} }), artifact('doc')], 0, true)).toBe(
+    'writing',
+  )
+})
+
+test('an answered draft cannot take a later script revision', () => {
+  const draft = patchOf({ callId: 'a' })
+  const msg = [
+    draft,
+    patchCall('a', { result: {} }),
+    script({ providerCallId: 'a' }),
+    artifact('doc'),
+  ]
+  expect(stateAt(msg, 0)).toBe('unsaved')
+})
+
+test('incomplete arguments cannot own an unclaimed direct revision', () => {
+  const msg = [
+    patchOf({ status: 'incomplete' }),
+    patchOf({ partId: 'p2' }),
+    patchCall('a'),
+    artifact('doc'),
+  ]
+  expect([stateAt(msg, 0), stateAt(msg, 1)]).toEqual(['interrupted', 'settled'])
 })

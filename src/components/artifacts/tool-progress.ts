@@ -330,12 +330,16 @@ function revisionEvidence(
     const artifact = appRevision(part)
     if (!artifact) continue
     const call = content[lastCall]
+    const direct =
+      call?.toolName === 'write_app' || call?.toolName === 'patch_app'
     const owner = owners.get(lastCall)
     const before = drafts.filter((d) => d.index < at)
     const step = Math.max(0, ...before.map((d) => d.progress.step))
     const candidates = before.filter(({ progress: p, index: i }) => {
       if (p.step && p.step !== step) return false
+      // Script progress may contain only the first literal of a computed id.
       if (
+        direct &&
         p.documentId &&
         artifact.documentId &&
         p.documentId !== artifact.documentId
@@ -346,7 +350,7 @@ function revisionEvidence(
         return false
       if (owner !== undefined) return owner === i
       if (answered.has(i)) return false
-      if (call?.toolName === 'write_app' || call?.toolName === 'patch_app')
+      if (direct)
         return (
           p.toolName === call.toolName &&
           i < lastCall &&
@@ -424,30 +428,20 @@ export function progressState(
   if (call && appCallFailed(call)) return 'refused'
   const evidence = revisionEvidence(content, index, owners)
   const produced = evidence === 'saved' && !reused(content, progress, earlier)
-  // The run is over: an App that followed the call was saved, whatever the part
-  // still says, since its last snapshot can be lost.
-  if (
-    !live &&
-    produced &&
-    (progress.callId || progress.status !== 'incomplete')
-  )
-    return 'settled'
   if (progress.status === 'incomplete') return 'interrupted'
-  // A revision already in the message when this part was still being written
-  // belongs to an earlier call.
-  if (!progress.streaming && (call || !earlier?.size) && produced)
-    return 'settled'
+  if (live && progress.streaming) return 'writing'
+  // A final snapshot can be lost even when the App was saved.
+  if (produced) return 'settled'
   // An ambiguous revision can retire a live draft without claiming a save.
-  if (live && !progress.streaming && !earlier?.size && evidence === 'possible')
-    return 'unmatched'
+  if (live && !earlier?.size && evidence === 'possible') return 'unmatched'
   if (call?.result !== undefined && live) return 'settled'
-  if (live) return progress.streaming ? 'writing' : 'checking'
+  if (live) return 'checking'
   // A repeat of a call already saved is answered without showing its App again,
   // so the call's own word, with that App in the reply, is what says so.
   if (saved(call?.result) && named(content, progress.documentId))
     return 'settled'
   if (lost) return 'unknown'
-  if (evidence === 'possible' && !progress.streaming) return 'unmatched'
+  if (evidence !== 'none') return 'unmatched'
   if (
     !progress.callId &&
     !call &&
