@@ -819,10 +819,30 @@ export const getBeliefHistory = (
     }),
   )
 
-export const decideBelief = postByIdIdempotentRoute<
+const WAITS = 'This is waiting for your answer in Review. Nothing has changed.'
+
+/**
+ * The server did not do what was asked: it waits for the person to answer it
+ * in Review. Thrown, so no caller can take a 202 for something done.
+ */
+export class DecisionWaiting extends Error {
+  override readonly name = 'DecisionWaiting'
+}
+
+const postDecision = postByIdIdempotentRoute<
   BeliefDecideRequest,
-  BeliefDecideResponse
+  BeliefDecideResponse | { waiting: unknown; message?: string }
 >('beliefs', '/decide')
+
+export async function decideBelief(
+  issueKey: string,
+  request: BeliefDecideRequest,
+): Promise<BeliefDecideResponse> {
+  const answer = await postDecision(issueKey, request)
+  if ('waiting' in answer && answer.waiting)
+    throw new DecisionWaiting(answer.message || WAITS)
+  return answer as BeliefDecideResponse
+}
 
 export const listReviews = getWithQueryRoute<
   ReviewListParams,

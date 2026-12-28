@@ -6,7 +6,7 @@ import { useOnline } from './use-online'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Input } from '@/components/coss/input'
 import { Button } from '@/components/ui/button'
-import { decideBelief } from '@/lib/theorem/memory'
+import { DecisionWaiting, decideBelief } from '@/lib/theorem/memory'
 import type {
   BeliefDecisionAction,
   ReviewQueueItem,
@@ -87,7 +87,11 @@ async function undo(queryClient: QueryClient) {
     }
     receipts = receipts.filter((r) => r.receiptId !== receipt.receiptId)
   }
-  if (failure) offerUndo(queryClient, failure)
+  if (failure instanceof DecisionWaiting) {
+    // Asked, not taken back: it is in Review now, so Undo has nothing left to do.
+    clearReceipts()
+    reviewToasts.add({ id: TOAST, title: failure.message, timeout: 20_000 })
+  } else if (failure) offerUndo(queryClient, failure)
   else clearReceipts()
   await queryClient.invalidateQueries({ queryKey: ['theorem', 'memory'] })
 }
@@ -114,7 +118,8 @@ export function useDecide() {
     networkMode: 'always',
     // Access that was withdrawn changes what may be shown at all.
     onError: (error) => {
-      if (hasStatus(error, 403, 422))
+      // What waits is now a question of its own in Review.
+      if (error instanceof DecisionWaiting || hasStatus(error, 403, 422))
         void queryClient.invalidateQueries({ queryKey: ['theorem', 'memory'] })
     },
     mutationFn: ({
@@ -178,6 +183,13 @@ export function DecisionError({
 }) {
   const queryClient = useQueryClient()
   if (!error) return null
+  // Not a failure: there is nothing to retry, only something to answer.
+  if (error instanceof DecisionWaiting)
+    return (
+      <span id={id} role="status" className="text-xs whitespace-normal text-ochre-ink">
+        {error.message}
+      </span>
+    )
   if (about && isRecordConflict(error))
     return (
       <ConflictQuestion about={about} id={id} onDone={onDone ?? (() => {})} />

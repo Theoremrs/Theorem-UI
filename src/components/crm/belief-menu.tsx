@@ -1,7 +1,7 @@
 // SOURCING: the panel's menu (interaction model: Always wrong, Only here, Stop using, Forget, Try without), coss Menu and the app's Dialog; each says what it will do before it does it, then decides through ./review-decisions
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { MoreHorizontal } from 'lucide-react'
-import { explainTarget } from '@/lib/theorem/memory'
+import { DecisionWaiting, explainTarget } from '@/lib/theorem/memory'
 import { Input } from '@/components/coss/input'
 import {
   Menu,
@@ -118,6 +118,8 @@ function ConfirmChange({
     },
   })
   const needsDay = Boolean(asking.needsDay)
+  // Asked and waiting in Review: asking again would be the same request.
+  const waits = decide.error instanceof DecisionWaiting
   const confirm = () => {
     clearReceipts()
     decide.mutate(
@@ -181,11 +183,11 @@ function ConfirmChange({
       )}
       <DialogFooter>
         <Button variant="ghost" onClick={onDone}>
-          Cancel
+          {waits ? 'Close' : 'Cancel'}
         </Button>
         <Button
           variant="destructive"
-          disabled={!online || decide.isPending || stale || (needsDay && (!asked.day || !asked.next.trim()))}
+          disabled={!online || decide.isPending || waits || stale || (needsDay && (!asked.day || !asked.next.trim()))}
           onClick={confirm}
         >
           {asking.label}
