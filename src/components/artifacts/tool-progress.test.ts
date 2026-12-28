@@ -1069,3 +1069,21 @@ test('a graph is not an App revision', () => {
     'unsaved',
   )
 })
+
+test('a higher step retires an unanswered draft before a provider id repeats', () => {
+  const msg = [
+    patchOf({ partId: 'lake', step: 1, callId: 'same' }),
+    patchOf({ partId: 'map', step: 2, callId: 'same' }),
+    patchCall('same', { isError: true }),
+  ]
+  expect([stateAt(msg, 0), stateAt(msg, 1)]).toEqual(['unsaved', 'refused'])
+})
+
+test('a backwards step cannot register an earlier draft for a later call', () => {
+  const msg = [
+    patchOf({ partId: 'map', step: 2, callId: 'current' }),
+    patchOf({ partId: 'lake', step: 1, callId: 'old' }),
+    patchCall('old', { isError: true }),
+  ]
+  expect(stateAt(msg, 1)).toBe('unsaved')
+})

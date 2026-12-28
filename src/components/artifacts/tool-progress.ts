@@ -265,6 +265,13 @@ function directCalls(content: ReadonlyArray<ContentPart>) {
     } else if (part.type === 'tool-call') {
       const id = callIdentity(part)
       if (!id) continue
+      if (part.toolName !== 'write_app' && part.toolName !== 'patch_app') {
+        // A script can produce several drafts under its own id. Its result
+        // says nothing about which Apps were saved. Only revisions can.
+        pending.delete('write_app:' + id)
+        pending.delete('patch_app:' + id)
+        continue
+      }
       const owner = pending.get(part.toolName + ':' + id)?.shift()
       if (owner !== undefined) owners.set(at, owner)
     }

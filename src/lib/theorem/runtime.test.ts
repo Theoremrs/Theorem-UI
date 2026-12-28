@@ -1210,16 +1210,34 @@ for (const named of [false, true]) {
       const script = patch('first', 'Lake', true).map((part) =>
         part.type === 'artifact' ? part : { ...part, toolName: 'codemode' },
       )
+      const failed = patch('new', 'Map', false).map((part) => ({
+        ...part,
+        providerCallId: 'model-first',
+      }))
+      const next = { ...map, callId: 'model-first' }
+      const same = { ...next, step: 1 }
       await check(
-        [
-          lake,
-          ...script,
-          { ...map, callId: 'model-first' },
-          ...patch('new', 'Map', false).map((part) => ({
-            ...part,
-            providerCallId: 'model-first',
-          })),
-        ],
+        [lake, ...script, next, ...failed],
+        ['Lake settled', 'Map refused'],
+      )
+      await check(
+        [lake, ...script, same, ...failed],
+        ['Lake settled', 'Map refused'],
+      )
+      await check([lake, ...script, ...failed], ['Lake settled'])
+      // Both drafts predate the script. Its id cannot tell us whether Map
+      // was also made by the script or belonged to the later failed call.
+      const prefix = [lake, same, ...script]
+      await check([...prefix, ...failed], ['Lake settled', 'Map unsaved'])
+      const revision = patch('second', 'Map', true).filter(
+        (part) => part.type === 'artifact',
+      )
+      await check(
+        [...prefix, ...revision, ...failed],
+        ['Lake settled', 'Map settled'],
+      )
+      await check(
+        [lake, same, ...patch('first', 'Lake', true), ...failed],
         ['Lake settled', 'Map refused'],
       )
     } else {
