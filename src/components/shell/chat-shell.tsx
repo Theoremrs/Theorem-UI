@@ -47,13 +47,13 @@ import { WorkbenchDock } from '@/components/workbench/workbench-dock'
 import { ThreadListPrimitive } from '@assistant-ui/react'
 import { TooltipIconButton } from '@/components/assistant-ui/elements/tooltip-icon-button'
 import {
+  CdfProfileScope,
   mergeCdfPortalStyle,
   useCdfPortalAttributes,
   useScopedCdfProfile,
 } from '@/components/ui/cdf-profile-scope'
 import { useRegisterCdfSurfaceCommand } from '@/lib/cdf/surface-commands'
 import { WorkspaceCommands } from '@/components/workspace/workspace-commands'
-import { CdfProfileScope } from '@/components/ui/cdf-profile-scope'
 import { useAppearance, useScopedAppearance } from '@/lib/appearance'
 import { cn } from '@/lib/utils'
 import { useWorkspaceRole } from '@/lib/workspace-role'

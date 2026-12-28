@@ -715,14 +715,14 @@ export const ComposerPrimaryActions: FC<{
         }
       >
         <Magnet>
-            <Button
-              type="submit"
-              disabled={sendDisabled}
-              variant="default"
-              size="icon"
-              data-press="off"
-              // No tile: the plane itself carries the accent, under an ink outline.
-              className="aui-composer-send text-ink hover:bg-hover active:bg-selected bg-transparent disabled:opacity-40"
+          <Button
+            type="submit"
+            disabled={sendDisabled}
+            variant="default"
+            size="icon"
+            data-press="off"
+            // No tile: the plane itself carries the accent, under an ink outline.
+            className="aui-composer-send text-ink hover:bg-hover active:bg-selected bg-transparent disabled:opacity-40"
             data-appearance-part="composer-primary-action"
             data-cdf-role="primary-action"
             data-appearance-radius-role="control"

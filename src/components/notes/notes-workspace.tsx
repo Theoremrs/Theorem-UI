@@ -22,9 +22,11 @@ import {
 } from 'react'
 import type { ReactNode } from 'react'
 import { usePaneAllocation } from '@/components/ui/cdf-two-pane'
-import { CdfProfileScope } from '@/components/ui/cdf-profile-scope'
+import {
+  CdfProfileScope,
+  useScopedCdfProfile,
+} from '@/components/ui/cdf-profile-scope'
 import { useInspector } from '@/components/objects/object-inspector'
-import { useScopedCdfProfile } from '@/components/ui/cdf-profile-scope'
 import { useRegisterCdfSurfaceCommand } from '@/lib/cdf/surface-commands'
 import { useNewNote } from '@/lib/theorem/note-library'
 import { ObjectLibrary } from '@/components/objects/object-library'
