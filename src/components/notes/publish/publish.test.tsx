@@ -544,6 +544,180 @@ test('PublishPane blocks Save/Publish before first load, merges pre-load typing,
   }
 })
 
+test('PublishPane closes an open or in-flight plan on reload, drops saved fields from pendingEdits while keeping concurrent edits, and scopes Try again and error clearing to load errors', async () => {
+  let serverSite = {
+    title: 'V0 Title',
+    slug: 'v0-slug',
+    home: 'Home.md',
+    entries: ['Docs/'],
+    navigation: 'folders' as const,
+    search: true,
+    graph: true,
+  }
+  let releasePut: (() => void) | undefined
+  let releasePlan: (() => void) | undefined
+  let failGet = false
+  let failPut = false
+  let putCalls = 0
+  let planCalls = 0
+  const savedPayloads: Array<typeof serverSite> = []
+  const restore = installFakeTheorem({
+    'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'c' }),
+    'GET /api/publish/v1/site': () => {
+      if (failGet) return new Response('load failed', { status: 503 })
+      return serverSite
+    },
+    'PUT /api/publish/v1/site': async (_p, request) => {
+      putCalls += 1
+      if (failPut)
+        return Response.json(
+          { error: 'slug taken', message: 'slug taken' },
+          { status: 409 },
+        )
+      const body = (await request.json()) as typeof serverSite
+      savedPayloads.push(body)
+      if (putCalls === 1) {
+        await new Promise<void>((resolve) => {
+          releasePut = resolve
+        })
+      }
+      // Server normalizes slug by trimming/lowercasing.
+      const normalized = { ...body, slug: body.slug.toLowerCase() }
+      serverSite = normalized
+      return normalized
+    },
+    'POST /api/publish/v1/site/plans': async () => {
+      planCalls += 1
+      if (planCalls === 2) {
+        await new Promise<void>((resolve) => {
+          releasePlan = resolve
+        })
+      }
+      return {
+        plan_id: `plan-${planCalls}`,
+        added: [{ path: 'Docs/New.md', title: `Plan ${planCalls}` }],
+        changed: [],
+        removed: [],
+      }
+    },
+  })
+  const setInput = async (input: HTMLInputElement, value: string) => {
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )!.set!
+      set.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  const treeFor = (n: number) => async () => [
+    { path: 'Docs', kind: 'directory' as const },
+    { path: `Docs/File${n}.md`, kind: 'file' as const },
+    { path: 'Home.md', kind: 'file' as const },
+  ]
+  function ReloadHarness() {
+    const [n, setN] = useState(1)
+    const [treeFn, setTreeFn] = useState(() => treeFor(1))
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            const next = n + 1
+            setN(next)
+            setTreeFn(() => treeFor(next))
+          }}
+        >
+          Reload tree
+        </button>
+        <PublishPane tree={treeFn} />
+      </>
+    )
+  }
+  try {
+    const { container } = await render(<ReloadHarness />)
+    const titleInput = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Site title"]',
+    )!
+    const slugInput = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Site slug"]',
+    )!
+    await waitFor(() => slugInput.value === 'v0-slug')
+
+    // 1. REQ-2a: Reload while a plan is open closes the plan and shows the notice.
+    await click(button('Publish')!)
+    await waitFor(() => Boolean(button('Publish 1 page')))
+    await click(button('Reload tree')!)
+    await waitFor(() => container.textContent.includes('File2.md'))
+    expect(
+      Boolean(container.querySelector('[aria-label="Publication plan"]')),
+    ).toBe(false)
+    expect(button('Publish 1 page')).toBeUndefined()
+    expect(container.textContent).toContain(
+      'Settings changed while preparing this review. Press Publish again to review the latest settings.',
+    )
+
+    // 2. REQ-2b: Reload completing while review() is in flight prevents the stale
+    //    plan from opening.
+    const reviewClick = click(button('Publish')!)
+    await waitFor(() => releasePlan !== undefined)
+    await click(button('Reload tree')!)
+    await waitFor(() => container.textContent.includes('File3.md'))
+    await act(async () => {
+      releasePlan!()
+    })
+    await reviewClick
+    expect(
+      Boolean(container.querySelector('[aria-label="Publication plan"]')),
+    ).toBe(false)
+    expect(container.textContent).toContain(
+      'Settings changed while preparing this review. Press Publish again to review the latest settings.',
+    )
+
+    // 3. REQ-3: Edit slug to 'V1-SLUG', start Save, concurrently edit title to 'V2'.
+    //    After Save completes, slug reflects server normalization ('v1-slug') and
+    //    is dropped from pendingEdits while title stays 'V2'. On a later reload
+    //    where server slug changed to 'remote-slug', reload brings 'remote-slug'
+    //    while keeping unsaved title 'V2'.
+    await setInput(slugInput, 'V1-SLUG')
+    const saveClick = click(button('Save')!)
+    await waitFor(() => releasePut !== undefined)
+    await setInput(titleInput, 'V2')
+    await act(async () => {
+      releasePut!()
+    })
+    await saveClick
+    expect(slugInput.value).toBe('v1-slug')
+    expect(titleInput.value).toBe('V2')
+
+    serverSite = { ...serverSite, slug: 'remote-slug' }
+    await click(button('Reload tree')!)
+    await waitFor(() => container.textContent.includes('File4.md'))
+    expect(slugInput.value).toBe('remote-slug')
+    expect(titleInput.value).toBe('V2')
+
+    // 4. Optional 1 & 2: A failed reload shows Try again; a subsequent Save error
+    //    clears loadFailed so Try again is NOT shown for the Save error, and a
+    //    later successful reload does NOT clear that Save error.
+    failGet = true
+    await click(button('Reload tree')!)
+    await waitFor(() => Boolean(button('Try again')))
+    failGet = false
+    failPut = true
+    await click(button('Save')!)
+    await waitFor(() => container.textContent.includes('slug taken'))
+    expect(button('Try again')).toBeUndefined()
+
+    await click(button('Reload tree')!)
+    await waitFor(() => container.textContent.includes('File6.md'))
+    expect(container.textContent).toContain('slug taken')
+    expect(savedPayloads.length).toBe(1)
+  } finally {
+    restore()
+  }
+})
+
 const pages: Record<string, unknown> = {
   '': { path: 'Home' },
   Home: {},

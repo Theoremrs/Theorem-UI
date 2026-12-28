@@ -87,6 +87,33 @@ export function PublishPane({
   const editSeq = useRef(0)
   const saveSeq = useRef(0)
   const pendingEdits = useRef<Partial<SiteSettings>>({})
+  const planOpen = useRef(false)
+  const loadFailedRef = useRef(false)
+
+  const setPlanState = (
+    nextPlan: PublicationPlan | undefined,
+    nextSite?: { slug: string; title: string },
+  ) => {
+    planOpen.current = nextPlan !== undefined
+    setPlan(nextPlan)
+    setPlanSite(nextPlan ? nextSite : undefined)
+  }
+
+  const applySaved = (next: SiteSettings, snapshot: Partial<SiteSettings>) => {
+    saveSeq.current += 1
+    setSaved(next)
+    const remaining: Partial<SiteSettings> = {}
+    for (const [k, v] of Object.entries(pendingEdits.current)) {
+      const key = k as keyof SiteSettings
+      if (!(key in snapshot) || !Object.is(v, snapshot[key])) {
+        ;(remaining as Record<string, unknown>)[key] = v
+      }
+    }
+    pendingEdits.current = remaining
+    setSite(
+      Object.keys(remaining).length > 0 ? { ...next, ...remaining } : next,
+    )
+  }
 
   useEffect(() => {
     let current = true
@@ -94,19 +121,28 @@ export function PublishPane({
     Promise.all([getSite(), loadTree()]).then(
       ([settings, rows]) => {
         if (!current) return
-        setError(undefined)
-        setLoadFailed(false)
+        if (loadFailedRef.current) {
+          loadFailedRef.current = false
+          setLoadFailed(false)
+          setError(undefined)
+        }
         setTree(rows)
         if (saveSeq.current !== loadSaveSeq) return
+        editSeq.current += 1
         setSaved(settings)
         setSite(
           Object.keys(pendingEdits.current).length > 0
             ? { ...settings, ...pendingEdits.current }
             : settings,
         )
+        if (planOpen.current) {
+          setPlanState(undefined)
+          setStalePlanNotice(true)
+        }
       },
       (failure) => {
         if (!current) return
+        loadFailedRef.current = true
         setLoadFailed(true)
         setError(describeError(failure))
       },
@@ -123,8 +159,7 @@ export function PublishPane({
     editSeq.current += 1
     pendingEdits.current = { ...pendingEdits.current, ...change }
     setSite((s) => ({ ...s, ...change }))
-    setPlan(undefined)
-    setPlanSite(undefined)
+    setPlanState(undefined)
     setPublished(undefined)
     setStalePlanNotice(false)
   }
@@ -139,6 +174,8 @@ export function PublishPane({
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true)
+    loadFailedRef.current = false
+    setLoadFailed(false)
     setError(undefined)
     try {
       await work()
@@ -151,14 +188,9 @@ export function PublishPane({
   const save = () =>
     run(async () => {
       if (saved === undefined) return
-      const startedSeq = editSeq.current
+      const snapshot = { ...pendingEdits.current }
       const next = await putSite(site)
-      saveSeq.current += 1
-      setSaved(next)
-      if (editSeq.current === startedSeq) {
-        pendingEdits.current = {}
-        setSite(next)
-      }
+      applySaved(next, snapshot)
     })
   /** Shows what publishing would change; nothing is published yet. */
   const review = () =>
@@ -168,25 +200,21 @@ export function PublishPane({
       const startedSeq = editSeq.current
       let reviewedSite = site
       if (dirty) {
+        const snapshot = { ...pendingEdits.current }
         const next = await putSite(site)
-        saveSeq.current += 1
-        setSaved(next)
+        applySaved(next, snapshot)
         if (editSeq.current !== startedSeq) {
-          setPlan(undefined)
-          setPlanSite(undefined)
+          setPlanState(undefined)
           setStalePlanNotice(true)
           return
         }
-        pendingEdits.current = {}
-        setSite(next)
         reviewedSite = next
       } else {
         const latest = await getSite()
         saveSeq.current += 1
         setSaved(latest)
         if (editSeq.current !== startedSeq) {
-          setPlan(undefined)
-          setPlanSite(undefined)
+          setPlanState(undefined)
           setStalePlanNotice(true)
           return
         }
@@ -196,21 +224,21 @@ export function PublishPane({
       }
       const nextPlan = await planPublication()
       if (editSeq.current !== startedSeq) {
-        setPlan(undefined)
-        setPlanSite(undefined)
+        setPlanState(undefined)
         setStalePlanNotice(true)
         return
       }
-      setPlan(nextPlan)
-      setPlanSite({ slug: reviewedSite.slug, title: reviewedSite.title })
+      setPlanState(nextPlan, {
+        slug: reviewedSite.slug,
+        title: reviewedSite.title,
+      })
     })
   const publish = () =>
     run(async () => {
       if (!plan || !planSite) return
       const target = planSite
       await publishPlan(plan.planId)
-      setPlan(undefined)
-      setPlanSite(undefined)
+      setPlanState(undefined)
       setPublished(target)
     })
 
@@ -221,6 +249,10 @@ export function PublishPane({
   const { allowButtonProps } = useAllowSettle(
     Boolean(plan) && changes > 0 && !busy,
     planFingerprint,
+  )
+  const { onClick: guardPublishClick, ...guardPublishRest } = allowButtonProps(
+    () => {},
+    busy || changes === 0,
   )
 
   return (
@@ -332,6 +364,7 @@ export function PublishPane({
               size="sm"
               variant="outline"
               onClick={() => {
+                loadFailedRef.current = false
                 setLoadFailed(false)
                 setError(undefined)
                 setReloadCount((count) => count + 1)
@@ -354,17 +387,18 @@ export function PublishPane({
         {plan ? (
           <>
             <Button
-              {...allowButtonProps(() => void publish(), busy || changes === 0)}
+              {...guardPublishRest}
+              onClick={(event) => {
+                guardPublishClick(event)
+                if (!event.defaultPrevented) void publish()
+              }}
             >
               Publish {changes} {changes === 1 ? 'page' : 'pages'}
             </Button>
             <Button
               variant="ghost"
               disabled={busy}
-              onClick={() => {
-                setPlan(undefined)
-                setPlanSite(undefined)
-              }}
+              onClick={() => setPlanState(undefined)}
             >
               Cancel
             </Button>
