@@ -1,5 +1,5 @@
 // SOURCING: ui/input, coss checkbox and switch, records/field-form's Segmented, ui/button; lib/theorem/notes-index/publish for the site routes and the vault tree. Obsidian Publish's flow (choose notes and folders, see what a publish would change, then publish exactly that) with its settings beside it.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Switch } from '@/components/coss/switch'
 import { Segmented } from '@/components/records/field-form'
@@ -58,6 +58,15 @@ function PlanList({ label, pages }: { label: string; pages: PlanPage[] }) {
   )
 }
 
+/** Stable fingerprint for a publication plan so the confirm wait restarts if the plan changes. */
+export function publicationPlanFingerprint(
+  plan: PublicationPlan | undefined,
+): string {
+  return plan
+    ? JSON.stringify([plan.planId, plan.added, plan.changed, plan.removed])
+    : ''
+}
+
 export function PublishPane({
   tree: loadTree = notesTree,
 }: {
@@ -70,7 +79,9 @@ export function PublishPane({
   const [plan, setPlan] = useState<PublicationPlan>()
   const [busy, setBusy] = useState(false)
   const [published, setPublished] = useState(false)
+  const [stalePlanNotice, setStalePlanNotice] = useState(false)
   const [error, setError] = useState<string>()
+  const editSeq = useRef(0)
 
   useEffect(() => {
     let current = true
@@ -78,7 +89,7 @@ export function PublishPane({
       ([settings, rows]) => {
         if (!current) return
         setSaved(settings)
-        setSite(settings)
+        if (editSeq.current === 0) setSite(settings)
         setTree(rows)
       },
       (failure) => current && setError(describeError(failure)),
@@ -91,9 +102,11 @@ export function PublishPane({
   const dirty = JSON.stringify(site) !== JSON.stringify(saved)
   const notes = useMemo(() => tree.filter((r) => r.kind === 'file'), [tree])
   const edit = (change: Partial<SiteSettings>) => {
+    editSeq.current += 1
     setSite((s) => ({ ...s, ...change }))
     setPlan(undefined)
     setPublished(false)
+    setStalePlanNotice(false)
   }
   const toggle = (row: TreeEntry, on: boolean) => {
     const entry = entryOf(row)
@@ -117,19 +130,44 @@ export function PublishPane({
   }
   const save = () =>
     run(async () => {
+      const startedSeq = editSeq.current
       const next = await putSite(site)
       setSaved(next)
-      setSite(next)
+      if (editSeq.current === startedSeq) {
+        setSite(next)
+      }
     })
   /** Shows what publishing would change; nothing is published yet. */
   const review = () =>
     run(async () => {
+      setStalePlanNotice(false)
+      const startedSeq = editSeq.current
       if (dirty) {
         const next = await putSite(site)
         setSaved(next)
+        if (editSeq.current !== startedSeq) {
+          setPlan(undefined)
+          setStalePlanNotice(true)
+          return
+        }
         setSite(next)
+      } else {
+        const latest = await getSite()
+        setSaved(latest)
+        if (editSeq.current !== startedSeq) {
+          setPlan(undefined)
+          setStalePlanNotice(true)
+          return
+        }
+        setSite(latest)
       }
-      setPlan(await planPublication())
+      const nextPlan = await planPublication()
+      if (editSeq.current !== startedSeq) {
+        setPlan(undefined)
+        setStalePlanNotice(true)
+        return
+      }
+      setPlan(nextPlan)
     })
   const publish = () =>
     run(async () => {
@@ -142,9 +180,7 @@ export function PublishPane({
   const changes = plan
     ? plan.added.length + plan.changed.length + plan.removed.length
     : 0
-  const planFingerprint = plan
-    ? JSON.stringify([plan.planId, plan.added, plan.changed, plan.removed])
-    : ''
+  const planFingerprint = publicationPlanFingerprint(plan)
   const { allowButtonProps } = useAllowSettle(
     Boolean(plan) && changes > 0 && !busy,
     planFingerprint,
@@ -244,6 +280,12 @@ export function PublishPane({
         >
           <VisibleText text={site.title || site.slug} />
         </a>
+      )}
+      {stalePlanNotice && (
+        <p role="status" className="text-xs text-muted-foreground">
+          Settings changed while preparing this review. Press Publish again to
+          review the latest settings.
+        </p>
       )}
       {error && (
         <p role="alert" className="text-destructive">

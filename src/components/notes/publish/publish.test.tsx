@@ -3,7 +3,7 @@ import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../../test/workspace'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import { PublicSite } from './public-site'
-import { PublishPane } from './publish-pane'
+import { PublishPane, publicationPlanFingerprint } from './publish-pane'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -188,15 +188,135 @@ test('PublishPane spells out and wraps page titles and paths, and restarts the w
     await click(button('Cancel')!)
     await waitFor(() => button('Publish'))
     await click(button('Publish')!)
-    await waitFor(
-      () =>
-        plan.textContent ||
-        container.textContent.includes('Secret⟨U+202E⟩Page 2'),
-    )
+    await waitFor(() => container.textContent.includes('Secret⟨U+202E⟩Page 2'))
     const secondConfirm = button('Publish 1 page')!
     expect(secondConfirm.getAttribute('aria-disabled')).toBe('true')
     await click(secondConfirm)
     expect(calls).toHaveLength(0)
+
+    // Pin publicationPlanFingerprint directly so changing plan contents changes it.
+    const fp1 = publicationPlanFingerprint({
+      planId: 'p-1',
+      added: [{ path: 'A.md', title: 'A' }],
+      changed: [],
+      removed: [],
+    })
+    const fp2 = publicationPlanFingerprint({
+      planId: 'p-2',
+      added: [{ path: 'B.md', title: 'B' }],
+      changed: [],
+      removed: [],
+    })
+    expect(fp1).not.toBe(fp2)
+  } finally {
+    restore()
+  }
+})
+
+test('PublishPane discards an in-flight review if edited, preserves edits made during Save, and refreshes clean settings before planning', async () => {
+  let serverSite = {
+    title: 'Notes',
+    slug: 'notes',
+    home: 'Home.md',
+    entries: ['Docs/'],
+    navigation: 'folders' as const,
+    search: true,
+    graph: true,
+  }
+  let releasePlan: (() => void) | undefined
+  let releasePut: (() => void) | undefined
+  let planCalls = 0
+  let getCalls = 0
+  const restore = installFakeTheorem({
+    'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'c' }),
+    'GET /api/publish/v1/site': () => {
+      getCalls += 1
+      return serverSite
+    },
+    'PUT /api/publish/v1/site': async (_p, request) => {
+      const saved = (await request.json()) as typeof serverSite
+      await new Promise<void>((resolve) => {
+        releasePut = resolve
+      })
+      serverSite = saved
+      return saved
+    },
+    'POST /api/publish/v1/site/plans': async () => {
+      planCalls += 1
+      if (planCalls === 1) {
+        await new Promise<void>((resolve) => {
+          releasePlan = resolve
+        })
+      }
+      return {
+        plan_id: `plan-${planCalls}`,
+        added: [{ path: 'Docs/New.md', title: `Plan ${planCalls}` }],
+        changed: [],
+        removed: [],
+      }
+    },
+  })
+  const setInput = async (input: HTMLInputElement, value: string) => {
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )!.set!
+      set.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  try {
+    const { container } = await render(
+      <PublishPane
+        tree={async () => [
+          { path: 'Docs', kind: 'directory' },
+          { path: 'Docs/New.md', kind: 'file' },
+          { path: 'Home.md', kind: 'file' },
+        ]}
+      />,
+    )
+    const titleInput = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Site title"]',
+    )!
+    await waitFor(() => titleInput.value === 'Notes')
+
+    // 1. When nothing was edited locally, review refreshes site settings from the server
+    //    before planning so the screen shows what the plan holds.
+    serverSite = { ...serverSite, title: 'Updated in another tab' }
+    const reviewClick = click(button('Publish')!)
+    await waitFor(() => releasePlan !== undefined)
+    expect(getCalls).toBe(2)
+    expect(titleInput.value).toBe('Updated in another tab')
+    // Fields stay enabled while preparing the review.
+    expect(titleInput.disabled).toBe(false)
+
+    // 2. Editing while planPublication() is in flight throws that review away and
+    //    tells the person to press Publish again.
+    await setInput(titleInput, 'Edited mid-review')
+    await act(async () => {
+      releasePlan!()
+    })
+    await reviewClick
+    expect(
+      Boolean(container.querySelector('[aria-label="Publication plan"]')),
+    ).toBe(false)
+    expect(button('Publish 1 page')).toBeUndefined()
+    expect(container.textContent).toContain(
+      'Settings changed while preparing this review. Press Publish again to review the latest settings.',
+    )
+
+    // 3. Editing while Save (putSite) is in flight must not overwrite the newer edit
+    //    or mark it as saved.
+    const saveClick = click(button('Save')!)
+    await waitFor(() => releasePut !== undefined)
+    await setInput(titleInput, 'Newer unsaved title')
+    await act(async () => {
+      releasePut!()
+    })
+    await saveClick
+    expect(titleInput.value).toBe('Newer unsaved title')
+    expect((button('Save') as HTMLButtonElement).disabled).toBe(false)
   } finally {
     restore()
   }
