@@ -20,6 +20,7 @@ import type { Item, Patch, PendingProgramRun } from '@/lib/patch/types'
 import { CanvasActionsContext } from './canvas-actions'
 import { NodeProgramApproval } from './node-program-approval'
 import { ProgramRunFollowers } from './program-run-follower'
+import { START_DEADLINE } from './start-program-run'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -711,6 +712,42 @@ describe('MG-P0-03: NodeProgramApproval inline canvas execution', () => {
       )
       await click(buttonNamed(document.body, 'Grant 5 runs & start')!)
       await waitFor(() => grants().length === 1)
+    })
+
+    test('W3: a grant that never answers is said plainly after the deadline, and Run and Approve are on offer again', async () => {
+      const kept = START_DEADLINE.ms
+      START_DEADLINE.ms = 40
+      try {
+        fake = installMediaFake({
+          routes: {
+            'POST /api/environment/v1/program-grants': () => new Promise(() => {}),
+          },
+          tools: {
+            load: () => ({
+              node_id: 'graph-node-1',
+              program: PROGRAM,
+              content_id: 'prog-content-1',
+              layout: null,
+            }),
+            authorization: () => ({ authorization: null }),
+          },
+        })
+        const { container, store } = await mountLive(AWAITING_PENDING)
+        const { hasRunGoing } = await import('./run-control')
+        await drawn(container)
+        await click(await waitFor(() => buttonNamed(container, 'Auto-approve…')))
+        await click(
+          await waitFor(() =>
+            ready(buttonNamed(document.body as unknown as Element, 'Grant 5 runs & start')),
+          ),
+        )
+        await waitFor(() => hasRunGoing(store.getState(), 'gen'))
+        await waitFor(() => container.textContent.includes('grant was not confirmed'))
+        expect(hasRunGoing(store.getState(), 'gen')).toBe(false)
+        expect(buttonNamed(container, 'Approve and run')).toBeDefined()
+      } finally {
+        START_DEADLINE.ms = kept
+      }
     })
 
     test('a granted request starts without anyone pressing, whatever the guard', async () => {

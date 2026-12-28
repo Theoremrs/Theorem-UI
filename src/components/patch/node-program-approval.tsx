@@ -57,7 +57,7 @@ import {
 } from '@/components/coss/collapsible'
 import { useCanvasActions } from './canvas-actions'
 import { useProgramRun } from './program-run-follower'
-import { startApprovedRun } from './start-program-run'
+import { startApprovedRun, withStartDeadline } from './start-program-run'
 import { describeError } from '@/lib/theorem/client'
 
 const EVENTS_SHOWN = 3
@@ -154,18 +154,21 @@ export function NodeProgramApproval({
   const grantAndRun = useMutation({
     mutationFn: async () => {
       // The grant, then the start: one start from the press, so Run cannot slip in between.
-      store.getState().beginStart(patchNodeId)
+      const token = store.getState().beginStart(patchNodeId)
       try {
-        await issueGrant({
-          proposalId: pending.proposalId!,
-          maximumFrequency: GRANT_RUNS,
-          maximumCostMicroUsd: suggestedGrantMicroUsd,
-          expiresAtMs: Date.now() + GRANT_HOURS * 60 * 60 * 1000,
-        })
+        await withStartDeadline(
+          issueGrant({
+            proposalId: pending.proposalId!,
+            maximumFrequency: GRANT_RUNS,
+            maximumCostMicroUsd: suggestedGrantMicroUsd,
+            expiresAtMs: Date.now() + GRANT_HOURS * 60 * 60 * 1000,
+          }),
+          'grant',
+        )
         setGrantOpen(false)
         return await launchApprovedRun()
       } finally {
-        store.getState().endStart(patchNodeId)
+        store.getState().endStart(token)
       }
     },
     onSettled: () => {

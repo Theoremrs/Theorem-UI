@@ -81,6 +81,8 @@ export type PatchState = {
   adoptRetryable: Record<string, boolean>
   /** Why a run a grant already covered could not be started, by node. */
   startErrors: Record<string, string>
+  /** Which opening of a canvas this is: what began under an earlier one is not this canvas's. */
+  epoch: number
   /**
    * Starts under way, by node: Approve and run, Grant & start, or an auto-start, from its press
    * until it settles. A block with one has a run going, though no run exists yet to show.
@@ -117,8 +119,9 @@ export type PatchState = {
    */
   claimKept: (nodeId: string, runId: string) => boolean
   /** A start (approve, grant, auto-start) begins or ends for this block. Counted, so they nest. */
-  beginStart: (nodeId: string) => void
-  endStart: (nodeId: string) => void
+  beginStart: (nodeId: string) => number
+  /** Ends the start `beginStart` gave this token for. Counts once, and not at all after a canvas switch. */
+  endStart: (token: number) => void
   isStarting: (nodeId: string) => boolean
   /**
    * Give up a pending run that finished without a picture: forget it and say so.
@@ -334,6 +337,8 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
   let inflight = false
   let disposed = false
   let generation = 0
+  let startTokens = 0
+  const liveStarts = new Map<number, string>()
   let canvasTransport: OpenPatchTransport = (request) => send(request)
   let authority: PatchAuthority | undefined
   let saveError: string | undefined
@@ -1048,6 +1053,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       startErrors: {},
       keptRuns: {},
       starting: {},
+      epoch: 0,
       outputHistory: {},
       undoStack: [],
       redoStack: [],
@@ -1067,6 +1073,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
             if (!current(opened))
               throw new Error('The canvas opening was replaced.')
             authority = undefined
+            liveStarts.clear()
             remembering = false
             stopWatchingOwner?.()
             stopWatchingOwner = undefined
@@ -1084,6 +1091,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
               startErrors: {},
               keptRuns: {},
               starting: {},
+              epoch: generation,
               outputHistory: {},
             })
             return connect(opened)
@@ -1310,15 +1318,22 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       },
 
       beginStart(nodeId) {
+        const token = ++startTokens
+        liveStarts.set(token, nodeId)
         set({
           starting: {
             ...get().starting,
             [nodeId]: (get().starting[nodeId] ?? 0) + 1,
           },
         })
+        return token
       },
 
-      endStart(nodeId) {
+      endStart(token) {
+        const nodeId = liveStarts.get(token)
+        // Already ended, or begun on a canvas that has been left since: not this canvas's start.
+        if (nodeId === undefined) return
+        liveStarts.delete(token)
         const left = (get().starting[nodeId] ?? 0) - 1
         set({
           starting:

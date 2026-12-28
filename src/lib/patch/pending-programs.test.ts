@@ -381,7 +381,7 @@ describe('X6: a late answer of a Run does not replace the entry being started', 
     const pressed = store.getState().run('edit')
     await new Promise((resolve) => setTimeout(resolve, 10))
     // Approve is pressed while that Run is still in flight.
-    store.getState().beginStart('edit')
+    const token = store.getState().beginStart('edit')
     expect(store.getState().isStarting('edit')).toBe(true)
     release()
     await pressed
@@ -390,8 +390,34 @@ describe('X6: a late answer of a Run does not replace the entry being started', 
     // And a Run pressed during the start is not sent at all.
     const runs = () => host.requests.filter((r) => r.action === 'run').length
     expect(await store.getState().run('edit')).toBeUndefined()
-    store.getState().endStart('edit')
+    store.getState().endStart(token)
     expect(store.getState().isStarting('edit')).toBe(false)
     expect(runs()).toBe(0)
+  })
+})
+
+describe('W4: only a start\'s own end releases it', () => {
+  test('a late end from a canvas that was left does not release a newer start of the same node id', async () => {
+    const { store } = await open()
+    const old = store.getState().beginStart('edit')
+    // The person opens another canvas (here: the same one again) that has a block of that id.
+    await store.getState().load('p-pending')
+    expect(store.getState().isStarting('edit')).toBe(false)
+    const fresh = store.getState().beginStart('edit')
+    expect(store.getState().isStarting('edit')).toBe(true)
+    // The first start answers late.
+    store.getState().endStart(old)
+    expect(store.getState().isStarting('edit')).toBe(true)
+    store.getState().endStart(fresh)
+    expect(store.getState().isStarting('edit')).toBe(false)
+  })
+
+  test('an end counts once: pressing twice does not release a second start', async () => {
+    const { store } = await open()
+    const first = store.getState().beginStart('edit')
+    store.getState().beginStart('edit')
+    store.getState().endStart(first)
+    store.getState().endStart(first)
+    expect(store.getState().isStarting('edit')).toBe(true)
   })
 })

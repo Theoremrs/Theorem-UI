@@ -7,10 +7,48 @@ import { authorizationFrom, startDetachedRun } from '@/lib/program/run'
 import type { PatchStore } from '@/lib/patch/store'
 import type { PendingProgramRun } from '@/lib/patch/types'
 
+/** How long a start may go unanswered before the block says it was not confirmed. */
+export const START_DEADLINE = { ms: 60_000 }
+
+/** The start (or the grant before it) got no answer in time: nothing is known to have begun. */
+export class StartNotConfirmed extends Error {
+  constructor(what = 'start') {
+    super(
+      `The ${what} was not confirmed. Nothing is known to have started. Pressing Approve and run again asks for the same run, not a second one.`,
+    )
+    this.name = 'StartNotConfirmed'
+  }
+}
+
+/** `work`'s answer, or a StartNotConfirmed once the deadline passes; `work` itself is left going. */
+export function withStartDeadline<T>(
+  work: Promise<T>,
+  what = 'start',
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new StartNotConfirmed(what)),
+      START_DEADLINE.ms,
+    )
+    work.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error: unknown) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
+}
+
 /**
  * Spend an authorization that exists, else approve the proposal, then start the run detached
  * and record it on the block. The invocation id is the block's and the program's, so two
- * starts of one request are one run.
+ * starts of one request are one run: asking again after a start that never answered is the
+ * same run, never a second charge. Until it settles, or the deadline passes, the block has a
+ * run going; an answer that comes after the deadline still attaches its run.
  */
 export async function startApprovedRun(args: {
   store: PatchStore
@@ -19,12 +57,14 @@ export async function startApprovedRun(args: {
   loaded?: LoadedProgram
 }): Promise<string> {
   const { store, nodeId } = args
-  // Until this settles the block has a run going, so Run cannot ask for a second one.
-  store.getState().beginStart(nodeId)
+  const token = store.getState().beginStart(nodeId)
   try {
-    return await start(args)
+    const work = start(args)
+    // Once the deadline has passed nobody waits for this: its failure is not another message.
+    work.catch(() => undefined)
+    return await withStartDeadline(work)
   } finally {
-    store.getState().endStart(nodeId)
+    store.getState().endStart(token)
   }
 }
 
@@ -35,6 +75,7 @@ async function start(args: {
   loaded?: LoadedProgram
 }): Promise<string> {
   const { store, nodeId, pending } = args
+  const epoch = store.getState().epoch
   const loaded = args.loaded ?? (await loadProgram(pending.nodeId))
   const program = loaded.program
   const authorization =
@@ -54,10 +95,19 @@ async function start(args: {
     },
     pending.nodeId,
   )
-  store.getState().setPendingProgram(nodeId, {
-    ...pending,
-    state: 'started',
-    runId: id,
-  })
+  // The answer may come late, after the person went on: it attaches only to the request it
+  // was for, on the canvas it began on, and never over something newer.
+  const held = store.getState().pendingPrograms[nodeId]
+  const forThisRequest =
+    !held ||
+    (held.programId === pending.programId &&
+      held.proposalId === pending.proposalId &&
+      !held.runId)
+  if (store.getState().epoch === epoch && forThisRequest)
+    store.getState().setPendingProgram(nodeId, {
+      ...(held ?? pending),
+      state: 'started',
+      runId: id,
+    })
   return id
 }
