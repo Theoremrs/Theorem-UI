@@ -1143,3 +1143,14 @@ test('a missing slot cannot consume a waiting draft or reuse an earlier step', (
   ]
   expect([stateAt(msg, 0), stateAt(msg, 3)]).toEqual(['settled', 'unsaved'])
 })
+
+test('a missing slot consumes only the matching named reservation', () => {
+  const msg = [
+    patchOf({ partId: 'named', callId: 'a' }),
+    patchOf({ partId: 'waiting' }),
+    patchCall('a', { progressPartId: 'missing', result: { saved: false } }),
+    patchCall('a', { result: { saved: true } }),
+    artifact('doc'),
+  ]
+  expect([stateAt(msg, 0), stateAt(msg, 1)]).toEqual(['refused', 'unsaved'])
+})

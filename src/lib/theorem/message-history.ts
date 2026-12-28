@@ -38,14 +38,20 @@ export function toHistoryMessages(
   ...args: Parameters<typeof toAssistantMessages>
 ): ReturnType<typeof toAssistantMessages> {
   const sent = sentReferences(args[0])
-  const calls = new ProviderCalls()
+  const byMessage = new Map<string, ProviderCalls>()
   for (const message of args[0]) {
-    calls.pending.clear()
-    for (const part of message.parts) noteProviderCall(calls, part.payload)
+    const calls = new ProviderCalls()
+    calls.stored = true
+    for (const { type, partId, payload } of message.parts) {
+      if (payload && typeof payload === 'object')
+        noteProviderCall(calls, { ...payload, type, partId })
+    }
+    byMessage.set(message.messageId, calls)
   }
   return toAssistantMessages(...args).map((projected) => {
+    const calls = projected.id && byMessage.get(projected.id)
     const message =
-      calls.size && projected.role === 'assistant' && Array.isArray(projected.content)
+      calls && calls.size && projected.role === 'assistant' && Array.isArray(projected.content)
         ? { ...projected, content: withProviderCalls(projected.content, calls) }
         : projected
     const references = message.role === 'user' && message.id ? sent.get(message.id) : undefined

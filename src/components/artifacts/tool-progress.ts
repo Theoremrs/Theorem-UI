@@ -165,7 +165,8 @@ export type ContentPart = {
   name?: string
   data?: unknown
   toolCallId?: string
-  progressPartId?: string
+  /** null means the provider position is uncertain. Never use draft order. */
+  progressPartId?: string | null
   /** The model's own id for a call, which is what a progress part names. */
   providerCallId?: string
   toolName?: string
@@ -282,8 +283,8 @@ function directCalls(
           const slot = matching[0]!
           slot.answered = true
           owners.set(at, { index: slot.index })
+          continue
         }
-        continue
       }
       const id = callIdentity(part)
       const queue = id && reserved.get(id)
@@ -292,6 +293,7 @@ function directCalls(
         if (owner !== undefined) owners.set(at, { index: owner })
         continue
       }
+      if (part.progressPartId !== undefined) continue
       const next =
         slots.find((slot) => !slot.answered) ??
         (slots.length === 1 ? slots[0] : undefined)

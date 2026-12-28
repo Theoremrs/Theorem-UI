@@ -174,7 +174,7 @@ function chatAdapterFor(
 ): ChatModelAdapter {
   let adapter = chatAdapters.get(threadId)
   if (!adapter) {
-    const calls = new ProviderCalls()
+    let calls = new ProviderCalls()
     const projected = createTheoremChatAdapter({
       client: theorem(),
       threadId,
@@ -198,7 +198,7 @@ function chatAdapterFor(
     })
     adapter = {
       run(options) {
-        calls.pending.clear()
+        calls = new ProviderCalls()
         const steps = projected.run(options)
         return Symbol.asyncIterator in steps
           ? joinedSteps(steps, calls)

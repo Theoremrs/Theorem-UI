@@ -1194,7 +1194,9 @@ for (const accepted of [false, true]) {
         originBranchId: 'branch',
         role: 'assistant',
         createdAtMs: 0,
-        parts: parts.map((payload) => ({
+        parts: [
+          ...new Map(parts.map((part) => [part.partId, part])).values(),
+        ].map((payload) => ({
           type: payload.type,
           partId: payload.partId,
           payload,
@@ -1218,7 +1220,10 @@ for (const accepted of [false, true]) {
         progressState(content, progress, index, false, stale),
       )
     })
-    const expected: ProgressState[] = [accepted ? 'settled' : 'refused', 'settled']
+    const expected: ProgressState[] = [
+      accepted ? 'settled' : 'refused',
+      'settled',
+    ]
     expect(states).toEqual([expected, expected, expected])
   })
 }
