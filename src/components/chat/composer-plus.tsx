@@ -51,6 +51,7 @@ import {
   useAccessOverrides,
   useEffectiveAccess,
 } from '@/lib/theorem/access'
+import { OnlyOnTheorem } from '@/components/chat/runtime-picker'
 import type { PermissionMode, WebMode } from '@/lib/theorem/access'
 import { skillOrigin, useCatalogEntries } from '@/lib/theorem/catalog'
 import type { SkillEntry } from '@/lib/theorem/catalog'
@@ -215,6 +216,7 @@ export function ComposerPlus() {
             // An item that opens something else hands focus to it, not back here.
             finalFocus={() => next.current === undefined}
           >
+            <OnlyOnTheorem>
             <MenuSub>
               <MenuSubTrigger>
                 <Icon.WebSearch />
@@ -299,6 +301,7 @@ export function ComposerPlus() {
                 </MenuGroup>
               </MenuSubPopup>
             </MenuSub>
+            </OnlyOnTheorem>
             <MenuSub>
               <MenuSubTrigger>
                 <Icon.Plugins />
@@ -445,6 +448,7 @@ export function ComposerPlus() {
           </MenuPopup>
         </Menu>
       </MenuGlass>
+      <OnlyOnTheorem>
       {access.webMode === 'research' && (
         <ModeChip
           label="Research"
@@ -534,6 +538,7 @@ export function ComposerPlus() {
           </PopoverPopup>
         </Popover>
       )}
+      </OnlyOnTheorem>
       {plan && (
         <ModeChip
           label="Plan"

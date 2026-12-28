@@ -17,12 +17,14 @@ import { create } from 'zustand'
 import { ComposerTriggerPopover } from '@/components/assistant-ui/elements/composer-trigger-popover.aui'
 import { useMenuGlass } from '@/components/glass/menu-glass'
 import { OutputSettingsDialog } from '@/components/chat/response-control'
+import { useRuntimeKeys } from '@/components/chat/runtime-picker'
 import { Icon } from '@/components/icons'
 import { useShell } from '@/components/shell/shell-state'
 import {
   resolveEffectiveAccess,
   useAccessOverrides,
 } from '@/lib/theorem/access'
+import { chosenRuntime, useChosenRuntime } from '@/lib/theorem/agent-runtime'
 import { searchTools, useToolCatalog } from '@/lib/theorem/tools'
 import type { NativeTool, ToolCatalogState } from '@/lib/theorem/tools'
 
@@ -194,8 +196,13 @@ function useActionCommands(): readonly Unstable_SlashCommand[] {
   const aui = useAui()
   const navigate = useNavigate()
   const threadKey = useThreadKey()
-  return useMemo(
-    () => [
+  const keys = useRuntimeKeys()
+  const onTheorem = useChosenRuntime(
+    (state) =>
+      chosenRuntime(state, keys.conversation, keys.local) === 'theorem',
+  )
+  return useMemo(() => {
+    const commands: Unstable_SlashCommand[] = [
       {
         id: 'new',
         label: 'new',
@@ -276,9 +283,12 @@ function useActionCommands(): readonly Unstable_SlashCommand[] {
         icon: 'Plugins',
         execute: () => void navigate({ to: '/settings/connections' }),
       },
-    ],
-    [aui, navigate, threadKey],
-  )
+    ]
+    // An agent's own session decides its web access; see OnlyOnTheorem.
+    return onTheorem
+      ? commands
+      : commands.filter(({ id }) => id !== 'web' && id !== 'web-off')
+  }, [aui, navigate, threadKey, onTheorem])
 }
 
 /** A slash that starts the text or follows a space, up to the caret. */

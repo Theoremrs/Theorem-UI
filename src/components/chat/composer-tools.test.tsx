@@ -47,6 +47,7 @@ import {
   useGenerationDefaults,
   useGenerationOverrides,
 } from '@/lib/theorem/generation'
+import { useChosenRuntime } from '@/lib/theorem/agent-runtime'
 import { usePickedModels } from '@/lib/theorem/models'
 import * as theoremClient from '@/lib/theorem/client'
 import { useShell } from '@/components/shell/shell-state'
@@ -712,6 +713,24 @@ test('the + menu lists Web, Permissions, Connectors, Skills, Insert code block, 
   expect(manage.tagName).toBe('A')
   expect(manage.getAttribute('href')).toBe('/settings/connections')
   expect(manage.getAttribute('aria-haspopup')).toBeNull()
+})
+
+test('an agent runtime decides its own web access and permissions, so neither is offered', async () => {
+  const { container } = await mount(<Harness text="" sent={[]} />)
+  const research = await plusItem(container, 'Research', 'Web')
+  await act(() => research.click())
+  await waitFor(() => chipOf(container, 'web'))
+  const [thread = ''] = Object.keys(useAccessOverrides.getState().byThread)
+
+  await act(async () => useChosenRuntime.getState().choose(thread, 'codex'))
+  await waitFor(() => !chipOf(container, 'web'))
+  await plusItem(container, 'Connectors')
+  const texts = [
+    ...document.querySelectorAll('[role="menu"] [role^="menuitem"]'),
+  ].map((item) => item.textContent.trim())
+  expect(texts).toContain('Connectors')
+  expect(texts.some((text) => /^(Web|Permissions)/u.test(text))).toBe(false)
+  useChosenRuntime.setState({ chosen: {} })
 })
 
 const FLASH = {
