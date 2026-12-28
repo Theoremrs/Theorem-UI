@@ -860,3 +860,129 @@ test('an explicitly named direct call is reserved before pairing completed draft
   ]
   expect([stateAt(later, 0), stateAt(later, 1)]).toEqual(['refused', 'settled'])
 })
+
+for (const toolName of ['patch_app', 'write_app'] as const) {
+  for (const interrupted of [true, false]) {
+    test(`one direct save for two legacy ${toolName} drafts, first interrupted=${interrupted}`, () => {
+      const draft = { toolName, documentId: 'doc', title: 'Map' }
+      const content = [
+        old({ ...draft, ...(interrupted ? {} : received) }),
+        old({ ...draft, ...received, partId: 'p2', callIndex: 1 }),
+        call({ toolName, toolCallId: 'save', result: { saved: true } }),
+        appOf('doc', 'Map'),
+      ]
+      expect([stateAt(content, 0), stateAt(content, 1)]).toEqual(
+        interrupted ? ['interrupted', 'settled'] : ['settled', 'unsaved'],
+      )
+    })
+  }
+}
+
+test('one reused patch part reports its last call and can receive several revisions', () => {
+  const draft = old({ ...received, toolName: 'patch_app', documentId: 'doc' })
+  const first = [
+    draft,
+    patchCall('a', { result: {} }),
+    artifact('doc'),
+    patchCall('b', { result: {} }),
+  ]
+  expect(stateAt(first, 0)).toBe('unsaved')
+  expect(
+    stateAt(
+      [...first, artifact('other'), artifact('doc'), appOf('doc', 'Map')],
+      0,
+    ),
+  ).toBe('settled')
+})
+
+test('a duplicate provider id cannot assign one direct call twice', () => {
+  const content = [
+    patchOf({ callId: 'id' }),
+    patchOf({ partId: 'p2', callId: 'id' }),
+    patchCall('id', { result: { saved: true } }),
+    artifact('doc'),
+  ]
+  expect([stateAt(content, 0), stateAt(content, 1)]).toEqual([
+    'settled',
+    'unsaved',
+  ])
+})
+
+test('ambiguous revision evidence cannot settle two drafts without a direct call', () => {
+  const drafts = [patchOf(), patchOf({ partId: 'p2' })]
+  for (const middle of [[], [script({ result: {} })]]) {
+    const content = [...drafts, ...middle, artifact('doc')]
+    expect([stateAt(content, 0), stateAt(content, 1)]).toEqual([
+      'unsaved',
+      'unsaved',
+    ])
+  }
+  const identified = [
+    patchOf({ callId: 'a' }),
+    patchOf({ partId: 'p2', callId: 'b' }),
+    script({ providerCallId: 'b', result: {} }),
+    artifact('doc'),
+  ]
+  expect([stateAt(identified, 0), stateAt(identified, 1)]).toEqual([
+    'unsaved',
+    'settled',
+  ])
+})
+
+test('a revision without a call needs one owner even across steps or missing document ids', () => {
+  const drafts = [
+    data({ partId: 'a', title: 'Map', step: 1, status: 'complete' }),
+    data({ partId: 'b', title: 'Map', step: 2, status: 'complete' }),
+  ]
+  const rename = [
+    data({ partId: 'a', status: 'complete' }),
+    data({ partId: 'b', status: 'complete' }),
+  ]
+  for (const parts of [drafts, rename]) {
+    const content = [...parts, artifact('doc', 'Map')]
+    expect([stateAt(content, 0), stateAt(content, 1)]).toEqual([
+      'unsaved',
+      'unsaved',
+    ])
+  }
+  const noDocument = {
+    type: 'data',
+    name: 'theorem-artifact',
+    data: {
+      type: 'artifact',
+      partId: 'app',
+      artifactId: 'app',
+      revision: '1',
+      kind: 'app',
+      payload: { title: 'Map' },
+    },
+  }
+  const distinct = [
+    drafts[0]!,
+    data({ partId: 'b', title: 'Lake', status: 'complete' }),
+    noDocument,
+  ]
+  expect([stateAt(distinct, 0), stateAt(distinct, 1)]).toEqual([
+    'settled',
+    'unsaved',
+  ])
+})
+
+test('an unmatched direct call cannot assign separate revisions to different unfinished drafts', () => {
+  const content = [
+    old({ toolName: 'patch_app', documentId: 'doc1' }),
+    old({ toolName: 'patch_app', partId: 'p2', documentId: 'doc2' }),
+    patchCall('a', { result: {} }),
+    artifact('doc1'),
+    artifact('doc2'),
+  ]
+  expect([stateAt(content, 0), stateAt(content, 1)]).toEqual([
+    'interrupted',
+    'interrupted',
+  ])
+})
+
+test('a draft that appears after a direct call cannot own its revision', () => {
+  const content = [patchCall('a', { result: {} }), patchOf(), artifact('doc')]
+  expect(stateAt(content, 1)).toBe('unsaved')
+})
