@@ -28,5 +28,9 @@ describe('W6: fit and reveal leave room for the message box, far-out words stay 
     expect(legibleFontPx(0.05)).toBe(72)
     // Never smaller than its own size at full zoom.
     expect(legibleFontPx(3)).toBe(13)
+    // A label wraps between words, so what stops it growing is its longest word across a block.
+    expect(legibleFontPx(0.3, 'Awaiting approval')).toBe(43)
+    expect(legibleFontPx(0.1, 'Awaiting approval')).toBe(56)
+    expect(legibleFontPx(0.1, 'Failed')).toBe(72)
   })
 })

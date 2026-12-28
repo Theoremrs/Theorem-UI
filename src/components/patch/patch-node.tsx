@@ -56,6 +56,7 @@ import type {
   OperatorSpec,
   PortSpec,
 } from '@/lib/patch/types'
+import { legibleFontPx } from '@/lib/patch/fit'
 import { zoomTierFor } from '@/lib/patch/zoom'
 import { cn } from '@/lib/utils'
 import { OutputHistoryStrip } from './block-inspector'
@@ -97,6 +98,32 @@ const MARK_DOT: Record<Mark, string> = {
   waiting: 'bg-amber-500/85',
   failed: 'bg-destructive',
   empty: 'hidden',
+}
+
+/**
+ * What a block far out is waiting for, in words. It is drawn larger as the canvas zooms out so
+ * it measures the same on screen (and stays inside its block, wrapping between words), where a
+ * fixed size would shrink with the zoom to a few pixels. Only a mounted label follows the zoom.
+ */
+function AttentionLabel({ mark }: { mark: Mark }) {
+  const zoom = useFlowStore((state) => state.transform[2])
+  const words = MARK_LABEL[mark]
+  return (
+    <div className="td-part px-3 py-1.5">
+      <Badge
+        data-slot="attention-label"
+        variant={mark === 'failed' ? 'error' : 'warning'}
+        className="max-w-full text-center whitespace-normal"
+        style={{
+          fontSize: `${legibleFontPx(zoom, words)}px`,
+          lineHeight: 1.15,
+          paddingInline: '0.5em',
+        }}
+      >
+        {words}
+      </Badge>
+    </div>
+  )
 }
 
 export function StateMark({ mark }: { mark: Mark }) {
@@ -834,15 +861,7 @@ function StepFace({
           look.mark === 'interrupted' ||
           look.mark === 'failed') && (
           // Far out a dot is not enough: say what this block is waiting for.
-          <div className="td-part px-3 py-1.5">
-            <Badge
-              data-slot="attention-label"
-              variant={look.mark === 'failed' ? 'error' : 'warning'}
-              className={zoomTier === 'distant' ? 'text-base' : undefined}
-            >
-              {MARK_LABEL[look.mark]}
-            </Badge>
-          </div>
+          <AttentionLabel mark={look.mark} />
         )}
 
       {zoomTier === 'distant' && previewThumbUrl && (

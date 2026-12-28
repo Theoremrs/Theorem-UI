@@ -634,7 +634,11 @@ describe('patch canvas', () => {
           !el.closest('.sr-only'),
       )
       expect(shown.length).toBeGreaterThan(0)
-      expect(block.querySelector('[data-slot="attention-label"]')?.textContent).toBe('Awaiting approval')
+      const label = block.querySelector<HTMLElement>('[data-slot="attention-label"]')!
+      expect(label.textContent).toBe('Awaiting approval')
+      // W6: drawn so it measures about 13 px on screen at this zoom, not 12 px shrunk to a few.
+      const drawn = Number.parseFloat(label.style.fontSize)
+      expect(drawn * zoom).toBeGreaterThanOrEqual(12)
     },
   )
 

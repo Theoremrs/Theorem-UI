@@ -28,11 +28,20 @@ export function revealCenterY(y: number, reservePx: number, zoom: number) {
   return y + reservePx / (2 * Math.max(zoom, 0.01))
 }
 
-/** The size, in canvas pixels, a label is drawn at so it measures `targetPx` on screen. */
+/** The size, in canvas pixels, a label is drawn at so it measures `READABLE_PX` on screen. */
 const READABLE_PX = 13
 const CEILING_PX = 72
-export function legibleFontPx(zoom: number) {
+/** The width a label may use across a block, and how wide a letter is in em. */
+const BLOCK_ROOM_PX = 260
+const LETTER_EM = 0.58
+
+export function legibleFontPx(zoom: number, label = '') {
+  // Whole words never break, so the longest word must still fit across the block.
+  const longest = Math.max(1, ...label.split(/\s+/).map((word) => word.length))
+  const ceiling = label
+    ? Math.min(CEILING_PX, Math.floor(BLOCK_ROOM_PX / (LETTER_EM * longest)))
+    : CEILING_PX
   return Math.round(
-    Math.min(CEILING_PX, Math.max(READABLE_PX, READABLE_PX / Math.max(zoom, 0.01))),
+    Math.min(ceiling, Math.max(READABLE_PX, READABLE_PX / Math.max(zoom, 0.01))),
   )
 }

@@ -4,6 +4,8 @@
 // Three things are drawn: inputs, transformers, and what transformers made (a tile beside each transformer,
 // lib/patch/result). Wiring is never refused; every gesture becomes PatchEdits, one
 // undo step each. The look is a TouchDesigner network's (network.css).
+import { useFloatingComposerInset } from '@/components/shell/composer-float'
+import { fitPadding, revealCenterY } from '@/lib/patch/fit'
 import { useReactFlow } from '@xyflow/react'
 import type {
   FinalConnectionState,
@@ -127,7 +129,7 @@ const STEP_WIDTH = 256
 const NODE_HEIGHT = 96
 const AFTER_GAP = 128
 const CARD_SIZE = { w: 256, h: 160 }
-const FIT = { padding: 0.2, maxZoom: 1 }
+const FIT_ZOOM = { maxZoom: 1 }
 const COMBINE_TARGET = 'patch-combine-target'
 
 /** Copies of nodes and the wires between them, with fresh ids, moved by `offset`. */
@@ -384,6 +386,12 @@ function Canvas({
   // A canvas nobody has looked at yet opens with everything in sight. It waits until
   // every node has been measured, so the fit is to the real picture and not to a guess.
   const viewportOwner = useScopedCanvasViews((state) => state.owner)
+  // The floating message box stands over the foot of the pane: fit and reveal keep clear of it.
+  const composerInset = useFloatingComposerInset(0)
+  // `bottomPx` is already the distance from the foot of the window to the box's top edge.
+  const reserveBottom = composerInset.visible
+    ? Math.round(composerInset.bottomPx)
+    : 0
   const opening = useRef<{ id: string; pending: boolean }>(undefined)
   const allMeasured =
     nodes.length > 0 && nodes.every((node) => node.measured?.width)
@@ -399,8 +407,8 @@ function Canvas({
       }
     if (!opening.current.pending || !allMeasured) return
     opening.current.pending = false
-    void flow.fitView(FIT)
-  }, [patchId, hasNodes, allMeasured, flow, viewportOwner])
+    void flow.fitView({ ...FIT_ZOOM, padding: fitPadding(reserveBottom) })
+  }, [patchId, hasNodes, allMeasured, flow, viewportOwner, reserveBottom])
 
   // A pane that resizes (a side panel opening, a breakpoint) keeps the person's zoom and
   // position. Only when no block is in view any more is the whole graph brought back.
@@ -418,11 +426,11 @@ function Canvas({
         height: node.measured?.height ?? node.height ?? 0,
       }))
       if (!anyBlockVisible(blocks, flow.getViewport(), pane))
-        void flow.fitView({ padding: 0.22, duration: 0 })
+        void flow.fitView({ padding: fitPadding(reserveBottom), duration: 0 })
     })
     observer.observe(host)
     return () => observer.disconnect()
-  }, [flow])
+  }, [flow, reserveBottom])
 
   const edges = useMemo<Array<PatchFlowEdge>>(() => {
     const cards = new Set(
@@ -892,10 +900,16 @@ function Canvas({
         })
         const target = flow.getNode(nodeId)
         if (target) {
+          const zoom = Math.max(flow.getZoom(), 1)
           void flow.setCenter(
             target.position.x + (target.measured?.width ?? STEP_WIDTH) / 2,
-            target.position.y + (target.measured?.height ?? NODE_HEIGHT) / 2,
-            { zoom: Math.max(flow.getZoom(), 1), duration: 220 },
+            // Centred in the room above the message box, so a tall block's foot is not under it.
+            revealCenterY(
+              target.position.y + (target.measured?.height ?? NODE_HEIGHT) / 2,
+              reserveBottom,
+              zoom,
+            ),
+            { zoom, duration: 220 },
           )
         }
       },
@@ -910,7 +924,7 @@ function Canvas({
         setInspectorOpen(true)
       },
     }),
-    [flow, placeList, toFlow, viewId],
+    [flow, placeList, reserveBottom, toFlow, viewId],
   )
 
   const addFilesAt = useCallback(
@@ -1326,7 +1340,7 @@ function Canvas({
           showFloatingOutlineToggle={false}
           wrapperRef={wrapper}
           fitView={false}
-          fitViewOptions={FIT}
+          fitViewOptions={{ ...FIT_ZOOM, padding: fitPadding(reserveBottom) }}
           afterFlow={
             <>
               {palette && (
