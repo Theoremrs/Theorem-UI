@@ -229,23 +229,56 @@ test('usePressGuard blocks pointer presses started while blocked or before a cha
   })
   expect(calls).toBe(2)
 
-  // Blur ends a key press so a later programmatic click works.
+  // Mouse click (detail >= 1) with no recorded pointerdown is stale and blocked.
   await act(async () => {
-    btn.focus()
     btn.dispatchEvent(
-      new KeyboardEvent('keydown', {
-        key: 'Enter',
-        repeat: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    )
-    btn.blur()
-    btn.dispatchEvent(
-      new MouseEvent('click', { detail: 0, bubbles: true, cancelable: true }),
+      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
     )
   })
+  expect(calls).toBe(2)
+
+  // Blur ends a held Space press so releasing it afterwards never confirms,
+  // while a later fresh press works.
+  await act(async () => {
+    btn.focus()
+    press(btn, ' ')
+    btn.blur()
+    btn.focus()
+    release(btn, ' ')
+  })
+  expect(calls).toBe(2)
+  await act(async () => {
+    assistiveClick(btn)
+  })
   expect(calls).toBe(3)
+
+  // When action() runs (e.g. via Enter while Space is held on the same settled
+  // revision), the held Space press ends so releasing Space does not act again.
+  await act(async () => {
+    press(btn, ' ')
+    press(btn, 'Enter')
+    release(btn, 'Enter')
+  })
+  expect(calls).toBe(4)
+  await act(async () => {
+    release(btn, ' ')
+  })
+  expect(calls).toBe(4)
+
+  // Releasing Space ends its record so a stray Space repeat or stray keyup on
+  // the same revision is cancelled and never acts a second time.
+  await act(async () => {
+    press(btn, ' ')
+    release(btn, ' ')
+  })
+  expect(calls).toBe(5)
+  await act(async () => {
+    const strayRepeat = key(btn, 'keydown', ' ', true)
+    expect(strayRepeat).toBe(false)
+    const strayUp = key(btn, 'keyup', ' ')
+    expect(strayUp).toBe(false)
+  })
+  expect(calls).toBe(5)
 })
 
 test('usePressGuard lets a slow Space press act once on release and a blocked key leaves nothing behind for a later assistive click', async () => {

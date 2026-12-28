@@ -72,12 +72,15 @@ export function usePressGuard(revision: number, ready: boolean) {
         if (event.detail >= 1) {
           const began = pointerRef.current
           pointerRef.current = null
-          stale = began !== null && began !== revision
+          stale = began !== revision
         }
         if (stale || !canPress()) {
           event.preventDefault()
           return
         }
+        // End any held Space press so releasing it after this activation cannot
+        // fire a second time.
+        spaceRef.current = null
         action()
       },
     }
