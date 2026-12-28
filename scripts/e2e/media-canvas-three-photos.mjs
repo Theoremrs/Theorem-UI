@@ -226,24 +226,37 @@ async function renameNode(page, nodeLocator, newName) {
   await settle(page, 300)
 }
 
-/** One screenshot at the desktop size and one at a phone's, the window put back after. */
-async function shotAtTwoSizes(page, name) {
-  await shot(page, name)
-  await page.setViewportSize({ width: 390, height: 844 })
-  await settle(page, 600)
-  await shot(page, `${name}-390`)
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await settle(page, 600)
+/**
+ * The canvas as another window of the same browser sees it, at a given size, and optionally
+ * after pressing Fit view. A new page, so the one under test keeps its view and its zoom.
+ */
+async function shotOpenedAt(page, name, viewport, { fit = false } = {}) {
+  const other = await page.context().newPage()
+  try {
+    await other.setViewportSize(viewport)
+    await other.goto(page.url(), { waitUntil: 'domcontentloaded' })
+    await other.locator('[data-slot="patch-node"]').first().waitFor({ timeout: 60_000 })
+    await settle(other, 1500)
+    if (fit) {
+      await other.getByRole('button', { name: /fit view/i }).first().click()
+      await settle(other, 1000)
+    }
+    await shot(other, name)
+  } finally {
+    await other.close()
+  }
 }
 
-/** Press the canvas's Fit view control and show how the blocks sit above the message box. */
+/** One screenshot of this page, and the same canvas at a phone's size. */
+async function shotAtTwoSizes(page, name) {
+  await shot(page, name)
+  await shotOpenedAt(page, `${name}-390`, { width: 390, height: 844 })
+}
+
+/** Fit view pressed at the desktop and the phone size: how blocks sit above the message box. */
 async function shotFitView(page, name) {
-  const fit = page.getByRole('button', { name: /fit view/i }).first()
-  if (await fit.isVisible().catch(() => false)) {
-    await fit.click()
-    await settle(page, 800)
-  }
-  await shotAtTwoSizes(page, name)
+  await shotOpenedAt(page, name, { width: 1440, height: 900 }, { fit: true })
+  await shotOpenedAt(page, `${name}-390`, { width: 390, height: 844 }, { fit: true })
 }
 
 /** How many programs the "Saved graphs" list holds: the same read the sidebar makes. */
@@ -1108,19 +1121,19 @@ try {
     window.__cancelWatch.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true })
     look()
   })
-  let compareRunRequests = 0
-  const countRuns = (request) => {
-    if (request.method() === 'POST' && request.url().includes('/tools/patch/call') && /"action":"run"/.test(request.postData() ?? ''))
-      compareRunRequests += 1
-  }
-  page.on('request', countRuns)
+  const isRun = (request) =>
+    request.method() === 'POST' &&
+    request.url().includes('/tools/patch/call') &&
+    /"action":"run"/.test(request.postData() ?? '')
+  const runAsked = page.waitForRequest(isRun, { timeout: 20_000 }).then(() => 1, () => 0)
   await page
     .locator('[data-slot="selection-toolbar"]')
     .getByRole('button', { name: /Run through block|Rerun/ })
     .first()
     .click()
-  await page.waitForTimeout(2000)
-  page.off('request', countRuns)
+  const compareRunRequests = await runAsked
+  // The run is on its way; watch it through its first polls and settling.
+  await page.waitForTimeout(2500)
   const cancelSeen = await page.evaluate(() => {
     window.__cancelWatch.disconnect()
     return window.__cancelSeen
