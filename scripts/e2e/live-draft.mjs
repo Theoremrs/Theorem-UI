@@ -626,6 +626,33 @@ async function reachable(what = "the app's button is uncovered") {
   })
 }
 
+// After a move, the page can hit the iframe while the press still goes to
+// the iframe element itself. Aim once the frame and button have held their
+// screen positions across paints, and verify the App sees the pointer.
+async function aimAfterMove() {
+  await reachable()
+  const { frame } = await running()
+  const element = await frame.frameElement()
+  const button = frame.locator('[data-add]')
+  let previous
+  let samples = 0
+  const target = await until('the frame and button to settle', async () => {
+    await painted()
+    const box = await element.boundingBox()
+    const point = await button.boundingBox()
+    const sample = JSON.stringify([box, point])
+    samples = box && point && sample === previous ? samples + 1 : 1
+    previous = sample
+    return samples >= 3 && point
+  }, 10_000)
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2)
+  await painted()
+  check(
+    'the App sees the pointer on its button after moving',
+    await button.evaluate((node) => node.matches(':hover')),
+  )
+}
+
 /** One pointer click on the app's button, and how long the app took to hold it. */
 async function touch() {
   live()
@@ -1759,9 +1786,11 @@ scenarios.write = async () => {
   // Moving between the workspace and the reply moves the frame, not the app.
   await page.getByRole('button', { name: /show conversation/i }).click()
   await gone('[data-slot="artifact-runtime-focused"]')
+  await aimAfterMove()
   await touch()
   await page.getByRole('button', { name: 'Expand' }).first().click()
   await there('[data-slot="artifact-runtime-focused"]')
+  await aimAfterMove()
   await touch()
   const moved = (await running()).session
   check(
