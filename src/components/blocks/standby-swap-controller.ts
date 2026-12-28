@@ -83,7 +83,7 @@ export interface StandbyCandidateSpec<THandle> {
     signal?: FrameReadySignal,
     active?: { id: number; src: string; revision?: number; handle: THandle },
     options?: { forced: boolean },
-  ) => Promise<{ ok: true } | { ok: false; reason: string }>
+  ) => Promise<StandbyCheck>
 }
 
 interface SlotRecord<THandle> {
@@ -107,6 +107,10 @@ interface SlotRecord<THandle> {
   forced: boolean
   verifyReady?: StandbyCandidateSpec<THandle>['verifyReady']
 }
+
+/** What a standby check answers; `concurrent`: the person kept editing while it ran. */
+export type StandbyCheck =
+  { ok: true } | { ok: false; reason: string; concurrent?: true }
 
 export interface SwapControllerCallbacks<THandle> {
   artifactId?: string
@@ -135,6 +139,7 @@ export interface SwapControllerCallbacks<THandle> {
     receipt: VisibleActivationReceipt,
   ) => void
   onStandbyFailed?: (failure: StandbyFailure) => void
+  onSwapAborted?: (failure: StandbyFailure) => void
   onStatusChange?: (status: SwapStatusSnapshot) => void
 }
 
@@ -581,6 +586,12 @@ export class StandbySwapController<THandle> {
               return
             }
             if (slot.errors.length > 0) return
+            // The person kept editing the active frame while its state was
+            // handed over: take the state again once they stop.
+            if (!outcome.ok && outcome.concurrent && this.isUserInteracting) {
+              this.emitStatus()
+              return
+            }
             if (!outcome.ok) {
               this.abortStandby(outcome.reason)
               return
@@ -607,12 +618,6 @@ export class StandbySwapController<THandle> {
         )
         return
       }
-    }
-
-    // Safe swap boundary: defer while user is dragging, composing, or editing.
-    if (!slot.forced && this.isUserInteracting) {
-      this.emitStatus()
-      return
     }
 
     // Atomic ownership transfer:
@@ -656,13 +661,15 @@ export class StandbySwapController<THandle> {
     if (!failed) return
     this.failedReason = reason
     failed.dispose()
-    this.callbacks.onStandbyFailed?.({
+    const failure: StandbyFailure = {
       src: failed.src,
       generation: failed.generation,
       revision: failed.revision,
       reason,
       error,
-    })
+    }
+    this.callbacks.onStandbyFailed?.(failure)
+    this.callbacks.onSwapAborted?.(failure)
     this.emitStatus()
   }
 

@@ -4208,3 +4208,56 @@ test('settings change before step 0 that also disconnects or requires reconnect 
     'The saved token can no longer be opened. Connect it again below to sync.',
   )
 })
+
+test('LifePanel spells out hidden characters in inbox account labels and JMAP mailbox names', async () => {
+  const container = await open(
+    {
+      life_grants: () => ({ grants: [] }),
+      jmap_connections: () => ({
+        connections: [mailAccount('acct\u202Eone', 'healthy')],
+      }),
+      jmap_mailboxes_discover: () => ({
+        mailboxes: [
+          { id: 'mb-1', name: 'In\u200Bbox\u202EMail', role: 'inbox' },
+        ],
+      }),
+    },
+    {
+      routes: {
+        'GET /api/chat/v1/connectors': () => ({
+          providers: [
+            {
+              provider: 'gmail',
+              status: 'connected',
+              account: { label: 'alice\u202E@example.invalid' },
+            },
+          ],
+        }),
+      },
+    },
+  )
+  await says(container, 'alice⟨U+202E⟩@example.invalid')
+  expect(container.textContent).toContain('acct⟨U+202E⟩one')
+  expect(
+    container.querySelector('li[aria-label="acct⟨U+202E⟩one"]'),
+  ).not.toBeNull()
+
+  const hostInput = container.querySelector<HTMLInputElement>(
+    'input[aria-label="JMAP host"]',
+  )!
+  const tokenInput = container.querySelector<HTMLInputElement>(
+    'input[aria-label="API token"]',
+  )!
+  const setVal = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value',
+  )!.set!
+  await act(async () => {
+    setVal.call(hostInput, 'https://mail.example.invalid')
+    hostInput.dispatchEvent(new Event('input', { bubbles: true }))
+    setVal.call(tokenInput, 'tok-secret')
+    tokenInput.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await click(buttonNamed(container, 'Find mailboxes')!)
+  await says(container, 'In⟨U+200B⟩box⟨U+202E⟩Mail')
+})

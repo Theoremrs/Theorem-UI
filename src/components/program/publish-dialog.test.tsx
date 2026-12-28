@@ -16,7 +16,12 @@ import {
 import type { ProgramDefinition } from '@/lib/program/contracts'
 import { hostRefusal, hostSteps, startsOnItsOwn } from '@/lib/program/publish'
 import { useProgramDoc } from '@/lib/program/store'
-import { PublishDialog, RunFailure, usePublishDialog } from './publish-dialog'
+import {
+  PublishDialog,
+  RunFailure,
+  Steps,
+  usePublishDialog,
+} from './publish-dialog'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -128,6 +133,11 @@ const publishes = () =>
 const inDialog = () => document.querySelector('[role="dialog"]')!
 // The button stays focusable when it is off, so it says so with ARIA.
 const off = (button: Element) => button.getAttribute('aria-disabled') === 'true'
+const readyButton = (label: string) =>
+  waitFor(() => {
+    const button = buttonNamed(inDialog(), label)
+    return button && !off(button) ? button : undefined
+  })
 const show = () => act(async () => usePublishDialog.getState().setOpen(true))
 
 test('the host steps of a graph are named, and plain ones are not', () => {
@@ -207,7 +217,14 @@ test('publishing sends the definition on screen and then says it is published', 
   open(program)
   await dialog()
   await show()
-  await click(buttonNamed(inDialog(), 'Publish')!)
+  // Held on open while staying focusable; an immediate click does not send.
+  const initialBtn = buttonNamed(inDialog(), 'Publish')!
+  expect(off(initialBtn)).toBe(true)
+  expect(initialBtn.disabled).toBe(false)
+  await click(initialBtn)
+  expect(publishes()).toHaveLength(0)
+
+  await click(await readyButton('Publish'))
   await waitFor(() => shown().includes('Published. Run the graph'))
   expect(publishes()).toHaveLength(1)
   expect(publishes()[0]!.body.program).toEqual(
@@ -222,10 +239,11 @@ test('publishing sends the definition on screen and then says it is published', 
   expect(shown()).toContain('not saved yet')
   const button = buttonNamed(inDialog(), 'Publish')!
   expect(off(button)).toBe(true)
+  expect(button.disabled).toBe(false)
   await click(button)
   expect(publishes()).toHaveLength(1)
 
-  // Saved under its own content id, it is offered again as unpublished.
+  // Saved under its own content id, it restarts the settle wait before Publish unlocks.
   await act(async () =>
     useProgramDoc
       .getState()
@@ -236,6 +254,9 @@ test('publishing sends the definition on screen and then says it is published', 
       ),
   )
   expect(shown()).not.toContain('You have published this version')
+  expect(off(buttonNamed(inDialog(), 'Publish')!)).toBe(true)
+  expect(buttonNamed(inDialog(), 'Publish')!.disabled).toBe(false)
+  await readyButton('Publish')
   expect(off(buttonNamed(inDialog(), 'Publish')!)).toBe(false)
 })
 
@@ -249,7 +270,7 @@ test('two clicks before the screen catches up send one publish', async () => {
   open(graph())
   await dialog()
   await show()
-  const button = buttonNamed(inDialog(), 'Publish')!
+  const button = await readyButton('Publish')
   await act(async () => {
     button.click()
     button.click()
@@ -273,10 +294,9 @@ test('after a refused publish, Publish can be pressed again', async () => {
   open(graph())
   await dialog()
   await show()
-  await click(buttonNamed(inDialog(), 'Publish')!)
+  await click(await readyButton('Publish'))
   await waitFor(() => publishes().length === 1)
-  await waitFor(() => !off(buttonNamed(inDialog(), 'Publish')!))
-  await click(buttonNamed(inDialog(), 'Publish')!)
+  await click(await readyButton('Publish'))
   await waitFor(() => shown().includes('Published. Run the graph'))
   expect(publishes()).toHaveLength(2)
 })
@@ -289,6 +309,9 @@ test('a version already listed as published says so', async () => {
   await dialog()
   await show()
   await waitFor(() => shown().includes('You have published this version'))
+  // Publish again is held while settling, then unlocks.
+  expect(off(buttonNamed(inDialog(), 'Publish again')!)).toBe(true)
+  await readyButton('Publish again')
   expect(off(buttonNamed(inDialog(), 'Publish again')!)).toBe(false)
 })
 
@@ -315,7 +338,7 @@ test('a refused publish shows why and claims nothing', async () => {
   open(graph())
   await dialog()
   await show()
-  await click(buttonNamed(inDialog(), 'Publish')!)
+  await click(await readyButton('Publish'))
   await waitFor(() => shown().includes('the graph has a cycle'))
   expect(shown()).not.toContain('Published.')
 })
@@ -333,7 +356,7 @@ test('a run refused for an unpublished version offers to publish it', async () =
   expect(shown()).toContain('has no publication by anyone')
   expect(shown()).toContain('Review it, publish it')
   await click(buttonNamed(document.body, 'Publish this version')!)
-  await click(buttonNamed(inDialog(), 'Publish')!)
+  await click(await readyButton('Publish'))
   await waitFor(() => shown().includes('Published. Run the graph'))
   expect(useProgramDoc.getState().run?.failure).toBeUndefined()
 })
@@ -405,8 +428,19 @@ test('what a person vouches for is shown as it is, or said to be out of sight', 
   expect(shown()).not.toContain('toString runs code')
 
   // Server error text in the dialog spells out hidden/reordering characters too.
-  await click(buttonNamed(inDialog(), 'Publish')!)
+  await click(await readyButton('Publish'))
   await waitFor(() => shown().includes('s⟨U+202E⟩um: host_access_refused'))
+
+  // Worker step.address spells out hidden/reordering characters via VisibleText.
+  const { container } = await render(
+    <Steps
+      steps={[
+        { nodeId: 'remote', kind: 'worker', address: 'host\u202E.example' },
+      ]}
+    />,
+  )
+  expect(container.textContent).toContain('host⟨U+202E⟩.example')
+  expect(container.textContent).not.toContain('\u202E')
 })
 
 test('an array code_nodes entry does not classify plain nodes as code', async () => {

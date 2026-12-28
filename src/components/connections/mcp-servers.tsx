@@ -26,6 +26,7 @@ import {
 } from '@/components/settings/settings-frame'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { VisibleText } from '@/components/ui/visible-text'
 import { describeError } from '@/lib/theorem/client'
 import { isNotServed } from '@/lib/theorem/passthrough'
 import {
@@ -34,6 +35,7 @@ import {
   useMcpServers,
 } from '@/lib/theorem/connections'
 import type { McpServer } from '@/lib/theorem/connections'
+import { visibleText } from '@/lib/theorem/visible-text'
 import { StatusBadge, addressOf } from './parts'
 import { ServerNotice, TestOutcome } from './server-actions'
 import { ServerDetail } from './server-detail'
@@ -162,6 +164,8 @@ export function ServerRow({
     server.health.state !== 'unknown' &&
     server.health.detail
 
+  const spelledLabel = visibleText(server.label)
+
   return (
     <div>
       <SettingsRow
@@ -170,9 +174,9 @@ export function ServerRow({
           <button
             type="button"
             onClick={onOpen}
-            className="max-w-full truncate rounded-sm text-start outline-none hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+            className="max-w-full break-words whitespace-pre-wrap rounded-sm text-start outline-none hover:underline focus-visible:outline-2 focus-visible:outline-focus"
           >
-            {server.label}
+            <VisibleText text={server.label} />
           </button>
         }
         description={
@@ -184,14 +188,14 @@ export function ServerRow({
             <span>
               {server.enabled ? 'Agent access on' : 'Agent access off'}
             </span>
-            <span className="min-w-0 truncate font-mono">
-              {addressOf(server)}
+            <span className="min-w-0 break-all font-mono">
+              <VisibleText text={addressOf(server)} />
             </span>
           </span>
         }
       >
         <Switch
-          aria-label={`${server.label}: agent can use it`}
+          aria-label={`${spelledLabel}: agent can use it`}
           checked={server.enabled}
           onCheckedChange={(enabled) =>
             setEnabled.mutate({ id: server.id, enabled })
@@ -199,7 +203,7 @@ export function ServerRow({
         />
         <Menu>
           <MenuTrigger
-            aria-label={`${server.label} options`}
+            aria-label={`${spelledLabel} options`}
             className="inline-flex size-7 items-center justify-center rounded-md text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
           >
             <Icon.More className="size-4" />
@@ -231,8 +235,8 @@ export function ServerRow({
         <div className="flex flex-col gap-2 px-3 pb-3 ps-13">
           <ServerNotice server={server} />
           {struggling && (
-            <p className="text-xs text-warning-foreground">
-              {server.health.detail}
+            <p className="text-xs break-words whitespace-pre-wrap text-warning-foreground">
+              <VisibleText text={server.health.detail!} />
             </p>
           )}
           {setEnabled.error && (
@@ -251,7 +255,9 @@ export function ServerRow({
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>Remove {server.label}?</AlertDialogTitle>
+            <AlertDialogTitle className="break-words">
+              Remove <VisibleText text={server.label} />?
+            </AlertDialogTitle>
             <AlertDialogDescription>
               Theorem forgets this server and any token saved for it. Its tools
               leave every conversation. You can add it again later.

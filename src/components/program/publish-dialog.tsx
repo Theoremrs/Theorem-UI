@@ -7,6 +7,7 @@ import { useRef } from 'react'
 import { create } from 'zustand'
 import { Alert, AlertDescription } from '@/components/coss/alert'
 import { Button } from '@/components/ui/button'
+import { useAllowSettle } from '@/components/ui/use-allow-settle'
 import {
   Dialog,
   DialogContent,
@@ -59,7 +60,7 @@ const STEP_WORDS: Record<HostStep['kind'], string> = {
   nested: 'runs another program, the version pinned in it',
 }
 
-function Steps({ steps }: { steps: Array<HostStep> }) {
+export function Steps({ steps }: { steps: Array<HostStep> }) {
   return (
     <section aria-label="Steps that can reach the server" className="min-w-0">
       <h3 className="font-medium">Steps that can reach the server</h3>
@@ -75,7 +76,13 @@ function Steps({ steps }: { steps: Array<HostStep> }) {
               <VisibleText text={step.nodeId} />
             </span>{' '}
             {STEP_WORDS[step.kind]}
-            {step.address ? `: ${step.address}` : ''}
+            {step.address ? (
+              <>
+                : <VisibleText text={step.address} />
+              </>
+            ) : (
+              ''
+            )}
             {step.source && (
               <details>
                 <summary className="cursor-pointer text-ink-muted">
@@ -116,6 +123,9 @@ function DialogError({ error }: { error: unknown }) {
 
 function PublishBody({ program }: { program: ProgramDefinition }) {
   const client = useQueryClient()
+  const generation = useProgramDoc((doc) => doc.generation)
+  const contentId = useProgramDoc((doc) => doc.contentId)
+  const definitionRevision = useProgramDoc((doc) => doc.definitionRevision)
   const unsaved = useUnsaved()
   const published = usePublished()
   const publish = useMutation({
@@ -135,17 +145,16 @@ function PublishBody({ program }: { program: ProgramDefinition }) {
   })
   // isPending arrives a tick late, so a second click in the same one is stopped here.
   const sending = useRef(false)
-  const send = () => {
-    if (sending.current) return
-    sending.current = true
-    publish.mutate(program, {
-      onSettled: () => {
-        sending.current = false
-      },
-    })
-  }
   // An edit makes another definition, which the last answer says nothing about.
   const justPublished = publish.isSuccess && publish.variables === program
+  const cannotPublish = unsaved || publish.isPending || justPublished
+  // generation + contentId + definitionRevision changes on every open, edit, undo/redo, or save.
+  const settleFingerprint = `${generation}:${contentId ?? ''}:${definitionRevision}`
+  const { allowButtonProps } = useAllowSettle(!cannotPublish, settleFingerprint)
+  const { onClick: guardClick, ...guardRest } = allowButtonProps(
+    () => {},
+    cannotPublish,
+  )
   const steps = hostSteps(program)
   const trigger = startsOnItsOwn(program)
   return (
@@ -182,8 +191,17 @@ function PublishBody({ program }: { program: ProgramDefinition }) {
       <Button
         className="self-end data-disabled:opacity-50"
         focusableWhenDisabled
-        disabled={unsaved || publish.isPending || justPublished}
-        onClick={send}
+        {...guardRest}
+        onClick={(event) => {
+          guardClick(event)
+          if (event.defaultPrevented || sending.current) return
+          sending.current = true
+          publish.mutate(program, {
+            onSettled: () => {
+              sending.current = false
+            },
+          })
+        }}
       >
         {publish.isPending
           ? 'Publishing'

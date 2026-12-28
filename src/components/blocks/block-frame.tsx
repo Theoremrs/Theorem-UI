@@ -30,7 +30,9 @@ import {
 import { useBlocksQueryClient } from '@/lib/blocks/query-client'
 import { call } from '@/lib/blocks/sandbox/protocol'
 import type {
+  ExportedFrameState,
   FrameError,
+  FrameHandoffSnapshot,
   FrameInteractionState,
   FrameReadinessPolicy,
   FrameReadySignal,
@@ -45,6 +47,7 @@ import { StandbySwapController } from './standby-swap-controller'
 import type {
   ReadinessSource,
   StalledStandby,
+  StandbyCheck,
   StandbyFailure,
   SwapStatusSnapshot,
   VisibleActivationReceipt,
@@ -133,114 +136,167 @@ function withTimeout<T>(
   })
 }
 
+/** The state an App's frame exported, and the generation it was taken at. */
+function handoffSnapshotOf(
+  exported: ExportedFrameState | FrameHandoffSnapshot | null,
+): { snapshot: FrameHandoffSnapshot; generation?: number } | null {
+  if (!exported) return null
+  if (!('hasExporter' in exported))
+    return { snapshot: exported, generation: exported.stateGeneration }
+  if (!exported.hasExporter || !exported.state) return null
+  return { snapshot: exported.state, generation: exported.stateGeneration }
+}
+
 /**
- * Production standby state handoff verifier: exports live simulation/procedural
- * state from the active owner (if connected and registered a handoff exporter)
- * and asks the standby candidate to adopt it before atomic swap.
+ * Production revision-fenced standby state handoff verifier (Spec §3.2):
+ * 1. Exports `{ hasExporter, state, stateGeneration, schemaVersion }` from the
+ *    active owner (also accepting legacy `FrameHandoffSnapshot` responses).
+ * 2. Asks the standby candidate to adopt it; if `adopted === false`, `ok === false`,
+ *    throws, or times out, aborts swap non-destructively so active live state stays intact.
+ * 3. Re-queries `frame.state_generation` on the active frame right before returning
+ *    `{ ok: true }`: if a concurrent edit occurred mid-handoff, retries once with the
+ *    fresher generation, and refuses rather than overwriting newer user edits if it
+ *    still diverges, marked `concurrent` so the swap can wait for the edit to end.
  *
- * Bounded timeouts prevent a stalled or unconnected active frame from ever
- * deadlocking recovery into a healthy replacement revision.
+ * `shouldStop` is asked after every wait: a superseded candidate is told nothing more.
  */
 export async function handoffStandbyState(
   standbyConnection: FrameConnection,
   activeConnection?: FrameConnection,
-  shouldStop?: () => boolean,
-): Promise<{ ok: true } | { ok: false; reason: string }> {
+  options: {
+    maxRetries?: number
+    adoptTimeoutMs?: number
+    shouldStop?: () => boolean
+  } = {},
+): Promise<StandbyCheck> {
+  const { maxRetries = 1, adoptTimeoutMs = 3000, shouldStop } = options
   const stopped = {
     ok: false as const,
     reason: 'Standby candidate is no longer current.',
   }
   if (!activeConnection) return { ok: true }
   if (shouldStop?.()) return stopped
-  let activeRpc
+
+  let activeRpc: Awaited<FrameConnection['connected']>
   try {
     // If active already completed handshake, resolves in one microtask; if active
-    // never connected (e.g. broken/unresponsive initial frame), do not deadlock recovery.
-    activeRpc = await withTimeout(activeConnection.connected, 250, () => null)
+    // is dead or unconnected, never blocks standby recovery for longer than 1000ms.
+    activeRpc = await withTimeout(activeConnection.connected, 1000, () => null)
   } catch {
     return { ok: true }
   }
   if (shouldStop?.()) return stopped
   if (!activeRpc) return { ok: true }
-  let snapshot
-  try {
-    snapshot = await withTimeout(
+  const active = activeRpc
+  const exportState = () =>
+    withTimeout<ExportedFrameState | FrameHandoffSnapshot | null>(
       call<SandboxMethods, 'frame.export_state'>(
-        activeRpc,
+        active,
         'frame.export_state',
         {},
       ),
       2000,
       () => null,
     )
-  } catch {
-    // Active frame uses an older bridge or disconnected before export.
-    return { ok: true }
-  }
-  if (shouldStop?.()) return stopped
-  if (!snapshot) return { ok: true }
-  let standbyRpc
-  try {
-    standbyRpc = await standbyConnection.connected
-  } catch (error) {
-    return {
-      ok: false,
-      reason: `Standby candidate disconnected before state handoff: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
+
+  let standbyRpc: Awaited<FrameConnection['connected']> | undefined
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    let exported: ExportedFrameState | FrameHandoffSnapshot | null
+    try {
+      exported = await exportState()
+    } catch {
+      // Active frame uses an older bridge or disconnected before export.
+      return { ok: true }
     }
-  }
-  if (shouldStop?.()) return stopped
-  // A new revision may register its adopter a little after it first renders.
-  // After waiting for it the state is read again, as the swap will find it.
-  try {
-    const { waited } = await withTimeout(
-      call<SandboxMethods, 'frame.await_adopter'>(
-        standbyRpc,
-        'frame.await_adopter',
-        {},
-      ),
-      3000,
-      () => ({ waited: false }),
-    )
     if (shouldStop?.()) return stopped
-    if (waited)
-      snapshot =
-        (await withTimeout(
-          call<SandboxMethods, 'frame.export_state'>(
-            activeRpc,
-            'frame.export_state',
+    if (!handoffSnapshotOf(exported)) return { ok: true }
+
+    if (!standbyRpc) {
+      try {
+        standbyRpc = await standbyConnection.connected
+      } catch (error) {
+        return {
+          ok: false,
+          reason: `Standby connection failed before state handoff: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        }
+      }
+      if (shouldStop?.()) return stopped
+      // A new revision may register its adopter a little after it first renders.
+      // After waiting for it the state is read again, as the swap will find it.
+      try {
+        const { waited } = await withTimeout(
+          call<SandboxMethods, 'frame.await_adopter'>(
+            standbyRpc,
+            'frame.await_adopter',
             {},
           ),
-          2000,
-          () => null,
-        )) ?? snapshot
-    if (shouldStop?.()) return stopped
-  } catch {
-    // An older bridge is asked to adopt at once.
-  }
-  if (shouldStop?.()) return stopped
-  try {
-    const outcome = await call<SandboxMethods, 'frame.adopt_state'>(
-      standbyRpc,
-      'frame.adopt_state',
-      { snapshot },
-    )
-    if (shouldStop?.()) return stopped
-    if (!outcome.ok) {
-      return { ok: false, reason: outcome.reason }
+          3000,
+          () => ({ waited: false }),
+        )
+        if (shouldStop?.()) return stopped
+        if (waited) {
+          const later = await exportState()
+          if (handoffSnapshotOf(later)) exported = later
+        }
+      } catch {
+        // An older bridge is asked to adopt at once.
+      }
+      if (shouldStop?.()) return stopped
     }
+
+    const taken = handoffSnapshotOf(exported)
+    if (!taken) return { ok: true }
+    const { snapshot, generation: exportedGen } = taken
+
+    try {
+      const outcome = await withTimeout(
+        call<SandboxMethods, 'frame.adopt_state'>(
+          standbyRpc,
+          'frame.adopt_state',
+          { snapshot },
+        ),
+        adoptTimeoutMs,
+        () => ({
+          ok: false as const,
+          adopted: false as const,
+          conflictReason: 'Standby state adoption timed out.',
+          reason: 'Standby state adoption timed out.',
+        }),
+      )
+      if (shouldStop?.()) return stopped
+      const adopted =
+        outcome.adopted !== undefined ? outcome.adopted : outcome.ok === true
+      if (!adopted || outcome.ok === false) {
+        const reason =
+          outcome.conflictReason ??
+          ('reason' in outcome && outcome.reason ? outcome.reason : undefined) ??
+          'Standby candidate rejected state handoff.'
+        return { ok: false, reason }
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        reason: `Standby state adoption RPC failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      }
+    }
+
     // Reconcile any concurrent edits accepted on the active owner between
-    // snapshot export and atomic activation exactly once (`PAP-T08`).
+    // snapshot export and atomic activation (`PAP-T08`). When delta sync runs,
+    // skip the coarse generation abort since deltas carry those mutations.
     const watermark =
       typeof snapshot.payload?.deltaSeqWatermark === 'number'
         ? snapshot.payload.deltaSeqWatermark
         : undefined
+    let syncedDeltas = false
     if (watermark !== undefined) {
       try {
         const deltas = await withTimeout(
           call<SandboxMethods, 'frame.export_deltas_since'>(
-            activeRpc,
+            active,
             'frame.export_deltas_since',
             { sinceSeq: watermark },
           ),
@@ -248,6 +304,7 @@ export async function handoffStandbyState(
           () => [],
         )
         if (shouldStop?.()) return stopped
+        syncedDeltas = true
         if (deltas.length > 0) {
           await call<SandboxMethods, 'frame.apply_deltas'>(
             standbyRpc,
@@ -258,15 +315,44 @@ export async function handoffStandbyState(
       } catch {
         // Older active/standby frames without delta sync continue cleanly.
       }
+      if (shouldStop?.()) return stopped
+    }
+
+    if (exportedGen !== undefined && !syncedDeltas) {
+      let currentGen: number | undefined
+      try {
+        const genResult = await withTimeout(
+          call<SandboxMethods, 'frame.state_generation'>(
+            active,
+            'frame.state_generation',
+            {},
+          ),
+          1000,
+          () => null,
+        )
+        currentGen = genResult?.stateGeneration
+      } catch {
+        // Legacy frame without `frame.state_generation` RPC; proceed without generation fence.
+        currentGen = undefined
+      }
+      if (shouldStop?.()) return stopped
+      if (currentGen !== undefined && currentGen !== exportedGen) {
+        if (attempt < maxRetries) continue
+        return {
+          ok: false,
+          concurrent: true,
+          reason:
+            'Concurrent state mutation occurred during standby state handoff; swap aborted to preserve live edits.',
+        }
+      }
     }
     return { ok: true }
-  } catch (error) {
-    return {
-      ok: false,
-      reason: `Standby state adoption RPC failed: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    }
+  }
+
+  return {
+    ok: false,
+    reason:
+      'Standby state handoff could not converge before concurrent state mutations.',
   }
 }
 
@@ -334,6 +420,7 @@ export function BlockFrame({
   verifyStandbyReady,
   onActivated,
   onStandbyFailed,
+  onSwapAborted,
   onSwapStatus,
 }: {
   src: string
@@ -370,6 +457,7 @@ export function BlockFrame({
   ) => Promise<{ ok: true } | { ok: false; reason: string }>
   onActivated?: (receipt: VisibleActivationReceipt) => void
   onStandbyFailed?: (failure: StandbyFailure) => void
+  onSwapAborted?: (failure: StandbyFailure) => void
   onSwapStatus?: (status: SwapStatusSnapshot) => void
 }) {
   const container = useRef<HTMLDivElement>(null)
@@ -378,6 +466,7 @@ export function BlockFrame({
   const connect = useRef(onConnection)
   const onActivatedRef = useRef(onActivated)
   const onStandbyFailedRef = useRef(onStandbyFailed)
+  const onSwapAbortedRef = useRef(onSwapAborted)
   const onSwapStatusRef = useRef(onSwapStatus)
   const verifyReadyRef = useRef(verifyStandbyReady)
   const hiddenRef = useRef(hidden)
@@ -387,6 +476,7 @@ export function BlockFrame({
     connect.current = onConnection
     onActivatedRef.current = onActivated
     onStandbyFailedRef.current = onStandbyFailed
+    onSwapAbortedRef.current = onSwapAborted
     onSwapStatusRef.current = onSwapStatus
     verifyReadyRef.current = verifyStandbyReady
     hiddenRef.current = hidden
@@ -474,6 +564,9 @@ export function BlockFrame({
         standbyPresenting.current = undefined
         standbyResize.current = () => {}
         onStandbyFailedRef.current?.(failure)
+      },
+      onSwapAborted: (failure) => {
+        onSwapAbortedRef.current?.(failure)
       },
       onStatusChange: (status) => {
         onSwapStatusRef.current?.(status)
@@ -576,7 +669,7 @@ export function BlockFrame({
     }
 
     let slotId = -1
-    let mountedSlot: MountedSlot | undefined
+    const mountedSlot: { current?: MountedSlot } = {}
     let disposed = false
     let explicitReadyObserved = false
     let explicitPolicyOnly = Boolean(readinessPolicy?.explicitOnly)
@@ -618,15 +711,15 @@ export function BlockFrame({
       }
       window.removeEventListener('resize', size)
       observer.disconnect()
-      mountedSlot?.presented.stop()
-      mountedSlot?.undo?.()
-      if (mountedSlot) mountedSlot.undo = undefined
-      mountedSlot?.connection.dispose()
+      mountedSlot.current?.presented.stop()
+      mountedSlot.current?.undo?.()
+      if (mountedSlot.current) mountedSlot.current.undo = undefined
+      mountedSlot.current?.connection.dispose()
       wrapper.remove()
     }
 
     // Reserve slot identity and live AuthorityGate before creating FrameConnection.
-    let connectionRef: FrameConnection | undefined
+    const connectionRef: { current?: FrameConnection } = {}
     let verifyRun = 0
     const placeholderHandle = {} as MountedSlot
     const admitted = controller.beginCandidate(
@@ -647,7 +740,7 @@ export function BlockFrame({
             ok: false as const,
             reason: 'Standby candidate is no longer current.',
           }
-          if (!connectionRef) {
+          if (!connectionRef.current) {
             return { ok: false, reason: 'Frame connection unavailable' }
           }
           if (stale()) return stopped
@@ -657,27 +750,29 @@ export function BlockFrame({
           if (options?.forced) {
             // The person asked for it: carry what goes across in time.
             await withTimeout(
-              handoffStandbyState(connectionRef, from, stale),
+              handoffStandbyState(connectionRef.current, from, {
+                shouldStop: stale,
+              }),
               FORCED_HANDOFF_MS,
               () => ({ ok: true as const }),
             ).catch(() => {})
             if (stale()) return stopped
             if (from) {
-              await carryPlace(from, connectionRef, before, stale)
+              await carryPlace(from, connectionRef.current, before, stale)
               if (stale()) return stopped
             }
             return { ok: true }
           }
           const handedOff = await handoffStandbyState(
-            connectionRef,
+            connectionRef.current,
             from,
-            stale,
+            { shouldStop: stale },
           )
           if (stale()) return stopped
           if (!handedOff.ok) return handedOff
           if (verifyReadyRef.current) {
             const checked = await verifyReadyRef.current(
-              connectionRef,
+              connectionRef.current,
               signal,
               from,
             )
@@ -686,7 +781,7 @@ export function BlockFrame({
           }
           // Last, so it holds the person's place as it is at the swap.
           if (from) {
-            await carryPlace(from, connectionRef, before, stale)
+            await carryPlace(from, connectionRef.current, before, stale)
             if (stale()) return stopped
           }
           return { ok: true }
@@ -754,7 +849,7 @@ export function BlockFrame({
         })
       }
     })
-    connectionRef = connection
+    connectionRef.current = connection
 
     frame.addEventListener(
       'load',
@@ -790,7 +885,7 @@ export function BlockFrame({
       disposeDom: disposeSlot,
     }
     Object.assign(placeholderHandle, slot)
-    mountedSlot = placeholderHandle
+    mountedSlot.current = placeholderHandle
 
     if (initialActive) {
       presenting.current = presented
@@ -1061,7 +1156,10 @@ export function CellFrame({
 }) {
   const { origin, error } = useBlockOrigin()
   const host = useMemo(
-    () => session.hostFor(blockKey),
+    () => {
+      void compiled
+      return session.hostFor(blockKey)
+    },
     [session, blockKey, compiled],
   )
   if (error) return <BlockMessage tone="error">{error}</BlockMessage>

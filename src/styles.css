@@ -311,6 +311,66 @@
   background: var(--sheet-from);
 }
 
+.dockview-theme-theorem .dv-tabs-and-actions-container {
+  border-bottom: var(--appearance-border, 1px) solid
+    color-mix(in oklab, var(--line-separator) 72%, transparent);
+}
+
+.dockview-theme-theorem .dv-tabs-and-actions-container > .dv-scrollable {
+  min-width: 6rem;
+  flex-shrink: 1;
+}
+
+.dockview-theme-theorem .dv-tab {
+  max-width: 14rem;
+}
+
+.dockview-theme-theorem
+  .dv-tabs-and-actions-container.dv-single-tab
+  > .dv-scrollable {
+  display: flex;
+  overflow: hidden;
+}
+
+.dockview-theme-theorem
+  .dv-tabs-and-actions-container.dv-single-tab
+  .dv-tabs-container,
+.dockview-theme-theorem
+  .dv-tabs-and-actions-container.dv-single-tab
+  .dv-tab {
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.dockview-theme-theorem
+  .dv-tabs-and-actions-container.dv-single-tab
+  .dv-tabs-overflow-dropdown-default {
+  display: none;
+}
+
+.dockview-theme-theorem .dv-tab .dv-default-tab {
+  min-width: 0;
+}
+
+.dockview-theme-theorem .dv-tab .dv-default-tab .dv-default-tab-content {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dockview-theme-theorem .dv-tab .dv-default-tab .dv-default-tab-action {
+  flex-shrink: 0;
+}
+
+.dockview-theme-theorem
+  .dv-tabs-and-actions-container
+  > .dv-right-actions-container {
+  min-width: 0;
+  flex-shrink: 0;
+  align-items: center;
+}
+
 /* A class's tone as Paper paints it: `--notes-tone-*` for a glyph and its
    tinted tile (navigation, Explore), `--notes-fill-*` for a solid mark (the
    graph). Paper has no blue; action is its graph's grey-teal. Dark takes each

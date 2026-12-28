@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { rpcOver, call } from './protocol'
+import { call, createObservationDispatcher, rpcOver } from './protocol'
 import type { PageMethods, Rpc } from './protocol'
 import { DroppedByRestore, holdRestoreWrites } from './restore-writes'
 
@@ -49,6 +49,17 @@ test('a write made in answer to a restore is not sent, then or later', async () 
     } as unknown as PageMethods['capability.invoke']['params']),
   ).toMatchObject({ ok: false, error: { code: 'restoring' } })
   expect(
+    await ask(rpc, 'frame.observe', {
+      kind: 'finding_preserved',
+      summary: 'Wall 240 mm',
+    }),
+  ).toEqual({ accepted: false })
+  expect(
+    await ask(rpc, 'experiments.record', {
+      entries: [{ inputs: { wall: 240 }, outputs: { lag: 4 } }],
+    }),
+  ).toEqual({ recorded: 0 })
+  expect(
     ask(rpc, 'compute.call', { request: { action: 'run' } }),
   ).rejects.toBeInstanceOf(DroppedByRestore)
   restore(false)
@@ -62,8 +73,37 @@ test('reads go to the page, and so does every write outside a restore', () => {
   void ask(rpc, 'state.open', { name: 's' })
   void ask(rpc, 'db.call', { name: 'd', method: 'query' })
   void ask(rpc, 'compute.call', { request: { action: 'status' } })
+  void ask(rpc, 'experiments.list', {})
   restore(false)
   void ask(rpc, 'state.set', { name: 's', key: 'k', value: 1 })
 
-  expect(sent).toEqual(['state.open', 'db.call', 'compute.call', 'state.set'])
+  expect(sent).toEqual([
+    'state.open',
+    'db.call',
+    'compute.call',
+    'experiments.list',
+    'state.set',
+  ])
+})
+
+test('a preview observed during a restore is not sent once the restore is over', async () => {
+  const sent: Array<string> = []
+  let restoring = true
+  const observe = createObservationDispatcher(
+    (observation) => {
+      sent.push(observation.summary)
+      return Promise.resolve({ accepted: true })
+    },
+    10,
+    () => restoring,
+  )
+  const preview = (summary: string) =>
+    observe({ kind: 'parameter_change', summary })
+
+  const answered = preview('restored')
+  restoring = false
+  expect(await answered).toEqual({ accepted: false })
+  expect(await preview('by the person')).toEqual({ accepted: true })
+
+  expect(sent).toEqual(['by the person'])
 })

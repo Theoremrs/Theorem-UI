@@ -501,3 +501,53 @@ test('discarding an unsaved edit puts focus back on the field', async () => {
   await waitFor(() => !unsaved(container))
   expect(document.activeElement).toBe(labelled(container, 'Edit Phone'))
 })
+
+test('SuggestedLink and SuggestedLinks spell out hidden characters in title, quoted sentence, title attr, and aria-label, and keep the full sentence unwrapped', async () => {
+  const tricky = fixtureSuggestion({
+    request_id: 'activity-request:tricky',
+    suggested: {
+      id: 'org:tricky',
+      object_type_id: FIXTURE_TYPE.organization,
+      label: 'Kiln\u202EStudio',
+    },
+    claim_text:
+      'Avery works\u200Bat Kiln\u202EStudio every week with full details visible.',
+  })
+  serve({ suggestions: [tricky] })
+  const { container } = await mountAt(
+    indexAt({ view: SUGGESTED_LINKS_VIEW_ID }),
+    () => <SuggestedLinks />,
+  )
+  const chip = await waitFor(() => suggested(container))
+  const chipBtn = labelled(
+    chip,
+    'Kiln⟨U+202E⟩Studio, suggested for Organization',
+  )!
+  expect(chipBtn).not.toBeNull()
+  expect(chipBtn.textContent).toContain('Kiln⟨U+202E⟩Studio')
+  expect(chipBtn.getAttribute('title')).toBe(
+    'Suggested from “Avery works⟨U+200B⟩at Kiln⟨U+202E⟩Studio every week with full details visible.”. Double-click to confirm.',
+  )
+  expect(
+    labelled(chip, 'Confirm Kiln⟨U+202E⟩Studio for Organization'),
+  ).not.toBeNull()
+  expect(
+    labelled(chip, 'Reject Kiln⟨U+202E⟩Studio for Organization'),
+  ).not.toBeNull()
+
+  // The quoted sentence in SuggestedLinks is spelled out and wrapped (not truncated).
+  const quote = [...container.querySelectorAll('li p')].find((p) =>
+    p.textContent.includes('Avery works⟨U+200B⟩at Kiln⟨U+202E⟩Studio'),
+  )!
+  expect(quote).not.toBeNull()
+  expect(quote.className).not.toContain('truncate')
+  expect(quote.className).toContain('break-words')
+
+  // Double-click still confirms.
+  await dispatch(chipBtn, new MouseEvent('dblclick', { bubbles: true }))
+  await waitFor(() => server.state.decisions.length === 1)
+  expect(server.state.decisions[0]).toEqual({
+    requestId: 'activity-request:tricky',
+    decision: 'accept',
+  })
+})

@@ -1,4 +1,5 @@
 // SOURCING: the platform's URLPattern and window.fetch. Stories answer the client's own requests, so the real hooks and the real SDK client run. Not msw: lib/theorem/client already calls window.fetch at call time, and msw's service worker would ship through public/ into production builds.
+import { resetSessionBootstrap } from '@/lib/theorem/client'
 
 export type FakeAnswer = (
   params: Record<string, string>,
@@ -69,11 +70,13 @@ export function installFakeTheorem(
     }
     return json(404, { title: 'Not in this story', path: url.pathname })
   }
+  resetSessionBootstrap()
   window.fetch = Object.assign(fake, {
     preconnect: real.preconnect,
     [PAGE_FETCH]: real,
   })
   return () => {
     window.fetch = real
+    resetSessionBootstrap()
   }
 }

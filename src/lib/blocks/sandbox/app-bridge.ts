@@ -25,6 +25,7 @@ import {
   MAX_CELL_STATUSES,
   MAX_FRAME_ERRORS,
   call,
+  createObservationDispatcher,
   rpcOver,
   serve,
 } from './protocol'
@@ -35,6 +36,7 @@ import type {
   CellStatus,
   DossierContext,
   DossierState,
+  ExportedFrameState,
   FrameError,
   FrameHandoffAdoptionResult,
   FrameHandoffSnapshot,
@@ -46,7 +48,10 @@ import type {
   ModelTrace,
   ModuleValues,
   PageMethods,
+  SandboxExperimentInput,
+  SandboxExperimentRecord,
   SandboxMethods,
+  SandboxObservation,
 } from './protocol'
 import {
   applyPresentation,
@@ -83,10 +88,17 @@ let chosen: ViewSelection | null = null
 let reportSelection: (event?: Event) => void = () => {}
 
 type HandoffExporter = () =>
-  FrameHandoffSnapshot | null | Promise<FrameHandoffSnapshot | null>
+  | FrameHandoffSnapshot
+  | Record<string, unknown>
+  | null
+  | Promise<FrameHandoffSnapshot | Record<string, unknown> | null>
 type HandoffAdopter = (
-  snapshot: FrameHandoffSnapshot,
-) => FrameHandoffAdoptionResult | Promise<FrameHandoffAdoptionResult>
+  snapshot: FrameHandoffSnapshot & Record<string, unknown>,
+) =>
+  | FrameHandoffAdoptionResult
+  | boolean
+  | void
+  | Promise<FrameHandoffAdoptionResult | boolean | void>
 type HandoffDeltaExporter = (
   sinceSeq: number,
 ) => Array<Record<string, unknown>> | Promise<Array<Record<string, unknown>>>
@@ -108,6 +120,11 @@ let handoffDeltaExporter: HandoffDeltaExporter | undefined
 let handoffDeltaApplier: HandoffDeltaApplier | undefined
 let liveConstructionHandler: LiveConstructionHandler | undefined
 let pendingReadinessPolicy: FrameReadinessPolicy | undefined
+/** Monotonic epoch incremented on every committed local/user/control state mutation (Spec §3.2). */
+let stateGeneration = 0
+const bumpStateGeneration = () => {
+  stateGeneration += 1
+}
 
 const readMetaReadinessPolicy = (): FrameReadinessPolicy | undefined => {
   const meta = document.querySelector<HTMLMetaElement>(
@@ -140,7 +157,11 @@ const context = connectToPage().then((port) => {
   // What the App writes in answer to a restored field was written when the
   // person filled it in, by the revision this one replaces.
   holdRestoreWrites(rpc, place.restoring)
-  const cells = new CellContext(rpc, { show: () => {}, clear: () => {} })
+  const cells = new CellContext(
+    rpc,
+    { show: () => {}, clear: () => {} },
+    bumpStateGeneration,
+  )
   const databases = new Databases(rpc)
   serve<SandboxMethods, 'db.changed'>(rpc, 'db.changed', ({ id, outcome }) => {
     databases.changed(id, outcome)
@@ -197,6 +218,7 @@ const context = connectToPage().then((port) => {
   )
   serve<SandboxMethods, 'controls.act'>(rpc, 'controls.act', (act) => {
     place.release()
+    bumpStateGeneration()
     return actOnControl(act)
   })
   serve<SandboxMethods, 'frame.read_place'>(rpc, 'frame.read_place', () =>
@@ -214,12 +236,56 @@ const context = connectToPage().then((port) => {
     place.focus()
     return null
   })
+  serve<SandboxMethods, 'frame.state_generation'>(
+    rpc,
+    'frame.state_generation',
+    () => ({ stateGeneration }),
+  )
   serve<SandboxMethods, 'frame.export_state'>(
     rpc,
     'frame.export_state',
-    async () => {
-      if (!handoffExporter) return null
-      return await handoffExporter()
+    async (): Promise<ExportedFrameState> => {
+      const generation = stateGeneration
+      if (!handoffExporter) {
+        return {
+          hasExporter: false,
+          state: null,
+          stateGeneration: generation,
+        }
+      }
+      const exported = await handoffExporter()
+      if (!exported || typeof exported !== 'object') {
+        return {
+          hasExporter: false,
+          state: null,
+          stateGeneration: generation,
+        }
+      }
+      const rawRecord = exported as Record<string, unknown>
+      const payload =
+        rawRecord.payload && typeof rawRecord.payload === 'object'
+          ? (rawRecord.payload as Record<string, unknown>)
+          : rawRecord
+      const snapshot: FrameHandoffSnapshot = {
+        ...rawRecord,
+        schema:
+          typeof rawRecord.schema === 'string' && rawRecord.schema.length > 0
+            ? rawRecord.schema
+            : 'theorem.app-state/1',
+        payload,
+        stateGeneration:
+          typeof rawRecord.stateGeneration === 'number'
+            ? rawRecord.stateGeneration
+            : generation,
+      }
+      return {
+        hasExporter: true,
+        state: snapshot,
+        stateGeneration: snapshot.stateGeneration ?? generation,
+        ...(snapshot.schemaVersion !== undefined && {
+          schemaVersion: snapshot.schemaVersion,
+        }),
+      }
     },
   )
   serve<SandboxMethods, 'frame.await_adopter'>(
@@ -246,28 +312,77 @@ const context = connectToPage().then((port) => {
       // What the fields hold before the App restores its own state into them.
       place.remember()
       if (!handoffAdopter) {
-        return snapshot.required
-          ? {
-              ok: false,
-              reason:
-                'Standby candidate does not implement required simulation/construction state handoff adoption.',
-            }
-          : {
-              ok: true,
-              summary: 'No adopter registered; optional handoff skipped.',
-            }
-      }
-      try {
-        const outcome = await handoffAdopter(snapshot)
-        if (outcome.ok) place.adopted()
-        return outcome
-      } catch (error) {
+        if (snapshot.required === false) {
+          return {
+            ok: true,
+            adopted: true,
+            summary: 'No adopter registered; optional handoff skipped.',
+          }
+        }
+        const reason =
+          'Standby candidate does not implement required simulation/construction state handoff adoption.'
         return {
           ok: false,
-          reason:
-            error instanceof Error
-              ? error.message
-              : `State adoption failed: ${String(error)}`,
+          adopted: false,
+          reason,
+          conflictReason: reason,
+        }
+      }
+      try {
+        const raw = await handoffAdopter(
+          snapshot as FrameHandoffSnapshot & Record<string, unknown>,
+        )
+        if (raw === undefined) {
+          bumpStateGeneration()
+          place.adopted()
+          return { ok: true, adopted: true }
+        }
+        if (typeof raw === 'boolean') {
+          if (raw) {
+            bumpStateGeneration()
+            place.adopted()
+          }
+          return raw
+            ? { ok: true, adopted: true }
+            : {
+                ok: false,
+                adopted: false,
+                reason: 'Standby adopter rejected state handoff.',
+                conflictReason: 'Standby adopter rejected state handoff.',
+              }
+        }
+        const adopted =
+          raw.adopted !== undefined ? raw.adopted : raw.ok === true
+        if (!adopted || raw.ok === false) {
+          const conflictReason =
+            raw.conflictReason ??
+            ('reason' in raw && raw.reason ? raw.reason : undefined) ??
+            'Standby adopter rejected state handoff.'
+          return {
+            ok: false,
+            adopted: false,
+            reason: conflictReason,
+            conflictReason,
+          }
+        }
+        bumpStateGeneration()
+        place.adopted()
+        return {
+          ...raw,
+          ok: true,
+          adopted: true,
+          ...(raw.migrated !== undefined && { migrated: raw.migrated }),
+        }
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : `State adoption failed: ${String(error)}`
+        return {
+          ok: false,
+          adopted: false,
+          reason: message,
+          conflictReason: message,
         }
       }
     },
@@ -298,6 +413,9 @@ const context = connectToPage().then((port) => {
           status: 'unavailable',
           reason: 'No live construction world is mounted in this App.',
         }
+      }
+      if (request.action !== 'inspect') {
+        bumpStateGeneration()
       }
       try {
         return await liveConstructionHandler(request)
@@ -425,6 +543,11 @@ const context = connectToPage().then((port) => {
   }
   document.addEventListener('pointerdown', used, true)
   document.addEventListener('keydown', used, true)
+  // Track user edits and commits for revision-fenced state handoff (Spec §3.2).
+  document.addEventListener('pointerup', bumpStateGeneration, true)
+  document.addEventListener('input', bumpStateGeneration, true)
+  document.addEventListener('change', bumpStateGeneration, true)
+
   whenPresentationRead(() => {
     void call<PageMethods, 'presentation.read'>(
       rpc,
@@ -516,6 +639,19 @@ window.addEventListener(CELL_STATUS_EVENT, (event) => {
 
 const context_ = async () => (await context).cells
 
+// What the App observes in answer to a restored field was observed by the
+// revision this one replaces.
+const dispatchObservation = createObservationDispatcher(
+  async (payload) =>
+    call<PageMethods, 'frame.observe'>(
+      (await context_()).rpc,
+      'frame.observe',
+      payload,
+    ),
+  undefined,
+  place.restoring,
+)
+
 type Files = ReturnType<CellContext['files']>
 /** One of the `files` calls, made once the page has connected: its own arguments, its own result. */
 const files = <TName extends keyof Files>(name: TName): Files[TName] =>
@@ -532,11 +668,11 @@ const theorem = {
    * from this App and their replies.
    */
   dossier: {
-    ask: async (text: string, context: DossierContext = {}) => {
+    ask: async (text: string, dossierContext: DossierContext = {}) => {
       await call<PageMethods, 'dossier.ask'>(
         (await context_()).rpc,
         'dossier.ask',
-        { text, context },
+        { text, context: dossierContext },
       )
     },
     /** Calls `listener` with the App's part of the conversation, and again when it changes. */
@@ -701,6 +837,54 @@ const theorem = {
     chosen = selection
     await context
     reportSelection()
+  },
+  /**
+   * Emits a structured environment observation (`parameter_change`, `selection`,
+   * `constraint_violation`, `finding_preserved`, `instrument_linked`,
+   * `peer_evidence`) to the active conversation's Xanadu observation bus.
+   * Transient `human_interaction` / `parameter_change` / `selection` previews
+   * coalesce per `coalescingKey` (200 ms); `finding_preserved`,
+   * `constraint_violation`, and `computational_result` records carrying
+   * `evidence` always dispatch immediately without coalescing.
+   */
+  observe: (observation: SandboxObservation) => {
+    if (
+      observation.kind !== 'selection' ||
+      observation.stratum === 'committed_state_change' ||
+      observation.stratum === 'computational_result'
+    ) {
+      bumpStateGeneration()
+    }
+    return dispatchObservation(observation)
+  },
+  /**
+   * Living instrument experiment ledger: durably records parameter trials and
+   * deterministic sweeps into the active Xanadu activity's experiment ledger
+   * (`/api/xanadu/v1/threads/:threadId/experiments`), and reads them back
+   * across reloads and revisions.
+   */
+  experiments: {
+    record: async (
+      entryOrEntries: SandboxExperimentInput | Array<SandboxExperimentInput>,
+    ): Promise<{ recorded: number }> => {
+      const entries = Array.isArray(entryOrEntries)
+        ? entryOrEntries
+        : [entryOrEntries]
+      bumpStateGeneration()
+      return call<PageMethods, 'experiments.record'>(
+        (await context_()).rpc,
+        'experiments.record',
+        { entries },
+      )
+    },
+    list: async (): Promise<Array<SandboxExperimentRecord>> =>
+      (
+        await call<PageMethods, 'experiments.list'>(
+          (await context_()).rpc,
+          'experiments.list',
+          {},
+        )
+      ).experiments,
   },
   /** Resolves once the page has connected this app. */
   ready: context.then(() => undefined),
