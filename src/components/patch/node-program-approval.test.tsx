@@ -14,7 +14,7 @@ import {
   waitFor,
 } from '../../../test/blocks/render'
 import { createLocalHost } from '@/lib/patch/local-host'
-import { createPatchStore, PatchStoreContext } from '@/lib/patch/store'
+import { createPatchStore, PatchStoreContext, usePatch } from '@/lib/patch/store'
 import type { PatchStore } from '@/lib/patch/store'
 import type { Item, Patch, PendingProgramRun } from '@/lib/patch/types'
 import { CanvasActionsContext } from './canvas-actions'
@@ -36,6 +36,12 @@ afterEach(async () => {
   for (const store of stores.splice(0)) store.getState().dispose()
   window.sessionStorage.clear()
 })
+
+/** An approval button that is on offer and past its visible settle wait. */
+const ready = (button: HTMLButtonElement | undefined) =>
+  button && !button.disabled && button.getAttribute('aria-disabled') !== 'true'
+    ? button
+    : undefined
 
 const PATCH: Patch = {
   id: 'p-inline',
@@ -162,10 +168,9 @@ describe('MG-P0-03: NodeProgramApproval inline canvas execution', () => {
     expect(container.textContent).toContain('openrouter.ai')
     expect(container.textContent).toContain('$0.04')
 
-    const approveBtn = await waitFor(() => {
-      const btn = buttonNamed(container, 'Approve and run')
-      return btn && !btn.disabled ? btn : undefined
-    })
+    const approveBtn = await waitFor(() =>
+      ready(buttonNamed(container, 'Approve and run')),
+    )
     await click(approveBtn)
 
     await waitFor(
@@ -579,7 +584,7 @@ describe('MG-P0-03: NodeProgramApproval inline canvas execution', () => {
       const { container, host, store } = await mountApproval(AWAITING_PENDING)
       const { hasRunGoing } = await import('./run-control')
       expect(hasRunGoing(store.getState(), 'gen')).toBe(false)
-      await click(await waitFor(() => buttonNamed(container, 'Approve and run')))
+      await click(await waitFor(() => ready(buttonNamed(container, 'Approve and run'))))
       await waitFor(() => hasRunGoing(store.getState(), 'gen'))
       const before = host.requests.filter((r) => r.action === 'run').length
       expect(await store.getState().run('gen')).toBeUndefined()
@@ -594,10 +599,201 @@ describe('MG-P0-03: NodeProgramApproval inline canvas execution', () => {
       const { container, store } = await mountApproval(AWAITING_PENDING)
       const { hasRunGoing } = await import('./run-control')
       await click(await waitFor(() => buttonNamed(container, 'Auto-approve…')))
-      await click(await waitFor(() => buttonNamed(document.body as unknown as Element, 'Grant 5 runs & start')))
+      await click(await waitFor(() => ready(buttonNamed(document.body as unknown as Element, 'Grant 5 runs & start'))))
       await waitFor(() => hasRunGoing(store.getState(), 'gen'))
       release()
       await waitFor(() => store.getState().pendingPrograms.gen?.runId === 'run-101' || store.getState().pendingPrograms.gen === undefined)
+    })
+  })
+
+  describe('W2: approving and granting wait for what is drawn to settle, as everywhere else', () => {
+    const approvals = () =>
+      fake!.at('POST', '/api/environment/v1/program-approvals')
+    const grants = () => fake!.at('POST', '/api/environment/v1/program-grants')
+    const quoted = () => {
+      fake = installMediaFake({
+        routes: {
+          'POST /api/environment/v1/program-approvals': () => ({
+            approval_receipt_id: 'receipt-1',
+            proposal_id: 'prop-1',
+          }),
+          'POST /api/environment/v1/program-grants': () => ({ id: 'grant-1' }),
+          'POST /api/environment/v1/program-runs': () => ({ run_id: 'run-101' }),
+          'GET /api/environment/v1/runs/:runId/program-events/stream': () =>
+            settledStream([], { status: 'finished' }),
+        },
+        tools: {
+          load: () => ({
+            node_id: 'graph-node-1',
+            program: PROGRAM,
+            content_id: 'prog-content-1',
+            layout: null,
+          }),
+          authorization: () => ({ authorization: null }),
+          run_result: () => FINISHED_RESULT,
+        },
+      })
+    }
+    /** The card as the canvas draws it: always from what the store holds now. */
+    function Live() {
+      const pending = usePatch((state) => state.pendingPrograms.gen)
+      return (
+        <>
+          <ProgramRunFollowers />
+          {pending && <NodeProgramApproval patchNodeId="gen" pending={pending} />}
+        </>
+      )
+    }
+    const mountLive = async (pending: PendingProgramRun) => {
+      const host = createLocalHost({ delayMs: 0 })
+      host.seed(PATCH)
+      const store = createPatchStore({ send: host.send, pollMs: 0 })
+      stores.push(store)
+      await store.getState().load('p-inline')
+      store.getState().setPendingProgram('gen', pending)
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const view = await render(
+        <QueryClientProvider client={client}>
+          <PatchStoreContext.Provider value={store}>
+            <Live />
+          </PatchStoreContext.Provider>
+        </QueryClientProvider>,
+      )
+      return { store, ...view }
+    }
+    const drawn = (container: Element) =>
+      waitFor(() => container.textContent.includes('A sunset over hills'))
+
+    test('Approve and run is held until the quote has stayed drawn, a press before that does nothing', async () => {
+      quoted()
+      const { container } = await mountLive(AWAITING_PENDING)
+      await drawn(container)
+      const approve = buttonNamed(container, 'Approve and run')!
+      expect(approve.getAttribute('aria-disabled')).toBe('true')
+      await click(approve)
+      expect(approvals()).toHaveLength(0)
+      await waitFor(() => ready(buttonNamed(container, 'Approve and run')))
+      await click(buttonNamed(container, 'Approve and run')!)
+      await waitFor(() => approvals().length === 1)
+    })
+
+    test('a new quote re-arms the wait, and Dismiss works at once throughout', async () => {
+      quoted()
+      const { container, store } = await mountLive(AWAITING_PENDING)
+      await drawn(container)
+      await waitFor(() => ready(buttonNamed(container, 'Approve and run')))
+      store.getState().setPendingProgram('gen', {
+        ...AWAITING_PENDING,
+        effects: [{ ...AWAITING_PENDING.effects[0]!, maxCostMicroUsd: 90_000 }],
+      })
+      await waitFor(() => container.textContent.includes('$0.09'))
+      const again = buttonNamed(container, 'Approve and run')!
+      expect(again.getAttribute('aria-disabled')).toBe('true')
+      await click(again)
+      expect(approvals()).toHaveLength(0)
+      await click(buttonNamed(container, 'Dismiss')!)
+      expect(store.getState().pendingPrograms.gen).toBeUndefined()
+    })
+
+    test('Grant & start is held the same way, and its cost and runs are what it settles on', async () => {
+      quoted()
+      const { container } = await mountLive(AWAITING_PENDING)
+      await drawn(container)
+      await click(await waitFor(() => buttonNamed(container, 'Auto-approve…')))
+      const grant = await waitFor(() =>
+        buttonNamed(document.body as unknown as Element, 'Grant 5 runs & start'),
+      )
+      expect(grant.getAttribute('aria-disabled')).toBe('true')
+      await click(grant)
+      expect(grants()).toHaveLength(0)
+      await waitFor(() =>
+        ready(buttonNamed(document.body as unknown as Element, 'Grant 5 runs & start')),
+      )
+      await click(buttonNamed(document.body as unknown as Element, 'Grant 5 runs & start')!)
+      await waitFor(() => grants().length === 1)
+    })
+
+    test('a granted request starts without anyone pressing, whatever the guard', async () => {
+      quoted()
+      const { store } = await mountLive({ ...AWAITING_PENDING, granted: true })
+      await waitFor(
+        () => store.getState().pendingPrograms.gen?.runId === 'run-101' || store.getState().pendingPrograms.gen === undefined,
+      )
+      expect(fake!.at('POST', '/api/environment/v1/program-runs')).toHaveLength(1)
+    })
+
+    test('text from a model or another person is shown with its hidden characters spelled out', async () => {
+      fake = installMediaFake({
+        routes: {
+          'GET /api/environment/v1/runs/:runId/program-events/stream': () =>
+            settledStream([], { status: 'refused' }),
+        },
+        tools: {
+          load: () => ({
+            node_id: 'graph-node-1',
+            program: PROGRAM,
+            content_id: 'prog-content-1',
+            layout: null,
+          }),
+          run_result: () => ({
+            run_id: 'run-odd',
+            program_id: 'prog-content-1',
+            status: 'refused',
+            outputs: [],
+            effects: [],
+            settlement: { code: 'x', message: 'Refused\u202Eby\u200Bpolicy' },
+          }),
+        },
+      })
+      const { container } = await mountLive({
+        ...AWAITING_PENDING,
+        name: 'Courtyard\u202Estudy',
+        state: 'started',
+        proposalId: null,
+        runId: 'run-odd',
+      })
+      await waitFor(() => container.textContent.includes('Refused⟨U+202E⟩by⟨U+200B⟩policy'))
+    })
+
+    test('a display name that replaces an asset id in the quote is shown visibly too', async () => {
+      quoted()
+      const host = createLocalHost({ delayMs: 0 })
+      host.seed({
+        ...PATCH,
+        nodes: [
+          {
+            id: 'src',
+            op: 'input',
+            label: 'Photo\u202Eone',
+            params: {
+              items: [{ kind: 'image/png', body: { at: 'ref', uri: ASSET } }],
+            },
+          },
+          PATCH.nodes[1]!,
+        ],
+      })
+      const store = createPatchStore({ send: host.send, pollMs: 0 })
+      stores.push(store)
+      await store.getState().load('p-inline')
+      const pending: PendingProgramRun = {
+        ...AWAITING_PENDING,
+        effects: [
+          {
+            ...AWAITING_PENDING.effects[0]!,
+            inputs: [{ role: 'source', assetId: ASSET }],
+          },
+        ],
+      }
+      store.getState().setPendingProgram('gen', pending)
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const { container } = await render(
+        <QueryClientProvider client={client}>
+          <PatchStoreContext.Provider value={store}>
+            <Live />
+          </PatchStoreContext.Provider>
+        </QueryClientProvider>,
+      )
+      await waitFor(() => container.textContent.includes('Photo⟨U+202E⟩one'))
     })
   })
 

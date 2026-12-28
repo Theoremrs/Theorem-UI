@@ -28,6 +28,8 @@ import {
   RunSettlement,
 } from '@/components/program/run-settlement'
 import { Button } from '@/components/ui/button'
+import { useAllowSettle } from '@/components/ui/use-allow-settle'
+import { VisibleText } from '@/components/ui/visible-text'
 import { pictureItemsOf } from '@/lib/patch/from-program-run'
 import { itemsOf } from '@/lib/patch/kinds'
 import { nodeName } from '@/lib/patch/look'
@@ -185,7 +187,8 @@ export function NodeProgramApproval({
   // A grant covers this request: it starts by itself (the follower), so it does not ask.
   const autoStarting = awaiting && pending.granted === true && !startError
   // Interrupted is not a failure: the same run can be resumed, which RunSettlement offers.
-  const interrupted = isInterruptedRun(status) || pending.state === 'interrupted'
+  const interrupted =
+    isInterruptedRun(status) || pending.state === 'interrupted'
   const failed = isFailedRun(status) && !interrupted
   const parked = status === 'parked' || pending.state === 'parked'
   const variant = failed
@@ -325,6 +328,41 @@ export function NodeProgramApproval({
     canvas?.keep(patchNodeId, made)
   }
 
+  // Approving and granting spend money: they wait until what is quoted has stayed drawn, and
+  // wait again for any new quote, as every other approval does. Refusals never wait, and a
+  // request a grant already covers starts without a press.
+  const approveReady =
+    awaiting &&
+    !autoStarting &&
+    Boolean(saved.data) &&
+    Boolean(pending.proposalId)
+  const approveFingerprint = JSON.stringify([
+    pending.proposalId ?? null,
+    pending.programId,
+    pending.name,
+    humanizedEffects,
+    saved.data
+      ? [
+          saved.data.content_id,
+          saved.data.program.nodes,
+          saved.data.layout?.pins ?? null,
+        ]
+      : null,
+  ])
+  const { allowButtonProps: approveGuard } = useAllowSettle(
+    approveReady,
+    approveFingerprint,
+  )
+  const { allowButtonProps: grantGuard } = useAllowSettle(
+    approveReady && grantOpen,
+    JSON.stringify([
+      approveFingerprint,
+      GRANT_RUNS,
+      GRANT_HOURS,
+      suggestedGrantMicroUsd,
+    ]),
+  )
+
   const dismiss = () => {
     store.getState().setPendingProgram(patchNodeId, undefined)
   }
@@ -359,21 +397,25 @@ export function NodeProgramApproval({
 
         <AlertTitle className="flex items-center justify-between gap-2 text-xs">
           <span>
-            {awaiting
-              ? autoStarting
-                ? 'Starting your approved run'
-                : 'Approval needed'
-              : live
-                ? 'Running media block'
-                : parked
-                  ? 'Confirmation needed'
-                  : interrupted
-                    ? 'Run was interrupted'
-                    : failed
-                      ? 'Run did not finish'
-                      : status === 'finished'
-                        ? 'Saving result…'
-                        : pending.name}
+            {awaiting ? (
+              autoStarting ? (
+                'Starting your approved run'
+              ) : (
+                'Approval needed'
+              )
+            ) : live ? (
+              'Running media block'
+            ) : parked ? (
+              'Confirmation needed'
+            ) : interrupted ? (
+              'Run was interrupted'
+            ) : failed ? (
+              'Run did not finish'
+            ) : status === 'finished' ? (
+              'Saving result…'
+            ) : (
+              <VisibleText text={pending.name} />
+            )}
           </span>
           <Badge
             size="sm"
@@ -413,12 +455,13 @@ export function NodeProgramApproval({
                 type="button"
                 size="xs"
                 className="min-h-8 px-3.5"
-                disabled={
+                {...approveGuard(
+                  () => approve.mutate(),
                   !pending.proposalId ||
-                  approve.isPending ||
-                  grantAndRun.isPending
-                }
-                onClick={() => approve.mutate()}
+                    !saved.data ||
+                    approve.isPending ||
+                    grantAndRun.isPending,
+                )}
               >
                 {approve.isPending ? 'Starting…' : 'Approve and run'}
               </Button>
@@ -456,8 +499,10 @@ export function NodeProgramApproval({
                           type="button"
                           size="xs"
                           className="min-h-7"
-                          disabled={grantAndRun.isPending}
-                          onClick={() => grantAndRun.mutate()}
+                          {...grantGuard(
+                            () => grantAndRun.mutate(),
+                            grantAndRun.isPending,
+                          )}
                         >
                           {grantAndRun.isPending
                             ? 'Granting…'
@@ -501,7 +546,8 @@ export function NodeProgramApproval({
                 >
                   {events.slice(-EVENTS_SHOWN).map((event) => (
                     <li key={event.sequence}>
-                      {event.node_id} {event.kind.replaceAll('_', ' ')}
+                      <VisibleText text={event.node_id} />{' '}
+                      {event.kind.replaceAll('_', ' ')}
                     </li>
                   ))}
                 </ol>
@@ -555,7 +601,9 @@ export function NodeProgramApproval({
           {failed && result.data?.settlement?.code !== 'effect_resolved' && (
             <div className="flex flex-col gap-1.5">
               <p role="alert" className="break-words text-destructive">
-                {failure.text ?? `The run ended ${status}.`}
+                <VisibleText
+                  text={failure.text ?? `The run ended ${status}.`}
+                />
               </p>
               {failure.detail && (
                 <Collapsible>
@@ -564,7 +612,7 @@ export function NodeProgramApproval({
                   </CollapsibleTrigger>
                   <CollapsiblePanel>
                     <p className="break-words pt-1 text-[11px] text-ink-muted">
-                      {failure.detail}
+                      <VisibleText text={failure.detail} />
                     </p>
                   </CollapsiblePanel>
                 </Collapsible>
@@ -620,28 +668,29 @@ export function NodeProgramApproval({
 
           {startError && (
             <p role="alert" className="break-words text-destructive">
-              {startError}
+              <VisibleText text={startError} />
             </p>
           )}
           {approve.error && (
             <p role="alert" className="break-words text-destructive">
-              {describeError(approve.error)}
+              <VisibleText text={describeError(approve.error)} />
             </p>
           )}
           {grantAndRun.error && (
             <p role="alert" className="break-words text-destructive">
-              {describeError(grantAndRun.error)}
+              <VisibleText text={describeError(grantAndRun.error)} />
             </p>
           )}
           {cancel.error && (
             <p role="alert" className="break-words text-destructive">
-              {describeError(cancel.error)}
+              <VisibleText text={describeError(cancel.error)} />
             </p>
           )}
           {result.error && (
             <div className="flex flex-col gap-1">
               <p role="alert" className="break-words text-destructive">
-                Could not check run status. {describeError(result.error)}
+                Could not check run status.{' '}
+                <VisibleText text={describeError(result.error)} />
               </p>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Button
@@ -669,7 +718,7 @@ export function NodeProgramApproval({
           {adoptError && (
             <div className="flex flex-col gap-1">
               <p role="alert" className="break-words text-destructive">
-                {adoptError}
+                <VisibleText text={adoptError} />
               </p>
               {runId && (
                 <Button
