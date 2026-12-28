@@ -4952,3 +4952,60 @@ test('an unreadable sign-out notification clears the live session', async () => 
     else Reflect.deleteProperty(window, 'localStorage')
   }
 })
+
+test.each([false, true])(
+  'a sign-out sweep frees marker space before a new refusal (still full %s)',
+  async (full) => {
+    await bootstrap(true)
+    const id = crypto.randomUUID()
+    const slot = 'theorem.refused-origin:' + id
+    const key = 'theorem.session-sign-out'
+    const marker = crypto.randomUUID()
+    const storage = window.sessionStorage
+    const set = storage.setItem.bind(storage)
+    expect(
+      holdRefusedOriginSend(id, {
+        text: 'Old refusal',
+        origin: { kind: 'app', name: 'Budget' },
+        reason: 'Refused',
+      }),
+    ).toBe(true)
+    Object.defineProperty(storage, 'setItem', {
+      configurable: true,
+      writable: true,
+      value: (name: string, value: string) => {
+        if (name === key && (full || storage.getItem(slot)))
+          throw new DOMException('Full', 'QuotaExceededError')
+        set(name, value)
+      },
+    })
+    try {
+      window.localStorage.setItem(key, marker)
+      window.dispatchEvent(Object.assign(new Event('storage'), { key }))
+      expect(storage.getItem(slot)).toBeNull()
+      expect(storage.getItem(key)).not.toBe(marker)
+      await bootstrap(true)
+      await refuseApp(id, 'New refusal')
+      const view = await showRefusal(id)
+      expect(document.body.textContent).toContain('New refusal')
+      if (full) {
+        expect(view.stored()).toBeNull()
+        expect(currentRefusal(id)?.memoryOnly).toBe(true)
+        expect(document.body.textContent).toContain('Storage is full')
+      } else {
+        expect(storage.getItem(key)).toBe(marker)
+        expect(view.stored()).toContain('New refusal')
+        expect(currentRefusal(id)?.memoryOnly).toBe(false)
+      }
+    } finally {
+      Object.defineProperty(storage, 'setItem', {
+        configurable: true,
+        writable: true,
+        value: set,
+      })
+      await cleanup()
+      clearRefusedOriginSend(id)
+      clearSessionOnSignOut()
+    }
+  },
+)

@@ -172,13 +172,11 @@ export function holdRefusedOriginSend(
   if (!current || !matchesCurrentSession(record.owner)) return false
   if (typeof window === 'undefined') return true
   theorem()
-  return (
-    sendRecovery?.holdRefusedOrigin(threadId, {
-      ...record,
-      retryKey: record.retryKey ?? crypto.randomUUID(),
-      owner: current,
-    }) ?? false
-  )
+  return persistRefusal(threadId, {
+    ...record,
+    retryKey: record.retryKey ?? crypto.randomUUID(),
+    owner: current,
+  })
 }
 
 /** Save an already owner-bound reply across reload without exposing it.
@@ -188,7 +186,7 @@ export function saveHiddenRefusal(
   record: StoredRefusedOriginSend,
 ) {
   if (currentSessionOwner() || !record.owner) return false
-  return sendRecovery?.holdRefusedOrigin(threadId, record) ?? false
+  return persistRefusal(threadId, record)
 }
 
 /** Remove only the accepted owner's exact record, even during a refresh.
@@ -204,15 +202,14 @@ export function retireRefusedOrigin(
     return false
   // Replace in one write. Only discard an accepted head if replacement failed
   // or there is nothing left to save.
-  if (successor && sendRecovery?.holdRefusedOrigin(threadId, successor))
-    return true
+  if (successor && persistRefusal(threadId, successor)) return true
   // An oversize tail can still leave a saved prefix after advancing.
   const [first, ...rest] = stored?.waiting ?? []
   if (
     first &&
     successor &&
     rest.length < (successor.waiting?.length ?? 0) &&
-    sendRecovery?.holdRefusedOrigin(threadId, {
+    persistRefusal(threadId, {
       ...first,
       waiting: rest,
       owner,
@@ -315,13 +312,30 @@ function clearStoredRefusals() {
 }
 
 let observedSignOut: string | undefined
+let pendingSignOutMarker: string | undefined
+
 function rememberSignOut(marker: string) {
   observedSignOut = marker
+  pendingSignOutMarker = marker
+  flushSignOutMarker()
+}
+
+function flushSignOutMarker() {
+  if (!pendingSignOutMarker) return true
   try {
-    window.sessionStorage.setItem(SIGN_OUT_SIGNAL_KEY, marker)
+    window.sessionStorage.setItem(SIGN_OUT_SIGNAL_KEY, pendingSignOutMarker)
+    pendingSignOutMarker = undefined
+    return true
   } catch {
-    // Keep the in-memory marker if the tab is out of storage.
+    return false
   }
+}
+
+// A sweep or a settled send can free space. Without the marker a reload
+// would mistake the old sign-out for a new one and erase this refusal.
+function persistRefusal(threadId: string, record: StoredRefusedOriginSend) {
+  if (!flushSignOutMarker()) return false
+  return sendRecovery?.holdRefusedOrigin(threadId, record) ?? false
 }
 
 // A queued storage event can describe a sign-out already handled, or even
@@ -340,6 +354,7 @@ function noticeSignOut(fromStorageEvent = false): boolean {
   try {
     if (marker === window.sessionStorage.getItem(SIGN_OUT_SIGNAL_KEY)) {
       observedSignOut = marker
+      pendingSignOutMarker = undefined
       return false
     }
   } catch {
