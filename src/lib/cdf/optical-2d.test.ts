@@ -41,6 +41,9 @@ function resetAppearanceStore() {
     agentProposals: [],
     committedCustomProfiles: {},
     customProfiles: {},
+    // Custom profiles are persisted as their import receipts, so a store that keeps
+    // them would bring a profile back from the storage this reset just cleared.
+    profileImports: [],
     previewTransaction: null,
     previewBackup: null,
   })
