@@ -64,7 +64,7 @@ import {
   retireRefusedOrigin,
   stageRefusedRetry,
   pendingOrigin,
-  pendingIsRetry,
+  pendingDismissed,
   dismissPendingRetry,
   confirmCurrentSession,
   describeError,
@@ -773,7 +773,10 @@ type SavedSendState =
   | 'retrying'
 
 const useSavedSends = create<Partial<Record<string, SavedSendState>>>(() => ({}))
-const retryingSends = new Set<string>()
+const retryingSends = new Map<
+  string,
+  { key: string; owner: RefusedOriginSend['owner']; dismissed: boolean }
+>()
 
 /** A refused App/card send kept visible with its label, reason and Retry instead of entering the composer. */
 export interface RefusedOriginSend extends StoredRefusedOriginSend {
@@ -885,13 +888,30 @@ export function dismissRefusedOriginSend(
   const current = useRefusedOriginSends.getState()[threadId]
   if (shown && shown !== current) return
   if (!current) return clearRefusedOriginSend(threadId)
-  if (
-    current.retryKey &&
-    current.owner &&
-    dismissPendingRetry(threadId, current.retryKey, current.owner) &&
-    !retryingSends.has(threadId)
-  )
-    noteSavedSend(threadId, undefined)
+  if (current.retryKey && current.owner) {
+    const active = retryingSends.get(threadId)
+    try {
+      const cancelled = dismissPendingRetry(
+        threadId,
+        current.retryKey,
+        current.owner,
+      )
+      if (cancelled && !active) noteSavedSend(threadId, undefined)
+    } catch {
+      toastManager.add({
+        type: 'error',
+        title: 'Could not save dismissal. The message is still available.',
+      })
+      return
+    }
+    // The response can settle the journal before a session refresh finishes.
+    if (
+      active?.key === current.retryKey &&
+      active.owner?.tenantId === current.owner.tenantId &&
+      active.owner.principalId === current.owner.principalId
+    )
+      active.dismissed = true
+  }
   advanceRefusal(threadId, current)
 }
 
@@ -973,11 +993,15 @@ export async function retrySavedSend(
 ) {
   const savedKey = retry ? retry.retryKey : pendingSendKey(threadId)
   if (!savedKey || retryingSends.has(threadId)) return
-  retryingSends.add(threadId)
+  const active = {
+    key: savedKey,
+    owner: retry?.owner,
+    dismissed: pendingDismissed(threadId, savedKey),
+  }
+  retryingSends.set(threadId, active)
   noteSavedSend(threadId, 'retrying')
   let history: DurableHistory | undefined
   let accepted = false
-  let retryingHead = false
   try {
     history = await durableHistory(threadId, signal)
     // This snapshot can name a live run without proving which local request
@@ -992,8 +1016,7 @@ export async function retrySavedSend(
 
     hydrateRefusedOriginSend(threadId)
     const head = useRefusedOriginSends.getState()[threadId]
-    // An explicit recovery may outlive the dismissed card across reloads.
-    retryingHead = head?.retryKey === savedKey || pendingIsRetry(threadId)
+    if (head?.retryKey === savedKey) active.owner = head.owner
     if (retry) {
       if (head !== retry || pendingSendKey(threadId) || !retry.outgoing) return
       const { selectedBranchId, revision } = history.snapshot.thread
@@ -1012,7 +1035,8 @@ export async function retrySavedSend(
     // another refusal. The person can dismiss an older item to make room.
     if (
       head &&
-      !retryingHead &&
+      head.retryKey !== savedKey &&
+      !active.dismissed &&
       (head.waiting?.length ?? 0) >= REFUSED_LIMIT - 1 &&
       readDisplayOrigin(pendingOrigin(threadId))
     ) {
@@ -1070,9 +1094,7 @@ export async function retrySavedSend(
         if (await confirmCurrentSession(error.owner)) {
           hydrateRefusedOriginSend(threadId)
           const current = useRefusedOriginSends.getState()[threadId]
-          // A late response cannot recreate a dismissed retry or replace
-          // the message that advanced into its place.
-          if (retryingHead && current?.retryKey !== savedKey) return
+          if (active.dismissed) return
           const conflict = refusalCode(error) === 'chat_idempotency_conflict'
           const item = {
             retryKey: savedKey,

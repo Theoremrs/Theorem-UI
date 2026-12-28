@@ -4367,3 +4367,158 @@ test('a check-history card never promises Retry while a reply is running', async
   )
   await waitFor(() => ui.retry()?.textContent === 'Dismiss')
 })
+test('legacy journal remains recoverable and dismissed message stays dismissed', async () => {
+  const id = crypto.randomUUID(),
+    slot = 'theorem.pending-send:' + id
+  const ui = await queueRefusals(id, 2)
+  lostReplies = 1
+  await ui.pressRetry()
+  await waitFor(() => document.body.textContent.includes('Retry saved send'))
+  const record = JSON.parse(window.sessionStorage.getItem(slot)!)
+  expect(record.retryPhase).toBe('submitted')
+  delete record.retryPhase
+  window.sessionStorage.setItem(slot, JSON.stringify(record))
+  await cleanup()
+  clearRefusedOriginSends()
+  const view = await showRefusal(id)
+  await act(async () => dismissRefusedOriginSend(id))
+  expect(pendingSendKey(id)).toBe(record.key)
+  answers = [revisionConflict()]
+  await act(async () => {
+    await retrySavedSend(id)
+  })
+  expect(pendingSendKey(id)).toBeUndefined()
+  expect(view.stored()).not.toContain('Recalculate')
+})
+test('no dismissal: memory-only refusal reappears after submitted recovery fails', async () => {
+  const id = crypto.randomUUID()
+  await bootstrap(true)
+  await refuseApp(id, 'My unsent message', 'z'.repeat(550000))
+  const ui = await showRefusal(id)
+  expect(ui.stored()).toBeNull()
+  lostReplies = 1
+  await ui.pressRetry()
+  await waitFor(() => document.body.textContent.includes('Retry saved send'))
+  expect(
+    JSON.parse(window.sessionStorage.getItem('theorem.pending-send:' + id)!)
+      .retryPhase,
+  ).toBe('submitted')
+  await cleanup()
+  clearRefusedOriginSends()
+  const view = await openChat(id)
+  answers = [revisionConflict()]
+  await view.retry()
+  await waitFor(() => !pendingSendKey(id))
+  expect(document.body.textContent).toContain('My unsent message')
+  expect(document.body.textContent).toContain('Storage is full')
+  expect(document.body.textContent).toContain('From the App “Budget”')
+})
+
+test.each([true, false])(
+  'full queue protects a missing submitted retry unless dismissed (%s)',
+  async (dismiss) => {
+    const id = crypto.randomUUID(),
+      slot = 'theorem.pending-send:' + id
+    const ui = await queueRefusals(id, 8)
+    const original = ui.stored()!
+    const first = JSON.parse(original)
+    lostReplies = 1
+    await ui.pressRetry()
+    await waitFor(() => document.body.textContent.includes('Retry saved send'))
+    const snapshot = window.sessionStorage.getItem(slot)!
+    if (dismiss) await act(async () => dismissRefusedOriginSend(id))
+    const saved = window.sessionStorage.getItem(slot)!
+    expect(JSON.parse(saved).dismissed === true).toBe(dismiss)
+    expect(JSON.parse(saved).key).toBe(first.retryKey)
+    // Restore a separate full queue in the duplicated tab.
+    await cleanup()
+    clearRefusedOriginSends()
+    const full = JSON.stringify({
+      ...first,
+      retryKey: crypto.randomUUID(),
+      text: 'Independent',
+    })
+    window.sessionStorage.setItem('theorem.refused-origin:' + id, full)
+    window.sessionStorage.setItem(slot, saved)
+    await showRefusal(id)
+    answers = [revisionConflict()]
+    if (dismiss) {
+      await act(async () => {
+        await retrySavedSend(id)
+      })
+      expect(pendingSendKey(id)).toBeUndefined()
+      expect(sends).toHaveLength(2)
+    } else {
+      await expect(retrySavedSend(id)).rejects.toThrow(
+        'Dismiss a refused message',
+      )
+      expect(window.sessionStorage.getItem(slot)).toBe(snapshot)
+      expect(sends).toHaveLength(1)
+    }
+    expect(ui.stored()).toBe(full)
+  },
+)
+
+test('dismissal during a submitted retry survives reload before the answer', async () => {
+  const id = crypto.randomUUID(),
+    slot = 'theorem.pending-send:' + id
+  const ui = await queueRefusals(id, 2)
+  let finish!: (response: Response) => void
+  answers = [
+    new Promise<Response>((resolve) => {
+      finish = resolve
+    }),
+  ]
+  await ui.pressRetry()
+  await waitFor(() => sends.length === 1)
+  const before = window.sessionStorage.getItem(slot)!
+  await act(async () => dismissRefusedOriginSend(id))
+  const after = window.sessionStorage.getItem(slot)!
+  expect(JSON.parse(before).dismissed).toBeUndefined()
+  expect(JSON.parse(after)).toEqual({ ...JSON.parse(before), dismissed: true })
+  await cleanup()
+  clearRefusedOriginSends()
+  const fresh = await showRefusal(id)
+  expect(sends).toHaveLength(1)
+  await act(async () => finish(revisionConflict()))
+  await waitFor(() => !pendingSendKey(id))
+  expect(fresh.stored()).not.toContain('Recalculate')
+  expect(JSON.parse(fresh.stored()!).text).toBe('Next 1')
+})
+
+test('a failed dismissal write leaves the card and recovery available', async () => {
+  const id = crypto.randomUUID()
+  const ui = await openRefusedApp(id)
+  lostReplies = 1
+  await ui.pressRetry()
+  await waitFor(() => document.body.textContent.includes('Retry saved send'))
+  const slot = 'theorem.pending-send:' + id
+  const before = window.sessionStorage.getItem(slot)
+  const notify = spyOn(toastManager, 'add').mockReturnValue('probe')
+  const set = window.sessionStorage.setItem.bind(window.sessionStorage)
+  Object.defineProperty(window.sessionStorage, 'setItem', {
+    configurable: true,
+    writable: true,
+    value: (key: string, value: string) => {
+      if (key === slot) throw new DOMException('Full', 'QuotaExceededError')
+      set(key, value)
+    },
+  })
+  try {
+    await act(async () => dismissRefusedOriginSend(id))
+    expect(window.sessionStorage.getItem(slot)).toBe(before)
+    expect(ui.stored()).toContain('Recalculate')
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Could not save dismissal. The message is still available.',
+      }),
+    )
+  } finally {
+    Object.defineProperty(window.sessionStorage, 'setItem', {
+      configurable: true,
+      writable: true,
+      value: set,
+    })
+    notify.mockRestore()
+  }
+})

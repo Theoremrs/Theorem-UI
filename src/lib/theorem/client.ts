@@ -207,8 +207,8 @@ export function dismissPendingRetry(
   return sendRecovery?.dismissPending(threadId, key, owner)
 }
 
-export function pendingIsRetry(threadId: string) {
-  return sendRecovery?.pendingIsRetry(threadId) ?? false
+export function pendingDismissed(threadId: string, key: string) {
+  return sendRecovery?.pendingDismissed(threadId, key) ?? false
 }
 
 export function pendingOrigin(threadId: string) {

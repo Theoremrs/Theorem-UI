@@ -1125,3 +1125,29 @@ test('a late admission cannot remove a replacement journal', async () => {
   expect(await replay).toBe('run')
   expect(recovery.pendingKey('id')).toBe('second')
 })
+
+test('only a matching key and owner can mark a submitted or legacy journal dismissed', () => {
+  const storage = storageFixture()
+  const recovery = createSendRecovery(storage, fetch)
+  const owner = { tenantId: 'tenant', principalId: 'person' }
+  const slot = 'theorem.pending-send:id'
+  for (const retryPhase of [undefined, 'submitted']) {
+    const raw = JSON.stringify({
+      key: 'key',
+      owner,
+      body: '{}',
+      revision: '1',
+      retryPhase,
+    })
+    storage.setItem(slot, raw)
+    recovery.dismissPending('id', 'other', owner)
+    recovery.dismissPending('id', 'key', { ...owner, tenantId: 'other' })
+    recovery.dismissPending('id', 'key', { ...owner, principalId: 'other' })
+    expect(storage.getItem(slot)).toBe(raw)
+    recovery.dismissPending('id', 'key', owner)
+    expect(JSON.parse(storage.getItem(slot)!)).toEqual({
+      ...JSON.parse(raw),
+      dismissed: true,
+    })
+  }
+})

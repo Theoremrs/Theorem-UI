@@ -65,6 +65,7 @@ export class DismissedRetry extends Error {}
 
 type PendingSend = {
   retryPhase?: 'preparing' | 'submitted'
+  dismissed?: true
   body: string
   key: string
   revision: string
@@ -542,18 +543,27 @@ export function createSendRecovery(
     pendingKey(threadId: string) {
       return read(threadId)?.key
     },
-    pendingIsRetry(threadId: string) {
-      return read(threadId)?.retryPhase !== undefined
+    pendingDismissed(threadId: string, key: string) {
+      const pending = read(threadId)
+      return pending?.key === key && pending.dismissed === true
     },
     dismissPending(threadId: string, key: string, owner: SendOwner) {
       const pending = read(threadId)
       if (
-        pending?.retryPhase !== 'preparing' ||
-        pending.key !== key ||
+        pending?.key !== key ||
         pending.owner?.tenantId !== owner.tenantId ||
         pending.owner.principalId !== owner.principalId
       )
         return false
+      // Only an unsent retry can be cancelled. Otherwise retain the exact
+      // request for recovery and remember that its card was dismissed.
+      if (pending.retryPhase !== 'preparing') {
+        storage.setItem(
+          slot(threadId),
+          JSON.stringify({ ...pending, dismissed: true }),
+        )
+        return false
+      }
       storage.removeItem(slot(threadId))
       return true
     },
