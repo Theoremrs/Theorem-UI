@@ -23,6 +23,7 @@ import {
 } from './app-operations'
 import type { AppOperationHost, AppReceipt, AppRequest } from './app-operations'
 import type { ObservableNotebook } from '@/lib/notebooks/forms'
+import { resolveView } from './running-apps'
 import { useReciprocalControl } from './reciprocal-control'
 import { actOnControl, listControls, registerControl } from './sandbox/controls'
 import { call, rpcOver, serve } from './sandbox/protocol'
@@ -51,7 +52,7 @@ function host(overrides: Partial<AppOperationHost> = {}) {
   const notebooks: Array<ObservableNotebook> = []
   const asked: Array<string> = []
   const value: AppOperationHost = {
-    running: { app: () => undefined, list: () => [] },
+    view: (target) => resolveView(target, []),
     inspect: async (html, options) => {
       inspected.push({ html, ...options })
       return CLEAN
@@ -497,13 +498,15 @@ describe('acting on a running App\'s controls', () => {
       registerControl({ name: 'pause', label: 'Pause', kind: 'action', invoke: () => { paused = !paused } }),
     ]
     const rpc = runningFrame()
-    const page = host({ running: { app: (id) => (id === 'doc-1' ? rpc : undefined), list: () => [{ documentId: 'doc-1', title: 'Gray–Scott' }] } })
+    const open = [{ viewId: 'view-1', documentId: 'doc-1', title: 'Gray–Scott', rpc }]
+    const page = host({ view: (target) => resolveView(target, open) })
     try {
       const listed = await answerAppRequest(control({ action: 'list' }), page.host)
       expect(listed).toEqual({
         outcome: 'applied',
         result: {
           documentId: 'doc-1',
+          viewId: 'view-1',
           controls: [
             { name: 'feed', label: 'Feed rate', kind: 'number', value: 0.037, min: 0.01, max: 0.09, step: 0.0001 },
             { name: 'pause', label: 'Pause', kind: 'action' },
@@ -512,7 +515,7 @@ describe('acting on a running App\'s controls', () => {
       })
       // Held to the slider's range and step, as the slider would hold it.
       const set = await answerAppRequest(control({ action: 'set', name: 'feed', value: 0.12345 }), page.host)
-      expect(set.result).toEqual({ documentId: 'doc-1', control: expect.objectContaining({ name: 'feed', value: 0.09 }) })
+      expect(set.result).toEqual({ documentId: 'doc-1', viewId: 'view-1', control: expect.objectContaining({ name: 'feed', value: 0.09 }) })
       await answerAppRequest(control({ action: 'set', name: 'feed', value: 0.05555 }), page.host)
       expect(feed).toBe(0.0556)
       await answerAppRequest(control({ action: 'invoke', name: 'pause', documentId: 'doc-1' }), page.host)
@@ -526,8 +529,20 @@ describe('acting on a running App\'s controls', () => {
 
   test('with no App running, or one not running, it says which are', async () => {
     expect(await answerAppRequest(control({ action: 'list' }), host().host)).toEqual({ outcome: 'rejected', reason: 'No App is running on the page.' })
-    const page = host({ running: { app: () => undefined, list: () => [{ documentId: 'doc-1', title: 'A' }, { documentId: 'doc-2', title: 'B' }] } })
-    expect((await answerAppRequest(control({ action: 'list' }), page.host)).reason).toBe('Name the App by documentId: doc-1 (A), doc-2 (B).')
+    const rpc = runningFrame()
+    const open = [
+      { viewId: 'view-1', documentId: 'doc-1', title: 'A', rpc },
+      { viewId: 'view-2', documentId: 'doc-2', title: 'B', revision: '4', rpc },
+    ]
+    const page = host({ view: (target) => resolveView(target, open) })
+    expect((await answerAppRequest(control({ action: 'list' }), page.host)).reason).toBe(
+      'Name the view by viewId: view-1 (A; App doc-1), view-2 (B, revision 4; App doc-2).',
+    )
+    expect((await answerAppRequest(control({ action: 'list', documentId: 'doc-3' }), page.host)).reason).toContain('App doc-3 is not running on the page.')
+    // A handle for one App is not a way to reach another.
+    expect((await answerAppRequest(control({ action: 'list', viewId: 'view-1', documentId: 'doc-2' }), page.host)).reason).toBe(
+      'View view-1 shows App doc-1, not doc-2.',
+    )
   })
 
   test('app.control captures prior snapshot and records an attributed reciprocal control receipt that supports one-click undo (Spec §2.3)', async () => {
@@ -567,12 +582,8 @@ describe('acting on a running App\'s controls', () => {
       },
     )
     const rpc = rpcOver(channel.port1)
-    const page = host({
-      running: {
-        app: (id) => (id === 'doc-thermal' ? rpc : undefined),
-        list: () => [{ documentId: 'doc-thermal', title: 'Thermal Mass' }],
-      },
-    })
+    const open = [{ viewId: 'view-thermal', documentId: 'doc-thermal', title: 'Thermal Mass', rpc }]
+    const page = host({ view: (target) => resolveView(target, open) })
     try {
       const res = await answerAppRequest(
         control({ action: 'set', name: 'wallThicknessMm', value: 260, documentId: 'doc-thermal' }),

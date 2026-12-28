@@ -24,7 +24,7 @@ import type {
   SelectionRef,
   SubjectRef,
 } from '../blocks/artifact-runtime'
-import { appContextReference } from './app-references'
+import { MAX_REFERENCE_BYTES, appContextReference } from './app-references'
 import type { AppSnapshot } from './apps'
 import { CONTEXT_REFERENCES_METADATA } from './message-history'
 
@@ -32,7 +32,7 @@ import { CONTEXT_REFERENCES_METADATA } from './message-history'
 export const DOSSIER_METADATA = 'theoremDossier'
 
 /** The most a reference may hold, in bytes; the backend refuses a larger one. */
-export const MAX_REFERENCE_BYTES = 8192
+export { MAX_REFERENCE_BYTES }
 
 const bytes = (value: unknown) =>
   new TextEncoder().encode(JSON.stringify(value)).length

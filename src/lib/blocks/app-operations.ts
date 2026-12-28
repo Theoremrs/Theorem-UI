@@ -22,8 +22,9 @@ import {
   libraryDeclarations,
   theoremAppDeclarations,
 } from './check/theorem-app.generated'
+import { resolveView } from './running-apps'
+import type { ResolvedView, ViewTarget } from './running-apps'
 import { useReciprocalControl } from './reciprocal-control'
-import { runningApp, runningApps } from './running-apps'
 import { call } from './sandbox/protocol'
 import type {
   ControlState,
@@ -116,7 +117,7 @@ export const APP_OPERATIONS = [
   {
     name: APP_CONTROL,
     description:
-      "Reads and changes a running App on screen. Control actions: `list`, `set`, `invoke` (`theorem.controls.register` / @theorem/ui `control`). Live construction actions for running `@theorem/procedural` worlds: `world.inspect`, `world.set_params` (supports `expectedRevision`/`expectedBindingRevision`/`writeSet`/`operationKey`), `world.prepare` (dual-fence extension plan), `world.activate` (`preparedId`, optional `operationKey`; preserves unrelated human edits, returns `conflict` on overlap), `world.cancel_prepared`, `world.extract_component`, `world.install_component`. Pass `documentId` when multiple Apps are open.",
+      "Reads and changes a running App on screen. Control actions: `list`, `set`, `invoke` (`theorem.controls.register` / @theorem/ui `control`). Live construction actions for running `@theorem/procedural` worlds: `world.inspect`, `world.set_params` (supports `expectedRevision`/`expectedBindingRevision`/`writeSet`/`operationKey`), `world.prepare` (dual-fence extension plan), `world.activate` (`preparedId`, optional `operationKey`; preserves unrelated human edits, returns `conflict` on overlap), `world.cancel_prepared`, `world.extract_component`, `world.install_component`. Pass `viewId` when more than one view is open; a selection's `view.viewId`, or a pick's `evidence.view`, names the view it was made in. For an interface (a pick whose owner names an `interface`): `studio.inspect` lists its layers and controls; `studio.propose` (`name`, `picks`, `changes`) shows a named alternative beside it for the person to take or discard. It never changes the interface itself.",
     effect: 'presentation',
     inputSchema: {
       type: 'object',
@@ -136,13 +137,22 @@ export const APP_OPERATIONS = [
             'world.cancel_prepared',
             'world.extract_component',
             'world.install_component',
+            'studio.inspect',
+            'studio.propose',
           ],
         },
         documentId: {
           type: 'string',
           minLength: 1,
           maxLength: 200,
-          description: 'The saved App, when more than one is running.',
+          description: 'The saved App. Enough on its own while it has one view open.',
+        },
+        viewId: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 200,
+          description:
+            'The exact open view, from a selection or an earlier answer. A view that has closed or reloaded is refused, never replaced by another.',
         },
         name: {
           type: 'string',
@@ -165,6 +175,19 @@ export const APP_OPERATIONS = [
         description: { type: 'string', maxLength: 500 },
         version: { type: 'string', maxLength: 64 },
         component: { type: 'object' },
+        picks: {
+          type: 'array',
+          items: { type: 'string', maxLength: 64 },
+          maxItems: 16,
+          description: 'With studio.propose: the ids of the picks it answers. Only what they name may change.',
+        },
+        changes: {
+          type: 'array',
+          maxItems: 60,
+          items: { type: 'object' },
+          description:
+            'With studio.propose: `{ layer, set }` with properties studio.inspect lists for that layer, or `{ control, set }` with `limits`, `unit` or `initial`.',
+        },
       },
     },
   },
@@ -318,8 +341,8 @@ export interface AppAnswer {
  */
 export interface AppOperationHost {
   inspect: typeof inspectApp
-  /** The newest running frame of a saved App, and the Apps running on the page. */
-  running: { app: (documentId: string) => Rpc | undefined; list: typeof runningApps }
+  /** The one open view an operation names, or why there is not exactly one. */
+  view: (target: ViewTarget) => ResolvedView
   /** A saved App's head, its source read as the form it is saved in. */
   load: (
     documentId: string,
@@ -335,7 +358,7 @@ export interface AppOperationHost {
 
 const pageHost: AppOperationHost = {
   inspect: inspectApp,
-  running: { app: runningApp, list: runningApps },
+  view: resolveView,
   load: (documentId) => appDocumentFor(documentId).load(),
   // Loaded only when a notebook is checked: the notebook runtime is large.
   notebookPage: async (notebook) => {
@@ -409,9 +432,13 @@ const failure = (error: unknown) =>
 /** What `app.control` returns: the App reached, and its controls, the one acted on, or a live world outcome. */
 export interface AppControlResult {
   documentId: string
+  /** The view it was done in, for the next operation to name. */
+  viewId: string
   controls?: Array<ControlState>
   control?: ControlState
   world?: LiveConstructionResult
+  /** What an interface answered: its layers and controls, or the alternative it now shows. */
+  studio?: unknown
 }
 
 const WORLD_ACTIONS = new Set<string>([
@@ -487,26 +514,30 @@ function makeReceiptId(): string {
 /** Lists, sets or presses a running App's named controls, or operates on its live procedural construction world. */
 async function controlApp(args: Record<string, unknown>, host: AppOperationHost): Promise<AppAnswer> {
   const { action, name, value } = args
-  const apps = host.running.list()
-  const documentId =
-    typeof args.documentId === 'string' && args.documentId
-      ? args.documentId
-      : apps.length === 1
-        ? apps[0]!.documentId
-        : undefined
-  const named = apps.map((app) => `${app.documentId} (${app.title})`).join(', ')
-  if (!documentId)
-    return {
-      outcome: 'rejected',
-      reason: apps.length ? `Name the App by documentId: ${named}.` : 'No App is running on the page.',
-    }
-  const rpc = host.running.app(documentId)
-  if (!rpc)
-    return {
-      outcome: 'rejected',
-      reason: `App ${documentId} is not running on the page${apps.length ? `; ${named} is` : ''}.`,
-    }
+  const text = (given: unknown) =>
+    typeof given === 'string' && given ? given : undefined
+  const reached = host.view({
+    viewId: text(args.viewId),
+    documentId: text(args.documentId),
+  })
+  if (!reached.ok) return { outcome: 'rejected', reason: reached.reason }
+  const {
+    rpc,
+    operate,
+    view: { documentId, viewId },
+  } = reached
   try {
+    if (typeof action === 'string' && action.startsWith('studio.')) {
+      if (!operate)
+        return {
+          outcome: 'rejected',
+          reason: `View ${viewId} is an App, not an interface.`,
+        }
+      return {
+        outcome: 'applied',
+        result: { documentId, viewId, studio: await operate(action, args) },
+      }
+    }
     if (typeof action === 'string' && WORLD_ACTIONS.has(action)) {
       const worldAction = action.slice('world.'.length) as LiveConstructionAction
       const priorSnapshot = MUTATING_WORLD_ACTIONS.has(worldAction)
@@ -562,6 +593,7 @@ async function controlApp(args: Record<string, unknown>, host: AppOperationHost)
         useReciprocalControl.getState().recordReceipt({
           id: makeReceiptId(),
           documentId,
+          viewId,
           actorKind: 'agent',
           actorLabel: 'Theo',
           action,
@@ -571,12 +603,12 @@ async function controlApp(args: Record<string, unknown>, host: AppOperationHost)
           createdAtMs: Date.now(),
         })
       }
-      return { outcome: 'applied', result: { documentId, world } }
+      return { outcome: 'applied', result: { documentId, viewId, world } }
     }
     if (action === 'list')
       return {
         outcome: 'applied',
-        result: { documentId, controls: await call<SandboxMethods, 'controls.list'>(rpc, 'controls.list', {}) },
+        result: { documentId, viewId, controls: await call<SandboxMethods, 'controls.list'>(rpc, 'controls.list', {}) },
       }
     if ((action !== 'set' && action !== 'invoke') || typeof name !== 'string' || !name)
       return {
@@ -600,6 +632,7 @@ async function controlApp(args: Record<string, unknown>, host: AppOperationHost)
     useReciprocalControl.getState().recordReceipt({
       id: makeReceiptId(),
       documentId,
+      viewId,
       actorKind: 'agent',
       actorLabel: 'Theo',
       action: `controls.${action}`,
@@ -611,7 +644,7 @@ async function controlApp(args: Record<string, unknown>, host: AppOperationHost)
       priorSnapshot,
       createdAtMs: Date.now(),
     })
-    return { outcome: 'applied', result: { documentId, control } }
+    return { outcome: 'applied', result: { documentId, viewId, control } }
   } catch (error) {
     // The App's refusal (no such control, a value it does not take) is its answer.
     return { outcome: 'rejected', reason: failure(error) }

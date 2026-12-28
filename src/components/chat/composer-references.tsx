@@ -5,13 +5,16 @@
 // receipt or diff hunk, and the message stays what the person wrote.
 import type { TheoremContextReference } from '@theoremharness/sdk'
 import { resourceKey } from '@theoremharness/sdk'
+import { useRef, useState } from 'react'
 import { create } from 'zustand'
 import type { RecordReference } from '@/components/crm/reference'
 import { Icon } from '@/components/icons'
 import type { CapabilityContextReference } from '@/lib/capabilities/reference'
 import type { ComponentContextReference } from '@/lib/modules/agent-reference'
 import type { DelegationReference } from '@/lib/theorem/delegations'
+import { patchPick, pickIdOf, usePicks } from '@/lib/studio/picks'
 import { citationReferenceKey } from '@/lib/theorem/citations'
+import { removePickInComposer } from './composer-events'
 
 export type ComposerReference =
   | TheoremContextReference
@@ -20,7 +23,13 @@ export type ComposerReference =
   | CapabilityContextReference
   | ComponentContextReference
 
+/** The engine keeps a short excerpt of each reference, and a pick's note is in it. */
+const MOST_NOTE = 400
+
 export function referenceKey(reference: ComposerReference): string {
+  // Two picks on one graph are two things, whatever they share an address with.
+  const pick = pickIdOf(reference)
+  if (pick) return `pick:${pick}`
   const { location } = reference
   if (location.resource.kind === 'message') {
     const citation = citationReferenceKey(reference as TheoremContextReference)
@@ -68,6 +77,10 @@ type ComposerReferencesState = {
    */
   addForDraft: (draftKey: string, reference: ComposerReference) => void
   remove: (key: string) => void
+  /** Replaces the references by what `next` makes of them, in one change. */
+  arrange: (
+    next: (held: readonly ComposerReference[]) => readonly ComposerReference[],
+  ) => void
   /** The references for the turn being sent, leaving the composer empty. */
   take: () => readonly ComposerReference[]
 }
@@ -131,6 +144,11 @@ export const useComposerReferences = create<ComposerReferencesState>()(
       set((s) => ({
         references: s.references.filter((r) => referenceKey(r) !== key),
       })),
+    arrange: (next) =>
+      set((s) => {
+        const references = next(s.references)
+        return references === s.references ? s : { references }
+      }),
     take: () => {
       const { references } = get()
       set({ references: [] })
@@ -197,6 +215,47 @@ export function referenceLabel({ label, location }: ComposerReference): string {
   }
 }
 
+const TOOL =
+  'flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:size-11'
+
+/** What the person says about a thing they point at. It goes with that pick, wherever its chip is moved. */
+function PickNote({ id, label, onDone }: { id: string; label: string; onDone: () => void }) {
+  const note = usePicks((s) => s.byId[id]?.note ?? '')
+  const [text, setText] = useState(note)
+  // Taking the field away blurs it, which must not keep what Escape let go.
+  const left = useRef(false)
+  const save = () => {
+    if (left.current) return
+    patchPick(id, { note: text.trim() || undefined })
+  }
+  return (
+    <input
+      autoFocus
+      aria-label={`Note on ${label}`}
+      placeholder="Add a note"
+      value={text}
+      maxLength={MOST_NOTE}
+      onChange={(event) => setText(event.currentTarget.value)}
+      onBlur={save}
+      onKeyDown={(event) => {
+        if (
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229 ||
+          (event.key !== 'Enter' && event.key !== 'Escape')
+        )
+          return
+        // Neither sends the message this is in, nor leaves pointing.
+        event.preventDefault()
+        event.stopPropagation()
+        if (event.key === 'Enter') save()
+        left.current = true
+        onDone()
+      }}
+      className="h-5 w-40 min-w-0 rounded-sm bg-background px-1 text-xs text-ink outline-none focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
+    />
+  )
+}
+
 /** The references the next message carries, above the composer's input. */
 export function ComposerReferences() {
   const references = useComposerReferences((s) => s.references)
@@ -204,29 +263,59 @@ export function ComposerReferences() {
   if (!references.length) return null
   return (
     <ul aria-label="Context" className="flex flex-wrap gap-1.5 px-1 pt-1">
-      {references.map((reference) => {
-        const key = referenceKey(reference)
-        const label = referenceLabel(reference)
-        return (
-          <li
-            key={key}
-            className="inline-flex max-w-72 items-center gap-1.5 rounded-md border border-separator bg-raised py-1 ps-2 pe-1 text-xs text-ink-muted"
-          >
-            <Icon.Link className="size-3 shrink-0" />
-            <span className="truncate" title={label}>
-              {label}
-            </span>
-            <button
-              type="button"
-              aria-label={`Remove ${label}`}
-              onClick={() => remove(key)}
-              className="flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
-            >
-              <Icon.X className="size-3" />
-            </button>
-          </li>
-        )
-      })}
+      {references.map((reference) => (
+        <ReferenceItem key={referenceKey(reference)} reference={reference} remove={remove} />
+      ))}
     </ul>
+  )
+}
+
+function ReferenceItem({ reference, remove }: { reference: ComposerReference; remove: (key: string) => void }) {
+  const label = referenceLabel(reference)
+  const pick = pickIdOf(reference)
+  const note = usePicks((s) => (pick ? s.byId[pick]?.note : undefined))
+  const [noting, setNoting] = useState(false)
+  const opener = useRef<HTMLButtonElement>(null)
+  return (
+    <li className="inline-flex max-w-72 items-center gap-1.5 rounded-md border border-separator bg-raised py-1 ps-2 pe-1 text-xs text-ink-muted">
+      <Icon.Link className="size-3 shrink-0" />
+      <span className="truncate" title={note ? `${label}: ${note}` : label}>
+        {label}
+        {note && !noting && <span className="text-ink">: {note}</span>}
+      </span>
+      {pick && noting && (
+        <PickNote
+          id={pick}
+          label={label}
+          onDone={() => {
+            setNoting(false)
+            opener.current?.focus()
+          }}
+        />
+      )}
+      {pick && (
+        <button
+          ref={opener}
+          type="button"
+          aria-label={`${note ? 'Change the note' : 'Add a note'} on ${label}`}
+          aria-expanded={noting}
+          onClick={() => setNoting(!noting)}
+          className={TOOL}
+        >
+          <Icon.Note className="size-3" />
+        </button>
+      )}
+      <button
+        type="button"
+        aria-label={`Remove ${label}`}
+        onClick={(event) => {
+          // A pick is there while the message names it, so its words are what goes.
+          if (!pick || !removePickInComposer(event.currentTarget, pick)) remove(referenceKey(reference))
+        }}
+        className={TOOL}
+      >
+        <Icon.X className="size-3" />
+      </button>
+    </li>
   )
 }

@@ -96,7 +96,7 @@ import {
 } from '@/lib/notebooks/observable-document'
 import type { SavedView } from '@/lib/notebooks/observable-document'
 import { appArtifacts } from '@/lib/theorem/app-artifacts'
-import { notebookReference } from '@/lib/theorem/app-references'
+import { notebookReference, says } from '@/lib/theorem/app-references'
 import {
   useArtifactHost,
   useRetainedOutputs,
@@ -154,6 +154,7 @@ export function notebookHost(
   onError?: (error: FrameError) => void,
   onStatus?: (status: CellStatus) => void,
   lent: NotebookLoan = {},
+  onSelectionRefused?: () => void,
   onObservation?: (
     observation: SandboxObservation,
   ) => boolean | void | Promise<boolean | void>,
@@ -174,6 +175,7 @@ export function notebookHost(
     },
     run: denied('starts no agents'),
     onSelection,
+    onSelectionRefused,
     onObservation,
     onRecordExperiments,
     onListExperiments,
@@ -241,6 +243,7 @@ export function NotebookFrame({
   title,
   loading,
   onSelection,
+  onSelectionRefused,
   onObservation,
   onRecordExperiments,
   onListExperiments,
@@ -259,7 +262,10 @@ export function NotebookFrame({
   lend?: NotebookLoan
   title: string
   loading: string
-  onSelection: (selection: AppSelection) => void
+  /** What was selected, and the open view it was selected in. */
+  onSelection: (selection: AppSelection, viewId?: string) => void
+  /** The frame named a selection the page cannot take: nothing is selected, and saved views stay as they were. */
+  onSelectionRefused?: () => void
   onObservation?: (
     observation: SandboxObservation,
   ) => boolean | void | Promise<boolean | void>
@@ -285,19 +291,26 @@ export function NotebookFrame({
   useEffect(() => {
     if (built) onBuilt?.(buildKey)
   }, [built, buildKey, onBuilt])
+  // The handle of the frame shown: a selection belongs to the view it was made in.
+  const viewId = useRef<string>(undefined)
   const host = useMemo(
-    () =>
-      notebookHost(
-        onSelection,
+    () => ({
+      ...notebookHost(
+        undefined,
         onError,
         onStatus,
         lend,
+        onSelectionRefused,
         onObservation,
         onRecordExperiments,
         onListExperiments,
       ),
+      onSelection: (selection: AppSelection) =>
+        onSelection(selection, viewId.current),
+    }),
     [
       onSelection,
+      onSelectionRefused,
       onError,
       onStatus,
       lend,
@@ -319,9 +332,13 @@ export function NotebookFrame({
       // The frame is made before its document loads; it has started once it connects.
       void connection.connected.then(() => onStage?.('mounted'), () => {})
       const unfollow = followTheme(connection)
-      const untrack = documentId ? trackRunningApp(documentId, title, connection) : () => {}
+      const view = documentId
+        ? trackRunningApp(documentId, title, connection)
+        : undefined
+      viewId.current = view?.viewId
       return () => {
-        untrack()
+        if (viewId.current === view?.viewId) viewId.current = undefined
+        view?.untrack()
         unfollow()
       }
     },
@@ -364,6 +381,9 @@ export function NotebookFrame({
   )
 }
 
+/** What was selected, and the open view it was selected in. */
+type Pointed = { selection: AppSelection; viewId?: string }
+
 /**
  * The person's selection in one page of a notebook's frame. A new revision,
  * or a switch between the recorded and the running notebook, builds a new
@@ -371,12 +391,14 @@ export function NotebookFrame({
  * revision's selection to another.
  */
 function usePageSelection(page: unknown) {
-  const [held, setHeld] = useState<{ page: unknown; selection: AppSelection }>()
+  const [held, setHeld] = useState<Pointed & { page: unknown }>()
   const select = useCallback(
-    (selection: AppSelection) => setHeld({ page, selection }),
+    (selection: AppSelection, viewId?: string) =>
+      setHeld({ page, selection, viewId }),
     [page],
   )
-  return [held && held.page === page ? held.selection : undefined, select] as const
+  const clear = useCallback(() => setHeld(undefined), [])
+  return [held && held.page === page ? held : undefined, select, clear] as const
 }
 
 /** How many open views report for each document, so the last to close forgets it. */
@@ -427,10 +449,6 @@ function useOpenViewReport(
     [key, revision, settle, error, unbuilt, advance],
   )
 }
-
-/** Whether the person pointed at something in the notebook. */
-const pointedAt = (selection?: AppSelection) =>
-  Boolean(selection?.entityId || selection?.cellId || selection?.text)
 
 /**
  * What a notebook's frame runs with besides its cells: what its views start
@@ -787,7 +805,7 @@ function NotebookSurface({
   form: 'observable' | 'marimo'
   /** The cells this revision is known to have, which a locator may name. */
   cellIds: ReadonlyArray<string>
-  selection?: AppSelection
+  selection?: Pointed
   status?: ReactNode
   actions?: ReactNode
   pinned?: Pinned
@@ -831,12 +849,15 @@ function NotebookSurface({
                     title: artifact.title,
                     cellIds,
                   },
-                  selection,
+                  selection?.selection,
+                  selection?.viewId,
                 ),
               )
             }
           >
-            {pointedAt(selection) ? 'Ask about selection' : 'Ask about this'}
+            {selection && says(selection.selection)
+              ? 'Ask about selection'
+              : 'Ask about this'}
           </Button>
         )}
         {pinned && (
@@ -913,11 +934,11 @@ export function ObservableNotebookView({
   elsewhere?: boolean
   expand?: () => void
 }) {
-  const [selection, setSelection] = usePageSelection(notebook)
+  const [selection, setSelection, clearSelection] = usePageSelection(notebook)
   const { keep, saved } = run
   const onSelection = useCallback(
-    (next: AppSelection) => {
-      setSelection(next)
+    (next: AppSelection, viewId?: string) => {
+      setSelection(next, viewId)
       keep?.(next)
     },
     [setSelection, keep],
@@ -952,6 +973,7 @@ export function ObservableNotebookView({
           title={notebook.title}
           loading="Starting the notebook…"
           onSelection={onSelection}
+          onSelectionRefused={clearSelection}
           {...(!pinned && artifact.documentId && { documentId: artifact.documentId })}
           presentation={presentation}
           {...report}
@@ -1063,7 +1085,9 @@ export function MarimoNotebookView({
     () => (run && !run.stale ? run.outputs.cells.map((cell) => cell.id) : []),
     [run],
   )
-  const [selection, setSelection] = usePageSelection(running ? fresh : shown)
+  const [selection, setSelection, clearSelection] = usePageSelection(
+    running ? fresh : shown,
+  )
   const execute = host.data?.availability.marimo.execute
   const connected = host.isPending
     ? undefined
@@ -1139,6 +1163,7 @@ export function MarimoNotebookView({
           title={notebook.title}
           loading="Preparing the browser run…"
           onSelection={setSelection}
+          onSelectionRefused={clearSelection}
           presentation={presentation}
         />
       ) : recorded ? (
@@ -1150,6 +1175,7 @@ export function MarimoNotebookView({
           title={notebook.title}
           loading="Opening the recorded outputs…"
           onSelection={setSelection}
+          onSelectionRefused={clearSelection}
           presentation={presentation}
         />
       ) : null}

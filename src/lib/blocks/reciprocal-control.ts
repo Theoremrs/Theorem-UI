@@ -8,6 +8,8 @@ export type ReciprocalActorKind = 'agent' | 'deterministic_program'
 export interface ReciprocalControlReceipt {
   id: string
   documentId: string
+  /** The open view the action was made in: an undo reaches that view or nothing. */
+  viewId?: string
   actorKind: ReciprocalActorKind
   actorLabel: string
   action: string

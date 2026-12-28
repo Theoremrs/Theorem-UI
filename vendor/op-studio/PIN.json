@@ -1,0 +1,35 @@
+{
+  "schema": "theorem.op-studio-pin/1",
+  "opStudio": {
+    "repository": "https://github.com/ZSeven-W/op-studio",
+    "release": "v0.10.1",
+    "commit": "c2bf64bcc2d76df2369aa06788f21b059d1dfd72",
+    "licence": "MIT"
+  },
+  "jian": {
+    "path": "vendor/jian",
+    "commit": "b1cc798d614f11d62c60bd2021dce0ca12f7dfde",
+    "licence": "MIT"
+  },
+  "build": {
+    "package": "op-host-web",
+    "features": [
+      "portable-editor"
+    ],
+    "target": "wasm32-unknown-unknown",
+    "rust": "1.96.1",
+    "wasmBindgen": "0.2.117"
+  },
+  "assets": [
+    "fonts/Inter-VF.ttf",
+    "fonts/Roboto-Regular.ttf",
+    "iconify-catalog-core.json"
+  ],
+  "patches": [
+    {
+      "to": "the built module, by op-studio/build.sh",
+      "what": "mount_portable's own options say locale=en-US where they said locale=zh-CN",
+      "upstream": "a locale argument for mount_portable, or the frame's language"
+    }
+  ]
+}

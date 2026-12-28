@@ -175,6 +175,22 @@ export default { init }
   },
 }
 
+// The design canvas's editor (17 MiB of wasm, with its fonts) is only ever opened in a
+// frame of the browser's, from the files lib/studio/canvas-files.ts names. The server keeps
+// the names, which say this build has it, and none of the bytes.
+const designCanvasServerStub: Plugin = {
+  name: 'theorem:design-canvas-server-stub',
+  enforce: 'pre',
+  applyToEnvironment: (environment) => environment.name !== 'client',
+  resolveId(id) {
+    // Named from where the glob is written, so relative.
+    if (/\/op-studio-wasm\//.test(id)) return '\0theorem:design-canvas-file'
+  },
+  load(id) {
+    if (id === '\0theorem:design-canvas-file') return `export default ''\n`
+  },
+}
+
 // SceneryStack's kite/paper dependency calls canvas.getContext('2d') at import
 // time, which fails in SSR/Worker environments. Client bundles and authored Apps
 // always receive the real pinned scenerystack@3.0.0 package.
@@ -533,6 +549,7 @@ const config = defineConfig({
     rustyredServerStub,
     esbuildServerStub,
     rapierServerStub,
+    designCanvasServerStub,
     sceneryServerStub,
     siftServerStub,
     outputFrameServerStub,
@@ -626,11 +643,16 @@ const config = defineConfig({
         ...(cloudflare && {
           // Native requests must not boot the SSR router. The exact
           // dictation and terminal upgrade handlers below take precedence.
+          '/api/apps/v1/**': { handler: './src/server/api-proxy.ts' },
+          '/api/capabilities/v1/**': { handler: './src/server/api-proxy.ts' },
           '/api/documents/v2/**': { handler: './src/server/api-proxy.ts' },
           '/api/chat/v1/**': { handler: './src/server/api-proxy.ts' },
           '/api/environment/v1/**': { handler: './src/server/api-proxy.ts' },
           '/api/files/v1/**': { handler: './src/server/api-proxy.ts' },
+          '/api/media/v1/**': { handler: './src/server/api-proxy.ts' },
+          '/api/pages/v1/**': { handler: './src/server/api-proxy.ts' },
           '/api/project-files/v1/**': { handler: './src/server/api-proxy.ts' },
+          '/api/spaces/v1/**': { handler: './src/server/api-proxy.ts' },
           '/api/publish/v1/**': { handler: './src/server/publish-nitro.ts' },
           '/api/releases/v1/status': {
             handler: './src/server/release-status.ts',

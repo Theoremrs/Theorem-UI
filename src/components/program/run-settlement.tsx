@@ -12,7 +12,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { programKeys, resolveProgramEffect } from '@/lib/program/api'
 import type { CancelAnswer, EffectResolution } from '@/lib/program/api'
-import { isLiveRun } from '@/lib/program/media-contracts'
+import { isLiveRun, isOpenEffect } from '@/lib/program/media-contracts'
 import type {
   ProgramEffect,
   RunResult,
@@ -55,14 +55,6 @@ function refusal(error: unknown) {
   return (code && REFUSALS[code]) || error
 }
 
-/** Whether the request, or what it cost, is still unknown. */
-function isOpen(effect: ProgramEffect, running: boolean) {
-  if (effect.state === 'effect_unknown') return true
-  // Under way while the run is; left behind if the run died with it.
-  if (effect.state === 'dispatch_recorded') return !running
-  return effect.state === 'acknowledged' && effect.actualCostMicroUsd === null
-}
-
 const settledWords = (effect: ProgramEffect) =>
   effect.resolution?.resolution === 'not_carried_out'
     ? 'recorded as not carried out; nothing was charged.'
@@ -71,9 +63,11 @@ const settledWords = (effect: ProgramEffect) =>
 function OpenEffect({
   runId,
   effect,
+  onResolved,
 }: {
   runId: string
   effect: ProgramEffect
+  onResolved?: () => void
 }) {
   const client = useQueryClient()
   const [charged, setCharged] = useState<number | null>(null)
@@ -85,6 +79,7 @@ function OpenEffect({
     onSettled: () => {
       void client.invalidateQueries({ queryKey: programKeys.result(runId) })
       void client.invalidateQueries({ queryKey: programKeys.grants() })
+      onResolved?.()
     },
   })
   return (
@@ -206,13 +201,16 @@ function ResumeRun({ resume }: { resume: () => Promise<unknown> }) {
 export function RunSettlement({
   result,
   onResume,
+  onResolved,
 }: {
   result: RunResult
   /** Asks Theorem to resume the run, and follows it. */
   onResume: () => Promise<unknown>
+  /** Notifies callers that manage settlement state outside React Query. */
+  onResolved?: () => void
 }) {
   const running = isLiveRun(result.status)
-  const open = result.effects.filter((effect) => isOpen(effect, running))
+  const open = result.effects.filter((effect) => isOpenEffect(effect, running))
   const settled = result.effects.filter((effect) => effect.resolution)
   const interrupted = result.status === 'interrupted'
   const decided = result.settlement?.code === 'effect_resolved'
@@ -228,6 +226,7 @@ export function RunSettlement({
               key={effect.effectId}
               runId={result.run_id}
               effect={effect}
+              onResolved={onResolved}
             />
           ))}
         </ul>

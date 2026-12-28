@@ -65,15 +65,16 @@ async function authorizeAndRun(client: QueryClient) {
   if (!program) return
   // Authorization waits on Theorem; a graph closed meanwhile does not run.
   const still = sameDocument()
+  const options = openRunOptions()
   try {
-    let authorization = await programAuthorization(program)
+    let authorization = await programAuthorization(program, options)
     if (!authorization) {
-      await requestApproval(program)
+      await requestApproval(program, options)
       // Within a grant, filing the request is what authorizes the run.
-      authorization = await programAuthorization(program)
+      authorization = await programAuthorization(program, options)
     }
     if (!still()) return
-    if (authorization) await startProgramRun(openRunOptions(), authorization)
+    if (authorization) await startProgramRun(options, authorization)
     else setRunFailure('This program needs your approval before it runs.')
   } catch (failure) {
     if (still()) setRunFailure(describeError(failure))
@@ -81,6 +82,37 @@ async function authorizeAndRun(client: QueryClient) {
   // A run spends its approval or a grant's allowance, so both read fresh after it.
   void client.invalidateQueries({ queryKey: programKeys.approvals(contentId) })
   void client.invalidateQueries({ queryKey: programKeys.grants() })
+}
+
+/**
+ * The one way this surface starts a run, whichever control asks. Keyed in the client's
+ * cache, so the lock holds from the first press through authorization and startup, and
+ * outlives a panel being put away.
+ */
+export function useStartRun() {
+  const client = useQueryClient()
+  const run = useProgramDoc((doc) => doc.run)
+  const program = useProgramDoc((doc) => doc.program)
+  const operations = useOperations()
+  const { mutate } = useMutation({
+    mutationKey: programKeys.run(),
+    mutationFn: () => authorizeAndRun(client),
+  })
+  const starting = useIsMutating({ mutationKey: programKeys.run() }) > 0
+  const busy = Boolean(run?.active) || starting
+  const blocked = program ? blockedNodes(program, operations) : []
+  const unapproved = program ? needsApproval(program, operations) : false
+  return {
+    busy,
+    blocked,
+    unapproved,
+    /** Nothing may start one now: one is going, or the graph cannot run as it is. */
+    held: busy || blocked.length > 0 || unapproved,
+    start: () => {
+      if (client.isMutating({ mutationKey: programKeys.run() }) > 0) return
+      mutate()
+    },
+  }
 }
 
 function Parked({ park }: { park: ProgramRunPark }) {
@@ -124,23 +156,13 @@ export function RunRail() {
   const lastReceipt = useProgramDoc((doc) => doc.receipt)
   const select = useProgramDoc((doc) => doc.select)
   const run = useProgramDoc((doc) => doc.run)
-  const client = useQueryClient()
-  // Keyed in the client's cache, so the lock holds from the first click through
-  // authorization and startup, and outlives this tab being switched away.
-  const start = useMutation({
-    mutationKey: programKeys.run(),
-    mutationFn: () => authorizeAndRun(client),
-  })
-  const starting = useIsMutating({ mutationKey: programKeys.run() }) > 0
-  const busy = run?.active || starting
+  const { busy, blocked, unapproved, held, start } = useStartRun()
   const program = useProgramDoc((doc) => doc.program)
   const contentId = useProgramDoc((doc) => doc.contentId)
   const edited = useProgramDoc(
     (doc) => doc.definitionRevision !== doc.savedDefinition,
   )
   const operations = useOperations()
-  const blocked = program ? blockedNodes(program, operations) : []
-  const unapproved = program ? needsApproval(program, operations) : false
   const external = program ? externalNodes(program, operations) : []
   const cancel = useMutation({ mutationFn: cancelRun })
   // The canvas keeps the previous success during a rerun. Until the new run
@@ -180,12 +202,8 @@ export function RunRail() {
       <Section title="Run">
         <Button
           size="sm"
-          disabled={busy || blocked.length > 0 || unapproved}
-          onClick={() => {
-            if (client.isMutating({ mutationKey: programKeys.run() }) > 0)
-              return
-            start.mutate()
-          }}
+          disabled={held}
+          onClick={start}
         >
           <Icon.Play />
           {busy ? 'Running' : 'Run program'}

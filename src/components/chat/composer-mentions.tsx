@@ -28,6 +28,9 @@ import type { ObjectType, RecordRow } from '@/components/records/contract'
 import { recordItemId, recordTitle } from '@/components/records/model'
 import { useDataModel } from '@/components/records/queries'
 import { create } from 'zustand'
+import { usePicks } from '@/lib/studio/picks'
+import { unescaped } from './composer-directive-text'
+import { picksIn, withPicks } from './composer-picks'
 import { referenceKey, useComposerReferences } from './composer-references'
 import type { ComposerReference } from './composer-references'
 
@@ -251,9 +254,6 @@ export function switchMentionConversation(from: string, to: string) {
   useMentionCites.setState({ byKey: back })
 }
 
-/** The editor keeps Markdown, which escapes punctuation such as `_` in a title. */
-const unescaped = (text: string) => text.replace(/\\([!-/:-@[-`{-~])/gu, '$1')
-
 const WORD = /[\p{L}\p{N}_]/u
 
 /**
@@ -366,6 +366,36 @@ function useMentionCitesFollowText() {
   }, [text, conversation])
 }
 
+/**
+ * Keeps what the message points at in step with its words: the same picks, in
+ * the order it names them, numbered so. A send clears the text and says so a
+ * microtask later, so an empty composer waits a tick to learn which it was: the
+ * turn reads its references later still, once a new conversation is made.
+ */
+function usePicksFollowText() {
+  const text = useAuiState((state) => state.composer.text)
+  const byId = usePicks((state) => state.byId)
+  const sent = useRef<ReadonlySet<string>>(new Set())
+  useAuiEvent('composer.send', () => {
+    sent.current = new Set(usePicks.getState().named)
+  })
+  useEffect(() => {
+    const follow = () => {
+      const picks = picksIn(text, byId)
+      const named = picks.map(({ id }) => id)
+      if (named.join() !== usePicks.getState().named.join())
+        usePicks.setState({ named })
+      useComposerReferences.getState().arrange((held) => withPicks(held, picks, sent.current))
+    }
+    if (text.trim()) {
+      follow()
+      return
+    }
+    const timer = setTimeout(follow)
+    return () => clearTimeout(timer)
+  }, [text, byId])
+}
+
 const DIRECTIVE = { formatter: MENTION_FORMATTER, onInserted: citeMention }
 
 /**
@@ -378,6 +408,7 @@ const DIRECTIVE = { formatter: MENTION_FORMATTER, onInserted: citeMention }
  */
 export function ComposerMentionTrigger() {
   useMentionCitesFollowText()
+  usePicksFollowText()
   const [query, setQuery] = useState<string | undefined>(undefined)
   // The note is shown only while the list is open, so a query means open.
   const open = query !== undefined

@@ -95,6 +95,7 @@ import { hasTheoremError } from '@/lib/theorem/message-history'
 
 import { ComposerToolTrigger } from '@/components/chat/composer-tools'
 import { RecentArtifacts } from '@/components/chat/recent-artifacts'
+import { holdSentPicks, useSentPicks } from '@/components/chat/sent-picks'
 import { UserMarkdown } from '@/components/chat/user-markdown'
 import { ChatCollapsibleMessage } from '@/components/coss/chat/chat-collapsible-message'
 import {
@@ -1305,6 +1306,7 @@ const UserTextPart: TextMessagePartComponent = (part) => {
     ),
   )
   const text = answered ? answerBody(part.text) : part.text
+  const picks = useSentPicks(useAuiState((s) => s.message))
   if (!text) return null
   return (
     <ChatCollapsibleMessage
@@ -1312,7 +1314,7 @@ const UserTextPart: TextMessagePartComponent = (part) => {
       side="outgoing"
       showMoreLabel="Show more"
       showLessLabel="Show less"
-      renderText={(shown) => <UserMarkdown text={shown} />}
+      renderText={(shown) => <UserMarkdown text={shown} picks={picks} />}
     />
   )
 }
@@ -1338,7 +1340,10 @@ const UserActionBar: FC = () => {
 const EditComposer: FC = () => {
   const surface = useComposerSurface()
   const rootRef = useRef<HTMLFormElement>(null)
+  const aui = useAui()
   useLiquidGlass(rootRef, surface === 'liquid' || surface === 'glass')
+  // Before the editor reads the words, so what they point at is still a chip.
+  useLayoutEffect(() => holdSentPicks(aui.message().getState()), [aui])
   return (
     // No content-visibility here, unlike the message rows: its paint
     // containment would clip the composer's shadow and glow, and only the

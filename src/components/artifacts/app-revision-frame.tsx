@@ -28,7 +28,7 @@ import type { AppSelection } from '@/lib/blocks/sandbox/protocol'
 import { documentAppDatabases } from '@/lib/blocks/app-db'
 import { pinnedAppHost, pinnedAppState } from '@/lib/blocks/document-app'
 import { followTheme, hostedAppDocument } from '@/lib/blocks/hosted-app'
-import { trackRunningApp } from '@/lib/blocks/running-apps'
+import { createViewHandle } from '@/lib/blocks/running-apps'
 import { useSnapshot } from '@/lib/blocks/snapshots'
 import { appDocumentFor } from '@/lib/theorem/apps'
 import { describeError } from '@/lib/theorem/client'
@@ -130,7 +130,8 @@ export function PinnedAppFrame({
 }: {
   artifact: TheoremArtifact
   interactive: boolean
-  onSelection?: (selection: AppSelection) => void
+  /** What was selected, and the open view it was selected in. */
+  onSelection?: (selection: AppSelection, viewId?: string) => void
   onActivated?: (receipt: VisibleActivationReceipt) => void
   onStandbyFailed?: (failure: StandbyFailure) => void
   onSwapStatus?: (status: SwapStatusSnapshot) => void
@@ -169,6 +170,8 @@ export function PinnedAppFrame({
     [documentId, declarations],
   )
   useEffect(() => () => databases.dispose(), [databases])
+  // The handle of the frame shown: a selection belongs to the view it was made in.
+  const [view] = useState(createViewHandle)
   const host = useMemo(
     () =>
       state &&
@@ -183,7 +186,9 @@ export function PinnedAppFrame({
             contentDigest: page.contentDigest,
           },
         ),
-        onSelection,
+        onSelection: (selection: AppSelection) =>
+          onSelection?.(selection, view.current()),
+        onSelectionRefused: () => onSelection?.({ text: '' }, view.current()),
       },
     [
       artifact.content,
@@ -196,8 +201,10 @@ export function PinnedAppFrame({
       state,
       databases,
       onSelection,
+      view,
     ],
   )
+  const position = String(artifact.documentPosition ?? artifact.revision)
   const [connection, setConnection] = useState<FrameConnection | null>(null)
   const onConnection = useCallback((conn: FrameConnection) => {
     const unfollow = followTheme(conn)
@@ -209,8 +216,11 @@ export function PinnedAppFrame({
   }, [])
   useEffect(() => {
     if (!interactive || !connection) return
-    return trackRunningApp(documentId, artifact.title, connection)
-  }, [interactive, connection, documentId, artifact.title])
+    return view.track(documentId, artifact.title, connection, {
+      revision: position,
+      pinned: true,
+    })
+  }, [view, interactive, connection, documentId, artifact.title, position])
   const readinessPolicy = useMemo(
     () => detectExplicitReadinessPolicy(artifact.content),
     [artifact.content],

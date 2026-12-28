@@ -30,6 +30,9 @@ import { describeError } from '@/lib/theorem/client'
 import { useCodeMirrorTheme } from '@/lib/codemirror-theme'
 import { isMissingTool } from '@/lib/theorem/native'
 
+/** The message box lies over the end of a side panel: room to scroll the last of it clear. */
+export const UnderMessageBox = () => <div aria-hidden className="h-56 shrink-0" />
+
 /** One titled part of a panel. It folds, so a long panel stays navigable. */
 export function Section({
   title,

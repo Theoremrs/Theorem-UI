@@ -17,6 +17,8 @@ import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 import type { OpenCanvasTools } from '@/lib/patch/open-canvas'
 import { heldField } from '@/lib/patch/role'
 import type { PatchStore } from '@/lib/patch/store'
+import { useChromeLayout } from '@/lib/studio/chrome'
+import { useStudioPart } from '@/lib/studio/settings'
 import { canvasMark, doesWork, nodeLook, runTargets } from './node-state'
 import type { Mark } from './node-state'
 
@@ -94,6 +96,8 @@ export function CanvasContextHeader({
     (views) => views.views[viewId]?.outlineMode === true,
   )
   const [sharing, setSharing] = useState(false)
+  const arranged = useStudioPart('graph')
+  const panel = useChromeLayout((layout) => layout.patch)
 
   if (!patchId) return null
   const [inputs, transformers, wires] = counts.split(',')
@@ -148,6 +152,18 @@ export function CanvasContextHeader({
             title: 'Read the canvas as a plain list of its nodes.',
             onAct: () =>
               useScopedCanvasViews.getState().setOutlineMode(viewId, !asList),
+          } satisfies ContextLink,
+        ]
+      : []),
+    ...(arranged
+      ? [
+          {
+            label: 'My own panel',
+            Mark: Icon.Panels,
+            value: panel ? 'On' : 'Off',
+            pressed: panel,
+            title: 'Keep commands and the chosen node beside the canvas, in your own order.',
+            onAct: () => useChromeLayout.setState({ patch: !panel }),
           } satisfies ContextLink,
         ]
       : []),

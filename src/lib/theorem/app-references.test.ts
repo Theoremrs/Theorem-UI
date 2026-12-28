@@ -144,6 +144,76 @@ test('a notebook selection names the App revision and the cell, point or entity 
   expect(whole.excerpt).toBeUndefined()
 })
 
+// S16. A canvas, a chart or a graph names its selection with `theorem.select`:
+// ids and state, with no text and no element the page's DOM can name.
+const named = (over: Record<string, unknown> = {}) => ({
+  text: '',
+  entityLabel: 'Ridge 7',
+  ids: ['ridge-7', 'ridge-9'],
+  state: { brush: { from: 0.2, to: 0.6 } },
+  ...over,
+})
+
+test('a view’s own selection by ids and state reaches the live reference at the revision it was made in', async () => {
+  const store = await appDocumentFixture()
+  const snapshot = await new AppDocument('app-document', store.api, store.change).load()
+  for (const selection of [named(), named({ state: undefined }), named({ ids: undefined })]) {
+    const reference = appContextReference(
+      { ...snapshot, revision: { position: 4, contentDigest: 'later' } },
+      { source: snapshot.html, revision: snapshot.revision, selection },
+    )
+    expect(reference.label).toBe('Comparison: Ridge 7')
+    expect(reference.location.revision).toBe('1')
+    expect(JSON.parse(reference.excerpt!).selection).toEqual(
+      JSON.parse(JSON.stringify(selection)),
+    )
+  }
+})
+
+test('a view’s own selection reaches the pinned and the notebook reference', () => {
+  const pinned = pinnedAppReference(
+    { documentId: 'app-document', title: 'Dunescape', position: 1 },
+    named(),
+  )
+  expect(pinned.label).toBe('Dunescape (revision 1): Ridge 7')
+  expect(pinned.location.revision).toBe('1')
+  expect(JSON.parse(pinned.excerpt!).selection.ids).toEqual(['ridge-7', 'ridge-9'])
+  const notebook = notebookReference(
+    { documentId: 'doc', position: 3, title: 'Terrain', cellIds: [] },
+    named(),
+  )
+  expect(JSON.parse(notebook.excerpt!).selection.state).toEqual({
+    brush: { from: 0.2, to: 0.6 },
+  })
+})
+
+test('a label with no usable id and no state names nothing', () => {
+  const empty = [
+    named({ ids: undefined, state: undefined }),
+    named({ ids: [], state: {} }),
+    named({ ids: ['', '   '], state: undefined }),
+    named({ ids: undefined, state: { note: 'x'.repeat(9_000) } }),
+  ]
+  for (const selection of empty)
+    expect(
+      pinnedAppReference({ documentId: 'd', title: 'T', position: 1 }, selection).excerpt,
+    ).toBeUndefined()
+})
+
+test('a selection of more records than a reference holds says how many it left out', () => {
+  const ids = Array.from({ length: 200 }, (_, i) => `record-${i}`.padEnd(120, '0'))
+  const reference = pinnedAppReference(
+    { documentId: 'd', title: 'T', position: 1 },
+    named({ ids }),
+    'view-1',
+  )
+  expect(new TextEncoder().encode(JSON.stringify(reference)).length).toBeLessThanOrEqual(8192)
+  const said = JSON.parse(reference.excerpt!)
+  expect(said.selection.ids.length + said.idsOmitted).toBe(200)
+  expect(said.selection.ids).toEqual(ids.slice(0, said.selection.ids.length))
+  expect(said.view).toEqual({ viewId: 'view-1' })
+})
+
 test('selection with ids or non-empty state is recognized as meaningful context', async () => {
   const store = await appDocumentFixture()
   const app = new AppDocument('app-document', store.api, store.change)

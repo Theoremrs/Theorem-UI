@@ -40,7 +40,7 @@ import { traceFrameError } from '@/lib/blocks/app-trace'
 import { documentAppHost, useDocumentReplica } from '@/lib/blocks/document-app'
 import * as hostedApp from '@/lib/blocks/hosted-app'
 import { useReciprocalControl } from '@/lib/blocks/reciprocal-control'
-import { runningApp, trackRunningApp } from '@/lib/blocks/running-apps'
+import { createViewHandle, resolveView } from '@/lib/blocks/running-apps'
 import type { AppDossier } from '@/lib/blocks/bridge'
 import { call } from '@/lib/blocks/sandbox/protocol'
 import type {
@@ -453,17 +453,22 @@ function AppPreview({
   useEffect(() => {
     start.current = onStart
   })
+  // The handle of the frame now shown: what is selected in it is this view's.
+  const [view] = useState(createViewHandle)
+  const shownRevision = shown && String(shown.snapshot.revision.position)
   const connected = useCallback(
     (connection: Parameters<typeof hostedApp.followTheme>[0]) => {
       start.current?.()
       const unfollow = hostedApp.followTheme(connection)
-      const untrack = trackRunningApp(app.documentId, snapshot.title, connection)
+      const untrack = view.track(app.documentId, snapshot.title, connection, {
+        revision: shownRevision,
+      })
       return () => {
         untrack()
         unfollow()
       }
     },
-    [app.documentId, snapshot.title],
+    [view, app.documentId, snapshot.title, shownRevision],
   )
   const [thrown, setThrown] = useState<{
     src: string
@@ -523,15 +528,18 @@ function AppPreview({
             shownHtml,
             app.getSnapshot(),
             selection,
+            view.current(),
           )
           onSelection(context)
         },
+        onSelectionRefused: () => onSelection(undefined),
         ...(onObservation ? { onObservation } : {}),
         ...(onRecordExperiments ? { onRecordExperiments } : {}),
         ...(onListExperiments ? { onListExperiments } : {}),
       },
     [
       app,
+      view,
       shownHtml,
       declarations,
       state,
@@ -1372,11 +1380,16 @@ export function DocumentAppView({
 
   const handleUndoReciprocalControl = useCallback(() => {
     if (!reciprocalReceipt) return
-    const rpc = runningApp(app.documentId)
-    if (!rpc) {
+    // The view the change was made in, never another frame of the same App.
+    const reached = resolveView({
+      documentId: app.documentId,
+      viewId: reciprocalReceipt.viewId,
+    })
+    if (!reached.ok) {
       useReciprocalControl.getState().clearReceipt(app.documentId)
       return
     }
+    const { rpc } = reached
     setUndoingReciprocal(true)
     void attempt(async () => {
       try {

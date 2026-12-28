@@ -49,8 +49,13 @@ import { cn } from '@/lib/utils'
 import { codeSurfaceOf } from './composer-code-block'
 import { fenceLine, pastedCode } from './composer-code-mirror'
 import type { PastedCode } from './composer-code-mirror'
+import { composerDirectives } from './composer-directive-text'
 import { caretOffsets, setCaretOffset } from './composer-dom'
-import { COMPOSER_INSERT, COMPOSER_PASTE } from './composer-events'
+import {
+  COMPOSER_INSERT,
+  COMPOSER_PASTE,
+  COMPOSER_REMOVE_PICK,
+} from './composer-events'
 import {
   ComposerDraft,
   applyDraftOperations,
@@ -69,7 +74,11 @@ import { isLongPaste, pastedTextFile, takesPastedText } from './pasted-text'
 /** The draft's registration: the roster as this build captured it. */
 const registration = (): BlockRegistration => capturedRegistration()
 
-export { COMPOSER_INSERT, COMPOSER_PASTE } from './composer-events'
+export {
+  COMPOSER_INSERT,
+  COMPOSER_PASTE,
+  COMPOSER_REMOVE_PICK,
+} from './composer-events'
 
 /** What the composer's editor needs from the composer around it. */
 export interface ComposerEngineProps {
@@ -592,6 +601,49 @@ export function ComposerEngine({
       // text went in, not where it was: it goes there.
       focusBlock(write(text), 'end')
     }
+    const removePick = (event: Event) => {
+      const draft = draftRef.current
+      if (draft === null || live.current.isDisabled) return
+      const detail = (event as CustomEvent<string>).detail
+      if (!detail) return
+      bridgeRef.current?.flush()
+      const ops: DraftOperation[] = []
+      let touched: string | undefined
+      for (const block of draft.blocks()) {
+        if (block.kind === 'code') continue
+        const text = blockText(draft.session, block.id)
+        const named = composerDirectives(text).filter(
+          ({ type, id }) => type === 'pick' && id === detail,
+        )
+        // From the end of each block, so earlier offsets stay valid.
+        for (const { from, to } of named.toReversed()) {
+          ops.push({
+            type: 'text',
+            block: block.id,
+            index: from,
+            remove: to - from,
+            insert: '',
+          })
+          touched = block.id
+        }
+      }
+      if (!ops.length) return
+      event.preventDefault()
+      applyDraftOperations(
+        draft.session,
+        draft.capabilities,
+        ops,
+        `composer:remove-pick:${detail}`,
+      )
+      if (touched !== undefined) {
+        focusBlock(
+          holder.current?.querySelector<HTMLElement>(
+            `[data-block-id="${touched}"]`,
+          ) ?? null,
+          'end',
+        )
+      }
+    }
     // The caret the `/` and `@` menus are placed by is read once the keystroke's
     // own work is done. A text edit is the binding's model write, and the caret
     // that belongs to it is restored one microtask later (see `afterInput`); this
@@ -600,10 +652,12 @@ export function ComposerEngine({
     const placed = () => queueMicrotask(() => callbacks.current.place())
     wrapper.addEventListener(COMPOSER_INSERT, insert)
     wrapper.addEventListener(COMPOSER_PASTE, paste)
+    wrapper.addEventListener(COMPOSER_REMOVE_PICK, removePick)
     wrapper.addEventListener('beforeinput', placed)
     return () => {
       wrapper.removeEventListener(COMPOSER_INSERT, insert)
       wrapper.removeEventListener(COMPOSER_PASTE, paste)
+      wrapper.removeEventListener(COMPOSER_REMOVE_PICK, removePick)
       wrapper.removeEventListener('beforeinput', placed)
     }
   }, [])

@@ -114,6 +114,7 @@ let latestCsrfToken: string | undefined
 let forgetsOnLeave = false
 let bootstrapGeneration = 0
 let authoritativeBootstrap: Theorem.Bootstrap | undefined
+let hasVerifiedSessionOwner = false
 
 type SessionOwner = Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'> & {
   /**
@@ -154,6 +155,8 @@ export function cachedCsrfToken(): string | undefined {
 export function resetSessionBootstrap(): void {
   bootstrapGeneration++
   authoritativeBootstrap = undefined
+  // Nothing verified the owner of the session that is gone, so a failed read after this is nobody's.
+  hasVerifiedSessionOwner = false
   bootstrapPromise = undefined
   latestCsrfToken = undefined
 }
@@ -175,6 +178,10 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
   forgetSessionOnLeave()
   if (force || !bootstrapPromise) {
     const generation = ++bootstrapGeneration
+    const hadVerifiedOwner =
+      hasVerifiedSessionOwner ||
+      (authoritativeBootstrap !== undefined &&
+        sessionOwner(authoritativeBootstrap) !== null)
     authoritativeBootstrap = undefined
     bootstrapPromise = Promise.resolve()
       .then(() => theorem().session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 }))
@@ -182,7 +189,9 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
         if (generation === bootstrapGeneration) {
           authoritativeBootstrap = session
           latestCsrfToken = session.csrfToken
-          publishSessionOwner(sessionOwner(session))
+          const owner = sessionOwner(session)
+          hasVerifiedSessionOwner = owner !== null
+          publishSessionOwner(owner)
         }
         return session
       })
@@ -190,7 +199,10 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
         if (generation === bootstrapGeneration) {
           bootstrapPromise = undefined
           latestCsrfToken = undefined
-          publishSessionOwner(null)
+          if (!hadVerifiedOwner || hasStatus(error, 401, 403)) {
+            hasVerifiedSessionOwner = false
+            publishSessionOwner(null)
+          }
         }
         throw error
       })

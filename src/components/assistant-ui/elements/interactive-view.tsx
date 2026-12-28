@@ -288,6 +288,12 @@ export function InteractiveView(props: InteractiveViewProps) {
     [revision, select, instance, touch, messageId, id, threadId, title],
   )
 
+  // A selection the page could not take leaves nothing to ask about.
+  const clearSelection = useCallback(
+    () => onSelection({ text: '' }),
+    [onSelection],
+  )
+
   // A failure belongs to the revision that raised it: a revised view starts clear.
   const [failed, setFailed] = useState<{ revision: string; error: FrameError }>()
   const failure = failed?.revision === revision ? failed.error : undefined
@@ -387,6 +393,7 @@ export function InteractiveView(props: InteractiveViewProps) {
             title={title}
             loading="Starting the view…"
             onSelection={onSelection}
+            onSelectionRefused={clearSelection}
             onObservation={onObservation}
             onRecordExperiments={onRecordExperiments}
             onListExperiments={onListExperiments}

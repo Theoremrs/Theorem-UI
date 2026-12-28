@@ -189,6 +189,14 @@ const listening = (server) =>
     server.listen(0, '127.0.0.1', () => done(server.address().port)),
   )
 
+/** Whatever already listens on a port would be taken for this script's own, and driven as if it were. */
+const mustBeFree = (port, what) =>
+  new Promise((free, taken) => {
+    const trying = createServer()
+    trying.once('error', () => taken(new Error(`port ${port} for the ${what} is in use by something else; name another`)))
+    trying.listen(port, '127.0.0.1', () => trying.close(free))
+  })
+
 /**
  * Only the stand-in image provider and the refusing proxy, for a script that runs its own
  * engine: the addresses they listen on, and `stop`. `provider` and `turnedAway` tell what reached them.
@@ -223,8 +231,9 @@ export async function startStandIns() {
  * the name the stand-ins are reached by. With `live` the engine is given a real provider
  * instead of the stand-ins: `live.env` goes to the engine and to no other process, and
  * `live.chat` is the catalog row (and `live.chatModel` its `provider/model`) it chats with.
+ * `engine` is more of the engine's own settings, such as where a native worker is.
  */
-export async function startStack({ name, serverPort, uiPort, chat, outbound }) {
+export async function startStack({ name, serverPort, uiPort, chat, outbound, engine }) {
   const say = console.log
   const label = chat
     ? 'stand-in provider and chat model |'
@@ -236,6 +245,8 @@ export async function startStack({ name, serverPort, uiPort, chat, outbound }) {
     process.env.THEOREM_SERVER ?? '../demo/rustyred-thg-server-8fd304e0',
   )
   process.env.UI_ORIGIN = `http://127.0.0.1:${UI_PORT}`
+  await mustBeFree(SERVER_PORT, 'engine')
+  await mustBeFree(UI_PORT, 'UI')
   const [providerPort, chatPort, proxyPort] = await Promise.all(
     [listener, chatListener, proxy].map(listening),
   )
@@ -297,6 +308,7 @@ export async function startStack({ name, serverPort, uiPort, chat, outbound }) {
     HTTP_PROXY: proxyUrl,
     NO_PROXY: outbound?.noProxy ?? '127.0.0.1,localhost',
     ...live?.env,
+    ...engine,
   }
   // A chat model the deployment points at its own address: a user catalog row, pinned.
   if (chat) {
@@ -337,34 +349,46 @@ export async function startStack({ name, serverPort, uiPort, chat, outbound }) {
     return server
   }
   let server = await startServer()
-  start(
-    'ui',
-    process.execPath,
-    [
-      'node_modules/vite/bin/vite.js',
-      'dev',
-      '--host',
-      '127.0.0.1',
-      '--port',
-      String(UI_PORT),
-      '--strictPort',
-    ],
-    {
-      PATH: process.env.PATH,
-      HOME: join(home, 'ui-home'),
-      TMPDIR: join(home, 'tmp'),
-      THEOREM_API_URL: `http://127.0.0.1:${SERVER_PORT}`,
-      THEOREM_API_TOKEN: token,
-    },
-  )
+  const uiEnv = {
+    PATH: process.env.PATH,
+    HOME: join(home, 'ui-home'),
+    TMPDIR: join(home, 'tmp'),
+    THEOREM_API_URL: `http://127.0.0.1:${SERVER_PORT}`,
+    THEOREM_API_TOKEN: token,
+  }
+  const startBuilt = (part, built, port) =>
+    start(part, 'bun', ['run', join(built, 'server/index.mjs')], {
+      ...uiEnv,
+      HOST: '127.0.0.1',
+      PORT: String(port),
+      NITRO_HOST: '127.0.0.1',
+      NITRO_PORT: String(port),
+    })
+  // UI_BUILT is a build's `.output`: what is shipped, and no module compiled while a check waits.
+  if (process.env.UI_BUILT) startBuilt('ui', process.env.UI_BUILT, UI_PORT)
+  else
+    start(
+      'ui',
+      process.execPath,
+      ['node_modules/vite/bin/vite.js', 'dev', '--host', '127.0.0.1', '--port', String(UI_PORT), '--strictPort'],
+      uiEnv,
+    )
   await answering(`${process.env.UI_ORIGIN}/`)
+  // UI_BESIDE is another build on the next port, over the same engine and data, to be compared with this one.
+  if (process.env.UI_BESIDE) {
+    await mustBeFree(UI_PORT + 1, 'UI beside it')
+    startBuilt('ui-beside', process.env.UI_BESIDE, UI_PORT + 1)
+    await answering(`http://127.0.0.1:${UI_PORT + 1}/`)
+  }
 
   return {
     /** Where the engine's and the UI's logs are kept. */
     home,
     /** Kills the engine where it stands, as a crash would; its data stays. */
     killServer: () => server.kill('SIGKILL'),
-    async startServer() {
+    /** Starts the engine again on the same data, with `more` of its own settings changed. */
+    async startServer(more) {
+      Object.assign(serverEnv, more)
       server = await startServer()
     },
     /** The script reached its end: a clean exit may drop the throwaway data. */

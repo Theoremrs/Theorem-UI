@@ -26,6 +26,7 @@ import {
   call,
   serve,
 } from './sandbox/protocol'
+import { selectionProblem } from './sandbox/view-selection'
 import type {
   ArtifactObservation,
   ArtifactResolution,
@@ -146,6 +147,12 @@ export interface BridgeHost {
   /** `fills`: the page is laid out by its viewport, so the page chooses its height. */
   onResize?: (height: number, fills?: boolean) => void
   onSelection?: (selection: AppSelection) => void
+  /**
+   * The frame named a selection the page cannot take, such as an empty id.
+   * What was selected before is no longer what the person has selected, so it
+   * is not to be asked about; the frame is told why.
+   */
+  onSelectionRefused?: () => void
   /** The frame emitted an environment observation (parameter change, finding, constraint violation). */
   onObservation?: (
     observation: SandboxObservation,
@@ -243,8 +250,6 @@ export function checkPath(path: string): string {
 }
 
 const name = z.string().min(1).max(200)
-/** The most a view's selection state may be, as JSON, so a reference to it stays small. */
-const MAX_SELECTION_STATE = 4096
 
 const params = {
   read: z.object({
@@ -317,13 +322,11 @@ const params = {
     entityLabel: z.string().max(200).optional(),
     cellId: z.string().max(200).optional(),
     source: z.string().max(300).optional(),
-    ids: z.array(z.string().max(200)).max(200).optional(),
-    state: z
-      .record(z.string(), z.json())
-      .refine((state) => JSON.stringify(state).length <= MAX_SELECTION_STATE, {
-        message: `A view's state is at most ${MAX_SELECTION_STATE} characters`,
-      })
-      .optional(),
+    ids: z.array(z.string()).optional(),
+    state: z.record(z.string(), z.json()).optional(),
+  }).superRefine((selection, context) => {
+    const message = selectionProblem(selection)
+    if (message) context.addIssue({ code: 'custom', message })
   }),
   observation: z.object({
     kind: z.enum(OBSERVATION_KINDS),
@@ -540,7 +543,12 @@ async function capabilityOutcome(
  */
 export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
   serve<PageMethods, 'frame.selection'>(rpc, 'frame.selection', (raw) => {
-    host.onSelection?.(params.selection.parse(raw))
+    const parsed = params.selection.safeParse(raw)
+    if (!parsed.success) {
+      host.onSelectionRefused?.()
+      throw new Error(parsed.error.issues.map((issue) => issue.message).join(' '))
+    }
+    host.onSelection?.(parsed.data)
     return null
   })
   serve<PageMethods, 'frame.observe'>(rpc, 'frame.observe', async (raw) => {
@@ -993,6 +1001,10 @@ export function createAuthoritativeHost(
     onSelection: (selection) => {
       if (!gate.isAuthoritative()) return
       host.onSelection?.(selection)
+    },
+    onSelectionRefused: () => {
+      if (!gate.isAuthoritative()) return
+      host.onSelectionRefused?.()
     },
     onObservation: (observation) => {
       if (!gate.isAuthoritative()) return false

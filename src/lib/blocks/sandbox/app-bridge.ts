@@ -77,7 +77,7 @@ interface ViewSelection {
   state?: Record<string, unknown>
 }
 let chosen: ViewSelection | null = null
-let reportSelection: (event?: Event) => void = () => {}
+let reportSelection: () => Promise<unknown> = async () => {}
 
 type HandoffExporter = () =>
   | FrameHandoffSnapshot
@@ -408,7 +408,7 @@ const context = connectToPage().then((port) => {
       outline,
     })
   })
-  const selection = (event?: Event) => {
+  const selection = async (event?: Event) => {
     const selected = window.getSelection()
     const node = selected?.anchorNode
     const element = node instanceof Element ? node : node?.parentElement
@@ -452,7 +452,7 @@ const context = connectToPage().then((port) => {
         ?.getAttribute('data-theorem-source') ?? undefined
     // A view's own selection (a brush, a chosen node) stands until the view
     // clears it; a click inside the view does not replace it.
-    void call<PageMethods, 'frame.selection'>(rpc, 'frame.selection', {
+    await call<PageMethods, 'frame.selection'>(rpc, 'frame.selection', {
       text: text.slice(0, 4096),
       rowId: rowId?.slice(0, 200),
       field: field?.slice(0, 200),
@@ -460,11 +460,15 @@ const context = connectToPage().then((port) => {
       entityLabel: (entityLabel ?? chosen?.label)?.slice(0, 200),
       cellId: cellId?.slice(0, 200),
       source: source?.slice(0, 300),
-      ids: chosen?.ids?.slice(0, 200).map((id) => String(id).slice(0, 200)),
+      // Never shortened here: a shortened id, or part of a set, names something else.
+      ids: (chosen?.ids as Array<unknown> | undefined)?.map((id) =>
+        id === undefined || id === null ? '' : String(id),
+      ),
       state: chosen?.state,
-    }).catch(() => {})
+    })
   }
-  reportSelection = selection
+  reportSelection = () => selection()
+  const selecting = (event: Event) => void selection(event).catch(() => {})
   // A person's input inside the frame never reaches the page; say so, so a
   // module's next event starts its own chain.
   const used = () => {
@@ -552,10 +556,11 @@ const context = connectToPage().then((port) => {
   // A click collapses the text selection after pointerup has reported what it
   // pointed at; only a selection with text in it is news.
   document.addEventListener('selectionchange', () => {
-    if (window.getSelection()?.isCollapsed === false) selection()
+    if (window.getSelection()?.isCollapsed === false)
+      void selection().catch(() => {})
   })
-  document.addEventListener('pointerup', selection)
-  document.addEventListener('keyup', selection)
+  document.addEventListener('pointerup', selecting)
+  document.addEventListener('keyup', selecting)
   return { cells, databases }
 })
 
@@ -732,12 +737,15 @@ const theorem = {
    * Names what the person selected in a view the DOM cannot see, such as a
    * brushed range or a chosen node: a `label`, the records' `ids` and the
    * view's `state` (JSON, at most 4 KB). The page carries it into the next
-   * question asked about this App. `null` clears it.
+   * question asked about this App. `null`, or a selection with no ids and no
+   * state, clears it. The page refuses an empty id, more than 200 ids, an id
+   * over 200 characters or a larger state: this then rejects, saying why, and
+   * nothing is selected.
    */
   select: async (selection: ViewSelection | null) => {
     chosen = selection
     await context
-    reportSelection()
+    await reportSelection()
   },
   /**
    * Emits a structured environment observation (`parameter_change`, `selection`,

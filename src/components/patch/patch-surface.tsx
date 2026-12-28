@@ -5,7 +5,7 @@
 // (canvas-context.tsx), which reaches this canvas through open-canvas.
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { createPatch, patchKeys, usePatchWrite } from '@/lib/patch/api'
 import type { PatchTransport } from '@/lib/patch/api'
@@ -13,11 +13,16 @@ import { loadSavedAssets } from '@/lib/patch/assets'
 import { announceCanvas } from '@/lib/patch/open-canvas'
 import { useStore } from 'zustand'
 import { createPatchStore } from '@/lib/patch/store'
+import { useChromeLayout } from '@/lib/studio/chrome'
+import { useStudioPart } from '@/lib/studio/settings'
 import { spaceIdFor } from '@/lib/theorem/spaces'
 import { GroundGrid } from './ground-grid'
 import './network.css'
 import { PatchCanvas } from './patch-canvas'
 import type { PatchCanvasHandle } from './patch-canvas'
+
+/** Loaded when a person has a panel of their own beside their canvases. */
+const PatchPanel = lazy(() => import('./patch-panel'))
 
 /** One open canvas. Owns its store for as long as it is open. */
 export function PatchSurface({
@@ -33,6 +38,8 @@ export function PatchSurface({
   const loaded = useStore(store, (state) => state.view !== undefined)
   const error = useStore(store, (state) => state.error)
   const canvas = useRef<PatchCanvasHandle>(null)
+  const arranged = useStudioPart('graph')
+  const panel = useChromeLayout((layout) => layout.patch) && arranged
   useEffect(() => {
     void store.getState().load(patchId)
     void store.getState().loadCatalog()
@@ -51,16 +58,25 @@ export function PatchSurface({
   return (
     <div
       data-slot="patch-surface"
-      className="patch-network relative h-full w-full"
+      className="patch-network relative flex h-full w-full max-md:flex-col"
     >
-      {loaded ? (
-        <PatchCanvas store={store} handle={canvas} />
-      ) : (
-        <div className="flex h-full items-center justify-center text-sm text-ink-muted">
-          {loading
-            ? 'Opening canvas…'
-            : (error ?? 'This canvas could not be opened')}
-        </div>
+      {/* The canvas keeps its place in here, so opening a panel beside it draws it no
+          second time: what is chosen, half wired or running is as it was. */}
+      <div className="relative min-h-0 min-w-0 flex-1">
+        {loaded ? (
+          <PatchCanvas store={store} handle={canvas} />
+        ) : (
+          <div className="flex h-full items-center justify-center text-sm text-ink-muted">
+            {loading
+              ? 'Opening canvas…'
+              : (error ?? 'This canvas could not be opened')}
+          </div>
+        )}
+      </div>
+      {loaded && panel && (
+        <Suspense fallback={null}>
+          <PatchPanel store={store} />
+        </Suspense>
       )}
     </div>
   )

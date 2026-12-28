@@ -1,6 +1,8 @@
 import { act } from 'react'
 import type { ReactNode } from 'react'
 import * as esbuild from 'esbuild-wasm'
+import { APP_CONTROL, answerAppRequest } from '@/lib/blocks/app-operations'
+import { runningApps, trackRunningApp } from '@/lib/blocks/running-apps'
 import { call, rpcOver, serve } from '@/lib/blocks/sandbox/protocol'
 import type {
   DossierState,
@@ -10,7 +12,7 @@ import type {
 } from '@/lib/blocks/sandbox/protocol'
 import { BLOCK_SANDBOX } from '@/lib/blocks/executor'
 import * as hosted from '@/lib/blocks/hosted-app'
-import { afterEach, expect, spyOn, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import {
   AssistantRuntimeProvider,
   useExternalStoreRuntime,
@@ -19,8 +21,6 @@ import type { AppendMessage, ThreadMessageLike } from '@assistant-ui/react'
 import type { TheoremContextReference } from '@theoremharness/sdk'
 import { AppDocument } from '@/lib/theorem/apps'
 import { useReciprocalControl } from '@/lib/blocks/reciprocal-control'
-import { trackRunningApp } from '@/lib/blocks/running-apps'
-import type { FrameConnection } from '@/lib/blocks/executor'
 import { useComposerReferences } from '@/components/chat/composer-references'
 import { DOSSIER_METADATA } from '@/lib/theorem/app-dossier'
 import { useXanaduDock } from '@/lib/theorem/xanadu-dock'
@@ -206,11 +206,11 @@ for (const failed of [false, true]) {
       expect(reference?.excerpt).toBeUndefined()
       await select('Saved updated row')
       await click(buttonNamed(container, 'Ask about selection')!)
-      expect(useComposerReferences.getState().take()[0]).toMatchObject({
-        location: { revision: '3' },
-        excerpt: JSON.stringify({
-          selection: { text: 'Saved updated row', rowId: 'row' },
-        }),
+      const [asked] = useComposerReferences.getState().take()
+      expect(asked).toMatchObject({ location: { revision: '3' } })
+      expect(JSON.parse(asked!.excerpt!)).toEqual({
+        selection: { text: 'Saved updated row', rowId: 'row' },
+        view: { viewId: runningApps()[0]!.viewId },
       })
     } finally {
       release()
@@ -535,6 +535,135 @@ test('a question that cannot be sent stays, marked with why, through every remou
   }
 }, 30_000)
 
+test('S16: a selection a view names only by ids and state is sent, at its own revision', async () => {
+  const store = await appDocumentFixture()
+  await store.remote('<canvas></canvas>')
+  const app = new AppDocument('app-document', store.api, store.change)
+  const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation((html) =>
+    originalHosted(html, esbuild),
+  )
+  let frame: Frame | undefined
+  try {
+    const { container } = await render(<DocumentAppView app={app} initiallyRunning />)
+    frame = await connectAppFrame(container)
+    const select = (selection: PageMethods['frame.selection']['params']) =>
+      act(() => call<PageMethods, 'frame.selection'>(frame!.rpc, 'frame.selection', selection))
+    await select({
+      text: '',
+      entityLabel: 'Ridge 7',
+      ids: ['ridge-7'],
+      state: { view: 'plan' },
+    })
+    await click(await waitFor(() => buttonNamed(container, 'Ask about selection')))
+    const [reference] = useComposerReferences.getState().take()
+    expect(reference).toMatchObject({
+      label: 'Comparison: Ridge 7',
+      location: { revision: '2' },
+    })
+    expect(JSON.parse(reference!.excerpt!).selection).toMatchObject({
+      ids: ['ridge-7'],
+      state: { view: 'plan' },
+    })
+    // An id that names nothing is refused, and what was chosen before it is
+    // not left standing in for it.
+    let refused: unknown
+    await act(async () => {
+      refused = await call<PageMethods, 'frame.selection'>(
+        frame!.rpc,
+        'frame.selection',
+        { text: '', entityLabel: 'Nothing', ids: [''] },
+      ).catch((error: unknown) => error)
+    })
+    expect(String(refused)).toContain('id that is empty')
+    expect(buttonNamed(container, 'Ask about selection')).toBeUndefined()
+    useComposerReferences.getState().take()
+  } finally {
+    frame?.close()
+    compile.mockRestore()
+  }
+}, 30_000)
+
+test('S17: with one App open twice, an operation reaches the view it names and never the other', async () => {
+  const store = await appDocumentFixture()
+  await store.remote('<button>Paint</button>')
+  const app = new AppDocument('app-document', store.api, store.change)
+  const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation((html) =>
+    originalHosted(html, esbuild),
+  )
+  const frames: Array<Frame> = []
+  const written: Array<string> = []
+  const views = (older: boolean, epoch = 0) => (
+    <>
+      <div data-slot="older">
+        {older && <DocumentAppView key={epoch} app={app} initiallyRunning />}
+      </div>
+      <div data-slot="newer">
+        <DocumentAppView app={app} initiallyRunning />
+      </div>
+    </>
+  )
+  const mounted = async (container: HTMLElement, slot: string, name: string) => {
+    const before = runningApps().length
+    const frame = await connectAppFrame(
+      container.querySelector(`[data-slot="${slot}"]`) as HTMLElement,
+    )
+    frames.push(frame)
+    serve<SandboxMethods, 'controls.act'>(frame.rpc, 'controls.act', async () => {
+      written.push(name)
+      return { name: 'paint', label: 'Paint', kind: 'action' }
+    })
+    await waitFor(() => runningApps().length > before)
+    return frame
+  }
+  const control = (args: Record<string, unknown>) =>
+    answerAppRequest({
+      runId: 'run',
+      requestRef: `ref-${Math.random()}`,
+      operation: APP_CONTROL,
+      args: { action: 'invoke', name: 'paint', documentId: 'app-document', ...args },
+      expectedRevision: 0,
+    })
+  try {
+    const view = await render(views(true))
+    await mounted(view.container, 'older', 'older')
+    const [older] = runningApps()
+    await mounted(view.container, 'newer', 'newer')
+    expect(runningApps()).toHaveLength(2)
+    const newer = runningApps().find((one) => one.viewId !== older!.viewId)!
+
+    // The document alone names two views: neither is guessed.
+    const ambiguous = await control({})
+    expect(ambiguous.outcome).toBe('rejected')
+    expect(ambiguous.reason).toContain(older!.viewId)
+    expect(ambiguous.reason).toContain(newer.viewId)
+    expect(written).toEqual([])
+
+    expect((await control({ viewId: older!.viewId })).outcome).toBe('applied')
+    expect(written).toEqual(['older'])
+
+    // Closed: the write is refused, not redirected to the view still open.
+    await view.rerender(views(false))
+    await waitFor(() => runningApps().length === 1)
+    const closed = await control({ viewId: older!.viewId })
+    expect(closed.outcome).toBe('rejected')
+    expect(closed.reason).toContain('closed')
+    expect(written).toEqual(['older'])
+    // One view is left, so the document alone is enough again.
+    expect((await control({})).outcome).toBe('applied')
+    expect(written).toEqual(['older', 'newer'])
+
+    // Mounted again in the same place: a new view, and the old handle stays expired.
+    await view.rerender(views(true, 1))
+    await mounted(view.container, 'older', 'older again')
+    expect(runningApps().map((one) => one.viewId)).not.toContain(older!.viewId)
+    expect((await control({ viewId: older!.viewId })).outcome).toBe('rejected')
+    expect(written).toEqual(['older', 'newer'])
+  } finally {
+    for (const frame of frames) frame.close()
+    compile.mockRestore()
+  }
+}, 30_000)
+
 test('DocumentAppView renders reciprocal control receipt with one-click Undo and standalone Start investigation button (Spec §1.1, §2.3)', async () => {
   const happyPage = (
     window as unknown as { happyDOM?: { setURL: (url: string) => void } }
@@ -558,9 +687,9 @@ test('DocumentAppView renders reciprocal control receipt with one-click Undo and
       return { adopted: true }
     },
   )
-  const untrack = trackRunningApp('app-reciprocal', 'Thermal model', {
+  const tracked = trackRunningApp('app-reciprocal', 'Thermal model', {
     connected: Promise.resolve(hostRpc),
-  } as unknown as FrameConnection)
+  })
 
   const openedDiscussions: string[] = []
   useXanaduDock.setState({
@@ -613,6 +742,7 @@ test('DocumentAppView renders reciprocal control receipt with one-click Undo and
       useReciprocalControl.getState().recordReceipt({
         id: 'recip_test_1',
         documentId: 'app-reciprocal',
+        viewId: tracked.viewId,
         actorKind: 'agent',
         actorLabel: 'Theo',
         action: 'controls.set',
@@ -651,7 +781,7 @@ test('DocumentAppView renders reciprocal control receipt with one-click Undo and
     await waitFor(() => openedDiscussions.length === 1)
     expect(openedDiscussions).toEqual(['thread_from_instrument'])
   } finally {
-    untrack()
+    tracked.untrack()
     restoreHttp()
     useReciprocalControl.getState().reset()
     useXanaduDock.getState().reset()
@@ -659,4 +789,105 @@ test('DocumentAppView renders reciprocal control receipt with one-click Undo and
     ch.port2.close()
     happyPage?.setURL(prevHref || 'about:blank')
   }
+})
+
+describe('undoing a reciprocal control change reaches the view that made it (S17)', () => {
+  // One frame of the App: its end of the bridge, and what it was told to restore.
+  function openFrame(documentId: string) {
+    const channel = new MessageChannel()
+    const host = rpcOver(channel.port1)
+    const frame = rpcOver(channel.port2)
+    const restored: Array<FrameHandoffSnapshot> = []
+    serve<SandboxMethods, 'frame.adopt_state'>(frame, 'frame.adopt_state', ({ snapshot }) => {
+      restored.push(snapshot)
+      return { adopted: true }
+    })
+    const view = trackRunningApp(documentId, 'Thermal model', {
+      connected: Promise.resolve(host),
+    })
+    return {
+      view,
+      restored,
+      close: () => {
+        view.untrack()
+        channel.port1.close()
+        channel.port2.close()
+      },
+    }
+  }
+  const receiptFor = (documentId: string, viewId: string | undefined) => ({
+    id: `recip_${Math.random()}`,
+    documentId,
+    ...(viewId && { viewId }),
+    actorKind: 'agent' as const,
+    actorLabel: 'Theo',
+    action: 'controls.set',
+    summary: 'Set Wall thickness to 260',
+    controlName: 'wallThicknessMm',
+    priorControlValue: 180,
+    priorSnapshot: { schema: 'thermal/1', stateGeneration: 2, payload: { wallThicknessMm: 180 } },
+    createdAtMs: Date.now(),
+  })
+  const undo = async (container: HTMLElement, documentId: string, viewId: string | undefined) => {
+    await act(async () => {
+      useReciprocalControl.getState().recordReceipt(receiptFor(documentId, viewId))
+    })
+    const button = await waitFor(() =>
+      container.querySelector<HTMLButtonElement>('[data-action="undo-reciprocal-control"]'),
+    )
+    await click(button)
+    await waitFor(() => container.querySelector('[data-slot="reciprocal-control-receipt"]') === null)
+  }
+  const mount = async (documentId: string) => {
+    useReciprocalControl.getState().reset()
+    const store = await appDocumentFixture()
+    const app = new AppDocument(documentId, store.api, store.change)
+    return render(<DocumentAppView app={app} />)
+  }
+
+  test('with two frames of one App open, only the one that made the change is restored', async () => {
+    const first = openFrame('app-undo-two')
+    const second = openFrame('app-undo-two')
+    try {
+      const { container } = await mount('app-undo-two')
+      await undo(container, 'app-undo-two', second.view.viewId)
+      expect(second.restored.map((one) => one.payload)).toEqual([{ wallThicknessMm: 180 }])
+      expect(first.restored).toEqual([])
+    } finally {
+      first.close()
+      second.close()
+      useReciprocalControl.getState().reset()
+    }
+  })
+
+  test('when the view is gone, nothing is written to another frame and the receipt is cleared', async () => {
+    const gone = openFrame('app-undo-gone')
+    const left = openFrame('app-undo-gone')
+    const goneId = gone.view.viewId
+    gone.close()
+    try {
+      const { container } = await mount('app-undo-gone')
+      await undo(container, 'app-undo-gone', goneId)
+      expect(left.restored).toEqual([])
+      expect(gone.restored).toEqual([])
+    } finally {
+      left.close()
+      useReciprocalControl.getState().reset()
+    }
+  })
+
+  test('a receipt with no view, beside two open frames, is ambiguous and writes to neither', async () => {
+    const first = openFrame('app-undo-none')
+    const second = openFrame('app-undo-none')
+    try {
+      const { container } = await mount('app-undo-none')
+      await undo(container, 'app-undo-none', undefined)
+      expect(first.restored).toEqual([])
+      expect(second.restored).toEqual([])
+    } finally {
+      first.close()
+      second.close()
+      useReciprocalControl.getState().reset()
+    }
+  })
 })

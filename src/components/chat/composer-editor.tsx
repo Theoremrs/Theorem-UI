@@ -57,12 +57,12 @@ import {
   pasteMarkdownCode,
 } from './composer-code'
 import { codeLanguagePlugin } from './code-language'
-import { COMPOSER_INSERT, COMPOSER_PASTE } from './composer-events'
+import { COMPOSER_INSERT, COMPOSER_PASTE, COMPOSER_REMOVE_PICK } from './composer-events'
 import {
   composerCodeAttributes,
   composerCodeTheme,
 } from './composer-code-mirror'
-import { composerDirectivesPlugin } from './composer-directives'
+import { composerDirectivesPlugin, documentDirectives } from './composer-directives'
 import { loadOnceUntilFailure } from './composer-engine-loader'
 import { composerSerializer, serializeComposerText } from './composer-markdown'
 import { isLongPaste, pastedTextFile, takesPastedText } from './pasted-text'
@@ -461,11 +461,26 @@ function Editor({
       dom.addEventListener('focus', keep, { once: true })
       dom.addEventListener('pointerdown', click, { once: true })
     }
+    const removePick = (event: Event) => {
+      const view = viewRef.current
+      if (!view || isDisabled) return
+      const { detail } = event as CustomEvent<string>
+      const named = documentDirectives(view.state).filter(({ type, id }) => type === 'pick' && id === detail)
+      if (!named.length) return
+      event.preventDefault()
+      const { tr } = view.state
+      // From the end, so the places still to go have not moved.
+      for (const { from, to } of named.toReversed()) tr.delete(from, to)
+      view.dispatch(tr)
+      view.focus()
+    }
     wrapper.addEventListener(COMPOSER_INSERT, insert)
     wrapper.addEventListener(COMPOSER_PASTE, paste)
+    wrapper.addEventListener(COMPOSER_REMOVE_PICK, removePick)
     return () => {
       wrapper.removeEventListener(COMPOSER_INSERT, insert)
       wrapper.removeEventListener(COMPOSER_PASTE, paste)
+      wrapper.removeEventListener(COMPOSER_REMOVE_PICK, removePick)
     }
   }, [isDisabled])
 

@@ -72,3 +72,9 @@ test('truncates long titles at a word boundary or at sixty characters for a long
     `${'x'.repeat(60)}...`,
   )
 })
+
+test('names what a message points at or cites by its label, and leaves typed text alone', () => {
+  const text = 'Give :pick[Increment]{name=pick-0123456789ab} room, see :record[Noor]{name=person:noor}'
+  expect(threadTitle(snapshot('New Chat', text))).toBe('Give Increment room, see Noor')
+  expect(threadTitle(snapshot('New Chat', '&#x20;Type :pick\\[x]{name=y} here'))).toBe('Type :pick[x]{name=y} here')
+})

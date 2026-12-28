@@ -111,6 +111,58 @@ it came under. Packages installed from a registry carry their own licences in
   page sync adapter in `src/lib/sync/automerge`. Used as a dependency; no
   source was copied.
 
+## OP Studio's portable editor (`op-host-web`) and Jian
+
+- Source: https://github.com/ZSeven-W/op-studio, release `v0.10.1` at commit
+  `c2bf64bcc2d76df2369aa06788f21b059d1dfd72`, with its submodule Jian
+  (`vendor/jian`) at `b1cc798d614f11d62c60bd2021dce0ca12f7dfde`. Both are named in
+  `vendor/op-studio/PIN.json`, which `op-studio/build.sh` checks.
+- Licence: MIT. Copyright (c) 2026 ZSeven-W, for both
+- Where: `src/op-studio-wasm`, built and not committed. It is loaded only when a
+  person opens the design canvas, into a frame of its own.
+- What: `op-host-web` built with its `portable-editor` feature from unmodified
+  source. No file of it is copied into this repository. One constant of the built
+  module is changed, the language its menus open in (`patches` in the pin).
+- Handed to it with their licences: Inter (SIL OFL 1.1, Copyright 2020 The Inter
+  Project Authors), Roboto (Apache-2.0, Copyright 2011 Google Inc.), and its catalog
+  of Lucide (ISC) and Feather (MIT) icons.
+- Rust crates linked into the `wasm32-unknown-unknown` build of
+  `op-host-web --features portable-editor` (243 crates in the resolved normal
+  runtime closure: 30 MIT workspace crates from OP Studio and Jian plus 213
+  external crates; dev-dependencies, build-dependencies, and host-side
+  proc-macros excluded; no GPL, LGPL, or AGPL crates):
+  - One crate is weak-copyleft (`MPL-2.0`) and used unmodified: `option-ext`
+    0.2.0 (repository https://github.com/soc/option-ext). Its exact published
+    source is at https://crates.io/crates/option-ext/0.2.0; the MPL-2.0 text is
+    at https://mozilla.org/MPL/2.0/.
+  - Compound and non-MIT/Apache permissive crates in that closure: `encoding_rs`
+    0.8.35 (`(Apache-2.0 OR MIT) AND BSD-3-Clause`,
+    https://github.com/hsivonen/encoding_rs), `unicode-ident` 1.0.24
+    (`(MIT OR Apache-2.0) AND Unicode-3.0`,
+    https://github.com/dtolnay/unicode-ident), `ryu` 1.0.23
+    (`Apache-2.0 OR BSL-1.0`, https://github.com/dtolnay/ryu), `blake3` 1.8.5
+    (`CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception`,
+    https://github.com/BLAKE3-team/BLAKE3), `constant_time_eq` 0.4.2
+    (`CC0-1.0 OR MIT-0 OR Apache-2.0`,
+    https://github.com/cesarb/constant_time_eq), `hexf-parse` 0.2.1 (`CC0-1.0`,
+    https://github.com/lifthrasiir/hexf), `adler2` 2.0.1
+    (`0BSD OR MIT OR Apache-2.0`, https://github.com/oyvindln/adler2),
+    `arrayref` 0.3.9 (`BSD-2-Clause`, https://github.com/droundy/arrayref),
+    `zerocopy` 0.8.48 (`BSD-2-Clause OR Apache-2.0 OR MIT`,
+    https://github.com/google/zerocopy), `deunicode` 1.6.2, `pp-rs` 0.2.1 and
+    `subtle` 2.6.1 (`BSD-3-Clause`), `moxcms` 0.8.1 and `pxfm` 0.1.29
+    (`BSD-3-Clause OR Apache-2.0`), `foldhash` 0.2.0 and `slotmap` 1.1.1
+    (`Zlib`), `bytemuck` 1.25.0, `glow` 0.17.0, `miniz_oxide` 0.8.9,
+    `raw-window-handle` 0.6.2, `zune-core` 0.5.1 and `zune-jpeg` 0.5.15
+    (`MIT`/`Apache-2.0`/`Zlib`), `aho-corasick` 1.1.4, `byteorder` 1.5.0,
+    `byteorder-lite` 0.1.0, `memchr` 2.8.0 and `termcolor` 1.4.1
+    (`Unlicense OR MIT`), and 19 ICU4X crates (`Unicode-3.0`,
+    https://github.com/unicode-org/icu4x). All remaining crates are `MIT`,
+    `Apache-2.0`, or `MIT OR Apache-2.0`.
+  - `op-studio/build.sh` generates the complete per-crate notice list into
+    `THIRD_PARTY_CRATES.txt` beside `editor.wasm` via
+    `op-studio/crate-notices.mjs` from `cargo metadata`.
+
 ## Over9k Sidebar (`over9k-sidebar`)
 
 - Source: https://github.com/herunan/herdr-over9k, `over9k-sidebar`, read at

@@ -5,9 +5,12 @@
 // Each turn is labelled with the canvas it was sent from and what was selected on it
 // (lib/canvas/assistant-scope); a turn sent with no canvas open is "General chat".
 import { useAuiState } from '@assistant-ui/react'
+import type { ThreadMessage } from '@assistant-ui/react'
 import { useNavigate } from '@tanstack/react-router'
 import { ChevronDown, ExternalLink, MessageSquare, Sparkles } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { useSentPicks } from '@/components/chat/sent-picks'
+import { UserMarkdown } from '@/components/chat/user-markdown'
 import { Icon } from '@/components/icons'
 import { useFloatingComposerInset } from '@/components/shell/composer-float'
 import { useShell } from '@/components/shell/shell-state'
@@ -34,6 +37,11 @@ function extractMessageText(content: readonly unknown[]): {
     }
   }
   return { text: chunks.join('\n\n'), tools }
+}
+
+/** What the person sent, drawn as the conversation draws it: what it points at by number. */
+function SentText({ message, text }: { message: ThreadMessage; text: string }) {
+  return <UserMarkdown text={text} picks={useSentPicks(message)} />
 }
 
 /** What the assistant is doing, for the steps a person would recognize. */
@@ -355,7 +363,9 @@ export function SpacesAssistantPanel() {
                       : 'border border-separator/70 bg-sheet/85 text-ink',
                   )}
                 >
-                  {text ? (
+                  {text && isUser ? (
+                    <SentText message={msg} text={text} />
+                  ) : text ? (
                     <span>{text}</span>
                   ) : !isUser && isRunning && !errorText ? (
                     <span className="text-ink-muted">

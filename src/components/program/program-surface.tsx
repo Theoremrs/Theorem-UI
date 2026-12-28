@@ -4,7 +4,8 @@
 // shows what its runs report.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useDebouncedValue } from '@tanstack/react-pacer'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import type { ProgramDefinition } from '@/lib/program/contracts'
 import type { LoadedProgram, ProgramLayout } from '@/lib/program/api'
 import { lintProgram } from '@/lib/program/compute'
@@ -22,6 +23,11 @@ import { NativeToolError } from '@/lib/theorem/native'
 import { layoutProgram } from '@/lib/program/flow'
 import { reattachProgramRun, stopFollowing } from '@/lib/program/run'
 import { sameDocument, useProgramDoc } from '@/lib/program/store'
+import { useChromeLayout } from '@/lib/studio/chrome'
+import { isShut } from '@/lib/studio/runner'
+import { useStudioPart } from '@/lib/studio/settings'
+import { setCanvasSlot } from '@/lib/studio/slot'
+import { GraphPointing } from '@/components/studio/graph-pointing'
 import { describeError } from '@/lib/theorem/client'
 import { SharedCanvasProvider } from '@/components/canvas-host/shared-canvas-host'
 import { Alert, AlertDescription } from '@/components/coss/alert'
@@ -32,13 +38,24 @@ import {
   SidebarProvider,
 } from '@/components/coss/sidebar'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/coss/tabs'
+import { Button } from '@/components/ui/button'
+import { CommandStrip } from './command-strip'
 import { LifePanel } from './life-panel'
 import { NodeInspector } from './node-inspector'
 import { ProgramCanvas } from './program-canvas'
 import { ProgramHeader } from './program-header'
 import { PublishDialog, usePublishDialog } from './publish-dialog'
 import { RunRail } from './run-rail'
-import { ToolError } from './section'
+import { Section, ToolError, UnderMessageBox } from './section'
+
+/** Loaded when its tab is opened: a graph without an interface fetches nothing of it. */
+const InterfacePanel = lazy(() =>
+  import('@/components/studio/interface-panel').then((module) => ({
+    default: module.InterfacePanel,
+  })),
+)
+
+const GraphChrome = lazy(() => import('@/components/studio/graph-chrome'))
 
 /** What one save writes, taken when it is asked for. */
 type SaveSnapshot = {
@@ -286,14 +303,21 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
     return out
   }, [pins, receipt, diagnostics, verdict, proposal])
 
-  if (loaded.isError) {
+  const isOpen = program !== undefined && openId === nodeId
+  // A graph that is open stays open when reading it again fails: Theorem may only be
+  // starting up, and what is on screen may not be saved. One that is no longer this
+  // person's to see goes.
+  if (loaded.isError && (!isOpen || isShut(loaded.error))) {
     return (
-      <div className="p-6">
+      <div className="flex flex-col items-start gap-2 p-6">
         <ToolError error={loaded.error} />
+        <Button size="sm" variant="outline" disabled={loaded.isFetching} onClick={() => void loaded.refetch()}>
+          Try again
+        </Button>
       </div>
     )
   }
-  if (!program || openId !== nodeId) {
+  if (!isOpen) {
     return (
       <div
         aria-busy="true"
@@ -306,9 +330,13 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
   return (
     <div className="flex h-full min-h-0 max-md:flex-col">
       <div className="relative min-h-0 min-w-0 flex-1">
-        <ProgramCanvas extras={extras}>
-          <ProgramHeader />
-        </ProgramCanvas>
+        {/* Set aside while its interface is designed over it, and never taken down. */}
+        <GraphPointing program={nodeId}>
+          <ProgramCanvas extras={extras}>
+            <ProgramHeader />
+          </ProgramCanvas>
+        </GraphPointing>
+        <div ref={setCanvasSlot} className="contents" />
         <div className="pointer-events-none absolute bottom-3 left-1/2 flex w-full max-w-lg -translate-x-1/2 flex-col gap-1 px-3">
           {saveError && (
             <Alert variant="error" className="bg-raised">
@@ -334,12 +362,110 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
 
 function SidePanel() {
   const selected = useProgramDoc((doc) => doc.selected)
+  const interfaces = useStudioPart('graph')
   const [tab, setTab] = useState<string>('run')
   const [shownSelection, setShownSelection] = useState(selected)
   if (selected !== shownSelection) {
     setShownSelection(selected)
     if (selected) setTab('node')
   }
+  // Its tab went away with its setting.
+  const shown = tab === 'interface' && !interfaces ? 'run' : tab
+  const [opened, setOpened] = useState(false)
+  if (shown === 'interface' && !opened) setOpened(true)
+  const own = useChromeLayout((layout) => layout.program) && interfaces
+  const opening = (
+    <p role="status" className="p-4 text-sm text-ink-muted">
+      Opening the interface…
+    </p>
+  )
+  if (own)
+    return (
+      <SidePanelFrame>
+        <Suspense fallback={opening}>
+          <GraphChrome
+            of="program"
+            parts={{
+              'command.bar': <CommandStrip />,
+              'selection.inspector': <NodeInspector />,
+              'run.history': <RunRail />,
+              life: <LifePanel />,
+              'graph.interface': (
+                <Suspense fallback={opening}>
+                  <InterfacePanel />
+                </Suspense>
+              ),
+            }}
+          />
+        </Suspense>
+      </SidePanelFrame>
+    )
+  return (
+    <SidePanelFrame>
+      <Tabs
+        value={shown}
+        onValueChange={(next) => setTab(String(next))}
+        className="min-h-0 flex-1 gap-0"
+      >
+        <SidebarHeader className="border-b border-separator p-0 px-1.5">
+          <TabsList
+            variant="underline"
+            // The shell's own button stands over the end of this row.
+            className={interfaces ? 'w-full pe-10' : 'w-full'}
+          >
+            <TabsTab value="node">Node</TabsTab>
+            <TabsTab value="run">Run</TabsTab>
+            <TabsTab value="life">Life</TabsTab>
+            {interfaces && <TabsTab value="interface">Interface</TabsTab>}
+          </TabsList>
+        </SidebarHeader>
+        <TabsPanel value="node" className="flex min-h-0 flex-1 flex-col">
+          <SidebarContent className="gap-0">
+            <NodeInspector />
+          </SidebarContent>
+        </TabsPanel>
+        <TabsPanel value="run" className="flex min-h-0 flex-1 flex-col">
+          <SidebarContent className="gap-0">
+            <RunRail />
+          </SidebarContent>
+        </TabsPanel>
+        <TabsPanel value="life" className="flex min-h-0 flex-1 flex-col">
+          <SidebarContent className="gap-0">
+            <LifePanel />
+          </SidebarContent>
+        </TabsPanel>
+        {interfaces && (
+          // Kept while another tab is shown: a run and unsaved values stay.
+          <TabsPanel
+            value="interface"
+            keepMounted
+            className="flex min-h-0 flex-1 flex-col"
+          >
+            <SidebarContent className="gap-0">
+              <Suspense fallback={opening}>
+                {(shown === 'interface' || opened) && <InterfacePanel />}
+              </Suspense>
+              <Section title="These panels">
+                <p className="text-ink-muted">Put the parts of this panel in your own order. The standard panels stay one press away.</p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="self-start"
+                  onClick={() => useChromeLayout.setState({ program: true })}
+                >
+                  Use my own panel
+                </Button>
+              </Section>
+              <UnderMessageBox />
+            </SidebarContent>
+          </TabsPanel>
+        )}
+      </Tabs>
+    </SidePanelFrame>
+  )
+}
+
+function SidePanelFrame({ children }: { children: ReactNode }) {
   return (
     <SidebarProvider className="min-h-0 w-96 shrink-0 max-md:h-1/2 max-md:w-full">
       <Sidebar
@@ -347,34 +473,7 @@ function SidePanel() {
         collapsible="none"
         className="w-full border-l border-separator bg-artifact max-md:border-t max-md:border-l-0"
       >
-        <Tabs
-          value={tab}
-          onValueChange={(next) => setTab(String(next))}
-          className="min-h-0 flex-1 gap-0"
-        >
-          <SidebarHeader className="border-b border-separator p-0 px-1.5">
-            <TabsList variant="underline" className="w-full">
-              <TabsTab value="node">Node</TabsTab>
-              <TabsTab value="run">Run</TabsTab>
-              <TabsTab value="life">Life</TabsTab>
-            </TabsList>
-          </SidebarHeader>
-          <TabsPanel value="node" className="flex min-h-0 flex-1 flex-col">
-            <SidebarContent className="gap-0">
-              <NodeInspector />
-            </SidebarContent>
-          </TabsPanel>
-          <TabsPanel value="run" className="flex min-h-0 flex-1 flex-col">
-            <SidebarContent className="gap-0">
-              <RunRail />
-            </SidebarContent>
-          </TabsPanel>
-          <TabsPanel value="life" className="flex min-h-0 flex-1 flex-col">
-            <SidebarContent className="gap-0">
-              <LifePanel />
-            </SidebarContent>
-          </TabsPanel>
-        </Tabs>
+        {children}
       </Sidebar>
     </SidebarProvider>
   )

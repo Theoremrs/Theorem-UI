@@ -5,7 +5,7 @@
 import { useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useFileSrc } from '@/hooks/use-attachment-src'
-import { useImageAsset } from '@/lib/program/media-api'
+import { useImageAsset, useMixedArtifact } from '@/lib/program/media-api'
 import type { CropRect } from '@/lib/program/media-contracts'
 import { describeError } from '@/lib/theorem/client'
 import { cn } from '@/lib/utils'
@@ -99,6 +99,31 @@ export function MediaImage({
       )}
     />
   )
+}
+
+/** The print's images as they are now, each slot drawn as cropped. */
+export function PrintImages({ artifactId }: { artifactId: string }) {
+  const found = useMixedArtifact(artifactId)
+  if (found.error)
+    return (
+      <p role="alert" className="text-xs text-destructive">
+        Could not open this artifact. {describeError(found.error)}
+      </p>
+    )
+  if (!found.data)
+    return (
+      <p role="status" className="text-xs text-ink-faint">
+        Opening the artifact
+      </p>
+    )
+  return Object.values(found.data.mediaSlots).map((slot) => (
+    <MediaImage
+      key={slot.slotId}
+      assetId={slot.assetId}
+      crop={slot.crop}
+      alt={slot.prompt || `Image in slot ${slot.slotId}`}
+    />
+  ))
 }
 
 /** A button that asks for an image file, reachable by keyboard like any other. */
