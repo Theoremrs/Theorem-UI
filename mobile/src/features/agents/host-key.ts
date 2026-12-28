@@ -22,3 +22,27 @@ export function formatHostKeyPrompt(challenge: HostKeyChallenge, context: 'add' 
 export function hostKeySettleKey(challenge: HostKeyChallenge): string {
   return JSON.stringify([challenge.kind, challenge.host, challenge.keyType, challenge.fingerprint])
 }
+
+/**
+ * Runs a host-key trust call without letting a failure escape as an unhandled
+ * rejection, returning the error so the caller can display it and allow retry.
+ */
+export async function runTrustHostKey(
+  trust: () => Promise<void> | undefined,
+  onTrusted: () => void,
+): Promise<{ ok: true } | { ok: false; error: unknown }> {
+  try {
+    const pending = trust()
+    if (!pending) {
+      return {
+        ok: false,
+        error: new Error('Host key trust is not available on this device.'),
+      }
+    }
+    await pending
+    onTrusted()
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error }
+  }
+}

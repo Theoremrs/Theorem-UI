@@ -16,7 +16,7 @@ import { computers } from '../../../modules/theorem-session'
 import { ConversationSurface, EmptyConversation, type SurfaceNote } from '../chat/conversation-surface'
 import { computerById } from './computers'
 import { folderName } from './discovery'
-import { formatHostKeyPrompt, hostKeySettleKey } from './host-key'
+import { formatHostKeyPrompt, hostKeySettleKey, runTrustHostKey } from './host-key'
 import { HostKeyError } from './remote'
 import { useAgentConversation, type AgentTarget } from './runtime'
 import { agentName } from './shell'
@@ -26,6 +26,7 @@ export function AgentPane({ target, titled }: { target: AgentTarget; titled?: bo
   const view = useAgentConversation(target)
   const showTerminal = useShowTerminal()
   const [trusting, setTrusting] = useState(false)
+  const [trustError, setTrustError] = useState<{ key: string; error: unknown } | null>(null)
   const name = agentName[target.agent]
   const computer = computerById(target.computerId)
   const computerName = computer?.name ?? 'the computer'
@@ -40,8 +41,9 @@ export function AgentPane({ target, titled }: { target: AgentTarget; titled?: bo
   const notes: SurfaceNote[] = []
   const { error } = view
   const hostKeyChallenge = error instanceof HostKeyError ? error.challenge : undefined
-  const hostKeySettled = useActiveSettle(hostKeyChallenge ? hostKeySettleKey(hostKeyChallenge) : null)
-  if (error instanceof HostKeyError) {
+  const hostKeyKey = hostKeyChallenge ? hostKeySettleKey(hostKeyChallenge) : null
+  const hostKeySettled = useActiveSettle(hostKeyKey)
+  if (error instanceof HostKeyError && hostKeyKey) {
     const { challenge } = error
     notes.push({
       tone: challenge.kind === 'changed' ? 'error' : 'attention',
@@ -52,18 +54,26 @@ export function AgentPane({ target, titled }: { target: AgentTarget; titled?: bo
         accessibilityHint: !hostKeySettled
           ? 'Wait a moment to review the host key before trusting.'
           : undefined,
-        onPress: async () => {
+        onPress: () => {
           if (trusting || !hostKeySettled) return
           setTrusting(true)
-          try {
-            await computers()?.trustHostKey(error.computerId, challenge.fingerprint)
-            view.retry()
-          } finally {
+          setTrustError(null)
+          void runTrustHostKey(
+            () => computers()?.trustHostKey(error.computerId, challenge.fingerprint),
+            view.retry,
+          ).then((result) => {
+            if (!result.ok) setTrustError({ key: hostKeyKey, error: result.error })
             setTrusting(false)
-          }
+          })
         },
       },
     })
+    if (trustError?.key === hostKeyKey) {
+      notes.push({
+        tone: 'error',
+        text: describeError(trustError.error),
+      })
+    }
   } else if (error) {
     notes.push({
       tone: 'error',
