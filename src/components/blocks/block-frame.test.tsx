@@ -200,8 +200,12 @@ test('revision-fenced state handoff succeeds when active stateGeneration matches
 
   try {
     const outcome = await handoffStandbyState(
-      { connected: Promise.resolve(standbyHostRpc) } as unknown as FrameConnection,
-      { connected: Promise.resolve(activeHostRpc) } as unknown as FrameConnection,
+      {
+        connected: Promise.resolve(standbyHostRpc),
+      } as unknown as FrameConnection,
+      {
+        connected: Promise.resolve(activeHostRpc),
+      } as unknown as FrameConnection,
     )
     expect(outcome).toEqual({ ok: true })
     expect(adoptedSnapshot?.payload).toEqual({ wallThicknessMm: 240 })
@@ -263,8 +267,12 @@ test('concurrent mutation during adoption retries with fresh stateGeneration so 
 
   try {
     const outcome = await handoffStandbyState(
-      { connected: Promise.resolve(standbyHostRpc) } as unknown as FrameConnection,
-      { connected: Promise.resolve(activeHostRpc) } as unknown as FrameConnection,
+      {
+        connected: Promise.resolve(standbyHostRpc),
+      } as unknown as FrameConnection,
+      {
+        connected: Promise.resolve(activeHostRpc),
+      } as unknown as FrameConnection,
     )
     expect(outcome).toEqual({ ok: true })
     expect(exportCount).toBe(2)
@@ -319,16 +327,18 @@ test('failed or incompatible adopt_state (adopted: false) aborts swap and keeps 
     resolveAborted = resolve
   })
 
-  const controller = new StandbySwapController<{ connection: FrameConnection }>({
-    documentId: 'doc-thermal',
-    isVisible: () => true,
-    isHidden: () => false,
-    onPromote: () => {},
-    onSwapAborted: (failure) => {
-      aborted.push(failure)
-      resolveAborted()
+  const controller = new StandbySwapController<{ connection: FrameConnection }>(
+    {
+      documentId: 'doc-thermal',
+      isVisible: () => true,
+      isHidden: () => false,
+      onPromote: () => {},
+      onSwapAborted: (failure) => {
+        aborted.push(failure)
+        resolveAborted()
+      },
     },
-  })
+  )
 
   try {
     const activeConn = {
@@ -412,6 +422,184 @@ test('a replacement with no readiness tag takes over only once its document has 
   first.close()
   next.close()
 })
+
+for (const mode of [
+  'rejected',
+  'missing',
+  'partial',
+  'timeout',
+  'confirmed',
+  'unsupported',
+  'slow adopter',
+]) {
+  test(`standby handoff with ${mode} delta support`, async () => {
+    const a = new MessageChannel()
+    const b = new MessageChannel()
+    const old = rpcOver(a.port2)
+    const next = rpcOver(b.port2)
+    const connection = (port: MessagePort) =>
+      ({
+        connected: Promise.resolve(rpcOver(port)),
+      }) as unknown as FrameConnection
+    let calls = 0
+    serve<SandboxMethods, 'frame.export_state'>(
+      old,
+      'frame.export_state',
+      () => ({
+        hasExporter: true,
+        stateGeneration: 1,
+        state: { schema: 'world', payload: { deltaSeqWatermark: 1 } },
+      }),
+    )
+    serve<SandboxMethods, 'frame.state_generation'>(
+      old,
+      'frame.state_generation',
+      () => ({ stateGeneration: mode === 'unsupported' ? 1 : 2 }),
+    )
+    if (mode !== 'unsupported')
+      serve<SandboxMethods, 'frame.export_deltas_since'>(
+        old,
+        'frame.export_deltas_since',
+        () => [{ deltaId: 'd' }, { deltaId: 'e' }],
+      )
+    serve<SandboxMethods, 'frame.adopt_state'>(next, 'frame.adopt_state', () =>
+      mode === 'slow adopter' ? new Promise<never>(() => {}) : { ok: true },
+    )
+    serve<SandboxMethods, 'frame.apply_deltas'>(
+      next,
+      'frame.apply_deltas',
+      () => {
+        calls++
+        if (mode === 'rejected') throw new Error('conflict')
+        if (mode === 'timeout') return new Promise<never>(() => {})
+        return {
+          appliedDeltaIds:
+            mode === 'confirmed' ? ['d', 'e'] : mode === 'partial' ? ['d'] : [],
+        }
+      },
+    )
+    try {
+      const start = performance.now()
+      const result = await handoffStandbyState(
+        connection(b.port1),
+        connection(a.port1),
+      )
+      const elapsed = performance.now() - start
+      if (mode === 'slow adopter') {
+        expect(result).toMatchObject({
+          ok: false,
+          reason: 'Standby state adoption timed out.',
+        })
+        expect(elapsed).toBeGreaterThanOrEqual(2900)
+        expect(elapsed).toBeLessThan(4500)
+      } else {
+        expect(calls).toBe(mode === 'unsupported' ? 0 : 1)
+        expect(result.ok).toBe(mode === 'confirmed' || mode === 'unsupported')
+        if (mode === 'timeout') expect(elapsed).toBeLessThan(3000)
+      }
+    } finally {
+      a.port1.close()
+      a.port2.close()
+      b.port1.close()
+      b.port2.close()
+    }
+  })
+}
+
+for (const change of ['generation', 'gesture'])
+  test(`a completed ${change} during place restore survives promotion`, async () => {
+    const bridge = host()
+    const app = (rev: number) => (
+      <BlockFrame
+        src={`https://blocks.test/v${rev}.html`}
+        host={bridge}
+        title="App"
+        doubleBuffer
+        candidateRevision={rev}
+      />
+    )
+    const { container, rerender } = await render(app(1))
+    const old = await resized(container, { height: 300 })
+    let gen = 1
+    let adopted = 0
+    try {
+      serve<SandboxMethods, 'frame.read_place'>(
+        old.rpc,
+        'frame.read_place',
+        () => ({ fields: [] }),
+      )
+      serve<SandboxMethods, 'frame.export_state'>(
+        old.rpc,
+        'frame.export_state',
+        () => ({
+          hasExporter: true,
+          stateGeneration: change === 'generation' ? gen : 1,
+          state: { schema: 'canvas', payload: { pos: gen } },
+        }),
+      )
+      serve<SandboxMethods, 'frame.state_generation'>(
+        old.rpc,
+        'frame.state_generation',
+        () => ({ stateGeneration: change === 'generation' ? gen : 1 }),
+      )
+      await rerender(app(2))
+      const next = await connectAppFrame(
+        container,
+        '[data-slot=block-frame-standby] iframe',
+      )
+      try {
+        serve<SandboxMethods, 'frame.adopt_state'>(
+          next.rpc,
+          'frame.adopt_state',
+          ({ snapshot }) => {
+            adopted = Number(snapshot.payload.pos)
+            return { ok: true, adopted: true }
+          },
+        )
+        serve<SandboxMethods, 'frame.restore_place'>(
+          next.rpc,
+          'frame.restore_place',
+          async () => {
+            if (gen === 1) {
+              if (change === 'gesture')
+                await call<PageMethods, 'frame.interaction_state'>(
+                  old.rpc,
+                  'frame.interaction_state',
+                  { kind: 'pointer', active: true },
+                )
+              gen++
+              if (change === 'gesture')
+                await call<PageMethods, 'frame.interaction_state'>(
+                  old.rpc,
+                  'frame.interaction_state',
+                  { kind: 'pointer', active: false },
+                )
+            }
+            return null
+          },
+        )
+        await act(() =>
+          call<PageMethods, 'frame.ready'>(next.rpc, 'frame.ready', {
+            hydrated: true,
+            subjectRendered: true,
+            interactionReady: true,
+          }),
+        )
+        await waitFor(() =>
+          container
+            .querySelector('[data-slot=block-frame-active] iframe')
+            ?.getAttribute('src')
+            ?.endsWith('v2.html'),
+        )
+        expect(gen).toBe(2)
+        expect(adopted).toBe(gen)
+      } finally {
+        next.close()
+      }
+    } finally {
+      old.close()
+    }
+  })
 
 test('a superseded standby stops after await in verifyReady and never restores place into a stale frame', async () => {
   let releaseCheck!: () => void

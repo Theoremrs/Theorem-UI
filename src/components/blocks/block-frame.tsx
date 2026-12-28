@@ -167,6 +167,8 @@ export async function handoffStandbyState(
     maxRetries?: number
     adoptTimeoutMs?: number
     shouldStop?: () => boolean
+    interactionEpoch?: () => number
+    finish?: () => Promise<StandbyCheck>
   } = {},
 ): Promise<StandbyCheck> {
   const { maxRetries = 1, adoptTimeoutMs = 3000, shouldStop } = options
@@ -174,19 +176,20 @@ export async function handoffStandbyState(
     ok: false as const,
     reason: 'Standby candidate is no longer current.',
   }
-  if (!activeConnection) return { ok: true }
+  const finish = options.finish ?? (async () => ({ ok: true as const }))
+  if (!activeConnection) return finish()
   if (shouldStop?.()) return stopped
 
-  let activeRpc: Awaited<FrameConnection['connected']>
+  let activeRpc: Awaited<FrameConnection['connected']> | null
   try {
     // If active already completed handshake, resolves in one microtask; if active
     // is dead or unconnected, never blocks standby recovery for longer than 1000ms.
     activeRpc = await withTimeout(activeConnection.connected, 1000, () => null)
   } catch {
-    return { ok: true }
+    return finish()
   }
   if (shouldStop?.()) return stopped
-  if (!activeRpc) return { ok: true }
+  if (!activeRpc) return finish()
   const active = activeRpc
   const exportState = () =>
     withTimeout<ExportedFrameState | FrameHandoffSnapshot | null>(
@@ -200,16 +203,34 @@ export async function handoffStandbyState(
     )
 
   let standbyRpc: Awaited<FrameConnection['connected']> | undefined
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+  const generation = async () => {
+    try {
+      const result = await withTimeout(
+        call<SandboxMethods, 'frame.state_generation'>(
+          active,
+          'frame.state_generation',
+          {},
+        ),
+        1000,
+        () => null,
+      )
+      return result?.stateGeneration
+    } catch {
+      // Legacy frames may not implement the generation RPC.
+      return undefined
+    }
+  }
+
+  const transfer = async (): Promise<StandbyCheck> => {
     let exported: ExportedFrameState | FrameHandoffSnapshot | null
     try {
       exported = await exportState()
     } catch {
       // Active frame uses an older bridge or disconnected before export.
-      return { ok: true }
+      return shouldStop?.() ? stopped : finish()
     }
     if (shouldStop?.()) return stopped
-    if (!handoffSnapshotOf(exported)) return { ok: true }
+    if (!handoffSnapshotOf(exported)) return finish()
 
     if (!standbyRpc) {
       try {
@@ -247,7 +268,7 @@ export async function handoffStandbyState(
     }
 
     const taken = handoffSnapshotOf(exported)
-    if (!taken) return { ok: true }
+    if (!taken) return finish()
     const { snapshot, generation: exportedGen } = taken
 
     try {
@@ -271,7 +292,9 @@ export async function handoffStandbyState(
       if (!adopted || outcome.ok === false) {
         const reason =
           outcome.conflictReason ??
-          ('reason' in outcome && outcome.reason ? outcome.reason : undefined) ??
+          ('reason' in outcome && outcome.reason
+            ? outcome.reason
+            : undefined) ??
           'Standby candidate rejected state handoff.'
         return { ok: false, reason }
       }
@@ -284,75 +307,77 @@ export async function handoffStandbyState(
       }
     }
 
-    // Reconcile any concurrent edits accepted on the active owner between
-    // snapshot export and atomic activation (`PAP-T08`). When delta sync runs,
-    // skip the coarse generation abort since deltas carry those mutations.
+    // Only acknowledged deltas can advance the generation we compare after
+    // carrying the fields. Sample before reading deltas so later edits retry.
     const watermark =
-      typeof snapshot.payload?.deltaSeqWatermark === 'number'
+      typeof snapshot.payload.deltaSeqWatermark === 'number'
         ? snapshot.payload.deltaSeqWatermark
         : undefined
-    let syncedDeltas = false
+    let expected = exportedGen
     if (watermark !== undefined) {
-      try {
-        const deltas = await withTimeout(
-          call<SandboxMethods, 'frame.export_deltas_since'>(
-            active,
-            'frame.export_deltas_since',
-            { sinceSeq: watermark },
-          ),
-          1500,
-          () => [],
-        )
-        if (shouldStop?.()) return stopped
-        syncedDeltas = true
-        if (deltas.length > 0) {
-          await call<SandboxMethods, 'frame.apply_deltas'>(
+      const beforeDeltas = await generation()
+      if (shouldStop?.()) return stopped
+      const deltas = await withTimeout(
+        call<SandboxMethods, 'frame.export_deltas_since'>(
+          active,
+          'frame.export_deltas_since',
+          { sinceSeq: watermark },
+        ),
+        1500,
+        () => [],
+      ).catch(() => [])
+      if (shouldStop?.()) return stopped
+      if (deltas.length > 0) {
+        const reply = await withTimeout(
+          call<SandboxMethods, 'frame.apply_deltas'>(
             standbyRpc,
             'frame.apply_deltas',
             { deltas },
+          ),
+          1500,
+          () => null,
+        ).catch(() => null)
+        if (shouldStop?.()) return stopped
+        const applied = new Set(reply?.appliedDeltaIds)
+        if (
+          !deltas.every(
+            ({ deltaId }) =>
+              typeof deltaId === 'string' && applied.has(deltaId),
           )
+        ) {
+          return {
+            ok: false,
+            reason: 'Standby did not confirm all live edits.',
+          }
         }
-      } catch {
-        // Older active/standby frames without delta sync continue cleanly.
+        expected = beforeDeltas ?? exportedGen
       }
-      if (shouldStop?.()) return stopped
     }
 
-    if (exportedGen !== undefined && !syncedDeltas) {
-      let currentGen: number | undefined
-      try {
-        const genResult = await withTimeout(
-          call<SandboxMethods, 'frame.state_generation'>(
-            active,
-            'frame.state_generation',
-            {},
-          ),
-          1000,
-          () => null,
-        )
-        currentGen = genResult?.stateGeneration
-      } catch {
-        // Legacy frame without `frame.state_generation` RPC; proceed without generation fence.
-        currentGen = undefined
-      }
+    const checked = await finish()
+    if (shouldStop?.()) return stopped
+    if (!checked.ok) return checked
+    if (expected !== undefined) {
+      const current = await generation()
       if (shouldStop?.()) return stopped
-      if (currentGen !== undefined && currentGen !== exportedGen) {
-        if (attempt < maxRetries) continue
-        return {
-          ok: false,
-          concurrent: true,
-          reason:
-            'Concurrent state mutation occurred during standby state handoff; swap aborted to preserve live edits.',
-        }
-      }
+      if (current !== undefined && current !== expected) return concurrent
     }
     return { ok: true }
   }
 
-  return {
-    ok: false,
+  const concurrent = {
+    ok: false as const,
+    concurrent: true as const,
     reason:
-      'Standby state handoff could not converge before concurrent state mutations.',
+      'Concurrent state mutation occurred during standby state handoff; swap aborted to preserve live edits.',
+  }
+  for (let attempt = 0; ; attempt++) {
+    const epoch = options.interactionEpoch?.()
+    const result = await transfer()
+    if (shouldStop?.()) return stopped
+    if (!result.ok && !result.concurrent) return result
+    if (result.ok && epoch === options.interactionEpoch?.()) return result
+    if (attempt >= maxRetries) return concurrent
   }
 }
 
@@ -763,28 +788,25 @@ export function BlockFrame({
             }
             return { ok: true }
           }
-          const handedOff = await handoffStandbyState(
-            connectionRef.current,
-            from,
-            { shouldStop: stale },
-          )
-          if (stale()) return stopped
-          if (!handedOff.ok) return handedOff
-          if (verifyReadyRef.current) {
-            const checked = await verifyReadyRef.current(
-              connectionRef.current,
-              signal,
-              from,
-            )
-            if (stale()) return stopped
-            if (!checked.ok) return checked
-          }
-          // Last, so it holds the person's place as it is at the swap.
-          if (from) {
-            await carryPlace(from, connectionRef.current, before, stale)
-            if (stale()) return stopped
-          }
-          return { ok: true }
+          const target = connectionRef.current
+          return handoffStandbyState(target, from, {
+            shouldStop: stale,
+            interactionEpoch: () => controller.currentInteractionEpoch,
+            finish: async () => {
+              if (stale()) return stopped
+              if (verifyReadyRef.current) {
+                const checked = await verifyReadyRef.current(
+                  target,
+                  signal,
+                  from,
+                )
+                if (stale()) return stopped
+                if (!checked.ok) return checked
+              }
+              if (from) await carryPlace(from, target, before, stale)
+              return stale() ? stopped : { ok: true }
+            },
+          })
         },
       },
       { initialActive },
@@ -1155,13 +1177,10 @@ export function CellFrame({
   className?: string
 }) {
   const { origin, error } = useBlockOrigin()
-  const host = useMemo(
-    () => {
-      void compiled
-      return session.hostFor(blockKey)
-    },
-    [session, blockKey, compiled],
-  )
+  const host = useMemo(() => {
+    void compiled
+    return session.hostFor(blockKey)
+  }, [session, blockKey, compiled])
   if (error) return <BlockMessage tone="error">{error}</BlockMessage>
   if (!origin) return null
   return (

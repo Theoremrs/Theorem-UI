@@ -155,6 +155,13 @@ export class StandbySwapController<THandle> {
   private ownerEpoch = 0
   private activeSlot: SlotRecord<THandle> | undefined
   private standbySlot: SlotRecord<THandle> | undefined
+  private interactionEpoch = 0
+
+  /** Includes gestures that ended before an asynchronous check returned. */
+  get currentInteractionEpoch(): number {
+    return this.interactionEpoch
+  }
+
   private parentInteracting = false
   private iframePointerActive = false
   private iframeCompositionActive = false
@@ -361,6 +368,7 @@ export class StandbySwapController<THandle> {
    */
   setUserInteracting(interacting: boolean): void {
     if (this.parentInteracting === interacting) return
+    if (interacting) this.interactionEpoch++
     this.parentInteracting = interacting
     this.syncStallTimer()
     this.emitStatus()
@@ -386,6 +394,7 @@ export class StandbySwapController<THandle> {
       if (this.iframeEditingActive === state.active) return
       this.iframeEditingActive = state.active
     }
+    if (state.active) this.interactionEpoch++
     this.syncStallTimer()
     this.emitStatus()
     if (!this.isUserInteracting && this.standbySlot) {

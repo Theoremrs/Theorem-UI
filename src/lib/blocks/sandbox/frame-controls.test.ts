@@ -22,8 +22,13 @@ import type { BridgeHost } from '@/lib/blocks/bridge'
 import { bundleAppBridge, bundleNotebookRuntime } from '@/lib/blocks/export'
 import { notebookCellsScript } from '@/lib/notebooks/observable-document'
 import type { ObservableRun } from '@/lib/notebooks/observable-document'
-import { CONNECT_MESSAGE, READY_MESSAGE, rpcOver } from './protocol'
-import type { ControlState, Rpc } from './protocol'
+import { CONNECT_MESSAGE, READY_MESSAGE, call, rpcOver } from './protocol'
+import type {
+  ControlState,
+  Rpc,
+  SandboxMethods,
+  SandboxObservation,
+} from './protocol'
 
 /** The page's document id for the notebook mounted below. */
 const DOCUMENT = 'swing-notebook'
@@ -68,10 +73,10 @@ const host = (): BridgeHost => ({
  * frame is this window, so the port is dispatched as the message `postMessage`
  * would carry — happy-dom's `postMessage` drops a transfer list.
  */
-function pageHalf(): Rpc {
+function pageHalf(onObservation?: BridgeHost['onObservation']): Rpc {
   const channel = new MessageChannel()
   const page = rpcOver(channel.port1)
-  serveBridge(page, host())
+  serveBridge(page, { ...host(), onObservation })
   const onMessage = (event: MessageEvent) => {
     if ((event.data as { type?: unknown } | null)?.type !== READY_MESSAGE)
       return
@@ -148,8 +153,8 @@ let started: { runtime: { dispose: () => void } } | undefined
  * scripts find `window.theorem`), then the notebook runtime, then the cells the
  * page compiled.
  */
-async function frame(notebook: ObservableRun = NOTEBOOK) {
-  page ??= pageHalf()
+async function loadBridge(onObservation?: BridgeHost['onObservation']) {
+  page = pageHalf(onObservation)
   bridgeScript ??= bundleAppBridge(esbuild)
   // The bridge defines `window.theorem` once and for all (app-bridge.ts); a
   // suite after this one loads its own bridge over the same window, so the
@@ -166,6 +171,11 @@ async function frame(notebook: ObservableRun = NOTEBOOK) {
   } finally {
     Object.defineProperty = define
   }
+  return page
+}
+
+async function frame(notebook: ObservableRun = NOTEBOOK) {
+  await loadBridge()
   runtimeScript ??= bundleNotebookRuntime(esbuild)
   ;(0, eval)(await runtimeScript)
   started?.runtime.dispose()
@@ -266,4 +276,50 @@ test('a notebook cell’s parameter is named by the frame’s one registry, and 
   expect(registry()?.list()).toEqual([
     expect.objectContaining({ name: 'rate', value: 5 }),
   ])
+}, 120_000)
+
+test('the bundled App bridge drops a restored preview even when released before dispatch', async () => {
+  const sent: Array<string> = []
+  const rpc = await loadBridge((observation) => {
+    sent.push(observation.summary)
+  })
+  const input = document.createElement('input')
+  input.id = 'wall'
+  document.body.append(input)
+  const { observe } = (
+    window as unknown as {
+      theorem: {
+        observe: (value: SandboxObservation) => Promise<{ accepted: boolean }>
+      }
+    }
+  ).theorem
+  const preview = (summary: string) =>
+    observe({ kind: 'parameter_change', summary })
+  let restored: Promise<{ accepted: boolean }> | undefined
+  input.addEventListener('input', () => {
+    restored = preview('restore')
+  })
+  await call<SandboxMethods, 'frame.restore_place'>(
+    rpc,
+    'frame.restore_place',
+    {
+      place: {
+        fields: [
+          {
+            keys: ['id:wall'],
+            kind: 'input:text',
+            changed: true,
+            value: '240',
+          },
+        ],
+      },
+    },
+  )
+  await call<SandboxMethods, 'module.action'>(rpc, 'module.action', {
+    name: 'resume',
+    payload: null,
+  })
+  expect(await restored).toEqual({ accepted: false })
+  expect(await preview('person')).toEqual({ accepted: true })
+  expect(sent).toEqual(['person'])
 }, 120_000)
