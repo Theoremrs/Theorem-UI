@@ -42,13 +42,17 @@ const NO_VERDICT = new Set([401, 403, 408, 425, 429])
 export type SendOwner = { tenantId: string; principalId: string }
 
 /** A refused App or card send retained in session storage for its account and thread. */
-export interface StoredRefusedOriginSend {
+export interface StoredRefusedOriginSend extends RefusedOriginItem {
+  readonly owner?: SendOwner
+  readonly waiting?: ReadonlyArray<RefusedOriginItem>
+}
+interface RefusedOriginItem {
+  readonly retryKey?: string
   readonly text: string
   readonly reason: string
   readonly origin: unknown
   readonly agent?: string
   readonly contextReferences?: ReadonlyArray<unknown>
-  readonly owner?: SendOwner
 }
 type PendingSend = {
   body: string
@@ -286,14 +290,37 @@ export function createSendRecovery(
     : `${REFUSED_PREFIX}${threadId}`
   const refusedOriginSlot = (threadId: string) =>
     `${REFUSED_ORIGIN_PREFIX}${threadId}`
+  const parseItem = (parsed: unknown): RefusedOriginItem | undefined => {
+    if (
+      !isRecord(parsed) ||
+      typeof parsed.text !== 'string' ||
+      typeof parsed.reason !== 'string'
+    )
+      return undefined
+    return {
+      ...(typeof parsed.retryKey === 'string'
+        ? { retryKey: parsed.retryKey }
+        : {}),
+      text: parsed.text,
+      reason: parsed.reason,
+      origin: parsed.origin,
+      ...(typeof parsed.agent === 'string' ? { agent: parsed.agent } : {}),
+      ...(Array.isArray(parsed.contextReferences)
+        ? { contextReferences: parsed.contextReferences }
+        : {}),
+    }
+  }
   const parseRefusedOrigin = (
     raw: string,
   ): (StoredRefusedOriginSend & { owner: SendOwner }) | undefined => {
     try {
       const parsed = JSON.parse(raw) as unknown
       if (!isRecord(parsed)) return undefined
-      if (typeof parsed.text !== 'string' || typeof parsed.reason !== 'string')
-        return undefined
+      const first = parseItem(parsed)
+      if (!first) return undefined
+      const waiting = Array.isArray(parsed.waiting)
+        ? parsed.waiting.map(parseItem).filter((item) => item !== undefined)
+        : []
       const storedOwner =
         isRecord(parsed.owner) &&
         typeof parsed.owner.tenantId === 'string' &&
@@ -307,13 +334,8 @@ export function createSendRecovery(
           : undefined
       if (!storedOwner) return undefined
       return {
-        text: parsed.text,
-        reason: parsed.reason,
-        origin: parsed.origin,
-        ...(typeof parsed.agent === 'string' ? { agent: parsed.agent } : {}),
-        ...(Array.isArray(parsed.contextReferences)
-          ? { contextReferences: parsed.contextReferences }
-          : {}),
+        ...first,
+        ...(waiting.length ? { waiting } : {}),
         owner: storedOwner,
       }
     } catch {

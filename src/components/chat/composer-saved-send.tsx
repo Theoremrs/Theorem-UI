@@ -14,7 +14,7 @@ export function ComposerSavedSend() {
   const recovery = useSavedSendStatus()
   const retry = useRetrySavedSend()
   const refusedOrigin = useRefusedOriginSend()
-  const retryOrigin = useRetryRefusedOriginSend()
+  const retryOrigin = useRetryRefusedOriginSend(refusedOrigin)
   const threadId = useAuiState((s) => s.threadListItem.remoteId)
   const running = useAuiState((s) => s.thread.isRunning)
   if ((!recovery && !refusedOrigin) || running) return null
@@ -73,12 +73,18 @@ export function ComposerSavedSend() {
           >
             {refusedOrigin.text}
           </div>
+          {refusedOrigin.outgoing && recovery && (
+            <span role="status">
+              Finish the saved send before retrying this message.
+            </span>
+          )}
           <div className="flex flex-wrap items-center justify-end gap-2">
             {refusedOrigin.outgoing && (
               <Button
                 type="button"
                 variant="outline"
                 size="xs"
+                disabled={Boolean(recovery)}
                 onClick={(event) => {
                   if (!event.nativeEvent.isTrusted) return
                   retryOrigin()
@@ -92,7 +98,7 @@ export function ComposerSavedSend() {
               variant="ghost"
               size="xs"
               onClick={() => {
-                if (threadId) dismissRefusedOriginSend(threadId)
+                if (threadId) dismissRefusedOriginSend(threadId, refusedOrigin)
               }}
             >
               Dismiss

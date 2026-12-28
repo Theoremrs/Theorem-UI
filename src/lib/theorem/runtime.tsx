@@ -65,6 +65,7 @@ import {
   describeRunFailure,
   holdRefusedOriginSend,
   holdRefusedText,
+  matchesCurrentSession,
   hasStatus,
   mutate,
   mutateThread,
@@ -88,6 +89,7 @@ import {
 import type { DisplayOrigin, MessageOrigin } from './message-origin'
 import { chatAttachments, turnUploads } from './chat-attachments'
 import { isModelSetupFailure, RefusedSend } from './send-recovery'
+import type { StoredRefusedOriginSend } from './send-recovery'
 import { generationTurnOptions, requestedEffort, useGenerationOverrides } from './generation'
 import { saveThreadGeneration, takeThreadGeneration } from './thread-generation'
 import { modelTurnOptions } from './models'
@@ -764,6 +766,8 @@ const retryingSends = new Set<string>()
 
 /** A refused App/card send kept visible with its label, reason and Retry instead of entering the composer. */
 export interface RefusedOriginSend {
+  readonly waiting?: StoredRefusedOriginSend['waiting']
+  readonly retryKey?: string
   readonly text: string
   readonly reason: string
   readonly origin: DisplayOrigin
@@ -780,23 +784,27 @@ function hydrateRefusedOriginSend(threadId: string) {
   if (useRefusedOriginSends.getState()[threadId]) return
   const stored = readRefusedOriginSend(threadId)
   if (!stored) return
-  const displayOrigin = readDisplayOrigin(stored.origin)
-  if (!displayOrigin) return
+  displayRefusal(threadId, stored)
+}
+
+function displayRefusal(threadId: string, stored: StoredRefusedOriginSend) {
+  const origin = readDisplayOrigin(stored.origin)
+  if (!origin) return
   useRefusedOriginSends.setState({
     [threadId]: {
-      text: stored.text,
-      reason: stored.reason,
-      origin: displayOrigin,
+      ...stored,
+      origin,
       outgoing: outgoingOrigin(stored.origin),
-      ...(stored.agent ? { agent: stored.agent } : {}),
-      ...(Array.isArray(stored.contextReferences)
-        ? {
-            contextReferences:
-              stored.contextReferences as ReadonlyArray<TheoremContextReference>,
-          }
-        : {}),
+      contextReferences: stored.contextReferences as
+        ReadonlyArray<TheoremContextReference> | undefined,
     },
   })
+}
+
+function keepRefusal(threadId: string, record: StoredRefusedOriginSend) {
+  if (!holdRefusedOriginSend(threadId, record)) return false
+  displayRefusal(threadId, record)
+  return true
 }
 
 export function useRefusedOriginSend(): RefusedOriginSend | undefined {
@@ -813,8 +821,27 @@ export function useRefusedOriginSend(): RefusedOriginSend | undefined {
   )
 }
 
-export function dismissRefusedOriginSend(threadId: string) {
-  useRefusedOriginSends.setState({ [threadId]: undefined })
+function acceptRefusedRetry(threadId: string, key: unknown) {
+  if (typeof key !== 'string') return
+  const current =
+    useRefusedOriginSends.getState()[threadId] ??
+    readRefusedOriginSend(threadId)
+  if (current?.retryKey === key) dismissRefusedOriginSend(threadId)
+}
+
+export function dismissRefusedOriginSend(
+  threadId: string,
+  shown?: RefusedOriginSend,
+) {
+  const current =
+    useRefusedOriginSends.getState()[threadId] ??
+    readRefusedOriginSend(threadId)
+  if (shown && shown !== current) return
+  const [next, ...waiting] = current?.waiting ?? []
+  if (next) {
+    keepRefusal(threadId, { ...next, waiting })
+    return
+  }
   clearRefusedOriginSend(threadId)
 }
 
@@ -868,7 +895,8 @@ function reportSavedSend(threadId: string, history?: DurableHistory, recorded = 
 
 /** Retry a saved wire request once, only after an explicit action and a durable read. */
 export async function retrySavedSend(threadId: string, signal = new AbortController().signal) {
-  if (!pendingSendKey(threadId) || retryingSends.has(threadId)) return
+  const savedKey = pendingSendKey(threadId)
+  if (!savedKey || retryingSends.has(threadId)) return
   retryingSends.add(threadId)
   noteSavedSend(threadId, 'retrying')
   let history: DurableHistory | undefined
@@ -882,10 +910,12 @@ export async function retrySavedSend(threadId: string, signal = new AbortControl
       return { repository: history.repository, runId: history.snapshot.liveRun.runId }
     }
 
+    if (pendingSendKey(threadId) !== savedKey) return
     const responseStyle = pendingSendResponseStyle(threadId)
     const runId = await recoverPendingSend(threadId, undefined, signal, true)
     if (!runId) return
     accepted = true
+    acceptRefusedRetry(threadId, savedKey)
     consumePendingStyle(threadId, responseStyle)
     const latest = await durableHistory(threadId, signal).catch(() => undefined)
     const alreadySaved = latest?.snapshot.messages.some(
@@ -902,29 +932,26 @@ export async function retrySavedSend(threadId: string, signal = new AbortControl
         // Words with an origin never go back into the person's composer, and
         // are shown or stored only while the live session still owns them.
         if (await confirmCurrentSession(error.owner)) {
-          const reason = describeError(error)
-          const outgoing = outgoingOrigin(error.origin)
-          const contextReferences = Array.isArray(error.contextReferences)
-            ? (error.contextReferences as ReadonlyArray<TheoremContextReference>)
-            : undefined
-          useRefusedOriginSends.setState({
-            [threadId]: {
-              text: error.text,
-              reason,
-              origin: displayOrigin,
-              outgoing,
-              ...(error.agent ? { agent: error.agent } : {}),
-              ...(contextReferences ? { contextReferences } : {}),
-            },
-          })
-          holdRefusedOriginSend(threadId, {
+          hydrateRefusedOriginSend(threadId)
+          const current = useRefusedOriginSends.getState()[threadId]
+          const item = {
             text: error.text,
-            reason,
-            origin: outgoing ?? error.origin,
-            ...(error.agent ? { agent: error.agent } : {}),
-            ...(contextReferences ? { contextReferences } : {}),
-            ...(error.owner ? { owner: error.owner } : {}),
-          })
+            reason: describeError(error),
+            origin: outgoingOrigin(error.origin) ?? error.origin,
+            agent: error.agent,
+            contextReferences: error.contextReferences,
+          }
+          // A different App/card can also be refused while this one waits.
+          // Keep both in order. A refusal of our own retry updates only its reason.
+          if (current && current.retryKey !== savedKey) {
+            keepRefusal(threadId, {
+              ...current,
+              origin: current.outgoing ?? current.origin,
+              waiting: [...(current.waiting ?? []), item],
+            })
+          } else {
+            keepRefusal(threadId, { ...item, waiting: current?.waiting, owner: error.owner })
+          }
         }
       } else {
         holdRefusedText(threadId, error.text, error.agent)
@@ -938,7 +965,9 @@ export async function retrySavedSend(threadId: string, signal = new AbortControl
   }
 }
 
-export function useRetryRefusedOriginSend() {
+export function useRetryRefusedOriginSend(
+  shown: RefusedOriginSend | undefined,
+) {
   const aui = useAui()
   return () => {
     const { remoteId, id } = aui.threadListItem.getState()
@@ -949,14 +978,28 @@ export function useRetryRefusedOriginSend() {
     )
       return
     const refused = useRefusedOriginSends.getState()[remoteId]
-    if (!refused?.outgoing) return
-    dismissRefusedOriginSend(remoteId)
+    if (!refused?.outgoing || refused !== shown || !matchesCurrentSession())
+      return
+    // The journal can change after render. Never append a second turn behind it.
+    if (pendingSendKey(remoteId)) {
+      if (!useSavedSends.getState()[remoteId]) reportSavedSend(remoteId)
+      return
+    }
+    if (useSavedSends.getState()[remoteId]) return
+    // Keep the original until admission, including when a lost response has
+    // to be recovered after reload. Only this attempt can consume the record.
+    const retryKey = crypto.randomUUID()
+    if (
+      !keepRefusal(remoteId, { ...refused, retryKey, origin: refused.outgoing })
+    )
+      return
     aui.thread().append({
       role: 'user',
       content: [{ type: 'text', text: refused.text }],
       metadata: { custom: { [ORIGIN_METADATA]: refused.outgoing } },
       runConfig: {
         custom: {
+          theoremRefusedRetry: retryKey,
           theoremTurnOptions: {
             origin: refused.outgoing,
             ...(refused.agent ? { agent: refused.agent } : {}),
@@ -1176,6 +1219,9 @@ export async function* runTurn(
     custom.theoremTurnOptions && typeof custom.theoremTurnOptions === 'object'
       ? (custom.theoremTurnOptions as Record<string, unknown>)
       : undefined
+  const retryKey = custom.theoremRefusedRetry
+  if (retryKey !== undefined && useRefusedOriginSends.getState()[threadId]?.retryKey !== retryKey)
+    throw new Error('This message is no longer waiting to be retried.')
   const messageMarked = messageOriginFrom(messages)
   const inheritedOrigin =
     configured?.origin === undefined &&
@@ -1192,6 +1238,7 @@ export async function* runTurn(
         theoremTurnOptions: {
           ...turnOptions,
           ...configured,
+          ...(typeof retryKey === 'string' ? { 'Idempotency-Key': retryKey } : {}),
           ...(inheritedOrigin ? { origin: inheritedOrigin } : {}),
           ...(uploadIds.length ? { uploadIds } : {}),
         },
@@ -1360,6 +1407,7 @@ function useTheoremThreadRuntime() {
           } : options
           // An agent runtime's model belongs to its session; the server refuses a turn that names one.
           const turn = runTurn(remoteId,composed,runtime === 'theorem' ? modelTurnOptions : undefined,()=>{
+            acceptRefusedRetry(remoteId, custom.theoremRefusedRetry)
             // Recovery replays its saved request; only a newly accepted send consumes these references.
             if (!given) useComposerReferences.getState().consumeForDraft(draft, composerRefs)
             consumePendingStyle(remoteId, style.responseStyle, queryClient)
@@ -1558,7 +1606,7 @@ export function createThreadListAdapter(
       await mutateThread(remoteId, (headers) =>
         client.chat.threads.delete({ threadId: remoteId, ...headers }),
       )
-      dismissRefusedOriginSend(remoteId)
+      clearRefusedOriginSend(remoteId)
     },
     async fetch(remoteId) {
       const snapshot = await client.chat.threads.get({ threadId: remoteId })

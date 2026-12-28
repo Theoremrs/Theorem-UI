@@ -3402,3 +3402,128 @@ test('recoverPendingSend coalesces overlapping refreshes, aborts cleanly via sig
     clearRefusedOriginSends()
   }
 })
+
+async function openRefusedApp(threadId: string) {
+  await bootstrap(true)
+  expect(
+    holdRefusedOriginSend(threadId, {
+      origin: { kind: 'app', name: 'Budget' },
+      text: 'Recalculate',
+      reason: 'Not sent',
+    }),
+  ).toBe(true)
+  await openChat(threadId)
+  const retry = () =>
+    document.querySelector<HTMLButtonElement>(
+      '[data-slot="refused-origin-send"] button',
+    )
+  await waitFor(retry)
+  const pressRetry = () =>
+    act(async () => {
+      const event = new MouseEvent('click', { bubbles: true, detail: 1 })
+      Object.defineProperty(event, 'isTrusted', { value: true })
+      retry()!.dispatchEvent(event)
+    })
+  const stored = () =>
+    window.sessionStorage.getItem(`theorem.refused-origin:${threadId}`)
+  return { retry, pressRetry, stored }
+}
+
+test('a saved send blocks refused Retry, including a journal arriving after render', async () => {
+  const threadId = crypto.randomUUID()
+  const { retry, pressRetry, stored } = await openRefusedApp(threadId)
+  const original = stored()
+  expect(retry()?.disabled).toBe(false)
+  // The journal is durable before React learns that the response was lost.
+  const slot = `theorem.pending-send:${threadId}`
+  window.sessionStorage.setItem(
+    slot,
+    JSON.stringify({ key: 'in-flight', body: '{}' }),
+  )
+  await pressRetry()
+  expect(stored()).toBe(original)
+  expect(retry()?.disabled).toBe(true)
+  expect(document.body.textContent).toContain(
+    'Finish the saved send before retrying this message.',
+  )
+  expect(sends).toEqual([])
+  window.sessionStorage.removeItem(slot)
+  await cleanup()
+
+  lostReplies = 1
+  await expect(drain(runTurn(threadId, options('Unrelated')))).rejects.toThrow()
+  await openChat(threadId)
+  await waitFor(() => retry()?.disabled)
+  await pressRetry()
+  expect(stored()).toBe(original)
+  expect(sends).toHaveLength(1)
+  await act(async () => {
+    await retrySavedSend(threadId)
+  })
+  await waitFor(() => retry()?.disabled === false)
+  expect(stored()).toBe(original)
+  expect(sends.at(-1)?.text).toBe('Unrelated')
+  await pressRetry()
+  await waitFor(() => stored() === null)
+  expect(sends.at(-1)?.text).toBe('Recalculate')
+  expect(sends.at(-1)?.origin).toEqual({ kind: 'app', name: 'Budget' })
+})
+
+test('refused Retry survives another refusal and a lost response until its own replay is accepted', async () => {
+  const threadId = crypto.randomUUID()
+  const { retry, pressRetry, stored } = await openRefusedApp(threadId)
+  answers = [revisionConflict()]
+  await pressRetry()
+  await waitFor(() => sends.length === 1 && retry()?.disabled === false)
+  expect(stored()).toContain('Recalculate')
+  lostReplies = 1
+  await pressRetry()
+  await waitFor(() => pendingSendKey(threadId) && retry()?.disabled)
+  expect(stored()).toContain('Recalculate')
+  const key = pendingSendKey(threadId)
+  expect(sends[0]?.key).not.toBe(key)
+  await cleanup()
+  clearRefusedOriginSends()
+  await openChat(threadId)
+  await waitFor(() => retry()?.disabled)
+  await act(async () => {
+    await retrySavedSend(threadId)
+  })
+  expect(sends.at(-1)?.key).toBe(key)
+  expect(stored()).toBeNull()
+  expect(retry()).toBeNull()
+})
+
+test('a second refused App send waits behind the first across reload and dismissal', async () => {
+  const threadId = crypto.randomUUID()
+  const { retry, stored } = await openRefusedApp(threadId)
+  lostReplies = 1
+  const other = {
+    ...options('Second message'),
+    runConfig: {
+      custom: {
+        theoremTurnOptions: { origin: { kind: 'card', name: 'Totals' } },
+      },
+    },
+  }
+  await act(async () => {
+    await expect(drain(runTurn(threadId, other))).rejects.toThrow()
+    answers = [revisionConflict()]
+    await expect(retrySavedSend(threadId)).rejects.toThrow()
+  })
+  expect(stored()).toContain('Recalculate')
+  expect(stored()).toContain('Second message')
+  await cleanup()
+  clearRefusedOriginSends()
+  await openChat(threadId)
+  await waitFor(retry)
+  const message = () =>
+    document.querySelector('[data-slot="refused-origin-text"]')?.textContent
+  expect(message()).toBe('Recalculate')
+  await act(async () => dismissRefusedOriginSend(threadId))
+  expect(message()).toBe('Second message')
+  expect(document.body.textContent).toContain('From the card “Totals”')
+  expect(stored()).not.toContain('Recalculate')
+  await act(async () => dismissRefusedOriginSend(threadId))
+  expect(stored()).toBeNull()
+})
