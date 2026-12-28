@@ -259,11 +259,16 @@ test('the canvas approves and runs with the same two calls as chat', async () =>
   })
   open(program('authorization_commit', 'external'))
   const { container } = await view(<ApprovalSection />)
-  await waitFor(() => buttonNamed(container, 'Approve and run'))
+  const approveBtn = await waitFor(() => {
+    const found = buttonNamed(container, 'Approve and run')
+    return found && found.getAttribute('aria-disabled') !== 'true'
+      ? found
+      : undefined
+  })
   expect(container.textContent).toContain('No price limit is known')
   expect(fake.at('POST', RUNS)).toEqual([])
 
-  await click(buttonNamed(container, 'Approve and run')!)
+  await click(approveBtn)
   await waitFor(() => fake!.at('POST', RUNS).length === 1)
   expect(fake.at('POST', APPROVALS)[0]!.body.proposal_id).toBe('proposal-1')
   expect(fake.at('POST', RUNS)[0]!.body).toMatchObject({
@@ -489,7 +494,14 @@ test('a canvas closed while approval is answered still starts that graph, and on
   })
   open(program('authorization_commit', 'external'))
   const { container } = await view(<ApprovalSection />)
-  await click(await waitFor(() => buttonNamed(container, 'Approve and run')))
+  await click(
+    await waitFor(() => {
+      const found = buttonNamed(container, 'Approve and run')
+      return found && found.getAttribute('aria-disabled') !== 'true'
+        ? found
+        : undefined
+    }),
+  )
   await waitFor(() => asked)
   await cleanup()
   // Another graph is opened before the approval comes back.
@@ -568,7 +580,12 @@ test('a grant is offered only to a program that runs within grants, and is named
     approval: { mode: 'preapproved_within_grants', grant_ids: [] },
   })
   const { container } = await view(<ApprovalSection />)
-  const allow = await waitFor(() => buttonNamed(container, offered))
+  const allow = await waitFor(() => {
+    const found = buttonNamed(container, offered)
+    return found && found.getAttribute('aria-disabled') !== 'true'
+      ? found
+      : undefined
+  })
   await act(async () => {
     allow.closest('form')!.requestSubmit()
   })
@@ -898,4 +915,43 @@ test('a result is called what the person titled it, else what its block is calle
     'Compose Mixed Artifact',
     'Courtyard poster',
   ])
+})
+
+test('ApprovalSection spells out hidden characters in what changed and disclosures, holds Approve until settled, and lets Decline work at once', async () => {
+  let dismissed = false
+  const trickyProposal = {
+    ...proposal,
+    what_changed: 'Run\u202ECourtyard\nwith extra step',
+    disclosures: [
+      { id: 'd1', text: 'Sends\u00A0data\u200Boutside' },
+    ],
+  }
+  fake = installMediaFake({
+    tools: {
+      agency_proposals: () => ({ proposals: [trickyProposal] }),
+      agency_dismiss: () => {
+        dismissed = true
+        return {}
+      },
+    },
+    routes: {
+      [`POST ${APPROVALS}`]: () => ({ approval_receipt_id: 'receipt-x' }),
+      [`POST ${RUNS}`]: () => ({ run_id: 'run-x' }),
+    },
+  })
+  open(program('authorization_commit', 'external'))
+  const { container } = await view(<ApprovalSection />)
+  await waitFor(() => buttonNamed(container, 'Approve and run'))
+  expect(container.textContent).toContain('Run⟨U+202E⟩Courtyard\nwith extra step')
+  expect(container.textContent).toContain('Sends⟨U+00A0⟩data⟨U+200B⟩outside')
+
+  // Approve and run is held during the 500 ms settle window.
+  const approveBtn = buttonNamed(container, 'Approve and run')!
+  expect(approveBtn.getAttribute('aria-disabled')).toBe('true')
+  await click(approveBtn)
+  expect(fake.at('POST', APPROVALS)).toEqual([])
+
+  // Decline works immediately without waiting for settle.
+  await click(buttonNamed(container, 'Decline')!)
+  await waitFor(() => dismissed)
 })
