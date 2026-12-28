@@ -1152,7 +1152,7 @@ test('ApprovalRow lists unshown tweaks and pinned steps for manual runs without 
     ],
   }
   open(multiNodeProg)
-  const longText = `${'A'.repeat(130)}\u202ETAIL_MARKER`
+  const longText = `Start\u200B${'A'.repeat(130)}\u202ETAIL_MARKER`
   await act(async () => {
     // prompt on `generate` is already shown by EffectQuotes; `count` on
     // `generate` and `upstream` tweaks are NOT shown by EffectQuotes.
@@ -1194,8 +1194,15 @@ test('ApprovalRow lists unshown tweaks and pinned steps for manual runs without 
     'Prepare⟨U+202E⟩brief (upstream) uses its pinned result',
   )
 
-  // Long value is folded behind a keyboard-reachable toggle button with aria-expanded.
+  // Long value is folded behind a keyboard-reachable toggle button with aria-expanded,
+  // and its folded preview renders through VisibleText (styled code marks).
+  expect(extrasText).toContain('Start⟨U+200B⟩')
   expect(extrasText).not.toContain('TAIL_MARKER')
+  expect(
+    [...extrasList.querySelectorAll('span')].some(
+      (span) => span.textContent === '⟨U+200B⟩',
+    ),
+  ).toBe(true)
   const toggle = extrasList.querySelector<HTMLButtonElement>(
     'button[aria-expanded]',
   )!
@@ -1274,10 +1281,41 @@ test('ApprovalRow lists unshown tweaks and pinned steps for manual runs without 
   expect(futureExtras).toEqual([
     {
       kind: 'value',
-      key: 'option:future_flag:target',
+      key: 'option\0future_flag\0target',
       step: 'future_flag',
       field: 'target',
       value: 'external\u200B',
     },
   ])
+
+  // Empty tweak object gets a row, missing node.contract does not throw, and
+  // colon-containing ids/fields produce distinct keys using NUL separators.
+  const edgeProg = {
+    ...multiNodeProg,
+    nodes: [
+      { id: 'a:b', block_id: 'b', kind: 'rule' } as unknown as ProgramNode,
+    ],
+  }
+  const edgeExtras = buildRunExtras(
+    {
+      pinned_nodes: {},
+      tweaks: {
+        'a:b': { c: 1 },
+        a: { 'b:c': 2 },
+        emptyStep: {},
+      },
+    },
+    edgeProg,
+    new Set(),
+  )
+  expect(edgeExtras.map((item) => item.key)).toEqual([
+    'tweak\0a:b\0c',
+    'tweak\0a\0b:c',
+    'tweak\0emptyStep',
+  ])
+  expect(edgeExtras[2]).toEqual({
+    kind: 'empty',
+    key: 'tweak\0emptyStep',
+    step: 'emptyStep',
+  })
 })

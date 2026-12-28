@@ -414,6 +414,104 @@ test('non-primary pointers neither record nor clear a primary press, while norma
   expect(calls).toBe(4)
 })
 
+test('pointercancel and dragging a primary press off the button clear the stale record without letting a held old press act', async () => {
+  let calls = 0
+  function DragHarness({
+    fingerprint,
+    onAllow,
+  }: {
+    fingerprint: string
+    onAllow: () => void
+  }) {
+    const { allowButtonProps } = useAllowSettle(true, fingerprint)
+    return (
+      <div>
+        <div data-outside="true">Outside</div>
+        <label htmlFor="drag-target">Confirm</label>
+        <button id="drag-target" type="button" {...allowButtonProps(onAllow)}>
+          Allow
+        </button>
+      </div>
+    )
+  }
+  const view = await render(
+    <DragHarness fingerprint="drag-1" onAllow={() => (calls += 1)} />,
+  )
+  const btn = view.container.querySelector('button')!
+  const outside = view.container.querySelector('[data-outside]')!
+  const label = view.container.querySelector('label')!
+
+  const dispatchPointer = (
+    target: Element,
+    type: 'pointerdown' | 'pointerup' | 'pointercancel',
+    init: { isPrimary: boolean; button?: number },
+  ) => {
+    const ev = new Event(type, { bubbles: true, cancelable: true })
+    Object.defineProperties(ev, {
+      isPrimary: { value: init.isPrimary },
+      button: { value: init.button ?? 0 },
+    })
+    target.dispatchEvent(ev)
+  }
+
+  // 1. Primary press during wait, dragged off and released outside the button:
+  //    stale record clears so the FIRST settled detail: 1 click (as delivered
+  //    by a real browser <label> click or AT tool) acts immediately.
+  await act(async () => {
+    dispatchPointer(btn, 'pointerdown', { isPrimary: true })
+  })
+  await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    dispatchPointer(outside, 'pointerup', { isPrimary: true, button: 0 })
+    btn.dispatchEvent(
+      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
+    )
+  })
+  expect(calls).toBe(1)
+  await act(async () => {
+    label.dispatchEvent(
+      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
+    )
+  })
+  expect(calls).toBe(2)
+
+  // 2. Primary press during wait cancelled by pointercancel: FIRST settled
+  //    detail: 1 click without pointerdown acts.
+  await view.rerender(
+    <DragHarness fingerprint="drag-2" onAllow={() => (calls += 1)} />,
+  )
+  await act(async () => {
+    dispatchPointer(btn, 'pointerdown', { isPrimary: true })
+  })
+  await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    dispatchPointer(btn, 'pointercancel', { isPrimary: true })
+    btn.dispatchEvent(
+      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
+    )
+  })
+  expect(calls).toBe(3)
+
+  // 3. Primary press during wait + non-primary finger OR right-button released
+  //    outside must NOT clear the held old press; releasing inside still blocks.
+  await view.rerender(
+    <DragHarness fingerprint="drag-3" onAllow={() => (calls += 1)} />,
+  )
+  await act(async () => {
+    dispatchPointer(btn, 'pointerdown', { isPrimary: true })
+  })
+  await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    dispatchPointer(outside, 'pointerup', { isPrimary: false, button: 0 })
+    dispatchPointer(outside, 'pointerup', { isPrimary: true, button: 2 })
+    dispatchPointer(btn, 'pointerup', { isPrimary: true, button: 0 })
+    btn.dispatchEvent(
+      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
+    )
+  })
+  expect(calls).toBe(3)
+})
+
 test('usePressGuard lets a slow Space press act once on release and a blocked key leaves nothing behind for a later assistive click', async () => {
   let calls = 0
   const view = await render(

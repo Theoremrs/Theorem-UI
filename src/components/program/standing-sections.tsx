@@ -4,18 +4,14 @@
 // and Frame, ui Button and ./effect-quotes. Theorem's runner fires programs and its agency
 // kernel holds approvals; everything shown here is what those said.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type {
   AgencyProposalRow,
   StreamEvent,
   TriggerState,
 } from '@/lib/program/api'
 import type { ProgramDefinition } from '@/lib/program/contracts'
-import {
-  eachGraphemeCluster,
-  visibleText,
-  visibleTextSegments,
-} from '@/lib/theorem/visible-text'
+import { eachGraphemeCluster, visibleText } from '@/lib/theorem/visible-text'
 import { FramePanel } from '@/components/coss/frame'
 import {
   NumberField,
@@ -279,11 +275,13 @@ const LONG_RUN_VALUE_CHARS = 120
 
 export type RunExtraItem =
   | { kind: 'pin'; key: string; step: string }
+  | { kind: 'empty'; key: string; step: string }
   | { kind: 'value'; key: string; step: string; field: string; value: string }
 
 function stepNameOf(program: ProgramDefinition | undefined, nodeId: string) {
   const node = program?.nodes.find((candidate) => candidate.id === nodeId)
-  const label = node?.contract.name
+  const label = (node as { contract?: { name?: string } } | undefined)?.contract
+    ?.name
   return label && label !== nodeId ? `${label} (${nodeId})` : nodeId
 }
 
@@ -299,35 +297,24 @@ function formatRunOptionValue(value: unknown): string {
   return JSON.stringify(value)
 }
 
-function previewRunValue(raw: string): { preview: string; truncated: boolean } {
-  const parts = visibleTextSegments(raw)
+function previewRunValue(raw: string): {
+  previewRaw: string
+  truncated: boolean
+} {
   let out = ''
-  let len = 0
-  let truncated = false
-  outer: for (const part of parts) {
-    if (part.kind === 'code') {
-      if (len > 0 && len + part.text.length > LONG_RUN_VALUE_CHARS) {
-        truncated = true
-        break
-      }
-      out += part.text
-      len += part.text.length
-      continue
+  let visibleLen = 0
+  for (const cluster of eachGraphemeCluster(raw)) {
+    if (cluster === '\n') {
+      return { previewRaw: out, truncated: true }
     }
-    for (const cluster of eachGraphemeCluster(part.text)) {
-      if (cluster === '\n') {
-        truncated = true
-        break outer
-      }
-      if (len > 0 && len + cluster.length > LONG_RUN_VALUE_CHARS) {
-        truncated = true
-        break outer
-      }
-      out += cluster
-      len += cluster.length
+    const renderedLen = visibleText(cluster).length
+    if (visibleLen > 0 && visibleLen + renderedLen > LONG_RUN_VALUE_CHARS) {
+      return { previewRaw: out, truncated: true }
     }
+    out += cluster
+    visibleLen += renderedLen
   }
-  return { preview: out, truncated }
+  return { previewRaw: out, truncated: false }
 }
 
 /**
@@ -360,14 +347,21 @@ export function buildRunExtras(
           typeof tweak === 'object' &&
           !Array.isArray(tweak)
         ) {
-          for (const [field, fieldVal] of Object.entries(
-            tweak as Record<string, unknown>,
-          )) {
+          const entries = Object.entries(tweak as Record<string, unknown>)
+          if (entries.length === 0) {
+            items.push({
+              kind: 'empty',
+              key: `tweak\0${nodeId}`,
+              step,
+            })
+            continue
+          }
+          for (const [field, fieldVal] of entries) {
             if (fieldVal === undefined) continue
             if (alreadyShownTweaks.has(`${nodeId}\0${field}`)) continue
             items.push({
               kind: 'value',
-              key: `tweak:${nodeId}:${field}`,
+              key: `tweak\0${nodeId}\0${field}`,
               step,
               field,
               value: formatRunOptionValue(fieldVal),
@@ -376,7 +370,7 @@ export function buildRunExtras(
         } else {
           items.push({
             kind: 'value',
-            key: `tweak:${nodeId}`,
+            key: `tweak\0${nodeId}`,
             step,
             field: 'value',
             value: formatRunOptionValue(tweak),
@@ -393,7 +387,7 @@ export function buildRunExtras(
       for (const nodeId of Object.keys(value)) {
         items.push({
           kind: 'pin',
-          key: `pin:${nodeId}`,
+          key: `pin\0${nodeId}`,
           step: stepNameOf(program, nodeId),
         })
       }
@@ -407,7 +401,7 @@ export function buildRunExtras(
         if (entryVal === undefined) continue
         items.push({
           kind: 'value',
-          key: `option:${key}:${entryKey}`,
+          key: `option\0${key}\0${entryKey}`,
           step: key,
           field: entryKey,
           value: formatRunOptionValue(entryVal),
@@ -416,7 +410,7 @@ export function buildRunExtras(
     } else if (!(Array.isArray(value) && value.length === 0)) {
       items.push({
         kind: 'value',
-        key: `option:${key}`,
+        key: `option\0${key}`,
         step: key,
         field: 'value',
         value: formatRunOptionValue(value),
@@ -441,8 +435,8 @@ function pinTokenOf(pin: object): number {
 
 /**
  * Compact fingerprint of `openRunOptions()` for the settle wait: identifies
- * pinned results by `value_hash` and `pinned_at_ms` (or object identity) without
- * serializing potentially megabyte-scale pinned outputs.
+ * pinned results by `value_hash` (or object identity) without serializing
+ * potentially megabyte-scale pinned outputs.
  */
 export function fingerprintRunOptions(
   options: Record<string, unknown> | undefined,
@@ -461,12 +455,9 @@ export function fingerprintRunOptions(
           .sort(([a], [b]) => a.localeCompare(b))
           .map(([nodeId, pin]) => {
             if (pin && typeof pin === 'object') {
-              const record = pin as {
-                value_hash?: unknown
-                pinned_at_ms?: unknown
-              }
+              const record = pin as { value_hash?: unknown }
               if (typeof record.value_hash === 'string') {
-                return [nodeId, record.value_hash, record.pinned_at_ms ?? null]
+                return [nodeId, record.value_hash]
               }
               return [nodeId, pinTokenOf(pin)]
             }
@@ -480,6 +471,10 @@ export function fingerprintRunOptions(
 
 function RunExtraRow({ item }: { item: RunExtraItem }) {
   const [expanded, setExpanded] = useState(false)
+  const preview = useMemo(
+    () => (item.kind === 'value' ? previewRunValue(item.value) : null),
+    [item],
+  )
   if (item.kind === 'pin') {
     return (
       <li className="break-words text-ink">
@@ -487,16 +482,20 @@ function RunExtraRow({ item }: { item: RunExtraItem }) {
       </li>
     )
   }
-  const { preview, truncated } = previewRunValue(item.value)
+  if (item.kind === 'empty') {
+    return (
+      <li className="break-words text-ink">
+        <VisibleText text={item.step} />: no values
+      </li>
+    )
+  }
+  const { previewRaw, truncated } = preview!
   const label = `${visibleText(item.step)} ${visibleText(item.field)}`
   return (
     <li className="break-words whitespace-pre-wrap text-ink">
       <VisibleText text={item.step} /> · <VisibleText text={item.field} />:{' '}
-      {truncated && !expanded ? (
-        <span>{preview}…</span>
-      ) : (
-        <VisibleText text={item.value} />
-      )}
+      <VisibleText text={truncated && !expanded ? previewRaw : item.value} />
+      {truncated && !expanded ? '…' : null}
       {truncated && (
         <>
           {' '}

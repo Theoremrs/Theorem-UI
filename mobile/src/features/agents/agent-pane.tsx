@@ -47,6 +47,12 @@ export function AgentPane({ target, titled }: { target: AgentTarget; titled?: bo
   useEffect(() => {
     setTrustError(null)
   }, [hostKeyKey])
+  useEffect(
+    () => () => {
+      activeHostKeyRef.current = null
+    },
+    [],
+  )
   const trusting = hostKeyKey !== null && trustingKey === hostKeyKey
   const hostKeySettled = useActiveSettle(hostKeyKey)
   if (error instanceof HostKeyError && hostKeyKey) {
