@@ -5,6 +5,7 @@ import type { ReactNode } from 'react'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { TextDiff } from '@/components/ui/text-diff'
+import { VisibleText } from '@/components/ui/visible-text'
 
 export function Panel({
   id,
@@ -55,7 +56,7 @@ function Exact({ label, text }: { label: string; text: string | null }) {
         aria-label={`${label}, exact text`}
         className="max-h-48 overflow-auto rounded-md border border-separator p-2 text-xs wrap-break-word whitespace-pre-wrap focus-visible:outline-2 focus-visible:outline-focus"
       >
-        {text ?? 'No file'}
+        {text !== null ? <VisibleText text={text} /> : 'No file'}
       </pre>
     </div>
   )
