@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, spyOn, test } from 'bun:test'
 import { act } from 'react'
 import {
   buttonNamed,
@@ -10,7 +10,7 @@ import { AppAskConfirm } from './app-ask-confirm'
 
 afterEach(cleanup)
 
-async function prompt() {
+async function prompt(wrapped = false) {
   const sent: string[] = []
   const ask = (text: string) => (
     <AppAskConfirm
@@ -19,7 +19,7 @@ async function prompt() {
       onCancel={() => {}}
     />
   )
-  const view = await render(ask('A'))
+  const view = await render(wrapped ? <label>{ask('A')}</label> : ask('A'))
   const button = buttonNamed(view.container, 'Send')!
   const ready = () => waitFor(() => !button.hasAttribute('aria-disabled'))
   const dispatch = (event: Event, trusted = true) => {
@@ -31,6 +31,7 @@ async function prompt() {
     type: 'pointerdown' | 'pointerup' | 'pointercancel' | 'click',
     id?: number,
     trusted = true,
+    target: Element = button,
   ) => {
     const event = new MouseEvent(type, {
       bubbles: true,
@@ -40,12 +41,14 @@ async function prompt() {
     if (id !== undefined)
       Object.defineProperties(event, {
         pointerId: { value: id },
-        pointerType: { value: id === 1 ? 'mouse' : 'touch' },
+        pointerType: { value: id === 1 ? 'mouse' : id === 4 ? 'pen' : 'touch' },
         isPrimary: { value: true },
       })
-    dispatch(event, trusted)
+    Object.defineProperty(event, 'isTrusted', { value: trusted })
+    target.dispatchEvent(event)
   }
   return {
+    button,
     sent,
     ready,
     dispatch,
@@ -153,5 +156,76 @@ test('only a trusted focusout ends a held Space press', async () => {
     expect(allowed).toBe(!trusted)
     if (allowed) dispatch(new MouseEvent('click', { bubbles: true, detail: 0 }))
     expect(sent).toEqual(['A'])
+  }
+})
+
+test('outside release restores voice clicks and a fresh pen press, even after a rerender', async () => {
+  const { button, sent, pointer, ready, replace } = await prompt()
+  pointer('pointerdown', 1)
+  await replace()
+  await ready()
+  button.disabled = true
+  pointer('pointerup', 1, false, document.body)
+  pointer('pointercancel', 1, false, document.body)
+  button.disabled = false
+  pointer('click')
+  expect(sent).toEqual([])
+  button.disabled = true
+  pointer('pointerup', 1, true, document.body)
+  button.disabled = false
+  pointer('click')
+  pointer('click', -1)
+  pointer('pointerdown', 4)
+  pointer('pointerup', 4)
+  pointer('click')
+  expect(sent).toEqual(['B', 'B', 'B'])
+})
+
+test('outside cancellation ends only its own held press', async () => {
+  const { sent, pointer, ready } = await prompt()
+  pointer('pointerdown', 1)
+  pointer('pointerdown', 2)
+  await ready()
+  pointer('pointercancel', 2, true, document.body)
+  pointer('click')
+  expect(sent).toEqual([])
+  pointer('pointercancel', 1, true, document.body)
+  pointer('click')
+  expect(sent).toEqual(['A'])
+})
+
+test('a wrapping label release blocks its forwarded click only', async () => {
+  const { button, sent, pointer, ready } = await prompt(true)
+  pointer('pointerdown', 1)
+  await ready()
+  pointer('pointerup', 1, true, button.closest('label')!)
+  pointer('click', -1)
+  expect(sent).toEqual([])
+  pointer('click')
+  expect(sent).toEqual(['A'])
+})
+
+test('window capture ends after release and on unmount during a held press', async () => {
+  const { pointer } = await prompt()
+  const add = spyOn(window, 'addEventListener')
+  const remove = spyOn(window, 'removeEventListener')
+  try {
+    for (const id of [1, 2]) {
+      pointer('pointerdown', id)
+      if (id === 1) pointer('pointerup', 1, true, document.body)
+      else await cleanup()
+      for (const type of ['pointerup', 'pointercancel']) {
+        const registrations = add.mock.calls.filter(([name]) => name === type)
+        expect(registrations).toHaveLength(id)
+        expect(remove).toHaveBeenCalledWith(
+          type,
+          registrations.at(-1)![1],
+          true,
+        )
+      }
+    }
+  } finally {
+    add.mockRestore()
+    remove.mockRestore()
   }
 })
