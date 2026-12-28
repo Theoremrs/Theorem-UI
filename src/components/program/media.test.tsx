@@ -922,9 +922,7 @@ test('ApprovalSection spells out hidden characters in what changed and disclosur
   const trickyProposal = {
     ...proposal,
     what_changed: 'Run\u202ECourtyard\nwith extra step',
-    disclosures: [
-      { id: 'd1', text: 'Sends\u00A0data\u200Boutside' },
-    ],
+    disclosures: [{ id: 'd1', text: 'Sends\u00A0data\u200Boutside' }],
   }
   fake = installMediaFake({
     tools: {
@@ -942,7 +940,9 @@ test('ApprovalSection spells out hidden characters in what changed and disclosur
   open(program('authorization_commit', 'external'))
   const { container } = await view(<ApprovalSection />)
   await waitFor(() => buttonNamed(container, 'Approve and run'))
-  expect(container.textContent).toContain('Run⟨U+202E⟩Courtyard\nwith extra step')
+  expect(container.textContent).toContain(
+    'Run⟨U+202E⟩Courtyard\nwith extra step',
+  )
   expect(container.textContent).toContain('Sends⟨U+00A0⟩data⟨U+200B⟩outside')
 
   // Approve and run is held during the 500 ms settle window.

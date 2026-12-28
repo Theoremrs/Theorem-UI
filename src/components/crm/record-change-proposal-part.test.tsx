@@ -112,9 +112,7 @@ const button = (container: HTMLElement, name: string) =>
 async function approve(container: HTMLElement) {
   const btn = await waitFor(() => {
     const found = button(container, 'Approve')
-    return found && found.getAttribute('aria-disabled') !== 'true'
-      ? found
-      : undefined
+    return found.getAttribute('aria-disabled') !== 'true' ? found : undefined
   })
   await click(btn)
 }

@@ -49,7 +49,7 @@ function promptOf(quote: EffectQuote, quoted: Quoted | undefined) {
     : ['prompt', 'text', 'summary']
   for (const held of [tweak, node?.parameters]) {
     for (const key of keys) {
-      const text = (held)?.[key]
+      const text = held?.[key]
       if (typeof text === 'string' && text.trim()) return `Prompt: ${text}`
     }
   }

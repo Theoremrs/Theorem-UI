@@ -182,9 +182,7 @@ export function ApprovalCard({
   )
 
   return (
-    <View
-      style={[styles.card, { backgroundColor: palette.raised, borderColor: palette.lineControl }]}
-    >
+    <View style={[styles.card, { backgroundColor: palette.raised, borderColor: palette.lineControl }]}>
       {status}
       <NativeVisibleBlocks blocks={summaryBlocks} variant="strong" />
       <Text variant="meta" tone="muted" selectable>

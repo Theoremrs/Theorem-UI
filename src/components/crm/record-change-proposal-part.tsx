@@ -12,6 +12,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { useAllowSettle } from '@/components/ui/use-allow-settle'
 import { VisibleText } from '@/components/ui/visible-text'
+import { visibleText } from '@/lib/theorem/visible-text'
 import { describeError } from '@/lib/theorem/client'
 import { useDataModel } from '@/components/records/queries'
 import { RecordLink } from './context-manifest-part'
@@ -133,7 +134,7 @@ export function RecordChangeProposalView({
             typeName={proposal.objectType}
             recordId={proposal.recordId}
           >
-            <VisibleText text={type?.label_singular ?? proposal.objectType} />
+            {visibleText(type?.label_singular ?? proposal.objectType)}
           </RecordLink>
         </span>
       </h4>
@@ -165,7 +166,7 @@ export function RecordChangeProposalView({
                 recordId={draft.to.recordId}
                 className="font-normal"
               >
-                <VisibleText text={draft.to.title} />
+                {visibleText(draft.to.title)}
               </RecordLink>
             </span>
           )}

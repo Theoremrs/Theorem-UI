@@ -1,6 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ReactFlowProvider } from '@xyflow/react'
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+} from 'bun:test'
 import {
   buttonNamed,
   cleanup,
@@ -217,9 +224,19 @@ describe('Canvas start UX & ProposalReview resilience', () => {
         {
           id: 'n1',
           block_id: 'theorem.media.image_generate',
+          kind: 'rule' as const,
+          expression_root: 'main',
           inputs: [],
           outputs: [],
-          contract: { capabilities: [] },
+          bypassed: false,
+          muted: false,
+          contract: {
+            id: 'theorem.media.image_generate',
+            name: 'Generate image',
+            version: '1.0.0',
+            description: 'Generate an image',
+            capabilities: [],
+          },
           parameters: {},
         },
       ],

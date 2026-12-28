@@ -131,13 +131,28 @@ describe('approval snapshot', () => {
     expect(short.preview).toBe(shortArgs)
     expect(short.hiddenNote).toBeUndefined()
     expect(
-      canGrantChoice({ waiting: true, truncated: short.truncated, expanded: true, settled: false, sending: false }),
+      canGrantChoice({
+        waiting: true,
+        truncated: short.truncated,
+        expanded: true,
+        settled: false,
+        sending: false,
+      }),
     ).toBe(false)
     expect(
-      canGrantChoice({ waiting: true, truncated: short.truncated, expanded: true, settled: true, sending: false }),
+      canGrantChoice({
+        waiting: true,
+        truncated: short.truncated,
+        expanded: true,
+        settled: true,
+        sending: false,
+      }),
     ).toBe(true)
 
-    const longLines = Array.from({ length: 12 }, (_, i) => `line ${i + 1}${i === 11 ? ' \u202Esecret' : ''}`).join('\n')
+    const longLines = Array.from(
+      { length: 12 },
+      (_, i) => `line ${i + 1}${i === 11 ? ' \u202Esecret' : ''}`,
+    ).join('\n')
     const long = argsPresentation(longLines)
     expect(long.truncated).toBe(true)
     expect(long.totalLines).toBe(12)

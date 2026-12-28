@@ -4,10 +4,17 @@ import {
   useExternalStoreRuntime,
 } from '@assistant-ui/react'
 import type {
+  ThreadMessageLike,
   ToolApprovalResponse,
   ToolCallMessagePartComponent,
 } from '@assistant-ui/react'
-import { buttonNamed, cleanup, click, render, waitFor } from '../../../../test/blocks/render'
+import {
+  buttonNamed,
+  cleanup,
+  click,
+  render,
+  waitFor,
+} from '../../../../test/blocks/render'
 import { ToolFallback } from './tool-fallback.aui'
 
 afterEach(cleanup)
@@ -15,11 +22,12 @@ afterEach(cleanup)
 type FallbackProps = React.ComponentProps<ToolCallMessagePartComponent>
 
 function Harness(props: Partial<FallbackProps>) {
+  const messages: ThreadMessageLike[] = []
   const runtime = useExternalStoreRuntime({
-    messages: [],
+    messages,
     onNew: async () => {},
     onAddToolResult: async () => {},
-    convertMessage: (message) => message,
+    convertMessage: (message: ThreadMessageLike) => message,
   })
   return (
     <AssistantRuntimeProvider runtime={runtime}>
@@ -32,6 +40,7 @@ function Harness(props: Partial<FallbackProps>) {
         status={{ type: 'requires-action', reason: 'interrupt' }}
         addResult={() => {}}
         resume={() => {}}
+        respondToApproval={async () => {}}
         {...props}
       />
     </AssistantRuntimeProvider>
@@ -61,7 +70,7 @@ test('ToolFallback spells out hidden and bidi characters in args, prompt, option
           { id: 'deny', kind: 'reject-once', label: 'Deny' },
         ],
       }}
-      respondToApproval={(response) => {
+      respondToApproval={async (response) => {
         responses.push(response)
       }}
     />,
@@ -110,7 +119,7 @@ test('ToolFallback keeps ordinary approval text unchanged and allows once settle
         id: 'ap-2',
         prompt: 'Read notes/today.md?',
       }}
-      respondToApproval={(response) => {
+      respondToApproval={async (response) => {
         responses.push(response)
       }}
     />,
