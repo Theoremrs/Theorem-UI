@@ -51,6 +51,7 @@ import {
   TheoremRuntimeProvider,
   clearRefusedOriginSends,
   createHistoryAdapter,
+  currentRefusal,
   createThreadListAdapter,
   dismissRefusedOriginSend,
   runTurn,
@@ -2963,7 +2964,7 @@ test('recoverPendingSend installs the session via bootstrap(true), avoids races 
   clearRefusedOriginSends()
 })
 
-test('RefusedSend during an in-flight bootstrap(true) waits for refresh, keeps for same account, drops for other account, and on refresh failure stores nothing while reporting why the send failed', async () => {
+test('RefusedSend during an in-flight bootstrap(true) waits for refresh, keeps for same account, drops for other account, and defers persistence until verification after a refresh failure', async () => {
   const stagePending = async (threadId: string, text: string) => {
     bootstrapPrincipal = 'person'
     bootstrapStatus = undefined
@@ -3039,7 +3040,7 @@ test('RefusedSend during an in-flight bootstrap(true) waits for refresh, keeps f
   // storage for another account, and retrySavedSend still rejects with the RefusedSend
   // explaining why the send failed.
   const failThread = `thread-r3-fail-${crypto.randomUUID()}`
-  await stagePending(failThread, 'Drop storage when refresh fails')
+  await stagePending(failThread, 'Wait for my account')
   let releaseRefreshB!: () => void
   const gateB = new Promise<void>((r) => {
     releaseRefreshB = r
@@ -3086,6 +3087,10 @@ test('RefusedSend during an in-flight bootstrap(true) waits for refresh, keeps f
     expect(
       window.sessionStorage.getItem(`theorem.refused-origin:${failThread}`),
     ).toBeNull()
+    expect(currentRefusal(failThread)).toBeUndefined()
+    globalThis.fetch = origFetch
+    await bootstrap(true)
+    expect(currentRefusal(failThread)?.text).toBe('Wait for my account')
   } finally {
     globalThis.fetch = origFetch
     clearRefusedOriginSends()
@@ -4522,3 +4527,262 @@ test('a failed dismissal write leaves the card and recovery available', async ()
     notify.mockRestore()
   }
 })
+
+test.each(['verified', 'interrupted', 'changed', 'signed out'])(
+  'retry invariants across dismissal, reply and queue depth with owner %s',
+  async (session) => {
+    const original = globalThis.fetch
+    const owner = { tenantId: 't', principalId: 'person' }
+    const origin = { kind: 'app', name: 'Budget' }
+    const storage = window.sessionStorage
+    for (const timing of [
+      'none',
+      'before',
+      'history',
+      'preparing',
+      'flight',
+      'after',
+    ])
+      for (const answer of [
+        'accepted',
+        'refused',
+        'revision accepted',
+        'revision refused',
+        'conflict',
+        'lost',
+        'reload',
+      ])
+        for (const depth of [0, 1, 7]) {
+          const id = crypto.randomUUID(),
+            key = crypto.randomUUID(),
+            text = 'Budget ' + id
+          const slot = 'theorem.pending-send:' + id
+          const cardSlot = 'theorem.refused-origin:' + id
+          const revision = answer.startsWith('revision')
+          const label = [session, timing, answer, depth].join('/')
+          try {
+            bootstrapPrincipal = 'person'
+            await bootstrap(true)
+            const waiting = Array.from({ length: depth }, (_, i) => ({
+              text: 'next ' + i,
+              origin,
+              retryKey: crypto.randomUUID(),
+              reason: 'Failed',
+            }))
+            // The first lost send can have just a journal and no card.
+            // A dismissal or explicit revision retry requires a visible head.
+            if (revision || depth || timing !== 'none') {
+              expect(
+                holdRefusedOriginSend(id, {
+                  owner,
+                  text,
+                  origin,
+                  retryKey: key,
+                  reason: 'Failed',
+                  waiting,
+                }),
+              ).toBe(true)
+            }
+            const card = currentRefusal(id)
+            // Revision rebase is only available on explicit card retries. Other
+            // answers exercise recovery of a submitted request with a lost reply.
+            if (!revision)
+              storage.setItem(
+                slot,
+                JSON.stringify({
+                  owner,
+                  key,
+                  revision: '1',
+                  retryPhase: 'submitted',
+                  body: JSON.stringify({ text, origin, branchId: 'branch-1' }),
+                }),
+              )
+            titleThreads.set(id, { revision: 1, title: 'Budget', text: '' })
+            let dismissed = false
+            let posts = 0
+            const server = { accepted: false }
+            const dismiss = (when: string) => {
+              if (timing !== when || dismissed) return
+              const shown = currentRefusal(id)
+              if (shown?.retryKey === key) {
+                dismissRefusedOriginSend(id, shown)
+                dismissed = true
+              }
+            }
+            const observed: string[] = []
+            dismiss('before')
+            globalThis.fetch = (async (
+              input: RequestInfo | URL,
+              init?: RequestInit,
+            ) => {
+              const req = new Request(input, init)
+              if (req.url.endsWith('/threads/' + id)) dismiss('history')
+              if (req.url.endsWith('/bootstrap')) dismiss('preparing')
+              if (!req.url.endsWith('/messages') || req.method !== 'POST')
+                return original(input, init)
+              observed.push(req.headers.get('Idempotency-Key')!)
+              posts++
+              if (revision && posts === 1) {
+                titleThreads.set(id, { revision: 2, title: 'Budget', text: '' })
+                return revisionConflict()
+              }
+              dismiss('flight')
+              if (session === 'interrupted') {
+                bootstrapFailures = 1
+                await bootstrap(true).catch(() => undefined)
+              } else if (session === 'changed') {
+                bootstrapPrincipal = 'other'
+                await bootstrap(true)
+              } else if (session === 'signed out') clearSessionOnSignOut()
+              // A later outage cannot undo an intervening sign-out or
+              // account change while an old response is on its way back.
+              if (
+                answer === 'refused' &&
+                (session === 'changed' || session === 'signed out')
+              ) {
+                bootstrapFailures = 1
+                await bootstrap(true).catch(() => undefined)
+              }
+              if (answer === 'lost' || answer === 'reload')
+                throw new TypeError('Disconnected')
+              if (answer === 'conflict')
+                return Response.json(
+                  { code: 'chat_idempotency_conflict' },
+                  { status: 409 },
+                )
+              if (answer.endsWith('refused'))
+                return Response.json(
+                  { code: 'invalid_message' },
+                  { status: 400 },
+                )
+              server.accepted = true
+              return original(input, init)
+            }) as typeof fetch
+            await retrySavedSend(
+              id,
+              undefined,
+              revision ? card : undefined,
+            ).catch(() => undefined)
+            globalThis.fetch = original
+            const cancelled =
+              revision && ['before', 'history', 'preparing'].includes(timing)
+            expect(posts).toBe(cancelled ? 0 : revision ? 2 : 1)
+            if (session !== 'verified' && !cancelled)
+              expect(currentRefusal(id)).toBeUndefined()
+            const left =
+              (session === 'changed' || session === 'signed out') && !cancelled
+            bootstrapPrincipal = 'person'
+            await bootstrap(true)
+            dismiss('after')
+            expect(dismissed).toBe(
+              timing !== 'none' &&
+                (timing !== 'after' || (!server.accepted && !left)),
+            )
+            const check = () => {
+              const head = currentRefusal(id)
+              const queue = head ? [head, ...(head.waiting ?? [])] : []
+              expect(queue.length).toBeLessThanOrEqual(8)
+              const copies = queue.filter((item) => item.text === text)
+              expect(copies.length).toBeLessThanOrEqual(1)
+              for (const item of copies) expect(item.retryKey).toBe(key)
+              if (dismissed || server.accepted || left)
+                expect(copies).toHaveLength(0)
+              const pending = storage.getItem(slot)
+              if (server.accepted) expect(pending).toBeNull()
+              if (pending) {
+                expect(JSON.parse(pending).key).toBe(key)
+                expect(JSON.parse(JSON.parse(pending).body).text).toBe(text)
+              }
+              if (!left && !dismissed && !server.accepted) {
+                expect(Boolean(pending || copies.length)).toBe(true)
+                if (!pending && !storage.getItem(cardSlot)?.includes(text))
+                  expect(head?.memoryOnly).toBe(true)
+              }
+              if (!left)
+                expect(
+                  queue
+                    .filter((item) => item.text !== text)
+                    .map((item) => item.text),
+                ).toEqual(waiting.map((item) => item.text))
+            }
+            check()
+            if (answer === 'reload') {
+              clearRefusedOriginSends()
+              await bootstrap(true)
+              check()
+            }
+            // Resolve any ambiguous send under its original owner before continuing.
+            if (pendingSendKey(id)) {
+              await retrySavedSend(id)
+              server.accepted = true
+              observed.push(sends.at(-1)!.key)
+              check()
+            }
+            expect(observed.every((value) => value === key)).toBe(true)
+            await drain(runTurn(id, options('Continue')))
+            expect(sends.at(-1)?.text).toBe('Continue')
+          } catch (error) {
+            throw new Error(label, { cause: error })
+          } finally {
+            globalThis.fetch = original
+            clearRefusedOriginSends()
+            storage.removeItem(slot)
+            storage.removeItem(cardSlot)
+            titleThreads.delete(id)
+          }
+        }
+  },
+  60000,
+)
+
+test.each([true, false])(
+  'restore hidden queue before saved recovery checks capacity and retires the accepted key (matching %s)',
+  async (matching) => {
+    const id = crypto.randomUUID()
+    await bootstrap(true)
+    await refuseApp(id, 'Saved message')
+    const card = currentRefusal(id)!
+    const owner = card.owner!
+    const slot = 'theorem.pending-send:' + id
+    window.sessionStorage.setItem(
+      slot,
+      JSON.stringify({
+        owner,
+        key: card.retryKey,
+        body: card.retryBody,
+        revision: '1',
+        retryPhase: 'submitted',
+      }),
+    )
+    const waiting = Array.from({ length: 7 }, (_, i) => ({
+      retryKey: crypto.randomUUID(),
+      text: 'next ' + i,
+      origin: card.origin,
+      reason: 'Failed',
+    }))
+    const head = matching
+      ? card
+      : { ...card, retryKey: crypto.randomUUID(), text: 'Independent' }
+    expect(holdRefusedOriginSend(id, { ...head, waiting })).toBe(true)
+    clearRefusedOriginSends()
+    expect(currentRefusal(id)?.waiting).toHaveLength(7)
+    bootstrapFailures = 1
+    await expect(bootstrap(true)).rejects.toThrow()
+    expect(currentRefusal(id)).toBeUndefined()
+    const before = sends.length
+    if (!matching) {
+      await expect(retrySavedSend(id)).rejects.toThrow(
+        'Dismiss a refused message',
+      )
+      expect(sends.length).toBe(before)
+      expect(pendingSendKey(id)).toBe(card.retryKey)
+      expect(currentRefusal(id)?.waiting).toHaveLength(7)
+      dismissRefusedOriginSend(id)
+    }
+    await retrySavedSend(id)
+    expect(sends.length).toBe(before + 1)
+    expect(currentRefusal(id)?.text).toBe('next 0')
+    expect(pendingSendKey(id)).toBeUndefined()
+    clearRefusedOriginSend(id)
+  },
+)

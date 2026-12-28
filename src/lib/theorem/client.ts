@@ -54,6 +54,7 @@ export async function recoverPendingSend(
   text?: string,
   abortSignal?: AbortSignal,
   verifyOwner = false,
+  beforeResume?: () => void,
 ) {
   theorem()
   if (!sendRecovery?.has(threadId)) return undefined
@@ -74,6 +75,7 @@ export async function recoverPendingSend(
     throw new Error('The signed-in account for this saved send has changed.')
   }
   if (sendRecovery.pendingKey(threadId) !== key) return undefined
+  beforeResume?.()
   return sendRecovery.resume(
     threadId,
     window.location.origin,
@@ -95,9 +97,13 @@ export function pendingSendText(threadId: string) {
   return sendRecovery?.pendingText(threadId)
 }
 
-export function pendingSendHasOwner(threadId: string) {
+export function pendingSendOwner(threadId: string) {
   theorem()
-  return sendRecovery?.pendingOwner(threadId) !== undefined
+  return sendRecovery?.pendingOwner(threadId)
+}
+
+export function pendingSendHasOwner(threadId: string) {
+  return pendingSendOwner(threadId) !== undefined
 }
 
 export function pendingSendResponseStyle(threadId: string) {

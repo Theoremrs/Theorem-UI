@@ -77,6 +77,7 @@ import {
   mutateThread,
   pendingSendKey,
   pendingSendHasOwner,
+  pendingSendOwner,
   pendingSendResponseStyle,
   readRefusedOriginSend,
   recoverPendingSend,
@@ -773,10 +774,13 @@ type SavedSendState =
   | 'retrying'
 
 const useSavedSends = create<Partial<Record<string, SavedSendState>>>(() => ({}))
-const retryingSends = new Map<
-  string,
-  { key: string; owner: RefusedOriginSend['owner']; dismissed: boolean }
->()
+type ActiveRetry = {
+  key: string
+  owner: RefusedOriginSend['owner']
+  dismissed: boolean
+  interrupted?: boolean
+}
+const retryingSends = new Map<string, ActiveRetry>()
 
 /** A refused App/card send kept visible with its label, reason and Retry instead of entering the composer. */
 export interface RefusedOriginSend extends StoredRefusedOriginSend {
@@ -790,6 +794,12 @@ export interface RefusedOriginSend extends StoredRefusedOriginSend {
 const useRefusedOriginSends = create<
   Partial<Record<string, RefusedOriginSend>>
 >(() => ({}))
+
+/** The visible card, including one restored for the verified session. */
+export function currentRefusal(threadId: string) {
+  hydrateRefusedOriginSend(threadId)
+  return useRefusedOriginSends.getState()[threadId]
+}
 
 function hydrateRefusedOriginSend(threadId: string) {
   if (useRefusedOriginSends.getState()[threadId]) return
@@ -850,10 +860,21 @@ export function useRefusedOriginSend(): RefusedOriginSend | undefined {
 // A transient bootstrap failure hides unsaved messages until their owner returns.
 const hiddenRefusals = new Map<
   string,
-  StoredRefusedOriginSend & { memoryOnly?: boolean }
+  StoredRefusedOriginSend & { memoryOnly?: boolean; deferred?: boolean }
 >()
 
-function advanceRefusal(threadId: string, current: RefusedOriginSend) {
+function ownedQueue(threadId: string, owner: StoredRefusedOriginSend['owner']) {
+  const queue = currentRefusal(threadId) ?? hiddenRefusals.get(threadId)
+  if (
+    !owner ||
+    queue?.owner?.tenantId !== owner.tenantId ||
+    queue.owner.principalId !== owner.principalId
+  )
+    return
+  return queue
+}
+
+function advanceRefusal(threadId: string, current: StoredRefusedOriginSend) {
   const { owner, retryKey } = current
   if (!owner || !retryKey) return
   const [next, ...waiting] = current.waiting ?? []
@@ -863,14 +884,7 @@ function advanceRefusal(threadId: string, current: RefusedOriginSend) {
     waiting,
     owner,
   }
-  const active =
-    useRefusedOriginSends.getState()[threadId] ?? hiddenRefusals.get(threadId)
-  if (
-    active?.retryKey !== retryKey ||
-    active.owner?.tenantId !== owner.tenantId ||
-    active.owner.principalId !== owner.principalId
-  )
-    return
+  if (ownedQueue(threadId, owner)?.retryKey !== retryKey) return
   const persisted = retireRefusedOrigin(threadId, owner, retryKey, successor)
   hiddenRefusals.delete(threadId)
   useRefusedOriginSends.setState({ [threadId]: undefined })
@@ -929,6 +943,13 @@ subscribeRefusedOriginCleared((threadId) => {
 
 let lastOriginSendOwnerKey: string | undefined
 subscribeSessionOwner((owner, transientFailure) => {
+  // A new refresh failure must never restore a retry from a session
+  // that signed out or changed accounts while its response was in flight.
+  for (const active of retryingSends.values()) {
+    if (!transientFailure && !matchesCurrentSession(active.owner))
+      active.owner = undefined
+    active.interrupted = Boolean(transientFailure && active.owner)
+  }
   if (transientFailure) {
     for (const [id, record] of Object.entries(
       useRefusedOriginSends.getState(),
@@ -950,8 +971,10 @@ subscribeSessionOwner((owner, transientFailure) => {
     clearRefusedOriginSends()
   }
   for (const [id, record] of hiddenRefusals) {
-    if (matchesCurrentSession(record.owner))
-      displayRefusal(id, record, record.memoryOnly)
+    if (!matchesCurrentSession(record.owner)) continue
+    const { deferred, ...queue } = record
+    if (deferred) keepRefusal(id, queue)
+    else displayRefusal(id, queue, queue.memoryOnly)
   }
   hiddenRefusals.clear()
   lastOriginSendOwnerKey = next
@@ -963,12 +986,16 @@ function noteSavedSend(threadId: string, state: SavedSendState | undefined) {
 
 export function useSavedSendStatus() {
   const threadId = useAuiState((state) => state.threadListItem.remoteId)
-  return useSavedSends((state) => threadId ? state[threadId] : undefined)
+  return useSavedSends((state) => (threadId ? state[threadId] : undefined))
 }
 
 type DurableHistory = Awaited<ReturnType<typeof durableHistory>>
 
-function reportSavedSend(threadId: string, history?: DurableHistory, recorded = false) {
+function reportSavedSend(
+  threadId: string,
+  history?: DurableHistory,
+  recorded = false,
+) {
   const canRetry = pendingSendHasOwner(threadId)
   if (recorded || history?.snapshot.thread.pendingTurn) {
     noteSavedSend(threadId, canRetry ? 'saved' : 'saved-readonly')
@@ -985,6 +1012,44 @@ function refusalCode(error: unknown) {
     : undefined
 }
 
+// Resolve against the queue at settlement. A refresh can hide or restore
+// the entire queue while history, credentials, or the POST is outstanding.
+function settleRefusal(
+  threadId: string,
+  active: ActiveRetry,
+  error?: RefusedSend,
+  revision?: number,
+) {
+  const { key, owner } = active
+  if (!owner || active.dismissed) return
+  const current = ownedQueue(threadId, owner)
+  if (!error) {
+    if (current?.retryKey === key) advanceRefusal(threadId, current)
+    return
+  }
+  const conflict = refusalCode(error) === 'chat_idempotency_conflict'
+  const item = {
+    retryKey: key,
+    ...(conflict ? { checkHistory: true } : {}),
+    retryBody: error.retryBody,
+    retryRevision: String(revision),
+    text: error.text,
+    reason: conflict
+      ? 'This message may already have been sent. Check the conversation before dismissing it.'
+      : describeError(error),
+    origin: outgoingOrigin(error.origin) ?? error.origin,
+    agent: error.agent,
+    contextReferences: error.contextReferences,
+  }
+  const queue =
+    current && current.retryKey !== key
+      ? { ...current, waiting: [...(current.waiting ?? []), item] }
+      : { ...item, waiting: current?.waiting, owner }
+  if (matchesCurrentSession(owner)) keepRefusal(threadId, queue)
+  else if (active.interrupted)
+    hiddenRefusals.set(threadId, { ...queue, deferred: true })
+}
+
 /** An explicit retry can refresh a refused revision once after a durable read. */
 export async function retrySavedSend(
   threadId: string,
@@ -993,9 +1058,9 @@ export async function retrySavedSend(
 ) {
   const savedKey = retry ? retry.retryKey : pendingSendKey(threadId)
   if (!savedKey || retryingSends.has(threadId)) return
-  const active = {
+  const active: ActiveRetry = {
     key: savedKey,
-    owner: retry?.owner,
+    owner: retry?.owner ?? pendingSendOwner(threadId),
     dismissed: pendingDismissed(threadId, savedKey),
   }
   retryingSends.set(threadId, active)
@@ -1014,11 +1079,14 @@ export async function retrySavedSend(
       }
     }
 
-    hydrateRefusedOriginSend(threadId)
-    const head = useRefusedOriginSends.getState()[threadId]
-    if (head?.retryKey === savedKey) active.owner = head.owner
+    active.dismissed ||= pendingDismissed(threadId, savedKey)
     if (retry) {
-      if (head !== retry || pendingSendKey(threadId) || !retry.outgoing) return
+      if (
+        currentRefusal(threadId) !== retry ||
+        pendingSendKey(threadId) ||
+        !retry.outgoing
+      )
+        return
       const { selectedBranchId, revision } = history.snapshot.thread
       stageRefusedRetry(
         threadId,
@@ -1031,23 +1099,34 @@ export async function retrySavedSend(
       )
     }
     if (pendingSendKey(threadId) !== savedKey) return
-    // Leave the exact request in its journal until there is room to retain
-    // another refusal. The person can dismiss an older item to make room.
-    if (
-      head &&
-      head.retryKey !== savedKey &&
-      !active.dismissed &&
-      (head.waiting?.length ?? 0) >= REFUSED_LIMIT - 1 &&
-      readDisplayOrigin(pendingOrigin(threadId))
-    ) {
-      throw new Error(
-        'Dismiss a refused message before retrying this saved send.',
-      )
+    const checkCapacity = () => {
+      if (!active.owner || !matchesCurrentSession(active.owner))
+        throw new Error('The signed-in session changed before retry.')
+      const head = ownedQueue(threadId, active.owner)
+      // Leave the exact request in its journal until there is room to retain
+      // another refusal. The person can dismiss an older item to make room.
+      if (
+        head &&
+        head.retryKey !== savedKey &&
+        !active.dismissed &&
+        (head.waiting?.length ?? 0) >= REFUSED_LIMIT - 1 &&
+        readDisplayOrigin(pendingOrigin(threadId))
+      ) {
+        throw new Error(
+          'Dismiss a refused message before retrying this saved send.',
+        )
+      }
     }
     const responseStyle = pendingSendResponseStyle(threadId)
     let runId
     try {
-      runId = await recoverPendingSend(threadId, undefined, signal, true)
+      runId = await recoverPendingSend(
+        threadId,
+        undefined,
+        signal,
+        true,
+        checkCapacity,
+      )
     } catch (error) {
       if (!retry?.outgoing || refusalCode(error) !== 'chat_revision_conflict')
         throw error
@@ -1060,7 +1139,8 @@ export async function retrySavedSend(
       if (
         history.snapshot.liveRun ||
         String(revision) === previous ||
-        useRefusedOriginSends.getState()[threadId] !== retry ||
+        currentRefusal(threadId)?.retryKey !== savedKey ||
+        active.dismissed ||
         pendingSendKey(threadId)
       )
         throw error
@@ -1070,11 +1150,17 @@ export async function retrySavedSend(
         selectedBranchId,
         revision,
       )
-      runId = await recoverPendingSend(threadId, undefined, signal, true)
+      runId = await recoverPendingSend(
+        threadId,
+        undefined,
+        signal,
+        true,
+        checkCapacity,
+      )
     }
     if (!runId) return
     accepted = true
-    if (head?.retryKey === savedKey) advanceRefusal(threadId, head)
+    settleRefusal(threadId, active)
     consumePendingStyle(threadId, responseStyle)
     const latest = await durableHistory(threadId, signal).catch(() => undefined)
     const alreadySaved =
@@ -1089,44 +1175,16 @@ export async function retrySavedSend(
     if (error instanceof RefusedSend) {
       const displayOrigin = readDisplayOrigin(error.origin)
       if (displayOrigin) {
-        // Words with an origin never go back into the person's composer, and
-        // are shown or stored only while the live session still owns them.
-        if (await confirmCurrentSession(error.owner)) {
-          hydrateRefusedOriginSend(threadId)
-          const current = useRefusedOriginSends.getState()[threadId]
-          if (active.dismissed) return
-          const conflict = refusalCode(error) === 'chat_idempotency_conflict'
-          const item = {
-            retryKey: savedKey,
-            ...(conflict ? { checkHistory: true } : {}),
-            retryBody: error.retryBody,
-            retryRevision: String(history!.snapshot.thread.revision),
-            text: error.text,
-            reason: conflict
-              ? 'This message may already have been sent. Check the conversation before dismissing it.'
-              : describeError(error),
-            origin: outgoingOrigin(error.origin) ?? error.origin,
-            agent: error.agent,
-            contextReferences: error.contextReferences,
-          }
-          // A different App/card can also be refused while this one waits.
-          // Keep both in order, preserving the identity of a retried head.
-          if (current && current.retryKey !== savedKey) {
-            keepRefusal(threadId, {
-              ...current,
-              origin: current.outgoing ?? current.origin,
-              waiting: [...(current.waiting ?? []), item],
-            })
-          } else {
-            keepRefusal(threadId, {
-              ...item,
-              waiting: current?.waiting,
-              owner: error.owner,
-            })
-          }
-          // History has no authoritative request key. Refresh for the person
-          // to inspect, but never infer acceptance from matching words.
-          if (conflict) {
+        const verified = await confirmCurrentSession(error.owner)
+        if (active.dismissed) return
+        if (verified || active.interrupted) {
+          settleRefusal(
+            threadId,
+            active,
+            error,
+            history!.snapshot.thread.revision,
+          )
+          if (verified && refusalCode(error) === 'chat_idempotency_conflict') {
             const latest = await durableHistory(threadId, signal)
             if (matchesCurrentSession(error.owner))
               return { repository: latest.repository, runId: latest.runId }
