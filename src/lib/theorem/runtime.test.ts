@@ -20,6 +20,7 @@ import type { ChatModelRunOptions, ChatModelRunResult } from '@assistant-ui/reac
 import { act, createElement, useEffect, useState } from 'react'
 import { cleanup, render, waitFor } from '../../../test/workspace'
 import { ComposerSavedSend } from '@/components/chat/composer-saved-send'
+import { publicationKinds } from '@/components/artifacts/artifact-model'
 import { progressParts, progressState, recordStale } from '@/components/artifacts/tool-progress'
 import type { ContentPart } from '@/components/artifacts/tool-progress'
 import { toHistoryMessages } from './message-history'
@@ -1158,7 +1159,10 @@ for (const count of [1, 2, 3]) {
   for (const ids of ['shared', 'distinct', 'none', 'mixed']) {
     test(`saved Apps survive both call orders and all projections (${count}, ${ids})`, async () => {
       const docs = ['Lake', 'Map', 'Hill'].slice(0, count)
+      // Three drafts already give 64 pairs of save masks. Sample the other
+      // dimensions there and exhaust them for the smaller messages.
       for (let flags = 0; flags < 16; flags++) {
+        if (count === 3 && ![0, 7, 9, 14].includes(flags)) continue
         const withDoc = Boolean(flags & 1)
         const duplicate = Boolean(flags & 2)
         const scriptFirst = Boolean(flags & 4)
@@ -1300,6 +1304,73 @@ for (const named of [false, true]) {
           ]
         : []),
     ]
+    const scriptPatch = (id: string, saved: boolean, kind = 'app') =>
+      patch(id, 'Lake', saved).map((part) =>
+        part.type === 'artifact'
+          ? { ...part, artifactKind: kind }
+          : { ...part, toolName: 'codemode' },
+      )
+    // A missing patch title keeps the current title. Two scripts can therefore
+    // publish identical revisions even when only one draft supplied that title.
+    if (named) {
+      for (const [kind] of Object.values(publicationKinds)) {
+        for (const title of [undefined, 'Lake']) {
+          for (let mask = 0; mask < 4; mask++) {
+            const parts = [
+              { ...draft('a', 'Lake'), title },
+              draft('b', 'Lake', 1),
+              ...scriptPatch('a', Boolean(mask & 1), kind),
+              ...scriptPatch('b', Boolean(mask & 2), kind),
+            ]
+            for (const states of await appProjections(parts))
+              expect(states.map((one) => one.state)).toEqual(
+                [1, 2].map((bit) => (mask & bit ? 'settled' : 'unsaved')),
+              )
+          }
+        }
+      }
+    }
+    // Older engines replace the first slot across steps. A streaming retry
+    // stopped before invocation cannot have made the preceding revision.
+    for (const firstSaved of [false, true]) {
+      for (const title of [undefined, 'Lake']) {
+        const next = {
+          ...draft('b', 'Lake', 0, 2),
+          title,
+          streaming: true,
+          status: named ? 'running' : undefined,
+        }
+        const prefix = [
+          draft('a', 'Lake'),
+          ...scriptPatch('a', firstSaved),
+          next,
+        ]
+        const first = named
+          ? ([firstSaved ? 'settled' : 'unsaved'] as const)
+          : []
+        for (const states of await appProjections(prefix))
+          expect(states.map((one) => one.state)).toEqual([
+            ...first,
+            'interrupted',
+          ])
+        for (const secondSaved of [false, true]) {
+          const parts = [
+            ...prefix,
+            { ...draft('b', 'Lake', 0, 2), title },
+            ...scriptPatch('b', secondSaved),
+          ]
+          for (const states of await appProjections(parts)) {
+            expect(
+              states.slice(0, first.length).map((one) => one.state),
+            ).toEqual([...first])
+            const last = states.at(-1)?.state
+            if (!named && firstSaved)
+              expect(['settled', 'unmatched']).toContain(last ?? '')
+            else expect(last).toBe(secondSaved ? 'settled' : 'unsaved')
+          }
+        }
+      }
+    }
     const lake = draft('first', 'Lake')
     const map = draft('new', 'Map', 1, 2)
     const retry = draft('retry', 'Lake', 0, 2)

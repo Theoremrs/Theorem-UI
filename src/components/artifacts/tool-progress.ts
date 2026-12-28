@@ -14,7 +14,7 @@
 // refusal. For older drafts a matching revision can establish a save, but
 // even a lone call may belong to an earlier attempt.
 import { useState } from 'react'
-import { readArtifact } from './artifact-model'
+import { publicationKinds, readArtifact } from './artifact-model'
 import type { TheoremArtifact } from './artifact-model'
 
 export type ProgressModule = {
@@ -202,7 +202,9 @@ const NO_CALLS: StaleCalls = new Map()
 const finished = (content: ReadonlyArray<ContentPart>, toolName: string) =>
   content.flatMap((part) =>
     part.type === 'tool-call' &&
-    part.toolName === toolName &&
+    (part.toolName === toolName ||
+      part.toolName === 'codemode' ||
+      part.toolName === 'run_code') &&
     part.result !== undefined &&
     part.toolCallId
       ? [part.toolCallId]
@@ -284,12 +286,17 @@ function callOf(owners: ReturnType<typeof directCalls>, index: number) {
   return undefined
 }
 
+const appKinds = new Set<string>(
+  Object.values(publicationKinds).map(([kind]) => kind),
+)
+
 // Older stored App parts may omit the kind. A known different artifact
 // (for example, a graph) is not evidence of an App save.
 function appRevision(part: ContentPart) {
   if (part.type !== 'data' || part.name !== 'theorem-artifact') return
   const artifact = readArtifact(part.data)
-  return artifact?.kind === 'app' || artifact?.kind === 'unknown'
+  return artifact &&
+    (appKinds.has(artifact.kind) || artifact.kind === 'unknown')
     ? artifact
     : undefined
 }
@@ -302,8 +309,8 @@ const named = (
   documentId !== undefined &&
   content.some((part) => appRevision(part)?.documentId === documentId)
 
-/** A script can produce several Apps under one provider id. Look for a
- * unique document or title before using the script id to break a tie. */
+/** Several scripts can patch one document. Match its script before its title.
+ * A single script can also write several Apps, distinguished by title. */
 function revisionOwner(
   candidates: ReturnType<typeof progressParts>,
   artifact: TheoremArtifact,
@@ -313,6 +320,15 @@ function revisionOwner(
     ({ progress: p }) => p.documentId && p.documentId === artifact.documentId,
   )
   if (docs.length === 1) return docs[0]?.index
+  const id =
+    call && call.toolName !== 'write_app' && call.toolName !== 'patch_app'
+      ? callIdentity(call)
+      : undefined
+  // Separate scripts may patch the same document without changing its title.
+  if (id && docs.length > 1) {
+    const own = docs.filter(({ progress }) => progress.callId === id)
+    if (own.length === 1) return own[0]?.index
+  }
   const eligible = docs.length ? docs : candidates
   const titles = eligible.filter(
     ({ progress: p }) => p.title === artifact.title,
@@ -320,9 +336,6 @@ function revisionOwner(
   if (titles.length === 1) return titles[0]?.index
   if (!call && eligible.length === 1 && eligible[0]?.progress.callId)
     return eligible[0].index
-  if (!call || call.toolName === 'write_app' || call.toolName === 'patch_app')
-    return
-  const id = callIdentity(call)
   if (!id) return
   const matching = (titles.length ? titles : eligible).filter(
     ({ progress: p }) =>

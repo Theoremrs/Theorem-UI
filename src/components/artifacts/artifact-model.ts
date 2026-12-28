@@ -12,6 +12,20 @@ import type { MixedArtifactWire } from '@/lib/tracker/api'
 import { parseNotebookForm } from '@/lib/notebooks/forms'
 import type { NotebookForm } from '@/lib/notebooks/forms'
 import { humanize } from '@/lib/utils'
+import type { SavedPublication } from '@/lib/theorem/apps'
+
+/** Artifact kind, renderer and language for each engine publication form. */
+export const publicationKinds = {
+  'html-app': ['app', 'theorem-app', 'html'],
+  openui: ['openui', 'theorem-openui', 'openui'],
+  observable: ['observable', 'theorem-observable', 'json'],
+  marimo: ['marimo', 'theorem-marimo', 'python'],
+  anywidget: ['anywidget', 'theorem-output', 'json'],
+  'module-view': ['module-view', 'theorem-output', 'json'],
+} as const satisfies Record<
+  SavedPublication['form'],
+  readonly [string, string, string]
+>
 
 /** One revision of an agent-produced artifact, read from a `theorem-artifact` data part. */
 export type TheoremArtifact = {
