@@ -189,7 +189,12 @@ export const readTool = (page, name, args) =>
           },
           body: JSON.stringify(body),
         })
-        return (await answer.json()).result
+        const said = await answer.json()
+        if (said.result === undefined)
+          throw new Error(
+            `${tool} answered ${answer.status} without a result: ${JSON.stringify(said).slice(0, 400)}`,
+          )
+        return said.result
       }
       let result = await call(name, args)
       if (result?.spilled) {

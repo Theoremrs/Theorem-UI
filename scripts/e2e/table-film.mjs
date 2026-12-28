@@ -77,7 +77,7 @@ async function graphTool(args) {
       return await readTool(page, 'programmable_graph', args)
     } catch (error) {
       if (lost === 5) throw error
-      const why = error.message.replace(/\s+/g, ' ').slice(0, 120)
+      const why = error.message.replace(/\s+/g, ' ').slice(0, 500)
       console.log(`lost read ${lost} of ${args.action}: ${why}`)
       await page.waitForTimeout(3000)
     }
