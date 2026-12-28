@@ -18,6 +18,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -25,7 +26,7 @@ import {
   Client,
   StreamableHTTPClientTransport,
 } from '@modelcontextprotocol/client'
-import { startStack } from './media-stack.mjs'
+import { startStack, turnedAway } from './media-stack.mjs'
 
 const OUT = resolve(process.env.FILM_OUT ?? 'film-doors-out')
 const EXAMPLES = resolve(
@@ -518,6 +519,39 @@ check(
   `${stopped.status} ${json(stopped.failure)}`,
 )
 
+// Blender dies in the middle, and the engine lives. The run says so, and another one of the
+// same film goes on from the frames that were done.
+const fell = await call(mcp, 'table_film', {
+  ...long,
+  startS: 6,
+  endS: 9,
+  idempotencyKey: 'blender',
+})
+await wait(fell.runId, drawing)
+const worker = readdirSync(stack.home, { recursive: true })
+  .filter((path) => path.endsWith('worker.pid'))
+  .map((path) => join(stack.home, path))
+  .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0]
+process.kill(Number(readFileSync(worker, 'utf8')), 'SIGKILL')
+const broke = await wait(fell.runId)
+const { runId: afresh } = await call(mcp, 'table_film', {
+  ...long,
+  startS: 6,
+  endS: 9,
+  idempotencyKey: 'blender again',
+})
+const mended = await wait(afresh)
+check(
+  'when Blender dies the run says so, and the next one keeps its frames',
+  broke.status === 'refused' &&
+    broke.failure.code === 'worker_failed' &&
+    broke.failure.block === 'render' &&
+    broke.film === null &&
+    mended.status === 'finished' &&
+    mended.receipts.render.reusedFrames >= 3,
+  `${broke.status} ${json(broke.failure)}, then ${mended.status} with ${mended.receipts?.render?.reusedFrames} of ${mended.receipts?.render?.frames} frames kept`,
+)
+
 // The engine dies in the middle. The same run goes on from the frames it had.
 const interrupted = await call(mcp, 'table_film', {
   ...long,
@@ -552,8 +586,14 @@ check(
     whole.receipts.render.reusedFrames >= 3,
   `${left.status}, then ${whole.status} with ${whole.receipts?.render?.reusedFrames} of ${whole.receipts?.render?.frames} frames kept ${json(resumed.refusal ?? null)}`,
 )
-writeFileSync(join(OUT, 'summary.json'), json({ made, stopped, whole }))
+writeFileSync(
+  join(OUT, 'summary.json'),
+  json({ made, stopped, broke, mended, whole }),
+)
 
+console.log(
+  `the engine asked for, and was refused: ${[...turnedAway].join(' ') || 'nothing'}`,
+)
 console.log(failed.length ? `FAILED: ${failed.join('; ')}` : 'All passed')
 stack.finished()
 process.exit(failed.length ? 1 : 0)

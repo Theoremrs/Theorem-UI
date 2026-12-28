@@ -337,6 +337,8 @@ const proxy = createServer((request, response) => {
 })
 proxy.on('connect', (request, socket) => {
   turnedAway.add(request.url)
+  // One that hangs up before it hears the refusal is refused all the same.
+  socket.on('error', () => {})
   socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
 })
 
