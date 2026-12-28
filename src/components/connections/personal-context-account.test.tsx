@@ -10,6 +10,8 @@ import {
   render,
   waitFor,
 } from '../../../test/blocks/render'
+import { bootstrap } from '@/lib/theorem/client'
+import { ownerTransition } from './personal-context-owner'
 import { PersonalContextSection } from './personal-context'
 import {
   AccountChanged,
@@ -53,7 +55,11 @@ function serve(
   refuseSave?: () => void,
   { personKey }: { personKey?: (person: Person) => unknown } = {},
 ) {
-  const state = { signedIn: 'alice' as Person, token: 1 }
+  const state = {
+    signedIn: 'alice' as Person,
+    token: 1,
+    nextCheck: undefined as Promise<Response> | undefined,
+  }
   const writes: Array<{ path: string; by: Person; csrf: string | null }> = []
   const fetch = spyOn(window, 'fetch').mockImplementation((async (
     input: RequestInfo | URL,
@@ -63,6 +69,11 @@ function serve(
     const { pathname } = new URL(request.url)
     const person = state.signedIn
     if (pathname.endsWith('/bootstrap')) {
+      if (state.nextCheck) {
+        const reply = state.nextCheck
+        state.nextCheck = undefined
+        return reply
+      }
       const token = state.token === 1 ? '' : `-${state.token}`
       return Response.json({
         csrfToken: `csrf-${person}${token}`,
@@ -473,3 +484,83 @@ test('page suspension hides personal notes before another account returns', asyn
   await waitFor(() => container.textContent.includes('Selection saved'))
   nothingOfAlices(container)
 })
+
+test.each(['initial', 'visible', 'suspended', 'failed'])(
+  'personal owner transitions from %s',
+  (phase) => {
+    const state = {
+      switched: false,
+      last: phase === 'initial' ? undefined : 'alice',
+      owner: phase === 'visible' ? 'alice' : undefined,
+      error: phase === 'failed' ? new Error('offline') : undefined,
+    }
+    for (const owner of ['alice', 'bob']) {
+      expect(ownerTransition(state, { kind: 'verified', owner })).toEqual({
+        owner,
+        last: owner,
+        switched: phase !== 'initial' && owner === 'bob',
+      })
+    }
+    const error = new Error('unavailable')
+    const temporary = ownerTransition(state, { kind: 'temporary', error })
+    expect(temporary.owner).toBe(state.owner)
+    expect(temporary.error).toBe(phase === 'visible' ? undefined : error)
+    for (const reason of [undefined, error]) {
+      const hidden = ownerTransition(state, { kind: 'hidden', error: reason })
+      expect(hidden.owner).toBeUndefined()
+      expect(hidden.error).toBe(reason)
+      expect(hidden.last).toBe(state.last)
+    }
+  },
+)
+
+test.each([200, 401, 503])(
+  'incomplete identity or failed return hides Alice and offers Retry (%s)',
+  async (status) => {
+    const { state } = serve()
+    const container = await settings()
+    await tickSecondNote(container)
+    await act(async () => {
+      if (status !== 200) window.dispatchEvent(new Event('pagehide'))
+      state.nextCheck = Promise.resolve(
+        Response.json(status === 200 ? { csrfToken: 'unknown' } : {}, {
+          status,
+        }),
+      )
+      if (status !== 200)
+        window.dispatchEvent(
+          Object.assign(new Event('pageshow'), { persisted: true }),
+        )
+      await bootstrap(status === 200).catch(() => undefined)
+    })
+    nothingOfAlices(container)
+    if (status === 401)
+      expect(container.textContent).toContain('Sign in to continue.')
+    await click(buttonNamed(container, 'Retry')!)
+    await waitFor(() => container.textContent.includes('Selection saved'))
+  },
+)
+
+test.each([401, 503])(
+  'a superseded %s cannot hide Bob after an external check',
+  async (status) => {
+    const { state } = serve()
+    const container = await settings()
+    await tickSecondNote(container)
+    let finish!: (response: Response) => void
+    state.nextCheck = new Promise((resolve) => (finish = resolve))
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+      await waitFor(() => !state.nextCheck)
+      state.signedIn = 'bob'
+      await bootstrap(true)
+    })
+    await waitFor(() => container.textContent.includes('Selection saved'))
+    await act(async () => {
+      finish(Response.json({}, { status }))
+      await new Promise((resolve) => setTimeout(resolve, 30))
+    })
+    nothingOfAlices(container)
+    expect(container.textContent).toContain('Selection saved')
+  },
+)

@@ -2679,6 +2679,7 @@ test('refused origin send survives throwing storage in memory, drops on conversa
     Object.defineProperty(storageEvent, 'newValue', {
       value: String(Date.now()),
     })
+    window.localStorage.setItem('theorem.session-sign-out', crypto.randomUUID())
     window.dispatchEvent(storageEvent)
   })
   await waitFor(
@@ -2731,6 +2732,10 @@ test('refused origin send survives throwing storage in memory, drops on conversa
       Object.defineProperty(storageEvent, 'newValue', {
         value: String(Date.now()),
       })
+      window.localStorage.setItem(
+        'theorem.session-sign-out',
+        crypto.randomUUID(),
+      )
       window.dispatchEvent(storageEvent)
     })
     releaseRefusal()
@@ -4889,4 +4894,61 @@ test.each([
     expect(currentRefusal(id)?.retryKey).toBe(key)
   }
   clearRefusedOriginSend(id)
+})
+
+test('a sign-out is observed once even when a subscriber bootstraps and old events arrive late', async () => {
+  const id = crypto.randomUUID(),
+    key = 'theorem.session-sign-out'
+  const marker = crypto.randomUUID()
+  await bootstrap(true)
+  const before = bootstrapRequests
+  const calls: Promise<unknown>[] = []
+  let notifications = 0
+  const unsubscribe = subscribeSessionOwner((owner) => {
+    if (!owner && ++notifications < 4) calls.push(bootstrap())
+  })
+  try {
+    window.localStorage.setItem(key, marker)
+    await bootstrap(true)
+    await Promise.all(calls)
+    expect(bootstrapRequests - before).toBe(1)
+    expect(
+      holdRefusedOriginSend(id, {
+        text: 'New refusal',
+        reason: 'Unavailable',
+        origin: { kind: 'app', name: 'Budget' },
+      }),
+    ).toBe(true)
+    for (const newValue of [marker, crypto.randomUUID()]) {
+      window.dispatchEvent(
+        Object.assign(new Event('storage'), { key, newValue }),
+      )
+      expect(currentRefusal(id)?.text).toBe('New refusal')
+    }
+    expect(notifications).toBe(1)
+  } finally {
+    unsubscribe()
+    clearRefusedOriginSend(id)
+  }
+})
+
+test('an unreadable sign-out notification clears the live session', async () => {
+  await bootstrap(true)
+  const saved = Object.getOwnPropertyDescriptor(window, 'localStorage')
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    get() {
+      throw new DOMException('Blocked')
+    },
+  })
+  try {
+    window.dispatchEvent(
+      Object.assign(new Event('storage'), { key: 'theorem.session-sign-out' }),
+    )
+    expect(matchesCurrentSession()).toBe(false)
+    expect(cachedCsrfToken()).toBeUndefined()
+  } finally {
+    if (saved) Object.defineProperty(window, 'localStorage', saved)
+    else Reflect.deleteProperty(window, 'localStorage')
+  }
 })

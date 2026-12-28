@@ -31,12 +31,15 @@ afterEach(async () => {
 type Operation = { path: string; body: unknown }
 type Saved = null | { revision: number; documentIds: string[] }
 
+const accountResponse = () =>
+  Response.json({ csrfToken: 'test-csrf', tenantId: 't', principalId: 'alice' })
+
 /** Answers the reads made on arrival; `write` answers everything sent. */
 function serve(
   saved: Saved,
   write: (operation: Operation, count: number) => Response = () =>
     Response.json({}, { status: 404 }),
-  account = () => Response.json({ csrfToken: 'test-csrf' }),
+  account = accountResponse,
 ) {
   const operations: Operation[] = []
   const fetch = spyOn(window, 'fetch').mockImplementation((async (
@@ -300,10 +303,7 @@ test('an apply whose account check fails says that nothing was sent', async () =
   const operations = serve(
     selected,
     () => Response.json(reviewed),
-    () =>
-      down
-        ? Response.json({}, { status: 503 })
-        : Response.json({ csrfToken: 'test-csrf' }),
+    () => (down ? Response.json({}, { status: 503 }) : accountResponse()),
   )
   const { container } = await settings()
   await preview(container)
@@ -329,10 +329,7 @@ test('a retry that sends nothing leaves the lost attempt unknown', async () => {
       lost = true
       throw new TypeError('socket hang up')
     },
-    () =>
-      down
-        ? Response.json({}, { status: 503 })
-        : Response.json({ csrfToken: 'test-csrf' }),
+    () => (down ? Response.json({}, { status: 503 }) : accountResponse()),
   )
   const { container } = await settings()
   await preview(container)
