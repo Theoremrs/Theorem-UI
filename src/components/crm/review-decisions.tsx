@@ -160,7 +160,7 @@ export function useDecide() {
         action === 'forget' ||
         action === 'revert' ||
         (item.request !== undefined && action === 'skip')
-      if (action === 'forget') endRestorePreview()
+      if (action === 'forget') endRestorePreview('forgot')
       if (!final) {
         receipts = [
           ...receipts,

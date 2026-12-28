@@ -306,11 +306,11 @@ test('a restore with no answer is treated as unfinished', async () => {
 })
 
 /** Nothing of the old preview is left, and the file is asked for again. */
-async function askedForAgain(container: HTMLElement) {
+async function askedForAgain(container: HTMLElement, why: RegExp) {
   await waitFor(
     () => buttonNamed(container, 'Choose the file again')?.disabled === false,
   )
-  expect(container.textContent).toContain('Forgetting something removes')
+  expect(container.textContent).toMatch(why)
   expect(container.textContent).not.toContain('Integrity verified')
   expect(container.textContent).not.toContain('memory.archive')
   expect(buttonNamed(container, 'Restore archive')).toBeUndefined()
@@ -324,20 +324,73 @@ async function askedForAgain(container: HTMLElement) {
   expect(asked).toBe(1)
 }
 
-test('a preview the server has dropped ends, and the file is chosen again', async () => {
-  const { container } = await previewThen(() =>
-    Response.json(
-      { title: 'No such staged archive', code: 'archive_staging_not_found' },
-      { status: 404 },
-    ),
+const FORGOT = /Forgetting something removes/
+const EXPIRED = /keeps a chosen file for only 10 minutes/
+const notStaged = () =>
+  Response.json(
+    { title: 'No such staged archive', code: 'archive_staging_not_found' },
+    { status: 404 },
   )
+
+test('a preview the server has dropped ends, without blaming a forget', async () => {
+  const { container } = await previewThen(notStaged)
   await restoreNow(container)
-  await askedForAgain(container)
+  await askedForAgain(container, EXPIRED)
+  expect(container.textContent).not.toMatch(/forg[eo]t/i)
   expect(container.textContent).not.toContain('No such staged archive')
 })
 
 test('forgetting something in this app ends an open preview at once', async () => {
   const { container } = await previewThen(() => Response.json({}))
-  await act(async () => endRestorePreview())
-  await askedForAgain(container)
+  await act(async () => endRestorePreview('forgot'))
+  await askedForAgain(container, FORGOT)
+})
+
+test('a forget while the restore is on its way is still the reason given', async () => {
+  const { container } = await previewThen(() => {
+    endRestorePreview('forgot')
+    return notStaged()
+  })
+  await restoreNow(container)
+  await askedForAgain(container, FORGOT)
+  expect(container.textContent).not.toMatch(EXPIRED)
+})
+
+test('a forget after a finished restore says nothing about a preview', async () => {
+  const { container } = await previewThen(() =>
+    Response.json({
+      restoredRevisions: 2,
+      skippedNewerLocal: 0,
+      preservedDeletions: 0,
+      grantsRestored: 0,
+    }),
+  )
+  await restoreNow(container)
+  await waitFor(() => container.textContent.includes('Restored 2 revisions'))
+  await act(async () => endRestorePreview('forgot'))
+  expect(container.textContent).toContain('Restored 2 revisions')
+  expect(container.textContent).not.toContain('This preview is over')
+})
+
+test('the same technical text sent twice is shown once', async () => {
+  sourceServer({
+    actionableErrors: [
+      {
+        code: 'x',
+        message: 'An item could not be filed.',
+        detail: 'boom: 17',
+        technicalDetail: 'boom: 17',
+      },
+    ],
+  })
+  const { container } = await mountWithRouter(
+    () => <MemoryIndex />,
+    '/index?item=source:src%3A1',
+  )
+  await waitFor(() =>
+    container.textContent.includes('An item could not be filed.'),
+  )
+  expect(
+    disclosed(container.querySelector('aside')!).split('boom: 17'),
+  ).toHaveLength(2)
 })

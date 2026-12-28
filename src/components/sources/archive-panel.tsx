@@ -23,6 +23,7 @@ import type {
   ArchiveRestoreResponse,
 } from '@/lib/theorem/memory'
 import { RESTORE_HELD, endRestorePreview } from './restore-preview'
+import type { PreviewEnd } from './restore-preview'
 import { ServerFailure, TechnicalDetail } from './technical-detail'
 
 const counted = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
@@ -107,7 +108,6 @@ const HELD = {
   latestFile: 'archive:restore:latest',
   restorePassphrase: 'archive:restore:passphrase',
   generation: 'archive:restore:generation',
-  restored: 'archive:restore:restored',
 }
 
 export function ExportArchiveSection() {
@@ -335,7 +335,7 @@ function useArchiveAnswers(generation: number) {
         })
         keep(HELD.restored, asked.generation, answer)
       } catch (error) {
-        if (codeOf(error) === 'archive_staging_not_found') endRestorePreview()
+        if (codeOf(error) === 'archive_staging_not_found') endRestorePreview('gone')
         throw error
       }
     },
@@ -364,9 +364,12 @@ function useRestore() {
   const [passphrase, setPassphrase] = useHeld(HELD.restorePassphrase, '')
   const [confirmed, setConfirmed] = useHeld(HELD.confirmed, '')
   const startAgain = () => setGeneration((n) => n + 1)
-  const [ended, setEnded] = useHeld(HELD.ended, false)
+  const [ended, setEnded] = useHeld<PreviewEnd | undefined>(
+    HELD.ended,
+    undefined,
+  )
   const file = useArchiveFile(() => {
-    setEnded(false)
+    setEnded(undefined)
     startAgain()
   })
 
@@ -483,10 +486,18 @@ function RestoreInputs({
 }
 
 /** The staged file is gone: said plainly, with the way to choose it again. */
+const ENDED_WORDS: Record<PreviewEnd, string> = {
+  forgot:
+    'This preview is over. Forgetting something removes every archive file waiting to be restored, so choose the file again.',
+  gone: 'This preview is over. Theorem keeps a chosen file for only 10 minutes, so choose it again.',
+}
+
 function PreviewEnded({
+  why,
   locked,
   onChoose,
 }: {
+  why: PreviewEnd
   /** The file input is off while the refused restore is still settling. */
   locked: boolean
   onChoose: () => void
@@ -494,8 +505,7 @@ function PreviewEnded({
   return (
     <div className="flex flex-col items-start gap-1.5">
       <p role="alert" className="text-ochre-ink">
-        This preview is over. Forgetting something removes every archive file
-        waiting to be restored, so choose the file again.
+        {ENDED_WORDS[why]}
       </p>
       <Button size="xs" variant="outline" disabled={locked} onClick={onChoose}>
         Choose the file again
@@ -548,7 +558,11 @@ export function RestoreArchiveSection() {
 
       <RestoredSummary restored={restore.restored} />
       {restore.ended && (
-        <PreviewEnded locked={restore.restoring} onChoose={chooseAgain} />
+        <PreviewEnded
+          why={restore.ended}
+          locked={restore.restoring}
+          onChoose={chooseAgain}
+        />
       )}
       {Boolean(restore.checkError) && (
         <ArchiveFailure error={restore.checkError} />

@@ -8,7 +8,8 @@ export function TechnicalDetail({
 }: {
   text: ReadonlyArray<string | undefined>
 }) {
-  const lines = text.filter(Boolean)
+  // The server may send the same words twice.
+  const lines = [...new Set(text.filter(Boolean))]
   if (!lines.length) return null
   return (
     <details className="text-ink-muted">
