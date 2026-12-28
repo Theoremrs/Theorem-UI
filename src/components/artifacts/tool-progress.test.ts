@@ -464,7 +464,7 @@ test('a repeat of a saved call is settled by the call’s own word', () => {
   ]
   expect(stateAt(repeat, 2)).toBe('settled')
   // With no App of it anywhere in the reply, nothing says it can be used.
-  expect(stateAt(repeat.slice(2), 0)).toBe('unsaved')
+  expect(stateAt(repeat.slice(2), 0)).toBe('unmatched')
 })
 
 test('of two patches in a step, one’s App says nothing about the other', () => {
@@ -1126,10 +1126,21 @@ test('a save with no progress of its own cannot settle a draft by title', () => 
   )
 })
 
-test('only a direct call rules out a different document id', () => {
+test('a confirmed save without an App in the reply stays unmatched', () => {
+  for (const status of ['complete', 'incomplete']) {
+    const draft = patchOf({ callId: 'a', status })
+    expect(
+      stateAt([draft, patchCall('a', { result: { saved: true } })], 0),
+    ).toBe('unmatched')
+  }
+})
+
+test('only an unclaimed direct call rules out a different document id', () => {
   const draft = patchOf({ callId: 'a', documentId: 'doc-' })
   const saved = artifact('doc-7')
-  expect(stateAt([draft, patchCall('a'), saved], 0)).toBe('unsaved')
+  expect(stateAt([draft, patchCall('a'), saved], 0)).toBe('settled')
+  const legacy = data({ toolName: 'patch_app', documentId: 'doc-' })
+  expect(stateAt([legacy, patchCall('a'), saved], 0)).toBe('interrupted')
   expect(stateAt([draft, script({ providerCallId: 'a' }), saved], 0)).toBe(
     'settled',
   )

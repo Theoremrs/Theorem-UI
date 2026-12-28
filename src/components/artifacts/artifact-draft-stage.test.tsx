@@ -1204,3 +1204,31 @@ test('a saved script patch with a computed id leaves no unsaved notice', async (
   await waitFor(() => buttonNamed(document.body, 'Details'))
   expect(outcomes()).toEqual([])
 })
+
+test('a saved direct patch with a truncated padded id leaves no unsaved notice', async () => {
+  const raw = ' '.repeat(156) + 'doc-7'
+  const toolName = 'patch_app'
+  const identity = { toolName, toolCallId: 'engine', providerCallId: 'c1' }
+  await render(
+    ended([
+      draftOf(1, { toolName, documentId: raw.slice(0, 160).trim() }),
+      {
+        type: 'tool_call',
+        partId: 'start',
+        payload: { ...identity, safeArguments: { documentId: raw } },
+      },
+      appPart(raw.trim(), 'Dune field'),
+      {
+        type: 'tool_result',
+        partId: 'end',
+        payload: {
+          ...identity,
+          status: 'complete',
+          safeOutput: { documentId: raw.trim(), saved: true, revision: 2 },
+        },
+      },
+    ]),
+  )
+  await waitFor(() => buttonNamed(document.body, 'Details'))
+  expect(outcomes()).toEqual([])
+})

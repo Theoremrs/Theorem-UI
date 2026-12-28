@@ -1307,6 +1307,28 @@ for (const named of [false, true]) {
           ]
         : []),
     ]
+    if (named) {
+      const raw = ' '.repeat(156) + 'doc-7'
+      const documentId = raw.trim()
+      for (const toolName of ['patch_app', 'write_app']) {
+        const parts = [
+          { ...draft('a', raw.slice(0, 160).trim()), title: 'Lake', toolName },
+          ...patch('a', documentId, true).map((part) => {
+            if (part.type === 'artifact')
+              return { ...part, payload: { documentId, title: 'Lake' } }
+            if (part.type === 'tool_call')
+              return { ...part, toolName, safeArguments: { documentId: raw } }
+            return {
+              ...part,
+              toolName,
+              safeOutput: { documentId, saved: true, revision: 2 },
+            }
+          }),
+        ]
+        for (const states of await appProjections(parts))
+          expect(states.map((s) => s.state)).toEqual(['settled'])
+      }
+    }
     const scriptPatch = (
       id: string,
       saved: boolean,

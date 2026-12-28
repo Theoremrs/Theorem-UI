@@ -337,6 +337,8 @@ function revisionEvidence(
     const step = Math.max(0, ...before.map((d) => d.progress.step))
     const candidates = before.filter(({ progress: p, index: i }) => {
       if (p.step && p.step !== step) return false
+      if (owner !== undefined) return owner === i
+      // Legacy direct calls assume no padding truncates the scanned id at 160 bytes.
       // Script progress may contain only the first literal of a computed id.
       if (
         direct &&
@@ -348,7 +350,6 @@ function revisionEvidence(
       // The engine's local toolCallId need not be the provider's id.
       if (p.callId && call?.providerCallId && p.callId !== call.providerCallId)
         return false
-      if (owner !== undefined) return owner === i
       if (answered.has(i)) return false
       if (direct)
         return (
@@ -428,7 +429,8 @@ export function progressState(
   if (call && appCallFailed(call)) return 'refused'
   const evidence = revisionEvidence(content, index, owners)
   const produced = evidence === 'saved' && !reused(content, progress, earlier)
-  if (progress.status === 'incomplete') return 'interrupted'
+  const confirmed = saved(call?.result)
+  if (!confirmed && progress.status === 'incomplete') return 'interrupted'
   if (live && progress.streaming) return 'writing'
   // A final snapshot can be lost even when the App was saved.
   if (produced) return 'settled'
@@ -438,8 +440,8 @@ export function progressState(
   if (live) return 'checking'
   // A repeat of a call already saved is answered without showing its App again,
   // so the call's own word, with that App in the reply, is what says so.
-  if (saved(call?.result) && named(content, progress.documentId))
-    return 'settled'
+  if (confirmed)
+    return named(content, progress.documentId) ? 'settled' : 'unmatched'
   if (lost) return 'unknown'
   if (evidence !== 'none') return 'unmatched'
   if (
