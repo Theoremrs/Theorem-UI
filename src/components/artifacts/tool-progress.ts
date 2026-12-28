@@ -165,6 +165,7 @@ export type ContentPart = {
   name?: string
   data?: unknown
   toolCallId?: string
+  progressPartId?: string
   /** The model's own id for a call, which is what a progress part names. */
   providerCallId?: string
   toolName?: string
@@ -252,18 +253,25 @@ function directCalls(
   const owners = new Map<number, { index: number; revisionOnly?: boolean }>()
   const unfinished: number[] = []
   const reserved = new Map<string, number[]>()
-  const waiting: number[] = []
-  let answered: number | undefined
+  const waiting: Array<{ index: number; partId: string }> = []
+  const answered: Array<{ index: number; partId: string }> = []
+  let step = 0
   for (const [at, part] of content.entries()) {
     const draft = progressOf(part)
     if (draft?.toolName === toolName) {
+      if (step && draft.step > step) {
+        answered.length = 0
+        waiting.length = 0
+        unfinished.length = 0
+      }
+      step = Math.max(step, draft.step)
       if (draft.callId) {
         const queue = reserved.get(draft.callId) ?? []
         queue.push(at)
         reserved.set(draft.callId, queue)
       } else if (!draft.streaming && draft.status !== 'incomplete') {
         // Older history marks finished arguments with streaming: false alone.
-        waiting.push(at)
+        waiting.push({ index: at, partId: draft.partId })
       } else unfinished.push(at)
     } else if (part.type === 'tool-call' && part.toolName === toolName) {
       const id = callIdentity(part)
@@ -273,9 +281,18 @@ function directCalls(
         if (owner !== undefined) owners.set(at, { index: owner })
         continue
       }
-      answered = waiting.shift() ?? answered
-      if (answered !== undefined) owners.set(at, { index: answered })
-      else if (unfinished.length === 1) {
+      const next = waiting.shift()
+      if (next !== undefined) {
+        answered.push(next)
+        owners.set(at, { index: next.index })
+      } else if (answered.length) {
+        // Repeated progress occupies its original position. Without a
+        // surviving slot we can only identify a single possible retry.
+        const possible = part.progressPartId
+          ? answered.filter((slot) => slot.partId === part.progressPartId)
+          : answered
+        if (possible.length === 1) owners.set(at, { index: possible[0]!.index })
+      } else if (unfinished.length === 1) {
         // History can lose the final streaming update. A revision can still
         // identify a lone draft, but a call result alone cannot settle it.
         owners.set(at, { index: unfinished[0]!, revisionOnly: true })

@@ -1098,6 +1098,34 @@ test("a run's tool calls keep the model's id for them, live and tailed", async (
   expect(tailed.at(-1)?.content).toContainEqual(joined)
 })
 
+test('live and tailed retries keep the repeated progress slot', async () => {
+  const slot = (callIndex: number) => ({
+    type: 'tool_progress', toolName: 'patch_app', partId: 'slot' + callIndex,
+    callIndex, streaming: false,
+  })
+  const invoke = (toolCallId: string) => ({
+    type: 'tool_call', toolName: 'patch_app', partId: toolCallId, toolCallId,
+  })
+  const parts = [slot(0), slot(1), invoke('a'), invoke('b'), slot(0), invoke('retry')]
+  const stream = [
+    ...parts.map((part, i) => ({
+      seq: i + 1, sourceEventType: 'CHAT.MESSAGE.PART', payload: { part },
+    })),
+    { seq: 7, sourceEventType: 'RUN.CLOSED', payload: {} },
+  ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')
+  runEvents.push(stream, stream)
+  for (const run of [
+    runTurn(`thread-${crypto.randomUUID()}`, options('Retry')),
+    tailRun('run-retry', new AbortController().signal),
+  ]) {
+    let last: ChatModelRunResult | undefined
+    for await (const step of run) last = step
+    expect(last?.content).toContainEqual(expect.objectContaining({
+      toolCallId: 'retry', progressPartId: 'slot0',
+    }))
+  }
+})
+
 test('existing New Chat rows get meaningful projected titles without revision writes', async () => {
   titleThreads.set('title-old', {
     title: 'New Chat',

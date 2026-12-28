@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { toHistoryMessages } from '@/lib/theorem/message-history'
 import {
   byteCount,
   currentUpdate,
@@ -985,4 +986,136 @@ test('an unmatched direct call cannot assign separate revisions to different unf
 test('a draft that appears after a direct call cannot own its revision', () => {
   const content = [patchCall('a', { result: {} }), patchOf(), artifact('doc')]
   expect(stateAt(content, 1)).toBe('unsaved')
+})
+
+test('calls sharing an id consume the named drafts in order', () => {
+  const msg = [
+    patchOf({ callId: 'z' }),
+    patchOf({ partId: 'p2', callId: 'z' }),
+    patchCall('a', { providerCallId: 'z', result: { saved: false } }),
+    patchCall('b', { providerCallId: 'z', result: { saved: true } }),
+    artifact('doc'),
+  ]
+  expect([stateAt(msg, 0), stateAt(msg, 1)]).toEqual(['refused', 'settled'])
+})
+
+test('only the unfinished owner can use a revision without a result', () => {
+  const msg = [
+    old({ title: 'Map' }),
+    data({ partId: 'p2', callId: 'z', status: 'complete', title: 'Lake' }),
+    call({ toolCallId: 'a' }),
+    artifact('doc', 'Map'),
+  ]
+  expect([stateAt(msg, 0), stateAt(msg, 1)]).toEqual(['settled', 'unsaved'])
+})
+
+test('a stale saved revision does not settle a streaming replacement', () => {
+  const msg = [
+    old({ title: 'Lake' }),
+    call({ result: { saved: true } }),
+    artifact('doc', 'Map'),
+  ]
+  const stale = recordStale(new Map(), msg)
+  expect(progressState(msg, failedAt(msg, 0).progress, 0, false, stale)).toBe(
+    'interrupted',
+  )
+})
+
+function retryHistory(slot: number, accepted: boolean, collapsed = false) {
+  const draft = (i: number) => ({
+    type: 'tool_progress',
+    partId: 'p' + i,
+    callIndex: i,
+    toolName: 'patch_app',
+    documentId: i === 0 ? 'Lake' : 'Map',
+    streaming: false,
+  })
+  const invoke = (id: string, ok: boolean) => [
+    {
+      type: 'tool_call',
+      partId: 'start' + id,
+      toolCallId: id,
+      toolName: 'patch_app',
+      providerCallId: 'provider' + id,
+    },
+    {
+      type: 'tool_result',
+      partId: 'result' + id,
+      toolName: 'patch_app',
+      toolCallId: id,
+      safeOutput: { saved: ok },
+      status: ok ? 'complete' : 'failed',
+    },
+  ]
+  const app = (documentId: string) => ({
+    type: 'artifact',
+    partId: documentId,
+    artifactId: documentId,
+    revision: '1',
+    kind: 'app',
+    payload: { title: documentId, documentId },
+  })
+  const parts = [
+    draft(0),
+    draft(1),
+    ...invoke('a', !accepted),
+    ...(!accepted ? [app('Lake')] : []),
+    ...invoke('b', true),
+    app('Map'),
+    ...(collapsed ? [] : [draft(slot)]),
+    ...invoke('c', accepted),
+    ...(accepted ? [app('Lake')] : []),
+  ].map((payload) => ({ partId: payload.partId, type: payload.type, payload }))
+  return toHistoryMessages([
+    {
+      schema: 'theorem.chat.message.v1',
+      messageId: 'm',
+      tenantId: 't',
+      threadId: 'thread',
+      originBranchId: 'branch',
+      role: 'assistant',
+      createdAtMs: 0,
+      parts,
+    },
+  ])[0]?.content as ReadonlyArray<ContentPart>
+}
+
+for (const slot of [0, 1]) {
+  test(`rejected retry of patch slot ${slot} leaves the other save alone`, () => {
+    const msg = retryHistory(slot, false)
+    expect([stateAt(msg, 0), stateAt(msg, 1)]).toEqual(
+      slot === 0 ? ['refused', 'settled'] : ['settled', 'refused'],
+    )
+  })
+}
+test('an accepted retry replaces the refusal for its own slot', () => {
+  const msg = retryHistory(0, true)
+  expect([stateAt(msg, 0), stateAt(msg, 1)]).toEqual(['settled', 'settled'])
+})
+test('collapsed history cannot identify which of two slots was retried', () => {
+  const msg = retryHistory(0, false, true)
+  expect(msg).toEqual(retryHistory(1, false, true))
+  expect([stateAt(msg, 0), stateAt(msg, 1)]).toEqual(['settled', 'settled'])
+})
+test('a lone draft can still be retried without a slot', () => {
+  const msg = [
+    patchOf(),
+    patchCall('a', { result: { saved: true } }),
+    artifact('doc'),
+    patchCall('b', { result: { saved: false } }),
+  ]
+  expect(stateAt(msg, 0)).toBe('refused')
+})
+
+test('an extra call can only reuse a slot from its own numbered step', () => {
+  const msg = [
+    patchOf({ step: 1, partId: 'a' }),
+    patchCall('a', { result: { saved: true } }),
+    artifact('doc'),
+    patchOf({ step: 2, partId: 'b' }),
+    patchCall('b', { result: { saved: true } }),
+    artifact('doc'),
+    patchCall('c', { result: { saved: false } }),
+  ]
+  expect([stateAt(msg, 0), stateAt(msg, 3)]).toEqual(['settled', 'refused'])
 })

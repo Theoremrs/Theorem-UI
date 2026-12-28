@@ -82,8 +82,7 @@ import { modelTurnOptions } from './models'
 import { bindRunInput } from './run-input-runtime'
 
 import { toHistoryMessages } from './message-history'
-import { noteProviderCall, withProviderCalls } from './provider-calls'
-import type { ProviderCalls } from './provider-calls'
+import { noteProviderCall, ProviderCalls, withProviderCalls } from './provider-calls'
 import { isUntitledTitle, recoveredTitle, rememberTitle, threadTitle } from './thread-title'
 
 import { Figures } from '@/components/face/figures'
@@ -175,7 +174,7 @@ function chatAdapterFor(
 ): ChatModelAdapter {
   let adapter = chatAdapters.get(threadId)
   if (!adapter) {
-    const calls: ProviderCalls = new Map()
+    const calls = new ProviderCalls()
     const projected = createTheoremChatAdapter({
       client: theorem(),
       threadId,
@@ -199,6 +198,7 @@ function chatAdapterFor(
     })
     adapter = {
       run(options) {
+        calls.pending.clear()
         const steps = projected.run(options)
         return Symbol.asyncIterator in steps
           ? joinedSteps(steps, calls)
@@ -269,9 +269,7 @@ async function alignWithDurableBranch(
   }
 }
 
-function contentOf(parts: Map<string, Theorem.StoredPart>) {
-  const calls: ProviderCalls = new Map()
-  for (const part of parts.values()) noteProviderCall(calls, part.payload)
+function contentOf(parts: Map<string, Theorem.StoredPart>, calls: ProviderCalls) {
   const [message] = toAssistantMessages([
     {
       schema: 'theorem.chat.message.v1',
@@ -493,6 +491,7 @@ export async function* tailRun(
   const sleep = options.sleep ?? sleepWithAbort
 
   const parts = new Map<string, Theorem.StoredPart>()
+  const calls = new ProviderCalls()
   // The saved assistant message's durable id, from the run's own PERSISTED
   // event. Before it arrives the reply has no savable message name: the
   // assistant-ui local id is synthetic, and the retained-passage opener
@@ -517,7 +516,7 @@ export async function* tailRun(
   // A step without `content` leaves the reply on screen as it is; an empty or
   // shorter one would replace it.
   const held = () => {
-    const content = parts.size > 0 && lastSeq >= shownSeq ? contentOf(parts) : []
+    const content = parts.size > 0 && lastSeq >= shownSeq ? contentOf(parts, calls) : []
     return content.length > 0 ? { content } : {}
   }
 
@@ -539,6 +538,7 @@ export async function* tailRun(
         typeof part?.partId === 'string' &&
         typeof part.type === 'string'
       ) {
+        noteProviderCall(calls, part)
         parts.set(part.partId, {
           partId: part.partId,
           type: part.type,

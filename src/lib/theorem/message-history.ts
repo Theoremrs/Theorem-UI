@@ -3,8 +3,7 @@
 import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { describeRunFailure } from './client'
-import { noteProviderCall, withProviderCalls } from './provider-calls'
-import type { ProviderCalls } from './provider-calls'
+import { noteProviderCall, ProviderCalls, withProviderCalls } from './provider-calls'
 
 export function hasTheoremError(content: ThreadMessageLike['content'], message?: string): boolean {
   return Array.isArray(content) && content.some((part) => {
@@ -39,9 +38,11 @@ export function toHistoryMessages(
   ...args: Parameters<typeof toAssistantMessages>
 ): ReturnType<typeof toAssistantMessages> {
   const sent = sentReferences(args[0])
-  const calls: ProviderCalls = new Map()
-  for (const message of args[0])
+  const calls = new ProviderCalls()
+  for (const message of args[0]) {
+    calls.pending.clear()
     for (const part of message.parts) noteProviderCall(calls, part.payload)
+  }
   return toAssistantMessages(...args).map((projected) => {
     const message =
       calls.size && projected.role === 'assistant' && Array.isArray(projected.content)
