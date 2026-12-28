@@ -34,6 +34,12 @@ export type Quoted = {
   tweaks?: Record<string, JsonValue>
 }
 
+function promptKeysFor(quote: EffectQuote) {
+  return quote.operation.endsWith('image_edit')
+    ? (['prompt', 'edit_prompt', 'text'] as const)
+    : (['prompt', 'text', 'summary'] as const)
+}
+
 /**
  * The prompt a request would carry, in the engine's order: a run tweak, else the wire
  * that supplies it (named, as its value exists only at dispatch), else the node's text.
@@ -44,9 +50,7 @@ function promptOf(quote: EffectQuote, quoted: Quoted | undefined) {
   const node = quoted?.program.nodes.find((made) => made.id === quote.nodeId)
   const tweak = quoted?.tweaks?.[quote.nodeId] as
     Record<string, unknown> | undefined
-  const keys = quote.operation.endsWith('image_edit')
-    ? ['prompt', 'edit_prompt', 'text']
-    : ['prompt', 'text', 'summary']
+  const keys = promptKeysFor(quote)
   for (const held of [tweak, node?.parameters]) {
     for (const key of keys) {
       const text = held?.[key]
@@ -54,6 +58,31 @@ function promptOf(quote: EffectQuote, quoted: Quoted | undefined) {
     }
   }
   return undefined
+}
+
+/**
+ * The `(nodeId, field)` tweak entries that `EffectQuotes` already shows as a
+ * prompt, keyed as `${nodeId}\0${field}` so callers do not repeat them.
+ */
+export function shownTweakFields(
+  quotes: Array<EffectQuote>,
+  quoted: Quoted | undefined,
+): Set<string> {
+  const shown = new Set<string>()
+  if (!quoted?.tweaks) return shown
+  for (const quote of quotes) {
+    if (quote.inputs.some((input) => input.role === 'prompt')) continue
+    const tweak = quoted.tweaks[quote.nodeId]
+    if (!tweak || typeof tweak !== 'object' || Array.isArray(tweak)) continue
+    for (const key of promptKeysFor(quote)) {
+      const text = tweak[key]
+      if (typeof text === 'string' && text.trim()) {
+        shown.add(`${quote.nodeId}\0${key}`)
+        break
+      }
+    }
+  }
+  return shown
 }
 
 /** What a run would send outside Theorem, one entry per external operation. */

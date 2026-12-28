@@ -30,7 +30,12 @@ import { ParameterWidgets } from './parameter-widgets'
 import { SchemaNodeView } from './program-node'
 import { RunOutputs } from './run-outputs'
 import { RunRail } from './run-rail'
-import { ApprovalSection, PermissionSection } from './standing-sections'
+import {
+  ApprovalSection,
+  PermissionSection,
+  buildRunExtras,
+  fingerprintRunOptions,
+} from './standing-sections'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -1110,4 +1115,169 @@ test('ApprovalRow holds manual Approve and run when the open graph has unsaved e
 
   // Keep lint happy with proposals binding.
   expect(proposals.length).toBe(2)
+})
+
+test('ApprovalRow lists unshown tweaks and pinned steps for manual runs without repeating EffectQuotes, re-arms settle on pin change, and treats empty trigger_refs as non-manual', async () => {
+  const emptyTriggersProposal = {
+    ...proposal,
+    id: 'prop-empty-triggers',
+    trigger_refs: [] as Array<string>,
+  }
+  const proposals = [proposal, emptyTriggersProposal]
+  fake = installMediaFake({
+    tools: {
+      agency_proposals: () => ({ proposals }),
+    },
+    routes: {
+      [`POST ${APPROVALS}`]: () => ({ approval_receipt_id: 'receipt-1' }),
+      [`POST ${RUNS}`]: () => ({ run_id: 'run-1' }),
+    },
+  })
+  const baseProg = program('authorization_commit', 'external')
+  const multiNodeProg = {
+    ...baseProg,
+    nodes: [
+      ...baseProg.nodes,
+      {
+        id: 'upstream',
+        block_id: 'theorem.text.note',
+        kind: 'rule',
+        expression_root: 'x',
+        muted: false,
+        bypassed: false,
+        contract: { ...contract(), name: 'Prepare\u202Ebrief' },
+        inputs: [],
+        outputs: [],
+      } as unknown as ProgramNode,
+    ],
+  }
+  open(multiNodeProg)
+  const longText = `${'A'.repeat(130)}\u202ETAIL_MARKER`
+  await act(async () => {
+    // prompt on `generate` is already shown by EffectQuotes; `count` on
+    // `generate` and `upstream` tweaks are NOT shown by EffectQuotes.
+    useProgramDoc.getState().setTweak('generate', {
+      prompt: 'At dusk',
+      count: 4,
+    })
+    useProgramDoc.getState().setTweak('upstream', {
+      note: longText,
+    })
+    useProgramDoc.getState().setPins({
+      upstream: {
+        value: {
+          storage: 'inline',
+          value: 'HUGE_PIN_PAYLOAD_DO_NOT_STRINGIFY',
+        },
+        value_hash: 'hash-1',
+        pinned_at_ms: 1000,
+      },
+    })
+  })
+
+  const { container } = await view(<ApprovalSection />)
+  await waitFor(() => buttonNamed(container, 'Approve and run'))
+
+  const manualBtn = buttonNamed(container, 'Approve and run')!
+  const manualRow = manualBtn.closest('li')!
+  const extrasList = manualRow.querySelector(
+    'ul[aria-label="Also used by this run"]',
+  )!
+  expect(extrasList).not.toBeNull()
+  const extrasText = extrasList.textContent
+  // Already-shown prompt is not repeated in the extra list.
+  expect(manualRow.textContent).toContain('Prompt: At dusk')
+  expect(extrasText).not.toContain('At dusk')
+  // Non-prompt tweak field and pinned step are shown with hidden chars spelled out.
+  expect(extrasText).toContain('c (generate) · count: 4')
+  expect(extrasText).toContain(
+    'Prepare⟨U+202E⟩brief (upstream) uses its pinned result',
+  )
+
+  // Long value is folded behind a keyboard-reachable toggle button with aria-expanded.
+  expect(extrasText).not.toContain('TAIL_MARKER')
+  const toggle = extrasList.querySelector<HTMLButtonElement>(
+    'button[aria-expanded]',
+  )!
+  expect(toggle).not.toBeNull()
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  await click(toggle)
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  expect(extrasList.textContent).toContain('⟨U+202E⟩TAIL_MARKER')
+
+  // Empty trigger_refs row is NOT treated as manual: shows Approve, no run extras.
+  const nonManualBtn = buttonNamed(container, 'Approve')!
+  const nonManualRow = nonManualBtn.closest('li')!
+  expect(
+    nonManualRow.querySelector('ul[aria-label="Also used by this run"]'),
+  ).toBeNull()
+
+  // Changing a pin re-arms the settle wait on Approve and run.
+  await waitFor(() => manualBtn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    useProgramDoc.getState().setPins({
+      upstream: {
+        value: { storage: 'inline', value: 'UPDATED_PIN' },
+        value_hash: 'hash-2',
+        pinned_at_ms: 2000,
+      },
+    })
+  })
+  expect(manualBtn.getAttribute('aria-disabled')).toBe('true')
+  await waitFor(() => manualBtn.getAttribute('aria-disabled') !== 'true')
+
+  // Approve and run is NOT blocked and sends the exact tweaks & pinned_nodes.
+  await click(manualBtn)
+  await waitFor(() => fake!.at('POST', RUNS).length === 1)
+  const sentOptions = fake.at('POST', RUNS)[0]!.body.options as Record<
+    string,
+    unknown
+  >
+  expect(sentOptions.tweaks).toEqual({
+    generate: { prompt: 'At dusk', count: 4 },
+    upstream: { note: longText },
+  })
+  expect(sentOptions.pinned_nodes).toEqual({
+    upstream: {
+      value: { storage: 'inline', value: 'UPDATED_PIN' },
+      value_hash: 'hash-2',
+      pinned_at_ms: 2000,
+    },
+  })
+
+  // Approving the empty trigger_refs row does not start a manual run.
+  await waitFor(() => nonManualBtn.getAttribute('aria-disabled') !== 'true')
+  await click(nonManualBtn)
+  await waitFor(() => fake!.at('POST', APPROVALS).length === 2)
+  expect(fake.at('POST', RUNS)).toHaveLength(1)
+
+  // Fingerprint never serializes pin.value, and buildRunExtras surfaces future option keys.
+  const fp = JSON.stringify(
+    fingerprintRunOptions({
+      pinned_nodes: {
+        upstream: {
+          value: { storage: 'inline', value: 'MEGABYTE_SECRET_MARKER' },
+          value_hash: 'hash-2',
+          pinned_at_ms: 2000,
+        },
+      },
+      tweaks: {},
+    }),
+  )
+  expect(fp).toContain('hash-2')
+  expect(fp).not.toContain('MEGABYTE_SECRET_MARKER')
+  const futureExtras = buildRunExtras(
+    { pinned_nodes: {}, tweaks: {}, future_flag: { target: 'external\u200B' } },
+    undefined,
+    new Set(),
+  )
+  expect(futureExtras).toEqual([
+    {
+      kind: 'value',
+      key: 'option:future_flag:target',
+      step: 'future_flag',
+      field: 'target',
+      value: 'external\u200B',
+    },
+  ])
 })
