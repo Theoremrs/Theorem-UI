@@ -10,7 +10,11 @@ const { getDefaultConfig } = require('expo/metro-config')
 const config = getDefaultConfig(__dirname)
 const root = path.resolve(__dirname, '..')
 
-config.watchFolders = [path.join(root, 'src/lib/face'), path.join(root, 'src/lib/kit')]
+config.watchFolders = [
+  path.join(root, 'src/lib/face'),
+  path.join(root, 'src/lib/kit'),
+  path.join(root, 'src/lib/theorem'),
+]
 // Those files import nothing from node_modules; if one ever does, it resolves from the app's.
 config.resolver.nodeModulesPaths = [path.resolve(__dirname, 'node_modules')]
 
