@@ -1206,7 +1206,39 @@ for (const named of [false, true]) {
       [{ ...lake, streaming: true, status: 'incomplete' }],
       ['Lake interrupted'],
     )
-    const exact = (saved: boolean) => (saved ? 'Lake settled' : 'Lake refused')
+    if (named) {
+      const script = patch('first', 'Lake', true).map((part) =>
+        part.type === 'artifact' ? part : { ...part, toolName: 'codemode' },
+      )
+      await check(
+        [
+          lake,
+          ...script,
+          { ...map, callId: 'model-first' },
+          ...patch('new', 'Map', false).map((part) => ({
+            ...part,
+            providerCallId: 'model-first',
+          })),
+        ],
+        ['Lake settled', 'Map refused'],
+      )
+    } else {
+      // The later draft replaces Lake before Map's call can run.
+      await check(
+        [lake, ...patch('first', 'Lake', false), draft('new', 'Map')],
+        ['Map unsaved'],
+      )
+      await check(
+        [lake, ...patch('first', 'Lake', true), draft('new', 'Map')],
+        ['Map unmatched'],
+      )
+      await check(
+        [{ ...lake, title: 'Old name' }, ...patch('first', 'Lake', true)],
+        ['Old name settled'],
+      )
+    }
+    const exact = (saved: boolean) =>
+      saved ? 'Lake settled' : named ? 'Lake refused' : 'Lake unsaved'
     for (const first of [false, true]) {
       const start = [lake, ...patch('first', 'Lake', first)]
       await check(start, [exact(first)])
@@ -1247,7 +1279,7 @@ for (const named of [false, true]) {
         await check(
           [
             lake,
-            map,
+            draft('new', 'Map', 1),
             ...patch('first', 'Lake', first),
             ...patch('new', 'Map', saved),
           ],

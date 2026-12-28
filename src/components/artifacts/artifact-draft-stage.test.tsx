@@ -686,7 +686,25 @@ test("a later call under a settled draft's partId does not leave it stuck", asyn
   const first = [olderCall('c1'), olderResult('c1', 'complete')]
   const { rerender } = await render(<App reply={{ parts: [older()] }} />)
   await waitFor(stageNode)
-  await rerender(<App reply={{ parts: [older(received), ...first] }} />)
+  await rerender(
+    <App
+      reply={{
+        parts: [
+          older(received),
+          ...first,
+          {
+            type: 'artifact',
+            partId: 'first',
+            payload: {
+              artifactId: 'dune',
+              artifactKind: 'app',
+              payload: { title: 'Dune field' },
+            },
+          },
+        ],
+      }}
+    />,
+  )
   await waitFor(() => !stageNode(), HANDOVER_MS * 3)
   await rerender(<App reply={{ parts: [older(), ...first] }} />)
   await waitFor(() => stageNode()?.dataset.state === 'writing')
@@ -1152,3 +1170,16 @@ for (const running of [true, false]) {
     })
   }
 }
+
+test('an earlier refusal cannot reject the legacy draft that replaced it', async () => {
+  const parts = [
+    older({ ...received, title: 'Map' }),
+    olderCall('lake'),
+    olderResult('lake', 'failed'),
+  ]
+  await render(<App reply={{ parts, running: false }} thread />)
+  await waitFor(() => outcomes().length)
+  expect(outcomes()).toEqual(['No app was saved from this draft of Map.'])
+  await click(await waitFor(() => buttonNamed(document.body, 'Details')))
+  expect(buttonNamed(document.body, 'Failed tool: Write app')).toBeTruthy()
+})

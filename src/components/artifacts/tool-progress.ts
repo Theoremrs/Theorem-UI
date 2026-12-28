@@ -10,9 +10,9 @@
 //
 // Engines send two shapes. The older one has no `status`, call id, line count,
 // colour, stack or preview, ends with `streaming: false`, and can reuse a
-// `partId` for a later call. New drafts name their calls. Legacy history can
-// collapse retries, so only a single finished draft and single unclaimed App
-// call can be paired. Otherwise report only what the revisions establish.
+// `partId` for a later call. Only a draft naming its call can report a
+// refusal. For older drafts a matching revision can establish a save, but
+// even a lone call may belong to an earlier attempt.
 import { useState } from 'react'
 import { readArtifact } from './artifact-model'
 import type { TheoremArtifact } from './artifact-model'
@@ -244,61 +244,36 @@ export function useStaleCalls(
   return stale
 }
 
-/** Match provider ids first, across the whole message. Never reconstruct
- * batch positions from progress parts that may have been replaced in place. */
+/** A provider id can be reused once the next step starts. A draft
+ * produced by a script must not claim a later direct call with that id. */
 function directCalls(content: ReadonlyArray<ContentPart>) {
   const owners = new Map<number, number>()
-  const drafts = progressParts(content)
-  const unnamed = drafts.filter(
-    ({ progress: p }) => !p.callId && !p.streaming && p.status !== 'incomplete',
-  )
-  const unclaimed: number[] = []
-  const claimed = new Set<number>()
-  for (const [at, call] of content.entries()) {
-    if (
-      call.type !== 'tool-call' ||
-      (call.toolName !== 'write_app' && call.toolName !== 'patch_app')
-    )
-      continue
-    const id = callIdentity(call)
-    const named =
-      id &&
-      drafts.find(
-        ({ progress, index }) =>
-          index < at &&
-          progress.toolName === call.toolName &&
-          progress.callId === id &&
-          !claimed.has(index),
-      )
-    if (named) {
-      owners.set(at, named.index)
-      claimed.add(named.index)
-    } else unclaimed.push(at)
+  const pending = new Map<string, number[]>()
+  let step = 0
+  for (const [at, part] of content.entries()) {
+    const draft = progressOf(part)
+    if (draft) {
+      if (draft.step > step) {
+        pending.clear()
+        step = draft.step
+      }
+      if (!draft.callId || draft.step < step) continue
+      const key = draft.toolName + ':' + draft.callId
+      const queue = pending.get(key) ?? []
+      queue.push(at)
+      pending.set(key, queue)
+    } else if (part.type === 'tool-call') {
+      const id = callIdentity(part)
+      if (!id) continue
+      const owner = pending.get(part.toolName + ':' + id)?.shift()
+      if (owner !== undefined) owners.set(at, owner)
+    }
   }
-  const [draft] = unnamed
-  const [at] = unclaimed
-  if (
-    unnamed.length === 1 &&
-    unclaimed.length === 1 &&
-    draft &&
-    at !== undefined &&
-    draft.index < at &&
-    draft.progress.toolName === content[at]?.toolName
-  )
-    owners.set(at, draft.index)
   return owners
 }
 
-function callOf(
-  content: ReadonlyArray<ContentPart>,
-  owners: ReturnType<typeof directCalls>,
-  index: number,
-  stale?: ReadonlySet<string>,
-) {
-  for (const [at, owner] of owners) {
-    const id = content[at]?.toolCallId
-    if (owner === index && (!id || !stale?.has(id))) return at
-  }
+function callOf(owners: ReturnType<typeof directCalls>, index: number) {
+  for (const [at, owner] of owners) if (owner === index) return at
   return undefined
 }
 
@@ -328,9 +303,11 @@ function inferredOwner(
   artifact: TheoremArtifact,
 ) {
   const id = call && callIdentity(call)
+  const step = Math.max(0, ...drafts.map((d) => d.progress.step))
   const candidates = drafts.filter(
     ({ progress }) =>
-      !progress.documentId || progress.documentId === artifact.documentId,
+      (!progress.callId || progress.step === step) &&
+      (!progress.documentId || progress.documentId === artifact.documentId),
   )
   if (id) {
     const matches = candidates.filter(({ progress }) => progress.callId === id)
@@ -351,9 +328,10 @@ function inferredOwner(
     const unnamed = matching.filter(({ progress }) => !progress.callId)
     return id && unnamed.length === 1 ? unnamed[0]?.index : undefined
   }
-  // A renamed App can follow its only draft. An unrelated script cannot
-  // claim that draft solely because there is no other one.
-  return !call && candidates.length === 1 ? candidates[0]?.index : undefined
+  // Without an id, a different title might belong to a replaced attempt.
+  return !call && candidates.length === 1 && candidates[0]?.progress.callId
+    ? candidates[0].index
+    : undefined
 }
 
 function revised(
@@ -382,25 +360,21 @@ function revised(
       if (lastCall === own) return true
       if (owners.has(lastCall) || progress.callId || lastCall < index) continue
       if (call.toolName !== progress.toolName) continue
-      if (progress.streaming) {
-        if (drafts.filter((d) => !d.progress.callId).length !== 1) continue
-        if (
-          drafts.length === 1 &&
-          content.filter(
-            (p) => p.type === 'tool-call' && p.toolName === progress.toolName,
-          ).length === 1
-        )
-          return true
-      }
-      // Unclaimed App calls cannot identify a draft by order or by a rename.
+      // A revision, never the call's result, can identify a legacy draft.
+      // Interrupted siblings cannot have produced it.
+      const eligible = drafts.filter(
+        ({ progress: p, index: draftIndex }) =>
+          !p.callId &&
+          p.status !== 'incomplete' &&
+          (!p.streaming || draftIndex === index),
+      )
       if (
-        !progress.documentId &&
-        (!progress.title ||
-          progress.title !== artifact.title ||
-          drafts.filter((d) => d.progress.title === progress.title).length !==
-            1)
+        progress.streaming &&
+        drafts.filter((d) => !d.progress.callId).length !== 1
       )
         continue
+      if (inferredOwner(eligible, undefined, artifact) === index) return true
+      continue
     }
     if (
       inferredOwner(
@@ -454,7 +428,7 @@ export function progressState(
 ): ProgressState {
   const earlier = progress.callId ? undefined : stale.get(progress.partId)
   const owners = directCalls(content)
-  const own = callOf(content, owners, index, earlier)
+  const own = callOf(owners, index)
   const call = own === undefined ? undefined : content[own]
   // A patch that did not pass keeps the last good revision, and says so.
   if (call && appCallFailed(call)) return 'refused'
@@ -521,7 +495,7 @@ function retriedFrom(
     return parts.find(
       (later) => later.index > index && later.progress.step > progress.step,
     )?.index
-  const ran = callOf(content, directCalls(content), index)
+  const ran = callOf(directCalls(content), index)
   if (ran === undefined) return undefined
   return parts.find((later) => later.index > ran)?.index
 }

@@ -125,7 +125,7 @@ test('the source preview is held to 28 lines and 1800 characters', () => {
 })
 
 test('what became of a call is read from what follows it, never from "complete" alone', () => {
-  const done = { status: 'complete', streaming: false }
+  const done = { status: 'complete', streaming: false, callId: 'c1' }
   expect(stateOf([data()])).toBe('writing')
   expect(stateOf([data({ status: 'complete', streaming: false })])).toBe(
     'checking',
@@ -166,7 +166,8 @@ test('what became of a call is read from what follows it, never from "complete" 
         false,
       ),
     ).toBe(state)
-  const sent = { status: 'complete', streaming: false }
+  expect(stateOf([old(received), artifact('doc')], false)).toBe('unmatched')
+  const sent = { status: 'complete', streaming: false, callId: 'c1' }
   expect(stateOf([data(sent), artifact('doc')], false)).toBe('settled')
   expect(
     stateOf([data({ ...sent, documentId: 'other' }), artifact('doc')]),
@@ -270,7 +271,13 @@ test('the older shape: what it names is shown, and nothing is made up', () => {
   expect(stateOf([old()])).toBe('writing')
   expect(stateOf([old(received)])).toBe('checking')
   expect(stateOf([old(received), call()])).toBe('checking')
-  expect(stateOf([old(received), call({ result: {} })])).toBe('settled')
+  expect(stateOf([old(received), call({ result: {} })])).toBe('checking')
+  const failed = [
+    old(received),
+    call({ result: { saved: false }, isError: true }),
+  ]
+  expect(stateOf(failed)).toBe('checking')
+  expect(stateOf(failed, false)).toBe('unsaved')
   expect(stateOf([old()], false)).toBe('interrupted')
   expect(stateOf([old(received)], false)).toBe('unsaved')
 })
@@ -581,12 +588,19 @@ const appOf = (documentId: string, title: string): ContentPart => ({
   },
 })
 
-test('once the run has ended, an App after the call wins over a part still streaming', () => {
+test('a streaming legacy draft needs a matching revision to establish a save', () => {
+  expect(stateAt([old(), call({ result: {} }), artifact('doc')], 0)).toBe(
+    'interrupted',
+  )
   // The part's last snapshot was lost, or history holds a running one.
   expect(stateAt([data({ callId: 'c1' }), artifact('doc')], 0)).toBe('settled')
   expect(
     stateAt(
-      [old({}), call({ toolCallId: 'c1', result: {} }), artifact('doc')],
+      [
+        old({ documentId: 'doc' }),
+        call({ toolCallId: 'c1', result: {} }),
+        artifact('doc'),
+      ],
       0,
     ),
   ).toBe('settled')
@@ -619,8 +633,8 @@ test('a run the page lost has no verdict', () => {
 })
 
 test('a later App under another title is the draft’s only if its own call made it', () => {
-  const draft = data({ title: 'Dune field', streaming: false })
-  const made = [call(), script({ result: {} })]
+  const draft = data({ title: 'Dune field', streaming: false, callId: 'c1' })
+  const made = [call(), script({ providerCallId: 'script', result: {} })]
   // The write never answered; a script then made a different App.
   expect(
     stateOf([draft, ...made, artifact('other', 'Tide table')], false),
@@ -638,8 +652,13 @@ test('a draft cut off before its call takes no App a script made', () => {
   const cut = data({ title: 'Dune field', streaming: false })
   const later = artifact('other', 'Tide table')
   expect(stateOf([cut, script({ result: {} }), later], false)).toBe('unmatched')
-  // With no call between them, the App that follows is still the draft's.
-  expect(stateOf([cut, artifact('doc', 'Dune field 2')], false)).toBe('settled')
+  // A different title can also be a previous attempt in collapsed history.
+  expect(stateOf([cut, artifact('doc', 'Dune field 2')], false)).toBe(
+    'unmatched',
+  )
+  expect(stateOf([cut, call({ result: { saved: true } }), later], false)).toBe(
+    'unmatched',
+  )
 })
 
 test('byte counts', () => {
@@ -816,7 +835,7 @@ for (const [mode, first, second] of [
   })
 }
 
-test('a streaming legacy draft leaves the direct call for the finished draft', () => {
+test('a streaming legacy sibling cannot claim a finished draft’s revision', () => {
   const content = [
     old({ title: 'Map' }),
     old({ ...received, partId: 'p2', callIndex: 1, title: 'Map' }),
@@ -829,7 +848,7 @@ test('a streaming legacy draft leaves the direct call for the finished draft', (
   ])
 })
 
-test('an explicitly named direct call is reserved before pairing completed drafts', () => {
+test('an explicitly named direct call leaves an unnamed sibling unattributed', () => {
   const drafts = [
     old({ ...received, title: 'Map' }),
     data({
@@ -858,7 +877,10 @@ test('an explicitly named direct call is reserved before pairing completed draft
     ...content,
     call({ toolCallId: 'other', result: {}, isError: true }),
   ]
-  expect([stateAt(later, 0), stateAt(later, 1)]).toEqual(['refused', 'settled'])
+  expect([stateAt(later, 0), stateAt(later, 1)]).toEqual([
+    'unmatched',
+    'settled',
+  ])
 })
 
 for (const toolName of ['patch_app', 'write_app'] as const) {
@@ -1012,7 +1034,7 @@ test('a stale saved revision does not settle a streaming replacement', () => {
   const msg = [
     old({ title: 'Lake' }),
     call({ result: { saved: true } }),
-    artifact('doc', 'Map'),
+    artifact('doc', 'Lake'),
   ]
   const stale = recordStale(new Map(), msg)
   expect(progressState(msg, failedAt(msg, 0).progress, 0, false, stale)).toBe(
