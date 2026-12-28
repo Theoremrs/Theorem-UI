@@ -211,10 +211,16 @@ test('window capture ends after release and on unmount during a held press', asy
   const remove = spyOn(window, 'removeEventListener')
   try {
     for (const id of [1, 2]) {
-      pointer('pointerdown', id)
+      pointer('pointerdown', id === 1 ? 1 : 4)
       if (id === 1) pointer('pointerup', 1, true, document.body)
       else await cleanup()
-      for (const type of ['pointerup', 'pointercancel', 'pointermove']) {
+      for (const type of [
+        'pointerup',
+        'pointercancel',
+        'pointermove',
+        'pointerover',
+        'pointerenter',
+      ]) {
         const registrations = add.mock.calls.filter(([name]) => name === type)
         expect(registrations).toHaveLength(id)
         expect(remove).toHaveBeenCalledWith(
@@ -230,25 +236,28 @@ test('window capture ends after release and on unmount during a held press', asy
   }
 })
 
-test('only idle movement of the same trusted pointer ends a missing release', async () => {
-  const { pointer, ready, sent } = await prompt()
-  pointer('pointerdown', 1)
-  await ready()
-  const move = (id: number, buttons: number, trusted: boolean) => {
-    const event = new MouseEvent('pointermove', { bubbles: true, buttons })
-    Object.defineProperties(event, {
-      pointerId: { value: id },
-      isTrusted: { value: trusted },
-    })
-    document.body.dispatchEvent(event)
-  }
-  move(1, 1, true)
-  move(1, 0, false)
-  move(2, 0, true)
-  pointer('click')
-  expect(sent).toEqual([])
-  move(1, 0, true)
-  pointer('click')
-  pointer('click')
-  expect(sent).toEqual(['A', 'A'])
-})
+test.each(['pointermove', 'pointerover', 'pointerenter'])(
+  'only idle movement of the same trusted pointer ends a missing release (%s)',
+  async (type) => {
+    const { pointer, ready, sent } = await prompt()
+    pointer('pointerdown', 1)
+    await ready()
+    const move = (id: number, buttons: number, trusted: boolean) => {
+      const event = new MouseEvent(type, { bubbles: true, buttons })
+      Object.defineProperties(event, {
+        pointerId: { value: id },
+        isTrusted: { value: trusted },
+      })
+      document.body.dispatchEvent(event)
+    }
+    move(1, 1, true)
+    move(1, 0, false)
+    move(2, 0, true)
+    pointer('click')
+    expect(sent).toEqual([])
+    move(1, 0, true)
+    pointer('click')
+    pointer('click')
+    expect(sent).toEqual(['A', 'A'])
+  },
+)

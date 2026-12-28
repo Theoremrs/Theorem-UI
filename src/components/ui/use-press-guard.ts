@@ -26,10 +26,18 @@ function watchRelease(
   button: HTMLButtonElement,
   id: number,
   presses: Map<number, Press>,
+  pointerType: string,
 ) {
+  const tracksHover = pointerType === 'mouse' || pointerType === 'pen'
   const onEnd = (event: globalThis.PointerEvent) => {
-    // After a release in another document, idle motion proves this pointer is up.
-    if (event.type === 'pointermove' && event.buttons !== 0) return
+    // An iframe may receive the release instead of this window. Until the
+    // pointer returns, even a voice click can be refused as ambiguous.
+    if (
+      event.type !== 'pointerup' &&
+      event.type !== 'pointercancel' &&
+      event.buttons !== 0
+    )
+      return
     if (!event.isTrusted || event.pointerId !== id || event.isPrimary === false)
       return
     const press = presses.get(id)
@@ -53,11 +61,19 @@ function watchRelease(
   }
   const stop = () => {
     window.removeEventListener('pointerup', onEnd, true)
-    window.removeEventListener('pointermove', onEnd, true)
+    if (tracksHover) {
+      window.removeEventListener('pointermove', onEnd, true)
+      window.removeEventListener('pointerover', onEnd, true)
+      window.removeEventListener('pointerenter', onEnd, true)
+    }
     window.removeEventListener('pointercancel', onEnd, true)
   }
   window.addEventListener('pointerup', onEnd, true)
-  window.addEventListener('pointermove', onEnd, true)
+  if (tracksHover) {
+    window.addEventListener('pointermove', onEnd, true)
+    window.addEventListener('pointerover', onEnd, true)
+    window.addEventListener('pointerenter', onEnd, true)
+  }
   window.addEventListener('pointercancel', onEnd, true)
   return stop
 }
@@ -133,6 +149,7 @@ export function usePressGuard(revision: number, ready: boolean) {
             event.currentTarget,
             event.pointerId,
             pointers.current,
+            event.pointerType,
           ),
         })
       },
