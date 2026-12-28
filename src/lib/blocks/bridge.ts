@@ -165,7 +165,8 @@ export interface BridgeHost {
   ) => number | Promise<number>
   /** The frame queried recorded experiments for this instrument. */
   onListExperiments?: () =>
-    Array<SandboxExperimentRecord> | Promise<Array<SandboxExperimentRecord>>
+    | Array<SandboxExperimentRecord>
+    | Promise<Array<SandboxExperimentRecord>>
   /** The App asked where it is shown (`theorem.presentation`). */
   onPresentationRead?: () => void
   /** The frame's code threw and nothing caught it. */
@@ -343,12 +344,9 @@ const params = {
     summary: z.string().trim().min(1).max(MAX_OBSERVATION_SUMMARY),
     state: z
       .record(z.string(), z.json())
-      .refine(
-        (state) => JSON.stringify(state).length <= MAX_OBSERVATION_STATE,
-        {
-          message: `An observation's state is at most ${MAX_OBSERVATION_STATE} characters`,
-        },
-      )
+      .refine((state) => JSON.stringify(state).length <= MAX_OBSERVATION_STATE, {
+        message: `An observation's state is at most ${MAX_OBSERVATION_STATE} characters`,
+      })
       .optional(),
     coalescingKey: z
       .string()
@@ -576,6 +574,15 @@ export function frameWrites(state: StateCollections) {
   const owner = state.owner ?? state
   let draining: Set<string> | undefined
   let target = state
+  const saving = new Set<Promise<void>>()
+  function track(saved: void | Promise<void>) {
+    if (saved) {
+      saving.add(saved)
+      const done = () => saving.delete(saved)
+      void saved.then(done, done)
+    }
+    return saved
+  }
   return {
     startDrain() {
       const allowed = state.drainTarget ? state.drainTarget() : state
@@ -587,6 +594,7 @@ export function frameWrites(state: StateCollections) {
       drains.set(owner, pending)
       return true
     },
+    finished: () => Promise.allSettled(saving),
     stopDrain() {
       if (draining) drains.get(owner)?.delete(draining)
     },
@@ -596,13 +604,13 @@ export function frameWrites(state: StateCollections) {
       apply: (to: StateCollections) => void | Promise<void>,
     ) {
       const pending = drains.get(owner)
-      if (!pending?.size) return apply(target)
+      if (!pending?.size) return track(apply(target))
       const path = JSON.stringify([name, key])
       if (draining?.has(path))
         throw new BridgeDenied('A newer frame already edited this entry.')
       // The authority check and the replica change are synchronous. A
       // refused operation must not invalidate an earlier authorised save.
-      const saved = apply(target)
+      const saved = track(apply(target))
       for (const older of pending) {
         if (older === draining) break
         older.add(path)

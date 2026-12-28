@@ -1014,3 +1014,140 @@ for (const mode of ['timeout', 'failure', 'legacy']) {
     }
   })
 }
+
+const pauseDrain = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms))
+function stallDrain(ms: number) {
+  const until = performance.now() + ms
+  while (performance.now() < until) {
+    /* simulate a busy main thread */
+  }
+}
+async function drainFrame(set: BridgeHost['state']['set']) {
+  const bridge = host()
+  bridge.state.set = set
+  const parent = document.createElement('div')
+  const frame = document.createElement('iframe')
+  parent.append(frame)
+  const connection = new FrameConnection(frame, bridge)
+  const child = await connectAppFrame(parent)
+  const save = (value: number) =>
+    call<PageMethods, 'state.set'>(child.rpc, 'state.set', {
+      name: 'notes',
+      key: 'draft',
+      value,
+    })
+  return { connection, child, save, frame }
+}
+
+test('closing an App drains a backlog across many timer intervals', async () => {
+  let count = 0,
+    last: unknown
+  const { child, connection, save } = await drainFrame((_name, _key, value) => {
+    stallDrain(0.15)
+    count++
+    last = value
+  })
+  try {
+    // A removed frame cannot return an end marker.
+    serve<SandboxMethods, 'frame.state_generation'>(
+      child.rpc,
+      'frame.state_generation',
+      () => new Promise<never>(() => {}),
+    )
+    for (let i = 0; i < 1350; i++) void save(i).catch(() => {})
+    connection.dispose()
+    await waitFor(() => count === 1350, 3000)
+    expect(last).toBe(1349)
+  } finally {
+    child.close()
+  }
+})
+
+test('a synchronous teardown stall does not consume the quiet interval', async () => {
+  let saved: unknown
+  const { child, connection, save } = await drainFrame((_name, _key, value) => {
+    saved = value
+  })
+  try {
+    void save(7).catch(() => {})
+    connection.dispose()
+    stallDrain(150)
+    await pauseDrain(90)
+    expect(saved).toBe(7)
+  } finally {
+    child.close()
+  }
+})
+
+test('closing waits for an accepted asynchronous save without accepting later writes', async () => {
+  let release!: () => void
+  const saving = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const seen: unknown[] = []
+  const { child, connection, save } = await drainFrame(
+    async (_name, _key, value) => {
+      seen.push(value)
+      await saving
+    },
+  )
+  try {
+    let replied = false
+    void save(1).then(
+      () => {
+        replied = true
+      },
+      () => {},
+    )
+    connection.dispose()
+    await pauseDrain(110)
+    void save(2).catch(() => {})
+    release()
+    await pauseDrain(60)
+    expect(seen).toEqual([1])
+    expect(replied).toBe(true)
+  } finally {
+    release()
+    child.close()
+  }
+})
+
+test('a live writer cannot extend its own drain indefinitely', async () => {
+  let count = 0
+  const { child, connection, save } = await drainFrame(() => {
+    count++
+  })
+  void save(0).catch(() => {})
+  connection.dispose()
+  const timer = setInterval(() => {
+    void save(1).catch(() => {})
+  }, 5)
+  try {
+    await pauseDrain(130)
+    const stopped = count
+    expect(stopped).toBeGreaterThan(0)
+    await pauseDrain(90)
+    expect(count).toBe(stopped)
+  } finally {
+    clearInterval(timer)
+    child.close()
+  }
+})
+
+test('navigation revokes the port without a drain', async () => {
+  let writes = 0
+  const { child, frame, connection, save } = await drainFrame(() => {
+    writes++
+  })
+  try {
+    void save(1).catch(() => {})
+    frame.dispatchEvent(new Event('load'))
+    frame.dispatchEvent(new Event('load'))
+    connection.dispose()
+    await pauseDrain(80)
+    expect(writes).toBe(0)
+  } finally {
+    child.close()
+  }
+})
