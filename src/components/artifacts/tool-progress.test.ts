@@ -682,3 +682,25 @@ test('an interrupted untitled draft cannot claim a later script’s saved App', 
   })
   expect(stateOf([byDocument, later, saved], false)).toBe('settled')
 })
+
+test('the producing script distinguishes two drafts with the same title', () => {
+  const cut = data({
+    callId: 'a',
+    title: 'Dunes',
+    status: 'incomplete',
+    streaming: false,
+  })
+  const second = data({
+    partId: 'p2',
+    callId: 'b',
+    title: 'Dunes',
+    status: 'complete',
+    streaming: false,
+  })
+  const made = script({ toolCallId: 'a', providerCallId: 'b', result: {} })
+  const saved = artifact('doc', 'Dunes')
+  const content = [cut, second, made, saved]
+  expect(stateAt(content, 0)).toBe('interrupted')
+  expect(stateAt(content, 1)).toBe('settled')
+  expect(stateAt([cut, made, saved], 0)).toBe('settled')
+})

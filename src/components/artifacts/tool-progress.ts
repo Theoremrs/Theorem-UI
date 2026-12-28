@@ -334,13 +334,22 @@ function revised(
     const artifact = readArtifact(part.data)
     if (!artifact) return false
     if (progress.documentId) return artifact.documentId === progress.documentId
-    if (progress.title === artifact.title) return true
     // A script can make the write itself and share its provider call id.
     // An unrelated later call cannot save an interrupted draft, even one
     // that never received a title.
     const call = content
       .slice(0, from + 1 + offset)
       .findLast((one) => one.type === 'tool-call')
+    // Two drafts may have the same title. A script's provider id identifies
+    // the producing draft when it matches another progress part.
+    if (
+      call?.providerCallId &&
+      call.toolName !== 'write_app' &&
+      call.toolName !== 'patch_app' &&
+      others.some((one) => one.callId === call.providerCallId)
+    )
+      return false
+    if (progress.title === artifact.title) return true
     if (own && call !== own) return false
     if (!own && call) {
       const id = call.providerCallId ?? call.toolCallId
