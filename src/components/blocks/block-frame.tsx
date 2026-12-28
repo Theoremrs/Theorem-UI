@@ -302,16 +302,13 @@ export async function handoffStandbyState(
       }
     }
 
-    // Only acknowledged deltas can advance the generation we compare after
-    // carrying the fields. Sample before reading deltas so later edits retry.
+    // Acknowledgments cover journal entries only. A camera move, for example,
+    // can change the exported generation without appearing in the journal.
     const watermark =
       typeof snapshot.payload.deltaSeqWatermark === 'number'
         ? snapshot.payload.deltaSeqWatermark
         : undefined
-    let expected = exportedGen
     if (watermark !== undefined) {
-      const beforeDeltas = await generation()
-      if (shouldStop?.()) return stopped
       const deltas = await withTimeout(
         call<SandboxMethods, 'frame.export_deltas_since'>(
           active,
@@ -345,17 +342,16 @@ export async function handoffStandbyState(
             reason: 'Standby did not confirm all live edits.',
           }
         }
-        expected = beforeDeltas ?? exportedGen
       }
     }
 
     const checked = await finish()
     if (shouldStop?.()) return stopped
     if (!checked.ok) return checked
-    if (expected !== undefined) {
+    if (exportedGen !== undefined) {
       const current = await generation()
       if (shouldStop?.()) return stopped
-      if (current !== undefined && current !== expected) return concurrent
+      if (current !== undefined && current !== exportedGen) return concurrent
     }
     return { ok: true }
   }

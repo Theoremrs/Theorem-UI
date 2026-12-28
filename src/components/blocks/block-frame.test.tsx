@@ -437,28 +437,43 @@ for (const mode of [
         connected: Promise.resolve(rpcOver(port)),
       }) as unknown as FrameConnection
     let calls = 0
+    let camera = 1
+    const adopted: Array<unknown> = []
     serve<SandboxMethods, 'frame.export_state'>(
       old,
       'frame.export_state',
       () => ({
         hasExporter: true,
-        stateGeneration: 1,
-        state: { schema: 'world', payload: { deltaSeqWatermark: 1 } },
+        stateGeneration: camera,
+        state: {
+          schema: 'world',
+          payload: { camera, deltaSeqWatermark: camera },
+        },
       }),
     )
     serve<SandboxMethods, 'frame.state_generation'>(
       old,
       'frame.state_generation',
-      () => ({ stateGeneration: mode === 'unsupported' ? 1 : 2 }),
+      () => ({ stateGeneration: camera }),
     )
     if (mode !== 'unsupported')
       serve<SandboxMethods, 'frame.export_deltas_since'>(
         old,
         'frame.export_deltas_since',
-        () => [{ deltaId: 'd' }, { deltaId: 'e' }],
+        ({ sinceSeq }) =>
+          sinceSeq < camera ? [{ deltaId: 'd' }, { deltaId: 'e' }] : [],
       )
-    serve<SandboxMethods, 'frame.adopt_state'>(next, 'frame.adopt_state', () =>
-      mode === 'slow adopter' ? new Promise<never>(() => {}) : { ok: true },
+    serve<SandboxMethods, 'frame.adopt_state'>(
+      next,
+      'frame.adopt_state',
+      ({ snapshot }) => {
+        adopted.push(snapshot.payload.camera)
+        // The two journalled edits coincide with a camera move outside the journal.
+        if (mode !== 'unsupported') camera = 3
+        return mode === 'slow adopter'
+          ? new Promise<never>(() => {})
+          : { ok: true }
+      },
     )
     serve<SandboxMethods, 'frame.apply_deltas'>(
       next,
@@ -485,9 +500,11 @@ for (const mode of [
           ok: false,
           reason: 'Standby state adoption timed out.',
         })
+        expect(adopted).toHaveLength(1)
         expect(elapsed).toBeGreaterThanOrEqual(2900)
         expect(elapsed).toBeLessThan(4500)
       } else {
+        if (mode === 'confirmed') expect(adopted).toEqual([1, 3])
         expect(calls).toBe(mode === 'unsupported' ? 0 : 1)
         expect(result.ok).toBe(mode === 'confirmed' || mode === 'unsupported')
         if (mode === 'timeout') expect(elapsed).toBeLessThan(3000)
