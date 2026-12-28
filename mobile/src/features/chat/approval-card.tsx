@@ -1,6 +1,6 @@
 // SOURCING: @theoremharness/sdk chat.runs.command (command "approval"); states follow spec section 7: the person's decision, its acceptance by Theorem and the run's confirmation are separate
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { AppState, StyleSheet, View } from 'react-native'
+import { Fragment, useMemo, useRef, useState } from 'react'
+import { StyleSheet, View } from 'react-native'
 import * as Crypto from 'expo-crypto'
 import {
   visibleTextBlocks,
@@ -8,18 +8,19 @@ import {
   type VisibleTextBlock,
 } from '../../../../src/lib/theorem/visible-text'
 import { describeError, mutate, theorem } from '@/lib/theorem'
+import { useActiveSettle } from '@/lib/use-active-settle'
 import { radius, space } from '@/theme/tokens'
 import { Button } from '@/ui/button'
 import { StatusLabel } from '@/ui/status'
 import { Text } from '@/ui/text'
 import { useTheme } from '@/ui/theme'
 import {
-  ALLOW_SETTLE_MS,
   approvalFingerprint,
   argsPresentation,
   awaitsDecision,
   canGrantChoice,
   choicesOf,
+  disabledGrantHint,
   displayField,
   outcomeOf,
   toneOf,
@@ -45,28 +46,35 @@ function NativeVisibleBlocks({
   return (
     <>
       {blocks.map((block, blockIndex) => (
-        <Text key={blockIndex} variant={variant} selectable>
-          {block.parts.map((part, partIndex) =>
-            part.kind === 'code' ? (
-              <Text
-                key={partIndex}
-                variant="code"
-                tone="attention"
-                style={[styles.codeMark, { backgroundColor: palette.raised }]}
-              >
-                {part.text}
-              </Text>
-            ) : (
-              part.text
-            ),
-          )}
+        <Fragment key={blockIndex}>
+          <Text variant={variant} selectable>
+            {block.parts.map((part, partIndex) =>
+              part.kind === 'code' ? (
+                <Text
+                  key={partIndex}
+                  variant="code"
+                  tone="attention"
+                  style={[styles.codeMark, { backgroundColor: palette.attentionContainer }]}
+                >
+                  {part.text}
+                </Text>
+              ) : (
+                part.text
+              ),
+            )}
+          </Text>
           {block.continuesToNext ? (
-            <Text variant="code" tone="muted">
-              {' '}
+            <Text
+              variant="code"
+              tone="muted"
+              accessible={false}
+              importantForAccessibility="no"
+              selectable={false}
+            >
               ⟨line continues⟩
             </Text>
           ) : null}
-        </Text>
+        </Fragment>
       ))}
     </>
   )
@@ -99,50 +107,28 @@ export function ApprovalCard({
   const args = useMemo(() => argsPresentation(argsText), [argsText])
   const fingerprint = useMemo(() => approvalFingerprint(approval, argsText), [approval, argsText])
 
-  const [expandedFor, setExpandedFor] = useState<string | null>(null)
-  const expanded = !args.truncated || expandedFor === fingerprint
-  const [settledFor, setSettledFor] = useState<string | null>(null)
-  const settleKey = `${fingerprint}:${expanded ? 'open' : 'closed'}`
-  const settled = settledFor === settleKey
+  // Key user expansion by approvalId so streaming argument chunks keep an open
+  // view open instead of collapsing it, while fingerprint restarts the settle wait.
+  const [expandedForId, setExpandedForId] = useState<string | null>(null)
+  const expanded = !args.truncated || expandedForId === approval.approvalId
 
-  // Allow stays off until the full request has been reachable on an active
-  // screen for ALLOW_SETTLE_MS. Refusing always works at once.
-  useEffect(() => {
-    if (!waiting || !expanded || settled) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const stop = () => {
-      if (timer !== undefined) {
-        clearTimeout(timer)
-        timer = undefined
-      }
-    }
-    const start = () => {
-      stop()
-      if (AppState.currentState === 'active') {
-        timer = setTimeout(() => {
-          timer = undefined
-          setSettledFor(settleKey)
-        }, ALLOW_SETTLE_MS)
-      }
-    }
-    start()
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') start()
-      else stop()
-    })
-    return () => {
-      stop()
-      sub.remove()
-    }
-  }, [waiting, expanded, settled, settleKey])
+  // Compute full visible-text blocks lazily only when the full text is open.
+  const fullArgsBlocks = useMemo(
+    () => (expanded && argsText ? visibleTextBlocks(argsText) : []),
+    [expanded, argsText],
+  )
 
-  const allowReady = canGrantChoice({
+  const settled = useActiveSettle(waiting && expanded ? fingerprint : null)
+
+  const grantState = {
     waiting,
     truncated: args.truncated,
     expanded,
     settled,
     sending: local.phase === 'sending',
-  })
+  }
+  const allowReady = canGrantChoice(grantState)
+  const grantHint = disabledGrantHint(grantState)
 
   const decide = async (label: string, choice: Choice, grants: boolean) => {
     if (grants && !allowReady) return
@@ -191,7 +177,7 @@ export function ApprovalCard({
       {argsText ? (
         <View style={[styles.args, { backgroundColor: palette.neutral }]}>
           {expanded ? (
-            <NativeVisibleBlocks blocks={args.blocks} variant="code" />
+            <NativeVisibleBlocks blocks={fullArgsBlocks} variant="code" />
           ) : (
             <Text variant="code" selectable>
               {args.preview}
@@ -213,7 +199,8 @@ export function ApprovalCard({
                       : 'Show full arguments'
                 }
                 variant="quiet"
-                onPress={() => setExpandedFor(expanded ? null : fingerprint)}
+                accessibilityState={{ expanded }}
+                onPress={() => setExpandedForId(expanded ? null : approval.approvalId)}
               />
             </View>
           ) : null}
@@ -221,13 +208,14 @@ export function ApprovalCard({
       ) : null}
       {waiting && local.phase !== 'accepted' ? (
         <View style={styles.choices}>
-          {choicesOf(approval).map(({ id, label, choice, grants }) => (
+          {choicesOf(approval).map(({ id, label, choice, grants, primary }) => (
             <Button
               key={id}
               label={label}
-              variant={grants ? 'primary' : 'secondary'}
+              variant={primary ? 'primary' : 'secondary'}
               busy={local.phase === 'sending' && local.label === label}
               disabled={grants ? !allowReady : local.phase === 'sending'}
+              accessibilityHint={grants && !allowReady ? grantHint : undefined}
               onPress={() => void decide(label, choice, grants)}
             />
           ))}

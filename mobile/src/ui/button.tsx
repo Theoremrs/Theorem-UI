@@ -14,7 +14,7 @@ export type ButtonProps = Omit<PressableProps, 'children'> & {
 }
 
 export const Button = forwardRef<ComponentRef<typeof Pressable>, ButtonProps>(function Button(
-  { label, variant = 'secondary', busy, disabled, style, ...props },
+  { label, variant = 'secondary', busy, disabled, accessibilityState, style, ...props },
   ref,
 ) {
   const { palette } = useTheme()
@@ -30,7 +30,7 @@ export const Button = forwardRef<ComponentRef<typeof Pressable>, ButtonProps>(fu
       ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled: !!inactive, busy: !!busy }}
+      accessibilityState={{ disabled: !!inactive, busy: !!busy, ...accessibilityState }}
       disabled={inactive}
       hitSlop={8}
       style={(state) => [

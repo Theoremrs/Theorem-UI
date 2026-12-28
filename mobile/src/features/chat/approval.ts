@@ -1,10 +1,9 @@
 // SOURCING: none. Reads the tool_approval snapshot @theoremharness/sdk keeps on a tool-call part (artifact.theoremApproval), as the web card does (Theorem-UI src/components/chat/theorem-parts.tsx readApproval)
 import {
-  eachGraphemeCluster,
   visibleText,
-  visibleTextBlocks,
+  visibleTextSegments,
   withoutWrapPoints,
-  type VisibleTextBlock,
+  type VisibleTextPart,
 } from '../../../../src/lib/theorem/visible-text'
 
 export type ApprovalOption = { optionId: string; name: string; kind: string }
@@ -15,6 +14,12 @@ export const ALLOW_SETTLE_MS = 500
 /** Inline preview bounds for arguments before asking the person to open the rest. */
 export const ARGS_PREVIEW_LINES = 8
 export const ARGS_PREVIEW_CHARS = 600
+
+/** Extra safety margin when bounding raw input before spelling out the collapsed preview. */
+const RAW_PREVIEW_BUDGET = ARGS_PREVIEW_CHARS + 64
+
+/** Only explicit refusal kinds bypass the expansion and settle gate; unknown future kinds fail closed. */
+const REJECT_KINDS = new Set(['reject_once', 'reject_always'])
 
 export type Approval = {
   approvalId: string
@@ -96,14 +101,18 @@ export function toneOf(approval: Approval): 'neutral' | 'error' | 'success' {
 
 export type Choice = { optionId: string } | { decision: 'allow' | 'deny' }
 
-/** The choices to offer: the request's own options, or allow/deny when it names none. */
+/**
+ * The choices to offer: the request's own options, or allow/deny when it names none.
+ * `grants` gates every option not known to be a refusal (fail-closed for future kinds),
+ * while `primary` keeps primary button styling on explicit allow options only.
+ */
 export function choicesOf(
   approval: Approval,
-): Array<{ id: string; label: string; choice: Choice; grants: boolean }> {
+): Array<{ id: string; label: string; choice: Choice; grants: boolean; primary: boolean }> {
   if (!approval.options.length)
     return [
-      { id: 'allow', label: 'Allow once', choice: { decision: 'allow' }, grants: true },
-      { id: 'deny', label: 'Deny', choice: { decision: 'deny' }, grants: false },
+      { id: 'allow', label: 'Allow once', choice: { decision: 'allow' }, grants: true, primary: true },
+      { id: 'deny', label: 'Deny', choice: { decision: 'deny' }, grants: false, primary: false },
     ]
   const order = ['allow_once', 'allow_always', 'reject_once', 'reject_always']
   // Kinds Theorem adds later keep their order after the known ones.
@@ -114,7 +123,8 @@ export function choicesOf(
       id: option.optionId,
       label: visibleText(option.name),
       choice: { optionId: option.optionId },
-      grants: option.kind.startsWith('allow'),
+      grants: !REJECT_KINDS.has(option.kind),
+      primary: option.kind.startsWith('allow'),
     }))
 }
 
@@ -123,64 +133,208 @@ export type ArgsPresentation = {
   truncated: boolean
   /** Plain preview shown while collapsed (capped at 8 lines and 600 drawn characters). */
   preview: string
-  /** Full visible-text blocks (split only at safe boundaries when > 16 KB). */
-  blocks: VisibleTextBlock[]
   totalLines: number
   shownLines: number
   /** Plain-language summary of what is hidden while collapsed, or undefined when shown in full. */
   hiddenNote: string | undefined
 }
 
-function capDrawn(text: string, maxChars: number): { text: string; cut: boolean } {
+const COMBINING_OR_EXTEND_RE = /^[\p{M}\p{Emoji_Modifier}\uFE0E\uFE0F\u20E3\u{E0020}-\u{E007F}]/u
+const REGIONAL_INDICATOR_RE = /^\p{Regional_Indicator}/u
+
+function stepCodePoint(text: string, index: number): number {
+  const cp = text.codePointAt(index)
+  if (cp === undefined) return index
+  return index + (cp > 0xffff ? 2 : 1)
+}
+
+/**
+ * Fallback cluster iteration for runtimes without `Intl.Segmenter` (such as Hermes):
+ * keeps combining marks, variation selectors, keycaps, skin-tone modifiers, tag
+ * sequences, regional-indicator flag pairs, and ZWJ emoji chains intact so a
+ * preview cut never splits an emoji or invents a dangling joiner mark.
+ */
+function* eachSafeCluster(text: string): IterableIterator<string> {
+  if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+    const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    for (const entry of segmenter.segment(text)) {
+      yield entry.segment
+    }
+    return
+  }
+
+  let i = 0
+  while (i < text.length) {
+    const start = i
+    let end = stepCodePoint(text, i)
+
+    // Regional indicator flag pairs (e.g. 🇺🇸).
+    if (REGIONAL_INDICATOR_RE.test(text.slice(start, end)) && end < text.length) {
+      const nextEnd = stepCodePoint(text, end)
+      if (REGIONAL_INDICATOR_RE.test(text.slice(end, nextEnd))) {
+        end = nextEnd
+      }
+    }
+
+    // Consume trailing combining marks, variation selectors, modifiers, keycap, tags, and ZWJ joins.
+    while (end < text.length) {
+      const nextEnd = stepCodePoint(text, end)
+      const ch = text.slice(end, nextEnd)
+      if (COMBINING_OR_EXTEND_RE.test(ch)) {
+        end = nextEnd
+        continue
+      }
+      if (ch === '\u200D' && nextEnd < text.length) {
+        end = stepCodePoint(text, nextEnd)
+        continue
+      }
+      break
+    }
+
+    yield text.slice(start, end)
+    i = end
+  }
+}
+
+/**
+ * Finds a raw prefix of `headRaw` guaranteed to cover `ARGS_PREVIEW_CHARS` drawn
+ * characters (plus a safety margin) without scanning a whole megabyte of
+ * alternating characters, while keeping runs of identical non-ASCII/control
+ * characters intact so coalesced marks (like `⟨U+200B ×1000000⟩`) stay exact.
+ */
+function boundedHeadSlice(headRaw: string): { text: string; sliced: boolean } {
+  let i = 0
+  let units = 0
+  while (i < headRaw.length && units < RAW_PREVIEW_BUDGET) {
+    const cp = headRaw.codePointAt(i)!
+    const step = cp > 0xffff ? 2 : 1
+    // Coalesce consecutive identical non-ASCII or control characters so a long
+    // run of one hidden character is never split mid-run.
+    if (cp < 0x20 || cp >= 0x7f) {
+      let runEnd = i + step
+      let count = 1
+      while (runEnd < headRaw.length && headRaw.codePointAt(runEnd) === cp) {
+        runEnd += step
+        count += 1
+      }
+      if (count > 1) {
+        i = runEnd
+        units += 10
+        continue
+      }
+    }
+    i += step
+    units += 1
+  }
+
+  if (i >= headRaw.length) return { text: headRaw, sliced: false }
+
+  // Do not cut inside a combining/modifier/ZWJ sequence at the slice boundary.
+  while (i < headRaw.length) {
+    const nextEnd = stepCodePoint(headRaw, i)
+    const ch = headRaw.slice(i, nextEnd)
+    if (COMBINING_OR_EXTEND_RE.test(ch)) {
+      i = nextEnd
+      continue
+    }
+    if (ch === '\u200D' && nextEnd < headRaw.length) {
+      i = stepCodePoint(headRaw, nextEnd)
+      continue
+    }
+    break
+  }
+
+  return { text: headRaw.slice(0, i), sliced: i < headRaw.length }
+}
+
+/**
+ * Trims already spelled-out `VisibleTextPart[]` to at most `maxChars` drawn
+ * characters: never splits a `⟨U+XXXX⟩` mark and never cuts inside an emoji or
+ * combining cluster.
+ */
+function trimSpelledParts(
+  parts: readonly VisibleTextPart[],
+  maxChars: number,
+): { text: string; cut: boolean } {
   let out = ''
   let drawn = 0
-  for (const cluster of eachGraphemeCluster(text)) {
-    const step = visibleText(cluster).length
-    if (drawn > 0 && drawn + step > maxChars) return { text: out, cut: true }
-    if (step > maxChars) {
-      let part = ''
-      let partDrawn = 0
-      for (const cp of cluster) {
-        const next = part + cp
-        const nextDrawn = visibleText(next).length
-        if (partDrawn > 0 && nextDrawn > maxChars) break
-        part = next
-        partDrawn = nextDrawn
+
+  for (const part of parts) {
+    if (part.kind === 'code') {
+      if (drawn > 0 && drawn + part.text.length > maxChars) {
+        return { text: out, cut: true }
       }
-      return { text: part, cut: true }
+      out += part.text
+      drawn += part.text.length
+      continue
     }
-    out += cluster
-    drawn += step
+
+    if (drawn + part.text.length <= maxChars) {
+      out += part.text
+      drawn += part.text.length
+      continue
+    }
+
+    for (const cluster of eachSafeCluster(part.text)) {
+      if (drawn > 0 && drawn + cluster.length > maxChars) {
+        return { text: out, cut: true }
+      }
+      if (drawn === 0 && cluster.length > maxChars) {
+        return { text: out, cut: true }
+      }
+      out += cluster
+      drawn += cluster.length
+    }
   }
+
   return { text: out, cut: false }
+}
+
+function countLinesAndHeadEnd(text: string, maxLines: number): { totalLines: number; headEnd: number } {
+  let totalLines = 1
+  let headEnd = text.length
+  let pos = 0
+  while (true) {
+    const nl = text.indexOf('\n', pos)
+    if (nl === -1) break
+    if (totalLines === maxLines) headEnd = nl
+    totalLines += 1
+    pos = nl + 1
+  }
+  return { totalLines, headEnd }
 }
 
 /**
  * Prepares tool arguments for the phone approval card: spells out hidden and
  * direction-changing characters, keeps short arguments inline in full, and
  * marks longer ones with an explicit count so nothing is silently cut off.
+ * Full `visibleTextBlocks` are computed lazily by the card only when opened.
  */
 export function argsPresentation(argsText: string): ArgsPresentation {
-  const blocks = visibleTextBlocks(argsText)
   if (!argsText) {
-    return { truncated: false, preview: '', blocks, totalLines: 0, shownLines: 0, hiddenNote: undefined }
+    return { truncated: false, preview: '', totalLines: 0, shownLines: 0, hiddenNote: undefined }
   }
-  const lines = argsText.split('\n')
-  const totalLines = lines.length
-  const headRaw = lines.slice(0, ARGS_PREVIEW_LINES).join('\n')
-  const capped = capDrawn(headRaw, ARGS_PREVIEW_CHARS)
-  const truncated = totalLines > ARGS_PREVIEW_LINES || capped.cut
+  const { totalLines, headEnd } = countLinesAndHeadEnd(argsText, ARGS_PREVIEW_LINES)
+  const headRaw = headEnd < argsText.length ? argsText.slice(0, headEnd) : argsText
+  const bounded = boundedHeadSlice(headRaw)
+  const spelledParts = visibleTextSegments(bounded.text)
+  const trimmed = trimSpelledParts(spelledParts, ARGS_PREVIEW_CHARS)
+  const truncated = totalLines > ARGS_PREVIEW_LINES || bounded.sliced || trimmed.cut
+
   if (!truncated) {
     return {
       truncated: false,
-      preview: visibleText(argsText),
-      blocks,
+      preview: trimmed.text,
       totalLines,
       shownLines: totalLines,
       hiddenNote: undefined,
     }
   }
-  const shownLines = capped.text.split('\n').length
+
+  let shownLines = 1
+  for (let i = 0; i < trimmed.text.length; i += 1) {
+    if (trimmed.text.charCodeAt(i) === 10) shownLines += 1
+  }
   const hiddenLines = Math.max(0, totalLines - shownLines)
   const hiddenNote =
     hiddenLines > 0
@@ -188,8 +342,7 @@ export function argsPresentation(argsText: string): ArgsPresentation {
       : 'Showing only the start of long arguments. Show all before allowing.'
   return {
     truncated: true,
-    preview: `${visibleText(capped.text)}…`,
-    blocks,
+    preview: `${trimmed.text}…`,
     totalLines,
     shownLines,
     hiddenNote,
@@ -227,4 +380,24 @@ export function canGrantChoice({
   sending: boolean
 }): boolean {
   return waiting && !sending && (!truncated || expanded) && settled
+}
+
+/** Plain-language VoiceOver/TalkBack hint explaining why a granting button is disabled. */
+export function disabledGrantHint({
+  waiting,
+  truncated,
+  expanded,
+  settled,
+  sending,
+}: {
+  waiting: boolean
+  truncated: boolean
+  expanded: boolean
+  settled: boolean
+  sending: boolean
+}): string | undefined {
+  if (!waiting || sending) return undefined
+  if (truncated && !expanded) return 'Show the full arguments first to enable this choice.'
+  if (!settled) return 'Wait a moment before allowing so the request can settle.'
+  return undefined
 }

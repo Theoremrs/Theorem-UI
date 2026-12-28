@@ -1,11 +1,13 @@
 // SOURCING: bun:test
 import { describe, expect, test } from 'bun:test'
+import { visibleTextBlocks } from '../../../../src/lib/theorem/visible-text'
 import {
   approvalFingerprint,
   argsPresentation,
   awaitsDecision,
   canGrantChoice,
   choicesOf,
+  disabledGrantHint,
   displayField,
   displaySummary,
   outcomeOf,
@@ -67,7 +69,7 @@ describe('approval snapshot', () => {
     ])
   })
 
-  test('orders known option kinds and keeps unknown ones last', () => {
+  test('orders known option kinds, keeps unknown ones last, and gates every option not known to be a refusal', () => {
     const approval = readApproval(
       artifact({
         approvalId: 'a',
@@ -80,10 +82,10 @@ describe('approval snapshot', () => {
         ],
       }),
     )!
-    expect(choicesOf(approval).map((choice) => [choice.label, choice.grants])).toEqual([
-      ['Once', true],
-      ['Reject', false],
-      ['Later', false],
+    expect(choicesOf(approval).map((choice) => [choice.label, choice.grants, choice.primary])).toEqual([
+      ['Once', true, true],
+      ['Reject', false, false],
+      ['Later', true, false],
     ])
   })
 
@@ -124,7 +126,7 @@ describe('approval snapshot', () => {
     expect(outcomeOf(hidden)).toBe('Blocked⟨U+202E⟩reason')
   })
 
-  test('keeps short arguments whole, flags long arguments past 8 lines or 600 drawn chars, and holds Allow until full text is reachable and settled', () => {
+  test('keeps short arguments whole, flags long arguments past 8 lines or 600 drawn chars, and holds Allow with VoiceOver hints until full text is reachable and settled', () => {
     const shortArgs = '{"cmd":"ls -la"}'
     const short = argsPresentation(shortArgs)
     expect(short.truncated).toBe(false)
@@ -140,6 +142,15 @@ describe('approval snapshot', () => {
       }),
     ).toBe(false)
     expect(
+      disabledGrantHint({
+        waiting: true,
+        truncated: short.truncated,
+        expanded: true,
+        settled: false,
+        sending: false,
+      }),
+    ).toContain('Wait a moment')
+    expect(
       canGrantChoice({
         waiting: true,
         truncated: short.truncated,
@@ -148,6 +159,15 @@ describe('approval snapshot', () => {
         sending: false,
       }),
     ).toBe(true)
+    expect(
+      disabledGrantHint({
+        waiting: true,
+        truncated: short.truncated,
+        expanded: true,
+        settled: true,
+        sending: false,
+      }),
+    ).toBeUndefined()
 
     const longLines = Array.from(
       { length: 12 },
@@ -158,13 +178,18 @@ describe('approval snapshot', () => {
     expect(long.totalLines).toBe(12)
     expect(long.shownLines).toBe(8)
     expect(long.hiddenNote).toContain('Showing 8 of 12 lines')
-    const fullText = long.blocks.map((block) => block.parts.map((part) => part.text).join('')).join('\n')
+    // Full blocks are computed lazily on open and contain the trailing hidden character.
+    const fullText = visibleTextBlocks(longLines)
+      .map((block) => block.parts.map((part) => part.text).join(''))
+      .join('\n')
     expect(fullText).toContain('line 12 ⟨U+202E⟩secret')
 
-    // Allow stays off until expanded AND settled; refusing is gated separately in the card.
     expect(
       canGrantChoice({ waiting: true, truncated: true, expanded: false, settled: true, sending: false }),
     ).toBe(false)
+    expect(
+      disabledGrantHint({ waiting: true, truncated: true, expanded: false, settled: true, sending: false }),
+    ).toContain('Show the full arguments')
     expect(
       canGrantChoice({ waiting: true, truncated: true, expanded: true, settled: false, sending: false }),
     ).toBe(false)
@@ -172,15 +197,50 @@ describe('approval snapshot', () => {
       canGrantChoice({ waiting: true, truncated: true, expanded: true, settled: true, sending: false }),
     ).toBe(true)
 
-    // A single line that expands past 600 drawn characters via hidden characters is also marked truncated.
-    const expandedLine = '\u200B\u200C'.repeat(100)
-    const expandedArgs = argsPresentation(expandedLine)
-    expect(expandedArgs.truncated).toBe(true)
-    expect(expandedArgs.preview).toContain('⟨U+200B⟩')
-    expect(expandedArgs.preview.endsWith('…')).toBe(true)
+    const approval = readApproval(artifact({ approvalId: 'a', toolCallId: 't', summary: 'Run' }))!
+    expect(approvalFingerprint(approval, shortArgs)).not.toBe(approvalFingerprint(approval, longLines))
+  })
 
-    // Changing argsText changes the fingerprint so expansion and settle re-arm.
-    const a = readApproval(artifact({ approvalId: 'a', toolCallId: 't', summary: 'Run' }))!
-    expect(approvalFingerprint(a, 'first')).not.toBe(approvalFingerprint(a, 'second'))
+  test('preview builds from spelled-out text, never invents or splits marks, and never cuts inside an emoji even without Intl.Segmenter', () => {
+    const savedSegmenter = Intl.Segmenter
+    try {
+      // Simulate Hermes where Intl.Segmenter is absent.
+      ;(Intl as unknown as { Segmenter?: unknown }).Segmenter = undefined
+
+      // Coalesced hidden run draws in 13 chars and is not falsely marked truncated.
+      const repeatedHidden = '\u200B'.repeat(100)
+      const coalesced = argsPresentation(repeatedHidden)
+      expect(coalesced.truncated).toBe(false)
+      expect(coalesced.preview).toBe('⟨U+200B ×100⟩')
+
+      // Alternating hidden chars never split a ⟨U+XXXX⟩ mark in the preview.
+      const altHidden = '\u200B\u200C'.repeat(200)
+      const alt = argsPresentation(altHidden)
+      expect(alt.truncated).toBe(true)
+      expect(alt.preview.endsWith('…')).toBe(true)
+      const body = alt.preview.slice(0, -1)
+      expect(body.length).toBeLessThanOrEqual(600)
+      expect(body.endsWith('⟩')).toBe(true)
+      expect((body.match(/⟨/g) ?? []).length).toBe((body.match(/⟩/g) ?? []).length)
+
+      // Cutting near a ZWJ family emoji never splits it or fabricates a ⟨U+200D⟩ mark.
+      const zwj = `${'a'.repeat(595)}👨‍👩‍👧‍👦`
+      const zwjPres = argsPresentation(zwj)
+      expect(zwjPres.truncated).toBe(true)
+      expect(zwjPres.preview).toBe(`${'a'.repeat(595)}…`)
+      expect(zwjPres.preview).not.toContain('⟨U+200D⟩')
+
+      // Combining mark, keycap, and variation selector clusters stay intact across the cut boundary.
+      const combining = `${'a'.repeat(599)}e\u0301`
+      expect(argsPresentation(combining).preview).toBe(`${'a'.repeat(599)}…`)
+
+      const keycap = `${'a'.repeat(599)}1\uFE0F\u20E3`
+      expect(argsPresentation(keycap).preview).toBe(`${'a'.repeat(599)}…`)
+
+      const sun = `${'a'.repeat(599)}\u2600\uFE0F`
+      expect(argsPresentation(sun).preview).toBe(`${'a'.repeat(599)}…`)
+    } finally {
+      ;(Intl as unknown as { Segmenter?: unknown }).Segmenter = savedSegmenter
+    }
   })
 })

@@ -13,9 +13,10 @@ const root = path.resolve(__dirname, '..')
 config.watchFolders = [
   path.join(root, 'src/lib/face'),
   path.join(root, 'src/lib/kit'),
+  // Only src/lib/theorem/visible-text.ts (zero node_modules imports) is read from here.
   path.join(root, 'src/lib/theorem'),
 ]
-// Those files import nothing from node_modules; if one ever does, it resolves from the app's.
+// Shared files imported from those folders avoid node_modules; if one ever does, it resolves from the app's.
 config.resolver.nodeModulesPaths = [path.resolve(__dirname, 'node_modules')]
 
 module.exports = config

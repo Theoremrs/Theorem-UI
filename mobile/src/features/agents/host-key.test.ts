@@ -1,0 +1,50 @@
+// SOURCING: bun:test
+import { describe, expect, test } from 'bun:test'
+import { formatHostKeyPrompt, hostKeySettleKey } from './host-key'
+
+describe('SSH host-key prompt formatting', () => {
+  test('spells out hidden and direction-changing characters in host, keyType, and fingerprint', () => {
+    const challenge = {
+      kind: 'changed' as const,
+      host: 'prod\u202E.example.invalid',
+      keyType: 'ssh-ed25519\u200B',
+      fingerprint: 'SHA256:abc\u00A0def\u202E123',
+    }
+    const addText = formatHostKeyPrompt(challenge, 'add')
+    const connectText = formatHostKeyPrompt(challenge, 'connect')
+    expect(addText).toContain('prod⟨U+202E⟩.example.invalid')
+    expect(addText).toContain('ssh-ed25519⟨U+200B⟩')
+    expect(addText).toContain('SHA256:abc⟨U+00A0⟩def⟨U+202E⟩123')
+    expect(connectText).toBe(addText)
+
+    const newChallenge = {
+      kind: 'new' as const,
+      host: 'box\u200B.local',
+      keyType: 'ssh-ed25519',
+      fingerprint: 'SHA256:xyz\u202E',
+    }
+    expect(formatHostKeyPrompt(newChallenge, 'add')).toContain('box⟨U+200B⟩.local is new to this device')
+    expect(formatHostKeyPrompt(newChallenge, 'connect')).toContain(
+      'box⟨U+200B⟩.local is not trusted on this device yet',
+    )
+    expect(formatHostKeyPrompt(newChallenge, 'add')).toContain('SHA256:xyz⟨U+202E⟩')
+  })
+
+  test('keeps ordinary host-key prompts unchanged and changes settle key when any field changes', () => {
+    const base = {
+      kind: 'new' as const,
+      host: 'studio.local',
+      keyType: 'ssh-ed25519',
+      fingerprint: 'SHA256:AbCdEf123456',
+    }
+    const prompt = formatHostKeyPrompt(base, 'add')
+    expect(prompt).toBe(
+      "studio.local is new to this device. Its key is ssh-ed25519 SHA256:AbCdEf123456. Trust it if this matches the computer's key.",
+    )
+    expect(prompt).not.toContain('⟨U+')
+
+    expect(hostKeySettleKey(base)).not.toBe(hostKeySettleKey({ ...base, fingerprint: 'SHA256:Other' }))
+    expect(hostKeySettleKey(base)).not.toBe(hostKeySettleKey({ ...base, host: 'other.local' }))
+    expect(hostKeySettleKey(base)).not.toBe(hostKeySettleKey({ ...base, kind: 'changed' }))
+  })
+})
