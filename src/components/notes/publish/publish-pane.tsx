@@ -1,5 +1,5 @@
 // SOURCING: ui/input, coss checkbox and switch, records/field-form's Segmented, ui/button; lib/theorem/notes-index/publish for the site routes and the vault tree. Obsidian Publish's flow (choose notes and folders, see what a publish would change, then publish exactly that) with its settings beside it.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Switch } from '@/components/coss/switch'
 import { Segmented } from '@/components/records/field-form'
@@ -90,11 +90,16 @@ export function PublishPane({
   const planOpen = useRef(false)
   const loadFailedRef = useRef(false)
 
+  // What a load that resolves later needs to know about the pane as it is then.
+  useLayoutEffect(() => {
+    planOpen.current = plan !== undefined
+    loadFailedRef.current = loadFailed
+  }, [plan, loadFailed])
+
   const setPlanState = (
     nextPlan: PublicationPlan | undefined,
     nextSite?: { slug: string; title: string },
   ) => {
-    planOpen.current = nextPlan !== undefined
     setPlan(nextPlan)
     setPlanSite(nextPlan ? nextSite : undefined)
   }
@@ -122,7 +127,6 @@ export function PublishPane({
       ([settings, rows]) => {
         if (!current) return
         if (loadFailedRef.current) {
-          loadFailedRef.current = false
           setLoadFailed(false)
           setError(undefined)
         }
@@ -135,14 +139,12 @@ export function PublishPane({
             ? { ...settings, ...pendingEdits.current }
             : settings,
         )
-        if (planOpen.current) {
-          setPlanState(undefined)
-          setStalePlanNotice(true)
-        }
+        setPlan(undefined)
+        setPlanSite(undefined)
+        if (planOpen.current) setStalePlanNotice(true)
       },
       (failure) => {
         if (!current) return
-        loadFailedRef.current = true
         setLoadFailed(true)
         setError(describeError(failure))
       },
@@ -174,7 +176,6 @@ export function PublishPane({
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true)
-    loadFailedRef.current = false
     setLoadFailed(false)
     setError(undefined)
     try {
@@ -249,10 +250,6 @@ export function PublishPane({
   const { allowButtonProps } = useAllowSettle(
     Boolean(plan) && changes > 0 && !busy,
     planFingerprint,
-  )
-  const { onClick: guardPublishClick, ...guardPublishRest } = allowButtonProps(
-    () => {},
-    busy || changes === 0,
   )
 
   return (
@@ -364,7 +361,6 @@ export function PublishPane({
               size="sm"
               variant="outline"
               onClick={() => {
-                loadFailedRef.current = false
                 setLoadFailed(false)
                 setError(undefined)
                 setReloadCount((count) => count + 1)
@@ -387,11 +383,7 @@ export function PublishPane({
         {plan ? (
           <>
             <Button
-              {...guardPublishRest}
-              onClick={(event) => {
-                guardPublishClick(event)
-                if (!event.defaultPrevented) void publish()
-              }}
+              {...allowButtonProps(() => void publish(), busy || changes === 0)}
             >
               Publish {changes} {changes === 1 ? 'page' : 'pages'}
             </Button>
