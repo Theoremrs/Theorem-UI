@@ -23,9 +23,10 @@ import {
 } from './app-operations'
 import type { AppOperationHost, AppReceipt, AppRequest } from './app-operations'
 import type { ObservableNotebook } from '@/lib/notebooks/forms'
+import { useReciprocalControl } from './reciprocal-control'
 import { actOnControl, listControls, registerControl } from './sandbox/controls'
-import { rpcOver, serve } from './sandbox/protocol'
-import type { SandboxMethods } from './sandbox/protocol'
+import { call, rpcOver, serve } from './sandbox/protocol'
+import type { FrameHandoffSnapshot, SandboxMethods } from './sandbox/protocol'
 
 const CLEAN: AppInspection = {
   built: true,
@@ -527,6 +528,77 @@ describe('acting on a running App\'s controls', () => {
     expect(await answerAppRequest(control({ action: 'list' }), host().host)).toEqual({ outcome: 'rejected', reason: 'No App is running on the page.' })
     const page = host({ running: { app: () => undefined, list: () => [{ documentId: 'doc-1', title: 'A' }, { documentId: 'doc-2', title: 'B' }] } })
     expect((await answerAppRequest(control({ action: 'list' }), page.host)).reason).toBe('Name the App by documentId: doc-1 (A), doc-2 (B).')
+  })
+
+  test('app.control captures prior snapshot and records an attributed reciprocal control receipt that supports one-click undo (Spec §2.3)', async () => {
+    useReciprocalControl.getState().reset()
+    let wallMm = 180
+    const unregister = registerControl({
+      name: 'wallThicknessMm',
+      label: 'Wall thickness',
+      kind: 'number',
+      min: 80,
+      max: 400,
+      step: 10,
+      read: () => wallMm,
+      set: (val) => {
+        wallMm = val as number
+      },
+    })
+    const channel = new MessageChannel()
+    const app = rpcOver(channel.port2)
+    serve<SandboxMethods, 'controls.list'>(app, 'controls.list', () => listControls())
+    serve<SandboxMethods, 'controls.act'>(app, 'controls.act', (act) => actOnControl(act))
+    serve<SandboxMethods, 'frame.export_state'>(app, 'frame.export_state', () => ({
+      hasExporter: true,
+      stateGeneration: 1,
+      state: {
+        schema: 'thermal/1',
+        stateGeneration: 1,
+        payload: { wallMm },
+      },
+    }))
+    serve<SandboxMethods, 'frame.adopt_state'>(
+      app,
+      'frame.adopt_state',
+      ({ snapshot }: { snapshot: FrameHandoffSnapshot }) => {
+        wallMm = Number(snapshot.payload.wallMm)
+        return { adopted: true }
+      },
+    )
+    const rpc = rpcOver(channel.port1)
+    const page = host({
+      running: {
+        app: (id) => (id === 'doc-thermal' ? rpc : undefined),
+        list: () => [{ documentId: 'doc-thermal', title: 'Thermal Mass' }],
+      },
+    })
+    try {
+      const res = await answerAppRequest(
+        control({ action: 'set', name: 'wallThicknessMm', value: 260, documentId: 'doc-thermal' }),
+        page.host,
+      )
+      expect(res.outcome).toBe('applied')
+      expect(wallMm).toBe(260)
+
+      const receipt = useReciprocalControl.getState().receiptsByDocument['doc-thermal']
+      expect(receipt).toBeDefined()
+      expect(receipt!.actorKind).toBe('agent')
+      expect(receipt!.actorLabel).toBe('Theo')
+      expect(receipt!.priorControlValue).toBe(180)
+      expect(receipt!.priorSnapshot?.payload).toEqual({ wallMm: 180 })
+
+      // Undo restores prior snapshot via frame.adopt_state
+      await call<SandboxMethods, 'frame.adopt_state'>(rpc, 'frame.adopt_state', {
+        snapshot: receipt!.priorSnapshot!,
+      })
+      expect(wallMm).toBe(180)
+    } finally {
+      unregister()
+      useReciprocalControl.getState().reset()
+      channel.port1.close()
+      channel.port2.close()
+    }
   })
 })
 
