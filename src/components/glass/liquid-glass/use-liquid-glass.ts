@@ -10,6 +10,7 @@ import { contrastBoundary, relativeLuminanceSrgb } from '@/lib/cdf/color-materia
 import { GlassRenderer } from './renderer'
 import type { Material, Rgb, Scene } from './renderer'
 import { resolveAppearance, useAppearance } from '@/lib/appearance'
+import type { ResolvedAppearance } from '@/lib/appearance'
 
 export interface LiquidEdges {
   top: boolean
@@ -58,6 +59,51 @@ interface Entry {
   drawn: number
   visible: boolean
   stopGeometry: (() => void) | null
+  /**
+   * The pane's own background fields, resolved for the workspace, surface family and view
+   * it sits in. Read once and kept until a material refresh, an appearance change or a
+   * change of its identity attributes clears it, never once per drawn frame.
+   */
+  backgrounds?: ResolvedAppearance['backgroundFields']
+}
+
+/** The attributes `<CdfProfileScope>` puts on its wrapper to say where a pane lives. */
+const IDENTITY_ATTRIBUTES = [
+  'data-cdf-workspace-id',
+  'data-cdf-surface-family',
+  'data-cdf-instance-id',
+] as const
+
+function identityOf(element: Element, attribute: string) {
+  return element.closest(`[${attribute}]`)?.getAttribute(attribute) || undefined
+}
+
+/**
+ * The background fields a pane draws on: the root's, unless the pane sits under a
+ * workspace, surface family or view of its own (each read from its own attribute, which an
+ * identity-only wrapper carries as well as a full scope).
+ */
+function resolveBackgrounds(
+  element: Element,
+): ResolvedAppearance['backgroundFields'] {
+  const state = useAppearance.getState()
+  const workspaceId = identityOf(element, 'data-cdf-workspace-id')
+  const surfaceFamily = identityOf(element, 'data-cdf-surface-family')
+  const instanceId = identityOf(element, 'data-cdf-instance-id')
+  if (!workspaceId && !surfaceFamily && !instanceId)
+    return state.appearance.backgroundFields
+  return resolveAppearance(
+    { preset: state.preset, overrides: state.overrides },
+    state.customProfiles,
+    {
+      environment: state.environment,
+      coarsePointer: state.coarsePointer,
+      safeMode: state.safeMode,
+      workspaceId: workspaceId || state.activeWorkspaceId || undefined,
+      surfaceFamily,
+      instanceId,
+    },
+  ).backgroundFields
 }
 
 const probe =
@@ -271,7 +317,10 @@ class Glass {
   refreshMaterials() {
     this.theme++
     for (const [element, entry] of this.entries)
-      Object.assign(entry, readMaterial(element), { key: '' })
+      Object.assign(entry, readMaterial(element), {
+        key: '',
+        backgrounds: undefined,
+      })
     this.wake()
   }
 
@@ -302,7 +351,10 @@ class Glass {
         this.themeFrame = 0
         this.theme++
         for (const [element, entry] of this.entries)
-          Object.assign(entry, readMaterial(element), { key: '' })
+          Object.assign(entry, readMaterial(element), {
+            key: '',
+            backgrounds: undefined,
+          })
         this.wake()
       })
     })
@@ -361,7 +413,20 @@ class Glass {
     }
     const intersection = new IntersectionObserver(changed)
     intersection.observe(element)
-    const mutation = new MutationObserver(changed)
+    const mutation = new MutationObserver((records) => {
+      // Only a change of where the pane lives can change its backgrounds.
+      if (
+        records.some(
+          (record) =>
+            record.attributeName &&
+            (IDENTITY_ATTRIBUTES as readonly string[]).includes(
+              record.attributeName,
+            ),
+        )
+      )
+        entry.backgrounds = undefined
+      changed()
+    })
     // A pane also moves when the layout around it changes without resizing
     // it: a message expanding above the edit composer pushes the form down
     // while it stays fully visible and nothing scrolls. The pane is nested
@@ -392,7 +457,7 @@ class Glass {
                 'data-requested-radius',
                 'data-corner-shape',
               ]
-            : ['class', 'style', 'hidden', 'data-cdf-scope'],
+            : ['class', 'style', 'hidden', 'data-cdf-scope', ...IDENTITY_ATTRIBUTES],
         ...(target === element ? {} : { childList: true }),
       })
     // Structure and attributes alone miss a container that grows in place:
@@ -521,25 +586,7 @@ class Glass {
         fieldRect ??
         new DOMRect(0, 0, window.innerWidth, window.innerHeight)
       const isDark = document.documentElement.classList.contains('dark')
-      const scopeEl = element.closest<HTMLElement>('[data-cdf-scope]')
-      const appState = useAppearance.getState()
-      const scopedApp = scopeEl
-        ? resolveAppearance(
-            { preset: appState.preset, overrides: appState.overrides },
-            appState.customProfiles,
-            {
-              environment: appState.environment,
-              safeMode: appState.safeMode,
-              workspaceId:
-                scopeEl.dataset.cdfWorkspace ||
-                appState.activeWorkspaceId ||
-                undefined,
-              surfaceFamily: scopeEl.dataset.cdfSurfaceFamily || undefined,
-              instanceId: scopeEl.dataset.cdfInstance || undefined,
-            },
-          )
-        : appState.appearance
-      const appBg = scopedApp.backgroundFields
+      const appBg = (entry.backgrounds ??= resolveBackgrounds(element))
       const activeThemeField = isDark ? appBg.dark : appBg.light
       const legacyGradientComparison =
         document.documentElement.dataset.cdfLegacyGradient === 'true'
