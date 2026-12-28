@@ -497,8 +497,9 @@ export function ComposerPlus() {
                 <span>Full access active</span>
               </div>
               <p className="text-ink-muted">
-                Permits granted capabilities in this environment without
-                prompting before edits or commands.
+                Runs edits and commands in this environment without asking. It
+                still asks before changing anything in a connected account or
+                running a command outside the sandbox.
               </p>
               <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-separator pt-2">
                 <dt className="text-ink-faint">Scope</dt>

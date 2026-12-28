@@ -46,7 +46,7 @@ export const PERMISSION_MODE_INFO: Readonly<
   },
   full_access: {
     label: 'Full access',
-    description: 'Permit granted capabilities in this environment',
+    description: 'Run edits and commands here without asking',
   },
 }
 
