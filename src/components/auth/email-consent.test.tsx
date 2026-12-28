@@ -14,6 +14,7 @@ import {
   render,
   waitFor,
 } from '../../../test/blocks/render'
+import { describeConsentRedirect } from './consent-redirect'
 import { EmailConsent } from './email-consent'
 
 const originalFetch = globalThis.fetch
@@ -263,7 +264,96 @@ test('EmailConsent falls back to identifier for blank app name, spells out hidde
   )
 })
 
-test('EmailConsent shows the redirect host spelled out when present, says when it is missing or unreadable, and sends the same consent body', async () => {
+test('describeConsentRedirect handles https, loopback/remote http, custom app schemes, and refuses unsafe or unreadable values', () => {
+  expect(describeConsentRedirect(null)).toEqual({ kind: 'missing' })
+  expect(describeConsentRedirect('   ')).toEqual({ kind: 'missing' })
+
+  // https: scheme and host (with optional port, without path/query).
+  expect(
+    describeConsentRedirect('https://callback.example.invalid:8443/done?a=1'),
+  ).toEqual({
+    kind: 'https',
+    address: 'https://callback.example.invalid:8443',
+  })
+
+  // http: exact loopback hosts only.
+  expect(describeConsentRedirect('http://localhost:4321/cb?x=1')).toEqual({
+    kind: 'http-loopback',
+    address: 'http://localhost:4321',
+  })
+  expect(describeConsentRedirect('http://127.0.0.1:4321/cb')).toEqual({
+    kind: 'http-loopback',
+    address: 'http://127.0.0.1:4321',
+  })
+  expect(describeConsentRedirect('http://[::1]:4321/cb')).toEqual({
+    kind: 'http-loopback',
+    address: 'http://[::1]:4321',
+  })
+
+  // Any other http: host is flagged as unencrypted.
+  expect(describeConsentRedirect('http://127.0.0.2:4321/cb')).toEqual({
+    kind: 'http-insecure',
+    address: 'http://127.0.0.2:4321',
+  })
+  expect(
+    describeConsentRedirect('http://localhost.example.invalid/cb'),
+  ).toEqual({
+    kind: 'http-insecure',
+    address: 'http://localhost.example.invalid',
+  })
+  expect(describeConsentRedirect('http://app.example.invalid:8080/cb')).toEqual(
+    {
+      kind: 'http-insecure',
+      address: 'http://app.example.invalid:8080',
+    },
+  )
+
+  // Any other scheme (with or without //): as written, without query.
+  expect(
+    describeConsentRedirect('theorem://callback/done?code=secret'),
+  ).toEqual({
+    kind: 'app',
+    address: 'theorem://callback/done',
+  })
+  expect(
+    describeConsentRedirect('rs.theorem.app:/oauth/callback?state=1'),
+  ).toEqual({
+    kind: 'app',
+    address: 'rs.theorem.app:/oauth/callback',
+  })
+  expect(
+    describeConsentRedirect('theorem://bad\u202E.example/cb?foo=1'),
+  ).toEqual({
+    kind: 'app',
+    address: 'theorem://bad\u202E.example/cb',
+  })
+
+  // Refused: unparseable, userinfo, fragment, blocked schemes, or empty custom target.
+  for (const bad of [
+    'not-a-url',
+    'https://bad\u202E.example.invalid/cb',
+    'https://user@example.invalid/cb',
+    'https://user:pass@example.invalid/cb',
+    'https://@example.invalid/cb',
+    'theorem://user:pass@callback/cb',
+    'https://example.invalid/cb#frag',
+    'https://example.invalid/cb#',
+    'rs.theorem.app:/oauth#frag',
+    'javascript://trusted.example/%0aalert(1)',
+    'javascript:alert(1)',
+    'data:text/html,hi',
+    'file:///etc/hosts',
+    'blob:https://example.invalid/abc',
+    'vbscript:msgbox(1)',
+    'about:blank',
+    'custom:',
+    'custom://',
+  ]) {
+    expect(describeConsentRedirect(bad)).toEqual({ kind: 'unreadable' })
+  }
+})
+
+test('EmailConsent shows what the request asks to send access to for each redirect kind and keeps Allow usable with the same consent body', async () => {
   const consentCalls: Array<{ accept: boolean }> = []
   mockFetch(async (input, init) => {
     const url =
@@ -287,37 +377,77 @@ test('EmailConsent shows the redirect host spelled out when present, says when i
     return new Response('not found', { status: 404 })
   })
 
-  // Valid redirect_uri shows the host access is sent to.
-  const withHost = await mountConsent(
+  // https: shows scheme and host.
+  const withHttps = await mountConsent(
     `?sig=abc&client_id=sync-app&redirect_uri=${encodeURIComponent('https://callback.example.invalid:8443/done')}&scope=openid`,
   )
-  await waitFor(() => withHost.container.textContent.includes('Notebook Sync'))
-  expect(withHost.container.textContent).toContain(
-    'Access will be sent to callback.example.invalid:8443.',
+  await waitFor(() => withHttps.container.textContent.includes('Notebook Sync'))
+  expect(withHttps.container.textContent).toContain(
+    'This request asks to send access to https://callback.example.invalid:8443.',
   )
-  const allowBtn = buttonNamed(withHost.container, 'Allow')!
+  const allowBtn = buttonNamed(withHttps.container, 'Allow')!
   await waitFor(() => allowBtn.getAttribute('aria-disabled') !== 'true')
   await click(allowBtn)
   await waitFor(() => consentCalls.length === 1)
   expect(consentCalls).toEqual([{ accept: true }])
   cleanup()
 
+  // http loopback: names an app on this computer plus the address.
+  const withLoopback = await mountConsent(
+    `?sig=abc&client_id=sync-app&redirect_uri=${encodeURIComponent('http://127.0.0.1:4321/cb')}&scope=openid`,
+  )
+  await waitFor(() =>
+    withLoopback.container.textContent.includes('Notebook Sync'),
+  )
+  expect(withLoopback.container.textContent).toContain(
+    'This request asks to send access to an app on this computer (http://127.0.0.1:4321).',
+  )
+  cleanup()
+
+  // Non-loopback http: names the address and says the connection is not encrypted.
+  const withHttp = await mountConsent(
+    `?sig=abc&client_id=sync-app&redirect_uri=${encodeURIComponent('http://remote.example.invalid/cb')}&scope=openid`,
+  )
+  await waitFor(() => withHttp.container.textContent.includes('Notebook Sync'))
+  expect(withHttp.container.textContent).toContain(
+    'This request asks to send access to http://remote.example.invalid (the connection is not encrypted).',
+  )
+  cleanup()
+
+  // Custom scheme with hidden character: spells it out as written without query.
+  const withApp = await mountConsent(
+    `?sig=abc&client_id=sync-app&redirect_uri=${encodeURIComponent('theorem://bad\u202E.example/cb?secret=1')}&scope=openid`,
+  )
+  await waitFor(() => withApp.container.textContent.includes('Notebook Sync'))
+  expect(withApp.container.textContent).toContain(
+    'This request asks to send access to an app on this device (theorem://bad⟨U+202E⟩.example/cb).',
+  )
+  expect(withApp.container.textContent).not.toContain('secret=1')
+  cleanup()
+
   // Missing redirect_uri says so plainly.
   const missing = await mountConsent('?sig=abc&client_id=sync-app&scope=openid')
   await waitFor(() => missing.container.textContent.includes('Notebook Sync'))
   expect(missing.container.textContent).toContain(
-    'This request does not include a redirect address, so where access will be sent is unknown.',
+    'This request does not include a redirect address, so where it asks to send access is unknown.',
   )
   cleanup()
 
-  // Unreadable redirect_uri (invalid or hidden bidi char in host) says so plainly.
+  // Unreadable / blocked scheme (e.g. javascript:) refuses to name a place,
+  // while Allow stays usable after settle (sign-in service decides).
   const unreadable = await mountConsent(
-    `?sig=abc&client_id=sync-app&redirect_uri=${encodeURIComponent('https://bad\u202E.example.invalid/cb')}&scope=openid`,
+    `?sig=abc&client_id=sync-app&redirect_uri=${encodeURIComponent('javascript://trusted.example/%0aalert(1)')}&scope=openid`,
   )
   await waitFor(() =>
     unreadable.container.textContent.includes('Notebook Sync'),
   )
   expect(unreadable.container.textContent).toContain(
-    'This request’s redirect address could not be read, so where access will be sent is unknown.',
+    'This request’s redirect address could not be read, so where it asks to send access is unknown.',
   )
+  expect(unreadable.container.textContent).not.toContain('trusted.example')
+  const allowUnreadable = buttonNamed(unreadable.container, 'Allow')!
+  await waitFor(() => allowUnreadable.getAttribute('aria-disabled') !== 'true')
+  await click(allowUnreadable)
+  await waitFor(() => consentCalls.length === 2)
+  expect(consentCalls[1]).toEqual({ accept: true })
 })
