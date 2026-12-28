@@ -18,9 +18,20 @@ export function formatHostKeyPrompt(challenge: HostKeyChallenge, context: 'add' 
     : `${host} is not trusted on this device yet. Its key is ${keyType} ${fingerprint}. Trust it if this matches the computer's key.`
 }
 
-/** Stable settle key for a host-key challenge: restarts the wait if any field changes. */
-export function hostKeySettleKey(challenge: HostKeyChallenge): string {
-  return JSON.stringify([challenge.kind, challenge.host, challenge.keyType, challenge.fingerprint])
+/** Stable settle key for a host-key challenge: restarts the wait if computer or any field changes. */
+export function hostKeySettleKey(challenge: HostKeyChallenge, computerId?: string): string {
+  return JSON.stringify([
+    computerId ?? null,
+    challenge.kind,
+    challenge.host,
+    challenge.keyType,
+    challenge.fingerprint,
+  ])
+}
+
+/** Returns whether an async host-key trust completion still matches the active challenge key. */
+export function isActiveHostKeyResult(startedKey: string, activeKey: string | null): boolean {
+  return activeKey === startedKey
 }
 
 /**

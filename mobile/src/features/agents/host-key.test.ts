@@ -1,6 +1,6 @@
 // SOURCING: bun:test
 import { describe, expect, test } from 'bun:test'
-import { formatHostKeyPrompt, hostKeySettleKey, runTrustHostKey } from './host-key'
+import { formatHostKeyPrompt, hostKeySettleKey, isActiveHostKeyResult, runTrustHostKey } from './host-key'
 
 describe('SSH host-key prompt formatting', () => {
   test('spells out hidden and direction-changing characters in host, keyType, and fingerprint', () => {
@@ -46,6 +46,10 @@ describe('SSH host-key prompt formatting', () => {
     expect(hostKeySettleKey(base)).not.toBe(hostKeySettleKey({ ...base, fingerprint: 'SHA256:Other' }))
     expect(hostKeySettleKey(base)).not.toBe(hostKeySettleKey({ ...base, host: 'other.local' }))
     expect(hostKeySettleKey(base)).not.toBe(hostKeySettleKey({ ...base, kind: 'changed' }))
+    expect(hostKeySettleKey(base, 'comp-a')).not.toBe(hostKeySettleKey(base, 'comp-b'))
+    expect(isActiveHostKeyResult('k1', 'k1')).toBe(true)
+    expect(isActiveHostKeyResult('k1', 'k2')).toBe(false)
+    expect(isActiveHostKeyResult('k1', null)).toBe(false)
   })
 
   test('runTrustHostKey captures failures instead of rejecting and succeeds on retry', async () => {

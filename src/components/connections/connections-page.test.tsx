@@ -1086,3 +1086,20 @@ test('McpServers row and ServerDialog spell out hidden characters in labels, add
     'https://row.example.invalid/mcp⟨U+200B⟩',
   )
 })
+
+test('ServerNotice and TokenReplace spell out hidden characters in health detail and token input label', async () => {
+  servers = [
+    serverFixture({
+      id: 'mcp:token',
+      label: 'Vault\u202EAPI',
+      status: 'needs_auth',
+      auth: { type: 'bearer', configured: true },
+      health: { state: 'failing', detail: 'Token\u200Bexpired' },
+    }),
+  ]
+  await mount(<ServerDetail id="mcp:token" onOpenChange={() => {}} />)
+  await waitFor(() => text().includes('Token⟨U+200B⟩expired'))
+  expect(
+    document.querySelector('[aria-label="New token for Vault⟨U+202E⟩API"]'),
+  ).not.toBeNull()
+})

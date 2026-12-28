@@ -3,7 +3,7 @@
 // A Claude Code or Codex conversation on a computer. It reads as chat; the
 // terminal behind it shows only for the person who turned on Show terminal.
 // Every state that stops the person from sending says why, in the composer.
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Pressable, StyleSheet } from 'react-native'
 import { router, Stack } from 'expo-router'
 import { describeError } from '@/lib/theorem'
@@ -16,7 +16,7 @@ import { computers } from '../../../modules/theorem-session'
 import { ConversationSurface, EmptyConversation, type SurfaceNote } from '../chat/conversation-surface'
 import { computerById } from './computers'
 import { folderName } from './discovery'
-import { formatHostKeyPrompt, hostKeySettleKey, runTrustHostKey } from './host-key'
+import { formatHostKeyPrompt, hostKeySettleKey, isActiveHostKeyResult, runTrustHostKey } from './host-key'
 import { HostKeyError } from './remote'
 import { useAgentConversation, type AgentTarget } from './runtime'
 import { agentName } from './shell'
@@ -25,8 +25,9 @@ export function AgentPane({ target, titled }: { target: AgentTarget; titled?: bo
   const { palette } = useTheme()
   const view = useAgentConversation(target)
   const showTerminal = useShowTerminal()
-  const [trusting, setTrusting] = useState(false)
+  const [trustingKey, setTrustingKey] = useState<string | null>(null)
   const [trustError, setTrustError] = useState<{ key: string; error: unknown } | null>(null)
+  const activeHostKeyRef = useRef<string | null>(null)
   const name = agentName[target.agent]
   const computer = computerById(target.computerId)
   const computerName = computer?.name ?? 'the computer'
@@ -40,8 +41,13 @@ export function AgentPane({ target, titled }: { target: AgentTarget; titled?: bo
 
   const notes: SurfaceNote[] = []
   const { error } = view
-  const hostKeyChallenge = error instanceof HostKeyError ? error.challenge : undefined
-  const hostKeyKey = hostKeyChallenge ? hostKeySettleKey(hostKeyChallenge) : null
+  const hostKeyKey =
+    error instanceof HostKeyError ? hostKeySettleKey(error.challenge, error.computerId) : null
+  activeHostKeyRef.current = hostKeyKey
+  useEffect(() => {
+    setTrustError(null)
+  }, [hostKeyKey])
+  const trusting = hostKeyKey !== null && trustingKey === hostKeyKey
   const hostKeySettled = useActiveSettle(hostKeyKey)
   if (error instanceof HostKeyError && hostKeyKey) {
     const { challenge } = error
@@ -56,14 +62,19 @@ export function AgentPane({ target, titled }: { target: AgentTarget; titled?: bo
           : undefined,
         onPress: () => {
           if (trusting || !hostKeySettled) return
-          setTrusting(true)
+          const startedKey = hostKeyKey
+          setTrustingKey(startedKey)
           setTrustError(null)
           void runTrustHostKey(
             () => computers()?.trustHostKey(error.computerId, challenge.fingerprint),
-            view.retry,
+            () => {
+              if (isActiveHostKeyResult(startedKey, activeHostKeyRef.current)) view.retry()
+            },
           ).then((result) => {
-            if (!result.ok) setTrustError({ key: hostKeyKey, error: result.error })
-            setTrusting(false)
+            if (isActiveHostKeyResult(startedKey, activeHostKeyRef.current) && !result.ok) {
+              setTrustError({ key: startedKey, error: result.error })
+            }
+            setTrustingKey((current) => (current === startedKey ? null : current))
           })
         },
       },
