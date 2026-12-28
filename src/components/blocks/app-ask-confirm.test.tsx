@@ -214,7 +214,7 @@ test('window capture ends after release and on unmount during a held press', asy
       pointer('pointerdown', id)
       if (id === 1) pointer('pointerup', 1, true, document.body)
       else await cleanup()
-      for (const type of ['pointerup', 'pointercancel']) {
+      for (const type of ['pointerup', 'pointercancel', 'pointermove']) {
         const registrations = add.mock.calls.filter(([name]) => name === type)
         expect(registrations).toHaveLength(id)
         expect(remove).toHaveBeenCalledWith(
@@ -228,4 +228,27 @@ test('window capture ends after release and on unmount during a held press', asy
     add.mockRestore()
     remove.mockRestore()
   }
+})
+
+test('only idle movement of the same trusted pointer ends a missing release', async () => {
+  const { pointer, ready, sent } = await prompt()
+  pointer('pointerdown', 1)
+  await ready()
+  const move = (id: number, buttons: number, trusted: boolean) => {
+    const event = new MouseEvent('pointermove', { bubbles: true, buttons })
+    Object.defineProperties(event, {
+      pointerId: { value: id },
+      isTrusted: { value: trusted },
+    })
+    document.body.dispatchEvent(event)
+  }
+  move(1, 1, true)
+  move(1, 0, false)
+  move(2, 0, true)
+  pointer('click')
+  expect(sent).toEqual([])
+  move(1, 0, true)
+  pointer('click')
+  pointer('click')
+  expect(sent).toEqual(['A', 'A'])
 })

@@ -28,6 +28,8 @@ function watchRelease(
   presses: Map<number, Press>,
 ) {
   const onEnd = (event: globalThis.PointerEvent) => {
+    // After a release in another document, idle motion proves this pointer is up.
+    if (event.type === 'pointermove' && event.buttons !== 0) return
     if (!event.isTrusted || event.pointerId !== id || event.isPrimary === false)
       return
     const press = presses.get(id)
@@ -51,9 +53,11 @@ function watchRelease(
   }
   const stop = () => {
     window.removeEventListener('pointerup', onEnd, true)
+    window.removeEventListener('pointermove', onEnd, true)
     window.removeEventListener('pointercancel', onEnd, true)
   }
   window.addEventListener('pointerup', onEnd, true)
+  window.addEventListener('pointermove', onEnd, true)
   window.addEventListener('pointercancel', onEnd, true)
   return stop
 }
