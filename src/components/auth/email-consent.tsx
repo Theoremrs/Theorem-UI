@@ -56,7 +56,7 @@ export function EmailConsent() {
       return undefined
     }
   })()
-  const redirectState = describeConsentRedirect(query.get('redirect_uri'))
+  const redirectState = describeConsentRedirect(query.getAll('redirect_uri'))
   const scopes = (query.get('scope') ?? '').split(' ').filter(Boolean)
   const busy = answer.isPending || answer.isSuccess
   const loadingClient = authorizing && client.isPending

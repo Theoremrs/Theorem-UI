@@ -35,7 +35,11 @@ afterEach(() => {
   globalThis.fetch = originalFetch
 })
 
-async function mountConsent(search: string, queryClient?: QueryClient) {
+async function mountConsent(
+  search: string,
+  queryClient?: QueryClient,
+  preserveRawSearch = false,
+) {
   const client =
     queryClient ??
     new QueryClient({
@@ -53,6 +57,7 @@ async function mountConsent(search: string, queryClient?: QueryClient) {
     history: createMemoryHistory({
       initialEntries: [`/auth/consent${search}`],
     }),
+    ...(preserveRawSearch ? { stringifySearch: () => search } : {}),
   })
   await router.load()
   return render(<RouterProvider router={router} />)
@@ -264,93 +269,217 @@ test('EmailConsent falls back to identifier for blank app name, spells out hidde
   )
 })
 
-test('describeConsentRedirect handles https, loopback/remote http, custom app schemes, and refuses unsafe or unreadable values', () => {
-  expect(describeConsentRedirect(null)).toEqual({ kind: 'missing' })
-  expect(describeConsentRedirect('   ')).toEqual({ kind: 'missing' })
+test('describeConsentRedirect handles https, loopback/remote http, custom app schemes, repeated values, and refuses repaired or unsafe forms', () => {
+  const cases: Array<
+    [
+      string | ReadonlyArray<string> | null | undefined,
+      ReturnType<typeof describeConsentRedirect>,
+    ]
+  > = [
+    // Missing
+    [null, { kind: 'missing' }],
+    [undefined, { kind: 'missing' }],
+    ['', { kind: 'missing' }],
+    ['   ', { kind: 'missing' }],
+    [[], { kind: 'missing' }],
 
-  // https: scheme and host (with optional port, without path/query).
-  expect(
-    describeConsentRedirect('https://callback.example.invalid:8443/done?a=1'),
-  ).toEqual({
-    kind: 'https',
-    address: 'https://callback.example.invalid:8443',
-  })
+    // Repeated redirect_uri (even when equal) -> unreadable
+    [
+      ['https://trusted.example.invalid/cb', 'https://evil.example.invalid/cb'],
+      { kind: 'unreadable' },
+    ],
+    [
+      [
+        'https://trusted.example.invalid/cb',
+        'https://trusted.example.invalid/cb',
+      ],
+      { kind: 'unreadable' },
+    ],
+    [
+      ['https://callback.example.invalid/done'],
+      {
+        kind: 'https',
+        address: 'https://callback.example.invalid',
+      },
+    ],
 
-  // http: exact loopback hosts only.
-  expect(describeConsentRedirect('http://localhost:4321/cb?x=1')).toEqual({
-    kind: 'http-loopback',
-    address: 'http://localhost:4321',
-  })
-  expect(describeConsentRedirect('http://127.0.0.1:4321/cb')).toEqual({
-    kind: 'http-loopback',
-    address: 'http://127.0.0.1:4321',
-  })
-  expect(describeConsentRedirect('http://[::1]:4321/cb')).toEqual({
-    kind: 'http-loopback',
-    address: 'http://[::1]:4321',
-  })
+    // Ordinary https (with and without port, uppercase, international punycode)
+    [
+      'https://callback.example.invalid/done?a=1',
+      { kind: 'https', address: 'https://callback.example.invalid' },
+    ],
+    [
+      'https://callback.example.invalid:8443/done?a=1',
+      { kind: 'https', address: 'https://callback.example.invalid:8443' },
+    ],
+    [
+      'HTTPS://CALLBACK.EXAMPLE.INVALID/done',
+      { kind: 'https', address: 'https://callback.example.invalid' },
+    ],
+    [
+      'https://b\u00FCcher.example.invalid/cb',
+      { kind: 'https', address: 'https://xn--bcher-kva.example.invalid' },
+    ],
 
-  // Any other http: host is flagged as unencrypted.
-  expect(describeConsentRedirect('http://127.0.0.2:4321/cb')).toEqual({
-    kind: 'http-insecure',
-    address: 'http://127.0.0.2:4321',
-  })
-  expect(
-    describeConsentRedirect('http://localhost.example.invalid/cb'),
-  ).toEqual({
-    kind: 'http-insecure',
-    address: 'http://localhost.example.invalid',
-  })
-  expect(describeConsentRedirect('http://app.example.invalid:8080/cb')).toEqual(
-    {
-      kind: 'http-insecure',
-      address: 'http://app.example.invalid:8080',
-    },
-  )
+    // Exact http loopback forms (any letter case, with or without port)
+    [
+      'http://localhost:4321/cb?x=1',
+      { kind: 'http-loopback', address: 'http://localhost:4321' },
+    ],
+    [
+      'http://LOCALHOST:4321/cb',
+      { kind: 'http-loopback', address: 'http://localhost:4321' },
+    ],
+    [
+      'http://127.0.0.1:4321/cb',
+      { kind: 'http-loopback', address: 'http://127.0.0.1:4321' },
+    ],
+    [
+      'http://[::1]:4321/cb',
+      { kind: 'http-loopback', address: 'http://[::1]:4321' },
+    ],
 
-  // Any other scheme (with or without //): as written, without query.
-  expect(
-    describeConsentRedirect('theorem://callback/done?code=secret'),
-  ).toEqual({
-    kind: 'app',
-    address: 'theorem://callback/done',
-  })
-  expect(
-    describeConsentRedirect('rs.theorem.app:/oauth/callback?state=1'),
-  ).toEqual({
-    kind: 'app',
-    address: 'rs.theorem.app:/oauth/callback',
-  })
-  expect(
-    describeConsentRedirect('theorem://bad\u202E.example/cb?foo=1'),
-  ).toEqual({
-    kind: 'app',
-    address: 'theorem://bad\u202E.example/cb',
-  })
+    // Non-loopback http -> unencrypted
+    [
+      'http://127.0.0.2:4321/cb',
+      { kind: 'http-insecure', address: 'http://127.0.0.2:4321' },
+    ],
+    [
+      'http://localhost.example.invalid/cb',
+      { kind: 'http-insecure', address: 'http://localhost.example.invalid' },
+    ],
+    [
+      'http://app.example.invalid:8080/cb',
+      { kind: 'http-insecure', address: 'http://app.example.invalid:8080' },
+    ],
+    [
+      'http://0.0.0.0:4321/cb',
+      { kind: 'http-insecure', address: 'http://0.0.0.0:4321' },
+    ],
 
-  // Refused: unparseable, userinfo, fragment, blocked schemes, or empty custom target.
-  for (const bad of [
-    'not-a-url',
-    'https://bad\u202E.example.invalid/cb',
-    'https://user@example.invalid/cb',
-    'https://user:pass@example.invalid/cb',
-    'https://@example.invalid/cb',
-    'theorem://user:pass@callback/cb',
-    'https://example.invalid/cb#frag',
-    'https://example.invalid/cb#',
-    'rs.theorem.app:/oauth#frag',
-    'javascript://trusted.example/%0aalert(1)',
-    'javascript:alert(1)',
-    'data:text/html,hi',
-    'file:///etc/hosts',
-    'blob:https://example.invalid/abc',
-    'vbscript:msgbox(1)',
-    'about:blank',
-    'custom:',
-    'custom://',
-  ]) {
-    expect(describeConsentRedirect(bad)).toEqual({ kind: 'unreadable' })
+    // Custom app schemes (with and without //)
+    ['com.example.app:/cb', { kind: 'app', address: 'com.example.app:/cb' }],
+    ['theorem://cb', { kind: 'app', address: 'theorem://cb' }],
+    [
+      'theorem://callback/done?code=secret',
+      { kind: 'app', address: 'theorem://callback/done' },
+    ],
+    [
+      'rs.theorem.app:/oauth/callback?state=1',
+      { kind: 'app', address: 'rs.theorem.app:/oauth/callback' },
+    ],
+    [
+      'theorem://bad\u202E.example/cb?foo=1',
+      { kind: 'app', address: 'theorem://bad\u202E.example/cb' },
+    ],
+
+    // Embedded whitespace or control characters -> unreadable
+    ['https\t://@evil.example.invalid/cb', { kind: 'unreadable' }],
+    ['theorem\t://@evil.example.invalid/cb', { kind: 'unreadable' }],
+    ['theorem\t://', { kind: 'unreadable' }],
+    ['theorem\t://   ', { kind: 'unreadable' }],
+    ['http://local\thost/cb', { kind: 'unreadable' }],
+    ['http://127.0.0.1\n/cb', { kind: 'unreadable' }],
+    ['https://example.invalid/a b', { kind: 'unreadable' }],
+    ['https://example.invalid/\x7fcb', { kind: 'unreadable' }],
+
+    // Disguised loopback spellings (numeric, percent-encoded, trailing dot, expanded IPv6) -> unreadable
+    ['http://127.1/cb', { kind: 'unreadable' }],
+    ['http://0177.0.0.1/cb', { kind: 'unreadable' }],
+    ['http://0x7f000001/cb', { kind: 'unreadable' }],
+    ['http://2130706433/cb', { kind: 'unreadable' }],
+    ['http://127.0.0.1./cb', { kind: 'unreadable' }],
+    ['http://localhost./cb', { kind: 'unreadable' }],
+    ['http://%6c%6f%63%61%6c%68%6f%73%74/cb', { kind: 'unreadable' }],
+    ['http://[0:0:0:0:0:0:0:1]:4321/cb', { kind: 'unreadable' }],
+
+    // Malformed http(s) missing // or containing backslash before query -> unreadable
+    ['http:/localhost/cb', { kind: 'unreadable' }],
+    ['http:localhost:3000/cb', { kind: 'unreadable' }],
+    ['http:\\\\localhost/cb', { kind: 'unreadable' }],
+    ['https:/evil.example.invalid/cb', { kind: 'unreadable' }],
+    ['https:evil.example.invalid/cb', { kind: 'unreadable' }],
+    ['https:\\\\evil.example.invalid/cb', { kind: 'unreadable' }],
+    ['https://evil.example.invalid\\path', { kind: 'unreadable' }],
+    ['https://evil.example.invalid/a\\b', { kind: 'unreadable' }],
+    ['http://localhost\\@evil.example.invalid/cb', { kind: 'unreadable' }],
+
+    // Userinfo, fragments, blocked schemes (including ftp/ws/wss/mailto/view-source), empty custom host
+    ['not-a-url', { kind: 'unreadable' }],
+    ['https://bad\u202E.example.invalid/cb', { kind: 'unreadable' }],
+    ['https://user@example.invalid/cb', { kind: 'unreadable' }],
+    ['https://user:pass@example.invalid/cb', { kind: 'unreadable' }],
+    ['https://@example.invalid/cb', { kind: 'unreadable' }],
+    ['theorem://user:pass@callback/cb', { kind: 'unreadable' }],
+    ['https://example.invalid/cb#frag', { kind: 'unreadable' }],
+    ['https://example.invalid/cb#', { kind: 'unreadable' }],
+    ['rs.theorem.app:/oauth#frag', { kind: 'unreadable' }],
+    [
+      'javascript://trusted.example.invalid/%0aalert(1)',
+      { kind: 'unreadable' },
+    ],
+    ['javascript:alert(1)', { kind: 'unreadable' }],
+    ['data:text/html,hi', { kind: 'unreadable' }],
+    ['file:///etc/hosts', { kind: 'unreadable' }],
+    ['blob:https://example.invalid/abc', { kind: 'unreadable' }],
+    ['vbscript:msgbox(1)', { kind: 'unreadable' }],
+    ['about:blank', { kind: 'unreadable' }],
+    ['ftp://evil.example.invalid/file', { kind: 'unreadable' }],
+    ['ws://evil.example.invalid/socket', { kind: 'unreadable' }],
+    ['wss://evil.example.invalid/socket', { kind: 'unreadable' }],
+    ['mailto:attacker@evil.example.invalid', { kind: 'unreadable' }],
+    ['view-source:https://example.invalid', { kind: 'unreadable' }],
+    ['custom:', { kind: 'unreadable' }],
+    ['custom://', { kind: 'unreadable' }],
+    ['theorem:///', { kind: 'unreadable' }],
+  ]
+
+  for (const [input, expected] of cases) {
+    expect(describeConsentRedirect(input)).toEqual(expected)
   }
+})
+
+test('EmailConsent shows repeated redirect_uri query params as unreadable while keeping Allow usable', async () => {
+  const consentCalls: Array<{ accept: boolean }> = []
+  mockFetch(async (input, init) => {
+    const url =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url
+    if (url.includes('public-client')) {
+      return Response.json({
+        client_name: 'Notebook Sync',
+        client_uri: 'https://sync.example.invalid',
+      })
+    }
+    if (url.includes('consent')) {
+      consentCalls.push(
+        JSON.parse(String(init?.body ?? '{}')) as { accept: boolean },
+      )
+      return Response.json({ redirect: false })
+    }
+    return new Response('not found', { status: 404 })
+  })
+
+  const repeated = await mountConsent(
+    `?sig=abc&client_id=sync-app&redirect_uri=${encodeURIComponent('https://trusted.example.invalid/cb')}&redirect_uri=${encodeURIComponent('https://trusted.example.invalid/cb')}&scope=openid`,
+    undefined,
+    true,
+  )
+  await waitFor(() => repeated.container.textContent.includes('Notebook Sync'))
+  expect(repeated.container.textContent).toContain(
+    'This request’s redirect address could not be read, so where it asks to send access is unknown.',
+  )
+  expect(repeated.container.textContent).not.toContain(
+    'trusted.example.invalid',
+  )
+  const allowBtn = buttonNamed(repeated.container, 'Allow')!
+  await waitFor(() => allowBtn.getAttribute('aria-disabled') !== 'true')
+  await click(allowBtn)
+  await waitFor(() => consentCalls.length === 1)
+  expect(consentCalls).toEqual([{ accept: true }])
 })
 
 test('EmailConsent shows what the request asks to send access to for each redirect kind and keeps Allow usable with the same consent body', async () => {
