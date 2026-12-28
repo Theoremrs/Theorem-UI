@@ -1151,3 +1151,64 @@ test('navigation revokes the port without a drain', async () => {
     child.close()
   }
 })
+
+for (const offset of [64, 1024, 2048]) {
+  test(`queued saves survive a main-thread stall after ${offset} writes`, async () => {
+    const repeated = offset === 64
+    const total = repeated ? 1350 : 2600
+    let count = 0
+    let last: unknown
+    const { child, connection, save } = await drainFrame(
+      (_name, _key, value) => {
+        count++
+        last = value
+        if (repeated ? count % offset === 0 : count === offset)
+          queueMicrotask(() => stallDrain(repeated ? 65 : 120))
+      },
+    )
+    try {
+      serve<SandboxMethods, 'frame.state_generation'>(
+        child.rpc,
+        'frame.state_generation',
+        () => new Promise<never>(() => {}),
+      )
+      for (let i = 0; i < total; i++) void save(i).catch(() => {})
+      connection.dispose()
+      await pauseDrain(repeated ? 2300 : 750)
+      expect(count).toBe(total)
+      expect(last).toBe(total - 1)
+    } finally {
+      child.close()
+    }
+  })
+}
+
+test('overlapping drains preserve newer edits after their writer retires', () => {
+  const { state } = host()
+  const writers = Array.from({ length: 1000 }, () => frameWrites(state))
+  for (const writer of writers) writer.startDrain()
+  const save = (index: number, value: string) =>
+    writers[index]!.write('notes', 'draft', (to) =>
+      to.set('notes', 'draft', value),
+    )
+  try {
+    void save(500, 'middle')
+    void save(999, 'new')
+    writers[999]!.stopDrain()
+    expect(() => save(0, 'old')).toThrow('newer frame')
+    expect(() => save(500, 'late')).toThrow('newer frame')
+    expect(state.snapshot('notes')).toEqual({ draft: 'new' })
+  } finally {
+    for (const writer of writers) writer.stopDrain()
+  }
+  const fresh = frameWrites(state)
+  fresh.startDrain()
+  try {
+    void fresh.write('notes', 'draft', (to) =>
+      to.set('notes', 'draft', 'fresh'),
+    )
+    expect(state.snapshot('notes')).toEqual({ draft: 'fresh' })
+  } finally {
+    fresh.stopDrain()
+  }
+})
