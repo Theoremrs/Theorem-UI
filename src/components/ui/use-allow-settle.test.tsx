@@ -125,3 +125,107 @@ test('useAllowSettle holds Allow with visual aria-disabled styles, re-arms after
   await click(btn)
   expect(calls).toBe(1)
 })
+
+test('usePressGuard blocks pointer presses started while blocked or before a change, blocks Space click even after a microtask, and never lets a stale pointer press swallow a later AT/keyboard click', async () => {
+  let calls = 0
+  const view = await render(
+    <SettleHarness fingerprint="p-1" onAllow={() => (calls += 1)} />,
+  )
+  const btn = view.container.querySelector('button')!
+
+  // Pointer pressed while blocked, released after settle: blocked.
+  await act(async () => {
+    btn.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+  })
+  await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    btn.dispatchEvent(
+      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
+    )
+  })
+  expect(calls).toBe(0)
+
+  // Pointer pressed while settled on p-1, content swaps to p-2, released after new settle: blocked.
+  await act(async () => {
+    btn.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+  })
+  await view.rerender(
+    <SettleHarness fingerprint="p-2" onAllow={() => (calls += 1)} />,
+  )
+  await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    btn.dispatchEvent(
+      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
+    )
+  })
+  expect(calls).toBe(0)
+
+  // Space pressed while blocked, released after settle, then a microtask runs before native click: STILL blocked.
+  await view.rerender(
+    <SettleHarness fingerprint="p-3" onAllow={() => (calls += 1)} />,
+  )
+  await act(async () => {
+    btn.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: ' ',
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  })
+  await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    btn.dispatchEvent(
+      new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true }),
+    )
+  })
+  await Promise.resolve()
+  await act(async () => {
+    btn.dispatchEvent(
+      new MouseEvent('click', { detail: 0, bubbles: true, cancelable: true }),
+    )
+  })
+  expect(calls).toBe(0)
+
+  // Stale pointer record (pressed on button, released elsewhere) does not swallow a later AT/keyboard click (detail === 0).
+  await view.rerender(
+    <SettleHarness fingerprint="p-4" onAllow={() => (calls += 1)} />,
+  )
+  await act(async () => {
+    btn.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+  })
+  await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    btn.dispatchEvent(
+      new MouseEvent('click', { detail: 0, bubbles: true, cancelable: true }),
+    )
+  })
+  expect(calls).toBe(1)
+
+  // Normal pointer click after settle acts once.
+  await act(async () => {
+    btn.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    btn.dispatchEvent(
+      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
+    )
+  })
+  expect(calls).toBe(2)
+
+  // Blur ends a key press so a later programmatic click works.
+  await act(async () => {
+    btn.focus()
+    btn.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        repeat: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+    btn.blur()
+    btn.dispatchEvent(
+      new MouseEvent('click', { detail: 0, bubbles: true, cancelable: true }),
+    )
+  })
+  expect(calls).toBe(3)
+})
