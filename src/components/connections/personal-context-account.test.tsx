@@ -10,7 +10,11 @@ import {
   render,
   waitFor,
 } from '../../../test/blocks/render'
-import { bootstrap } from '@/lib/theorem/client'
+import {
+  bootstrap,
+  readRefusedOriginSend,
+  subscribeSessionOwner,
+} from '@/lib/theorem/client'
 import { ownerTransition } from './personal-context-owner'
 import { PersonalContextSection } from './personal-context'
 import {
@@ -132,7 +136,7 @@ function serve(
   return { state, writes }
 }
 
-async function settings() {
+async function mountSettings() {
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   })
@@ -142,6 +146,11 @@ async function settings() {
       <PersonalContextSection />
     </QueryClientProvider>,
   )
+  return container
+}
+
+async function settings() {
+  const container = await mountSettings()
   await waitFor(() => container.querySelector('details'))
   return container
 }
@@ -187,6 +196,71 @@ const nothingOfAlices = (container: HTMLElement) => {
   expect(buttonNamed(container, 'Apply reviewed changes')).toBeUndefined()
   expect(container.textContent).not.toContain('Selection not saved')
 }
+
+function savedRefusal() {
+  const id = crypto.randomUUID()
+  const slot = 'theorem.refused-origin:' + id
+  window.sessionStorage.setItem(
+    slot,
+    JSON.stringify({
+      owner: { tenantId: 'tenant', principalId: 'alice' },
+      text: 'Earlier message',
+      reason: 'Refused',
+      origin: { kind: 'app', name: 'Budget' },
+      retryKey: crypto.randomUUID(),
+    }),
+  )
+  return { id, slot }
+}
+
+test('cold sign-out cleanup survives blocked storage and finishes before Retry restores Alice', async () => {
+  serve()
+  const { id, slot } = savedRefusal()
+  const key = 'theorem.session-sign-out'
+  const marker = crypto.randomUUID()
+  window.localStorage.setItem(key, marker)
+  const saved = Object.getOwnPropertyDescriptor(window, 'sessionStorage')
+  let signedOut = false
+  const stop = subscribeSessionOwner((owner, unverified) => {
+    if (!owner && !unverified) signedOut = true
+  })
+  Object.defineProperty(window, 'sessionStorage', {
+    configurable: true,
+    get() {
+      throw new DOMException('Denied', 'SecurityError')
+    },
+  })
+  let container: HTMLElement
+  try {
+    container = await mountSettings()
+    await waitFor(() => buttonNamed(container, 'Retry'))
+    expect(signedOut).toBe(true)
+  } finally {
+    stop()
+    if (saved) Object.defineProperty(window, 'sessionStorage', saved)
+    else Reflect.deleteProperty(window, 'sessionStorage')
+  }
+  await click(buttonNamed(container, 'Retry')!)
+  await waitFor(() => container.querySelector('details'))
+  expect(readRefusedOriginSend(id)).toBeUndefined()
+  expect(window.sessionStorage.getItem(slot)).toBeNull()
+  expect(window.sessionStorage.getItem(key)).toBe(marker)
+})
+
+test('cold start with readable storage restores the verified owner’s refusal', async () => {
+  serve()
+  const { id, slot } = savedRefusal()
+  const key = 'theorem.session-sign-out'
+  const marker = crypto.randomUUID()
+  window.localStorage.setItem(key, marker)
+  window.sessionStorage.setItem(key, marker)
+  try {
+    await bootstrap(true)
+    expect(readRefusedOriginSend(id)?.text).toBe('Earlier message')
+  } finally {
+    window.sessionStorage.removeItem(slot)
+  }
+})
 
 test('returning after someone else signed in clears the first person’s screen', async () => {
   const { state, writes } = serve()

@@ -8,6 +8,7 @@ import {
 import type { SendOwner, StoredRefusedOriginSend } from './send-recovery'
 import { readDisplayOrigin } from './message-origin'
 
+let pendingRefusalCleanup = false
 let client: TheoremClient | undefined
 let sendRecovery: ReturnType<typeof createSendRecovery> | undefined
 /** Browser client. Requests go to this origin; the server route injects the bearer. */
@@ -20,6 +21,13 @@ export function theorem(): TheoremClient {
       { preconnect: window.fetch.preconnect },
     ),
   )
+  // A sign-out can precede the first successful access to session storage.
+  // Finish its sweep before any caller can read a previous session's cards.
+  if (pendingRefusalCleanup) {
+    sendRecovery.sweepRefusedOrigins(null)
+    pendingRefusalCleanup = false
+    if (observedSignOut) rememberSignOut(observedSignOut)
+  }
   client ??= new TheoremClient({
     fetch: sendRecovery.fetch,
     baseUrl: () => window.location.origin,
@@ -294,11 +302,16 @@ export function clearRefusedOriginSend(threadId: string) {
 
 const SIGN_OUT_SIGNAL_KEY = 'theorem.session-sign-out'
 
-/** Removes stored refused App/card sends that do not belong to `owner`, or all when `null`. */
-function sweepRefusedOrigins(owner: SendOwner | null) {
+function clearStoredRefusals() {
   if (typeof window === 'undefined') return
-  theorem()
-  sendRecovery?.sweepRefusedOrigins(owner)
+  try {
+    theorem()
+    sendRecovery?.sweepRefusedOrigins(null)
+  } catch {
+    // Opening recovery storage can throw SecurityError on a cold start.
+    // Still notify the owner listeners and let bootstrap reject asynchronously.
+    pendingRefusalCleanup = true
+  }
 }
 
 let observedSignOut: string | undefined
@@ -342,7 +355,7 @@ function clearCurrentSession(sweepStorage: boolean) {
   authoritativeBootstrap = undefined
   bootstrapPromise = undefined
   latestCsrfToken = undefined
-  if (sweepStorage) sweepRefusedOrigins(null)
+  if (sweepStorage) clearStoredRefusals()
   publishSessionOwner(
     null,
     !sweepStorage,
