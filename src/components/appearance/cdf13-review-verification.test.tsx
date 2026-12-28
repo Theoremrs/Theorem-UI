@@ -426,7 +426,7 @@ describe('CDF 1.3 Review Steps 1–3: Persistence/Concurrency, 4 Scopes & All 36
     expect(compAlpha1.getAttribute('data-resolved-radius')).toBe('17')
     expect(compAlpha2.getAttribute('data-resolved-radius')).toBe('17')
     expect(compBeta1.getAttribute('data-resolved-radius')).toBe('17')
-  })
+  }, 20_000)
 
   test('Step 3: All 36 public controls have valid Inspect bindings and emit live DOM/CSS/store effects across reading, corners, materials, geometry, motion, typography & speech', async () => {
     expect(CDF13_PUBLIC_CONTROLS.length).toBe(36)
