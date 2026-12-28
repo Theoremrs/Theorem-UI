@@ -1,7 +1,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ReactFlowProvider } from '@xyflow/react'
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
-import { cleanup, render, waitFor } from '../../../test/blocks/render'
+import {
+  buttonNamed,
+  cleanup,
+  click,
+  render,
+  waitFor,
+} from '../../../test/blocks/render'
+import { act } from 'react'
+import { installMediaFake } from '../../../test/media-theorem'
 import { ProposalReview } from './proposal-review'
 import { StartPanel } from './start-panel'
 import { useProgramDoc } from '@/lib/program/store'
@@ -188,5 +196,180 @@ describe('Canvas start UX & ProposalReview resilience', () => {
     expect(addBtn).toBeTruthy()
     addBtn?.click()
     expect(addClicked).toBe(true)
+  })
+
+  test('ProposalReview shows full compiler name, spells out hidden characters, holds Accept until settled, and lets Reject work at once', async () => {
+    const actions: string[] = []
+    const baseProgram = {
+      tenant_id: 'test',
+      name: 'Courtyard',
+      intent: 'Render courtyard',
+      authority: 'advisory' as const,
+      environment: { bindings: [] },
+      trigger: { kind: 'manual' as const },
+      budget: {
+        max_invocations: 1,
+        window_seconds: 60,
+        max_cost_microunits: 1,
+      },
+      approval: { mode: 'require_each_run' as const, grant_ids: [] },
+      nodes: [
+        {
+          id: 'n1',
+          block_id: 'theorem.media.image_generate',
+          inputs: [],
+          outputs: [],
+          contract: { capabilities: [] },
+          parameters: {},
+        },
+      ],
+      edges: [],
+      metadata: {},
+    }
+    const longCompiler = `compiler\u202E${'name-'.repeat(15)}end`
+    const makePending = (over: Record<string, unknown> = {}) => ({
+      proposal_id: 'prop-1',
+      acceptable: true,
+      refusal: null,
+      proposal: {
+        compiler_id: longCompiler,
+        source_intent: 'Update\u00A0graph\u200Bintent\nline 2',
+        proposed_program: baseProgram,
+      },
+      diff: {
+        node_ids_only_in_right: ['added\u202Enode'],
+        node_ids_only_in_left: [],
+        changed_node_ids: [],
+        edge_ids_only_in_right: [],
+        edge_ids_only_in_left: [],
+        metadata_changed: false,
+        authority_changed: false,
+      },
+      ...over,
+    })
+    let pendingList = [makePending()]
+    const fake = installMediaFake({
+      tools: {
+        proposals: () => {
+          actions.push('proposals')
+          return { proposals: pendingList }
+        },
+        accept_proposal: () => {
+          actions.push('accept_proposal')
+          pendingList = []
+          return {
+            compiler_id: 'plain-compiler',
+            program_id: 'prog-2',
+            receipt_id: 'rcpt-2',
+          }
+        },
+        reject_proposal: () => {
+          actions.push('reject_proposal')
+          pendingList = []
+          return { proposal_id: 'prop-1', status: 'rejected' }
+        },
+      },
+    })
+    try {
+      useProgramDoc.getState().open(
+        {
+          node_id: 'graph-1',
+          content_id: 'sha256:1',
+          layout: null,
+          program: baseProgram,
+        },
+        {},
+      )
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+      const { container } = await render(
+        <QueryClientProvider client={client}>
+          <ReactFlowProvider>
+            <ProposalReview />
+          </ReactFlowProvider>
+        </QueryClientProvider>,
+      )
+
+      await waitFor(() => buttonNamed(container, 'Accept'))
+      const heading = container.querySelector('h3')!
+      expect(heading.className).not.toContain('truncate')
+      expect(heading.textContent).toContain('compiler⟨U+202E⟩')
+      expect(heading.textContent).toContain('end')
+      expect(container.textContent).toContain(
+        'Update⟨U+00A0⟩graph⟨U+200B⟩intent\nline 2',
+      )
+      expect(container.textContent).toContain('added⟨U+202E⟩node')
+
+      // Accept is held during the 500 ms settle window.
+      const acceptBtn = buttonNamed(container, 'Accept')!
+      expect(acceptBtn.getAttribute('aria-disabled')).toBe('true')
+      await click(acceptBtn)
+      expect(actions).not.toContain('accept_proposal')
+
+      // Reject works immediately once a reason is provided.
+      const textarea = container.querySelector('textarea')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLTextAreaElement.prototype,
+          'value',
+        )!.set!.call(textarea, 'Not now')
+        textarea.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      const rejectBtn = await waitFor(() => {
+        const btn = buttonNamed(container, 'Reject')
+        return btn && !btn.disabled ? btn : undefined
+      })
+      await click(rejectBtn)
+      await waitFor(() => actions.includes('reject_proposal'))
+      await cleanup()
+
+      // Ordinary proposal renders unchanged and accepts once settled.
+      pendingList = [
+        makePending({
+          proposal_id: 'prop-2',
+          proposal: {
+            compiler_id: 'plain-compiler',
+            source_intent: 'Adjust lighting',
+            proposed_program: baseProgram,
+          },
+          diff: {
+            node_ids_only_in_right: ['n2'],
+            node_ids_only_in_left: [],
+            changed_node_ids: [],
+            edge_ids_only_in_right: [],
+            edge_ids_only_in_left: [],
+            metadata_changed: false,
+            authority_changed: false,
+          },
+        }),
+      ]
+      const client2 = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+      const ordinary = await render(
+        <QueryClientProvider client={client2}>
+          <ReactFlowProvider>
+            <ProposalReview />
+          </ReactFlowProvider>
+        </QueryClientProvider>,
+      )
+      await waitFor(() => buttonNamed(ordinary.container, 'Accept'))
+      expect(ordinary.container.textContent).toContain(
+        'Proposal from plain-compiler',
+      )
+      expect(ordinary.container.textContent).toContain('Adjust lighting')
+      expect(ordinary.container.textContent).not.toContain('⟨U+')
+      const acceptOrdinary = await waitFor(() => {
+        const btn = buttonNamed(ordinary.container, 'Accept')
+        return btn && btn.getAttribute('aria-disabled') !== 'true'
+          ? btn
+          : undefined
+      })
+      await click(acceptOrdinary)
+      await waitFor(() => actions.includes('accept_proposal'))
+    } finally {
+      fake.restore()
+    }
   })
 })
