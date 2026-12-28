@@ -3387,15 +3387,37 @@ function createAppearanceStore() {
               state.committedSelection.overrides,
               prop.patch as AppearanceOverrides,
             )
-        state.beginPreview({
-          preset: state.committedSelection.preset,
-          overrides: merged,
+        // A proposal previews in the one preview transaction the whole product
+        // reads (and that Save or Cancel ends). `beginPreview(selection)` is only a
+        // Settings draft, which the rest of the product does not show.
+        if (!get().previewTransaction) get().beginPreview()
+        set((s) => {
+          const tx = s.previewTransaction!
+          return {
+            ...computeEffectiveView({
+              committedSelection: s.committedSelection,
+              committedCustomProfiles: s.committedCustomProfiles,
+              environment: s.environment,
+              coarsePointer: s.coarsePointer,
+              safeMode: s.safeMode,
+              activeWorkspaceId: s.activeWorkspaceId,
+              previewTransaction: {
+                ...tx,
+                currentSnapshot: {
+                  ...tx.currentSnapshot,
+                  preset: s.committedSelection.preset,
+                  overrides: merged,
+                },
+                undoStack: [...tx.undoStack.slice(-29), tx.currentSnapshot],
+                redoStack: [],
+                compareWithSaved: false,
+              },
+            }),
+            agentProposals: s.agentProposals.map((p) =>
+              p.id === proposalId ? { ...p, status: 'previewing' } : p,
+            ),
+          }
         })
-        set((s) => ({
-          agentProposals: s.agentProposals.map((p) =>
-            p.id === proposalId ? { ...p, status: 'previewing' } : p,
-          ),
-        }))
         return true
       },
 
