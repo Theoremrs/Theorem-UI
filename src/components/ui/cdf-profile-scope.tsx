@@ -26,10 +26,23 @@ type CdfScope = {
   surfaceFamily?: string
   surfaceFamilyLabel?: string
   instanceId?: string
+  /**
+   * True when this scope and every scope above it add nothing to the root appearance
+   * (no explicit appearance, profile or overrides, and no scoped patch for its
+   * workspace, family or view). It then writes no variables and no `data-cdf-scope`, so
+   * the subtree inherits the document root and portaled overlays need no scope.
+   */
+  inert: boolean
   /** The scope's CSS custom properties, for overlays portaled out of its subtree. */
   style: CSSProperties
   dataAttributes: Record<string, string>
+  /** What the wrapper element carries: every scope attribute, or only the identity when inert. */
+  wrapperAttributes: Record<string, string>
 }
+
+const EMPTY_STYLE: CSSProperties = Object.freeze({})
+const EMPTY_ATTRIBUTES: Record<string, string> = Object.freeze({})
+const CONTENTS_STYLE: CSSProperties = Object.freeze({ display: 'contents' })
 
 const CdfProfileScopeContext = createContext<CdfScope | null>(null)
 
@@ -63,7 +76,8 @@ export function useScopedCdfIdentity(): {
  * so overlays there keep inheriting the root (CDF12-R30).
  */
 export function useCdfPortalScopeStyle(): CSSProperties | undefined {
-  return useContext(CdfProfileScopeContext)?.style
+  const scoped = useContext(CdfProfileScopeContext)
+  return scoped && !scoped.inert ? scoped.style : undefined
 }
 
 export function mergeCdfPortalStyle<State = unknown>(
@@ -98,7 +112,7 @@ export function useCdfPortalAttributes(): {
   scopeStyle: CSSProperties | undefined
 } {
   const scoped = useContext(CdfProfileScopeContext)
-  if (!scoped) return NO_SCOPE
+  if (!scoped || scoped.inert) return NO_SCOPE
   return { dataAttributes: scoped.dataAttributes, scopeStyle: scoped.style }
 }
 
@@ -130,6 +144,17 @@ export function cdfScopeVariables(
     '--composer-radius': `${profile.composerRadiusPx}px`,
   }
   return { ...vars, ...textRecipeProperties(font, profile) } as CSSProperties
+}
+
+/** A scoped patch that sets nothing (a reset can leave `{ corners: {} }` behind). */
+function patchSetsNothing(patch: unknown): boolean {
+  if (patch === undefined || patch === null) return true
+  if (typeof patch !== 'object' || Array.isArray(patch)) return false
+  return Object.values(patch).every(patchSetsNothing)
+}
+
+function workspacePatchesMatch(a: unknown, b: unknown): boolean {
+  return a === b || (patchSetsNothing(a) && patchSetsNothing(b))
 }
 
 export function CdfProfileScope({
@@ -177,6 +202,32 @@ export function CdfProfileScope({
     surfaceFamilyLabel ?? parent?.surfaceFamilyLabel
   const effInstanceId = instanceId ?? parent?.instanceId
 
+  // Whether this scope's own layers resolve to exactly what the root already shows:
+  // nothing explicit, and no scoped patch for its family or view, and the same
+  // workspace patch (by reference) as the active workspace the root was resolved with.
+  // Safe mode ignores every scoped patch, as `resolveAppearance` does.
+  const scoped = overrides.scopedOverrides
+  const layersMatchRoot =
+    !explicitAppearance &&
+    !explicitResolved &&
+    !profileId &&
+    !workspaceOverrides &&
+    !instanceOverrides &&
+    (safeMode ||
+      (patchSetsNothing(
+        effSurfaceFamily ? scoped?.surfaceFamilies?.[effSurfaceFamily] : undefined,
+      ) &&
+        patchSetsNothing(
+          effInstanceId ? scoped?.instances?.[effInstanceId] : undefined,
+        ) &&
+        workspacePatchesMatch(
+          effWorkspaceId ? scoped?.workspaces?.[effWorkspaceId] : undefined,
+          activeWorkspaceId ? scoped?.workspaces?.[activeWorkspaceId] : undefined,
+        )))
+  // A scope whose layers match the root but sits under one that adds something is not
+  // inert: it emits the full root values so the parent's variables do not leak into it.
+  const inert = layersMatchRoot && (!parent || parent.inert)
+
   const resolvedAppearance = useMemo<ResolvedAppearance | null>(() => {
     if (explicitAppearance) {
       const cdfProfile = withCoarseDensityReceipt(
@@ -188,16 +239,7 @@ export function CdfProfileScope({
         : { ...explicitAppearance, cdfProfile }
     }
     if (explicitResolved) return null
-    if (
-      !profileId &&
-      !workspaceOverrides &&
-      !instanceOverrides &&
-      !effSurfaceFamily &&
-      !effInstanceId &&
-      effWorkspaceId === activeWorkspaceId
-    ) {
-      return rootAppearance
-    }
+    if (layersMatchRoot) return rootAppearance
     const next = resolveAppearance({ preset, overrides }, customProfiles, {
       environment,
       coarsePointer,
@@ -214,6 +256,7 @@ export function CdfProfileScope({
   }, [
     explicitAppearance,
     explicitResolved,
+    layersMatchRoot,
     profileId,
     workspaceOverrides,
     instanceOverrides,
@@ -221,7 +264,6 @@ export function CdfProfileScope({
     effSurfaceFamily,
     effSurfaceFamilyLabel,
     effInstanceId,
-    activeWorkspaceId,
     rootAppearance,
     preset,
     overrides,
@@ -241,6 +283,24 @@ export function CdfProfileScope({
   const font = resolvedAppearance?.font ?? rootAppearance.font
 
   const scope = useMemo<CdfScope>(() => {
+    const identity: Record<string, string> = {}
+    if (effWorkspaceId) identity['data-cdf-workspace-id'] = effWorkspaceId
+    if (effSurfaceFamily) identity['data-cdf-surface-family'] = effSurfaceFamily
+    if (effInstanceId) identity['data-cdf-instance-id'] = effInstanceId
+    if (inert) {
+      return {
+        appearance: null,
+        profile,
+        workspaceId: effWorkspaceId,
+        surfaceFamily: effSurfaceFamily,
+        surfaceFamilyLabel: effSurfaceFamilyLabel,
+        instanceId: effInstanceId,
+        inert: true,
+        style: EMPTY_STYLE,
+        dataAttributes: EMPTY_ATTRIBUTES,
+        wrapperAttributes: identity,
+      }
+    }
     const baseStyle = cdfScopeVariables(profile, font, resolvedAppearance)
     const dataAttributes: Record<string, string> = resolvedAppearance
       ? appearanceScopeDataAttributes(resolvedAppearance)
@@ -251,10 +311,7 @@ export function CdfProfileScope({
           'data-corner-shape': profile.cornerShape,
         }
     dataAttributes['data-cdf-scope'] = ''
-    if (effWorkspaceId) dataAttributes['data-cdf-workspace-id'] = effWorkspaceId
-    if (effSurfaceFamily)
-      dataAttributes['data-cdf-surface-family'] = effSurfaceFamily
-    if (effInstanceId) dataAttributes['data-cdf-instance-id'] = effInstanceId
+    Object.assign(dataAttributes, identity)
 
     return {
       appearance: resolvedAppearance,
@@ -263,10 +320,13 @@ export function CdfProfileScope({
       surfaceFamily: effSurfaceFamily,
       surfaceFamilyLabel: effSurfaceFamilyLabel,
       instanceId: effInstanceId,
+      inert: false,
       style: baseStyle,
       dataAttributes,
+      wrapperAttributes: dataAttributes,
     }
   }, [
+    inert,
     profile,
     font,
     resolvedAppearance,
@@ -277,17 +337,23 @@ export function CdfProfileScope({
   ])
 
   const wrapperStyle = useMemo<CSSProperties | undefined>(() => {
-    if (!enabled) return asContents ? { display: 'contents' } : undefined
+    if (!enabled || scope.inert) return asContents ? CONTENTS_STYLE : undefined
     return asContents ? { display: 'contents', ...scope.style } : scope.style
-  }, [enabled, asContents, scope.style])
+  }, [enabled, asContents, scope.inert, scope.style])
 
+  // One element tree whether or not the scope adds anything: an override turning on or
+  // off changes attributes and variables only, so the children keep their state.
   return (
     <CdfProfileScopeContext.Provider value={enabled ? scope : parent}>
       <ScopedAppearanceContext.Provider
-        value={enabled ? (resolvedAppearance ?? rootAppearance) : rootAppearance}
+        value={
+          enabled
+            ? (resolvedAppearance ?? rootAppearance)
+            : rootAppearance
+        }
       >
         <div
-          {...(enabled ? scope.dataAttributes : {})}
+          {...(enabled ? scope.wrapperAttributes : undefined)}
           style={wrapperStyle}
           className={className}
         >
