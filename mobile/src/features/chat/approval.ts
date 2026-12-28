@@ -139,8 +139,10 @@ export type ArgsPresentation = {
   hiddenNote: string | undefined
 }
 
-const COMBINING_OR_EXTEND_RE = /^[\p{M}\p{Emoji_Modifier}\uFE0E\uFE0F\u20E3\u{E0020}-\u{E007F}]/u
+const COMBINING_OR_EXTEND_RE = /^[\p{M}\p{Emoji_Modifier}\u200C\uFE0E\uFE0F\u20E3\u{E0020}-\u{E007F}]/u
 const REGIONAL_INDICATOR_RE = /^\p{Regional_Indicator}/u
+const LETTER_RE = /^\p{L}/u
+const EMOJI_NEXT_RE = /^[\p{Extended_Pictographic}\p{Emoji}]/u
 
 function stepCodePoint(text: string, index: number): number {
   const cp = text.codePointAt(index)
@@ -148,11 +150,36 @@ function stepCodePoint(text: string, index: number): number {
   return index + (cp > 0xffff ? 2 : 1)
 }
 
+function prevCodePointStart(text: string, index: number): number {
+  if (index <= 0) return -1
+  const prev = index - 1
+  if (
+    prev > 0 &&
+    text.charCodeAt(prev) >= 0xdc00 &&
+    text.charCodeAt(prev) <= 0xdfff &&
+    text.charCodeAt(prev - 1) >= 0xd800 &&
+    text.charCodeAt(prev - 1) <= 0xdbff
+  ) {
+    return prev - 1
+  }
+  return prev
+}
+
+function isCoalescedUnseenCodePoint(cp: number): boolean {
+  return visibleText(String.fromCodePoint(cp)).startsWith('⟨')
+}
+
+function coalescedMarkLength(cp: number, count: number): number {
+  const hexLen = Math.max(4, cp.toString(16).length)
+  // ⟨U+XXXX ×N⟩
+  return 3 + hexLen + 2 + String(count).length + 1
+}
+
 /**
  * Fallback cluster iteration for runtimes without `Intl.Segmenter` (such as Hermes):
- * keeps combining marks, variation selectors, keycaps, skin-tone modifiers, tag
- * sequences, regional-indicator flag pairs, and ZWJ emoji chains intact so a
- * preview cut never splits an emoji or invents a dangling joiner mark.
+ * keeps combining marks, ZWNJ, variation selectors, keycaps, skin-tone modifiers,
+ * tag sequences, regional-indicator flag pairs, and ZWJ emoji chains intact so a
+ * preview cut never splits an emoji or Arabic joining sequence.
  */
 function* eachSafeCluster(text: string): IterableIterator<string> {
   if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
@@ -176,7 +203,7 @@ function* eachSafeCluster(text: string): IterableIterator<string> {
       }
     }
 
-    // Consume trailing combining marks, variation selectors, modifiers, keycap, tags, and ZWJ joins.
+    // Consume trailing combining marks, ZWNJ, variation selectors, modifiers, keycap, tags, and ZWJ joins.
     while (end < text.length) {
       const nextEnd = stepCodePoint(text, end)
       const ch = text.slice(end, nextEnd)
@@ -199,8 +226,9 @@ function* eachSafeCluster(text: string): IterableIterator<string> {
 /**
  * Finds a raw prefix of `headRaw` guaranteed to cover `ARGS_PREVIEW_CHARS` drawn
  * characters (plus a safety margin) without scanning a whole megabyte of
- * alternating characters, while keeping runs of identical non-ASCII/control
- * characters intact so coalesced marks (like `⟨U+200B ×1000000⟩`) stay exact.
+ * alternating characters, while only coalescing runs of characters that
+ * `visibleText` actually spells out and coalesces so ordinary repeated non-ASCII
+ * text is never falsely truncated.
  */
 function boundedHeadSlice(headRaw: string): { text: string; sliced: boolean } {
   let i = 0
@@ -208,38 +236,89 @@ function boundedHeadSlice(headRaw: string): { text: string; sliced: boolean } {
   while (i < headRaw.length && units < RAW_PREVIEW_BUDGET) {
     const cp = headRaw.codePointAt(i)!
     const step = cp > 0xffff ? 2 : 1
-    // Coalesce consecutive identical non-ASCII or control characters so a long
-    // run of one hidden character is never split mid-run.
-    if (cp < 0x20 || cp >= 0x7f) {
+    // Coalesce consecutive identical unseen characters using their real rendered
+    // mark length; ordinary visible non-ASCII characters count their exact length.
+    if (
+      (cp < 0x20 || cp >= 0x7f) &&
+      i + step < headRaw.length &&
+      headRaw.codePointAt(i + step) === cp &&
+      isCoalescedUnseenCodePoint(cp)
+    ) {
       let runEnd = i + step
       let count = 1
       while (runEnd < headRaw.length && headRaw.codePointAt(runEnd) === cp) {
         runEnd += step
         count += 1
       }
-      if (count > 1) {
-        i = runEnd
-        units += 10
-        continue
-      }
+      i = runEnd
+      units += coalescedMarkLength(cp, count)
+      continue
     }
     i += step
-    units += 1
+    units += step
   }
 
   if (i >= headRaw.length) return { text: headRaw, sliced: false }
 
-  // Do not cut inside a combining/modifier/ZWJ sequence at the slice boundary.
+  // If the budget ended directly after a joiner (ZWJ/ZWNJ), include the joined
+  // character so visibleTextSegments never invents a dangling joiner mark.
+  const prevStart = prevCodePointStart(headRaw, i)
+  if (prevStart >= 0) {
+    const prevCp = headRaw.codePointAt(prevStart)
+    if ((prevCp === 0x200d || prevCp === 0x200c) && i < headRaw.length) {
+      i = stepCodePoint(headRaw, i)
+    }
+  }
+
+  // If the budget ended inside a regional-indicator flag pair, include its mate.
+  if (i < headRaw.length) {
+    let riCount = 0
+    let back = i
+    while (back > 0) {
+      const start = prevCodePointStart(headRaw, back)
+      if (start < 0 || !REGIONAL_INDICATOR_RE.test(headRaw.slice(start, back))) break
+      riCount += 1
+      back = start
+    }
+    if (riCount % 2 === 1) {
+      const nextEnd = stepCodePoint(headRaw, i)
+      if (REGIONAL_INDICATOR_RE.test(headRaw.slice(i, nextEnd))) {
+        i = nextEnd
+      }
+    }
+  }
+
+  // Do not cut inside a combining/modifier/ZWNJ/ZWJ sequence at the slice boundary.
+  // Only extend ZWNJ across letters and ZWJ across emoji so alternating hidden
+  // characters (e.g. U+200B/U+200C) stop right at the bounded prefix.
   while (i < headRaw.length) {
     const nextEnd = stepCodePoint(headRaw, i)
     const ch = headRaw.slice(i, nextEnd)
+    if (ch === '\u200C') {
+      const beforeStart = prevCodePointStart(headRaw, i)
+      const afterEnd = stepCodePoint(headRaw, nextEnd)
+      if (
+        beforeStart >= 0 &&
+        nextEnd < headRaw.length &&
+        LETTER_RE.test(headRaw.slice(beforeStart, i)) &&
+        LETTER_RE.test(headRaw.slice(nextEnd, afterEnd))
+      ) {
+        i = afterEnd
+        continue
+      }
+      break
+    }
     if (COMBINING_OR_EXTEND_RE.test(ch)) {
       i = nextEnd
       continue
     }
     if (ch === '\u200D' && nextEnd < headRaw.length) {
-      i = stepCodePoint(headRaw, nextEnd)
-      continue
+      const afterEnd = stepCodePoint(headRaw, nextEnd)
+      if (EMOJI_NEXT_RE.test(headRaw.slice(nextEnd, afterEnd))) {
+        i = afterEnd
+        continue
+      }
+      break
     }
     break
   }

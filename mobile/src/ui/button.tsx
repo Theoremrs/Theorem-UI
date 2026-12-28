@@ -30,7 +30,7 @@ export const Button = forwardRef<ComponentRef<typeof Pressable>, ButtonProps>(fu
       ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled: !!inactive, busy: !!busy, ...accessibilityState }}
+      accessibilityState={{ ...accessibilityState, disabled: !!inactive, busy: !!busy }}
       disabled={inactive}
       hitSlop={8}
       style={(state) => [

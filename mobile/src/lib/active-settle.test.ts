@@ -14,6 +14,7 @@ describe('createActiveSettle', () => {
     }
 
     let readyKey: string | null = null
+    const ready = () => readyKey
     const ctrl = createActiveSettle({
       delayMs: 30,
       getState: () => appState,
@@ -28,36 +29,71 @@ describe('createActiveSettle', () => {
 
     try {
       ctrl.setKey('req-1')
-      expect(readyKey).toBeNull()
+      expect(ready()).toBeNull()
       await wait(45)
-      expect(readyKey).toBe('req-1')
+      expect(ready()).toBe('req-1')
 
       // Leaving the app AFTER settling clears readiness immediately.
       setAppState('background')
-      expect(readyKey).toBeNull()
+      expect(ready()).toBeNull()
 
       // Staying in background does not settle even if the key changes.
       ctrl.setKey('req-2')
       await wait(45)
-      expect(readyKey).toBeNull()
+      expect(ready()).toBeNull()
 
       // Returning to active starts a fresh wait before settling.
       setAppState('active')
-      expect(readyKey).toBeNull()
+      expect(ready()).toBeNull()
       await wait(10)
-      expect(readyKey).toBeNull()
+      expect(ready()).toBeNull()
       await wait(35)
-      expect(readyKey).toBe('req-2')
+      expect(ready()).toBe('req-2')
+
+      // Inactive also clears readiness and re-arms on return.
+      setAppState('inactive')
+      expect(ready()).toBeNull()
+      await wait(45)
+      expect(ready()).toBeNull()
+
+      // Listener state parameter arms even if getState() lags behind.
+      appState = 'background'
+      for (const listener of listeners) listener('active')
+      expect(ready()).toBeNull()
+      await wait(45)
+      expect(ready()).toBe('req-2')
 
       // Streaming/changing key restarts the wait while active.
+      appState = 'active'
       ctrl.setKey('req-2-chunk2')
-      expect(readyKey).toBeNull()
+      expect(ready()).toBeNull()
       await wait(45)
-      expect(readyKey).toBe('req-2-chunk2')
+      expect(ready()).toBe('req-2-chunk2')
 
       // Clearing key clears readiness.
       ctrl.setKey(null)
-      expect(readyKey).toBeNull()
+      expect(ready()).toBeNull()
+    } finally {
+      ctrl.dispose()
+    }
+  })
+
+  test('arms when initial AppState is unknown on launch so prompts are never stuck', async () => {
+    let readyKey: string | null = null
+    const ready = () => readyKey
+    const ctrl = createActiveSettle({
+      delayMs: 30,
+      getState: () => 'unknown',
+      subscribe: () => () => {},
+      onReadyChange: (key) => {
+        readyKey = key
+      },
+    })
+    try {
+      ctrl.setKey('req-unknown')
+      expect(ready()).toBeNull()
+      await wait(45)
+      expect(ready()).toBe('req-unknown')
     } finally {
       ctrl.dispose()
     }

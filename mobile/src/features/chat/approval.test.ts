@@ -1,7 +1,9 @@
 // SOURCING: bun:test
 import { describe, expect, test } from 'bun:test'
-import { visibleTextBlocks } from '../../../../src/lib/theorem/visible-text'
+import { visibleTextBlocks, visibleTextSegments } from '../../../../src/lib/theorem/visible-text'
 import {
+  ARGS_PREVIEW_CHARS,
+  ARGS_PREVIEW_LINES,
   approvalFingerprint,
   argsPresentation,
   awaitsDecision,
@@ -239,6 +241,121 @@ describe('approval snapshot', () => {
 
       const sun = `${'a'.repeat(599)}\u2600\uFE0F`
       expect(argsPresentation(sun).preview).toBe(`${'a'.repeat(599)}…`)
+    } finally {
+      ;(Intl as unknown as { Segmenter?: unknown }).Segmenter = savedSegmenter
+    }
+  })
+
+  test('matches unbounded visibleTextSegments + Intl.Segmenter across adversarial and fixed-seed random inputs (with and without Intl.Segmenter)', () => {
+    const realSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    const reference = (argsText: string) => {
+      if (!argsText) return { truncated: false, preview: '' }
+      const lines = argsText.split('\n')
+      const headRaw = lines.slice(0, ARGS_PREVIEW_LINES).join('\n')
+      const parts = visibleTextSegments(headRaw)
+      let out = ''
+      let drawn = 0
+      let cut = false
+      for (const part of parts) {
+        if (part.kind === 'code') {
+          if (drawn > 0 && drawn + part.text.length > ARGS_PREVIEW_CHARS) {
+            cut = true
+            break
+          }
+          out += part.text
+          drawn += part.text.length
+          continue
+        }
+        if (drawn + part.text.length <= ARGS_PREVIEW_CHARS) {
+          out += part.text
+          drawn += part.text.length
+          continue
+        }
+        for (const entry of realSegmenter.segment(part.text)) {
+          if (drawn > 0 && drawn + entry.segment.length > ARGS_PREVIEW_CHARS) {
+            cut = true
+            break
+          }
+          if (drawn === 0 && entry.segment.length > ARGS_PREVIEW_CHARS) {
+            cut = true
+            break
+          }
+          out += entry.segment
+          drawn += entry.segment.length
+        }
+        if (cut) break
+      }
+      const truncated = lines.length > ARGS_PREVIEW_LINES || cut
+      return { truncated, preview: truncated ? `${out}…` : out }
+    }
+
+    const adversarial = [
+      'еежж'.repeat(34),
+      'ее '.repeat(70),
+      '…… '.repeat(70),
+      '🎉🎉 '.repeat(70),
+      'ééa'.repeat(70),
+      '—— '.repeat(70),
+      'ああ '.repeat(70),
+      `${'ее '.repeat(60)}abc🇺🇸XYZ`,
+      `${'a'.repeat(598)}🇺🇸XYZ`,
+      `${'a'.repeat(599)}🇺🇸XYZ`,
+      `${'a'.repeat(594)}👨‍👩‍👧‍👦XYZ`,
+      `${'a'.repeat(598)}👨‍👩XYZ`,
+      `${'a'.repeat(598)}ب\u200CبXYZ`,
+      `${'a'.repeat(599)}ب\u200CبXYZ`,
+      `${'a'.repeat(599)}1\uFE0F\u20E3XYZ`,
+      `${'a'.repeat(599)}🏴󠁧󠁢󠁥󠁮󠁧󠁿XYZ`,
+      '\u200B'.repeat(100),
+      '\u200B\u200C'.repeat(200),
+      `a${'\u0301'.repeat(650)}`,
+    ]
+    const atoms = [
+      'a',
+      'bb',
+      'ее',
+      '🎉',
+      '🇺🇸',
+      '👨‍👩‍👧‍👦',
+      '👨‍👩',
+      'ب\u200Cب',
+      'e\u0301',
+      '1\uFE0F\u20E3',
+      '\u2600\uFE0F',
+      '\u200B',
+      '\u200C',
+      '\u202E',
+      '\n',
+      ' ',
+    ]
+
+    const savedSegmenter = Intl.Segmenter
+    try {
+      for (const hermes of [false, true]) {
+        ;(Intl as unknown as { Segmenter?: unknown }).Segmenter = hermes ? undefined : savedSegmenter
+        let seed = 0x20261228
+        const nextRand = () => {
+          seed = (seed * 1664525 + 1013904223) >>> 0
+          return seed / 4294967296
+        }
+        for (const sample of adversarial) {
+          const got = argsPresentation(sample)
+          const ref = reference(sample)
+          expect(got.truncated).toBe(ref.truncated)
+          expect(got.preview).toBe(ref.preview)
+        }
+        for (let t = 0; t < 200; t += 1) {
+          const count = 5 + Math.floor(nextRand() * 350)
+          let sample = ''
+          for (let k = 0; k < count; k += 1) {
+            sample += atoms[Math.floor(nextRand() * atoms.length)]!
+          }
+          const got = argsPresentation(sample)
+          const ref = reference(sample)
+          expect(got.truncated).toBe(ref.truncated)
+          expect(got.preview).toBe(ref.preview)
+        }
+      }
     } finally {
       ;(Intl as unknown as { Segmenter?: unknown }).Segmenter = savedSegmenter
     }

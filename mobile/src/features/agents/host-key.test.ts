@@ -17,22 +17,22 @@ describe('SSH host-key prompt formatting', () => {
     expect(addText).toContain('SHA256:abc⟨U+00A0⟩def⟨U+202E⟩123')
     expect(connectText).toBe(addText)
 
-    const newChallenge = {
-      kind: 'new' as const,
+    const unknownChallenge = {
+      kind: 'unknown' as const,
       host: 'box\u200B.local',
       keyType: 'ssh-ed25519',
       fingerprint: 'SHA256:xyz\u202E',
     }
-    expect(formatHostKeyPrompt(newChallenge, 'add')).toContain('box⟨U+200B⟩.local is new to this device')
-    expect(formatHostKeyPrompt(newChallenge, 'connect')).toContain(
+    expect(formatHostKeyPrompt(unknownChallenge, 'add')).toContain('box⟨U+200B⟩.local is new to this device')
+    expect(formatHostKeyPrompt(unknownChallenge, 'connect')).toContain(
       'box⟨U+200B⟩.local is not trusted on this device yet',
     )
-    expect(formatHostKeyPrompt(newChallenge, 'add')).toContain('SHA256:xyz⟨U+202E⟩')
+    expect(formatHostKeyPrompt(unknownChallenge, 'add')).toContain('SHA256:xyz⟨U+202E⟩')
   })
 
   test('keeps ordinary host-key prompts unchanged and changes settle key when any field changes', () => {
     const base = {
-      kind: 'new' as const,
+      kind: 'unknown' as const,
       host: 'studio.local',
       keyType: 'ssh-ed25519',
       fingerprint: 'SHA256:AbCdEf123456',
