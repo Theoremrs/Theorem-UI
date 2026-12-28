@@ -87,6 +87,7 @@ const pendingOperations = new Map<string, string>()
 async function postIdempotent<TReq extends { operationId?: string }, TRes>(
   path: string,
   request: TReq,
+  onStatus?: (status: number) => void,
 ): Promise<TRes> {
   const digest = request.operationId
     ? undefined
@@ -99,6 +100,7 @@ async function postIdempotent<TReq extends { operationId?: string }, TRes>(
       method: 'POST',
       headers: { ...headers, 'Idempotency-Key': operationId },
       body: { ...request, operationId },
+      onStatus,
     }),
   )
   if (digest) pendingOperations.delete(digest)
@@ -829,17 +831,21 @@ export class DecisionWaiting extends Error {
   override readonly name = 'DecisionWaiting'
 }
 
-const postDecision = postByIdIdempotentRoute<
-  BeliefDecideRequest,
-  BeliefDecideResponse | { waiting: unknown; message?: string }
->('beliefs', '/decide')
-
 export async function decideBelief(
   issueKey: string,
   request: BeliefDecideRequest,
 ): Promise<BeliefDecideResponse> {
-  const answer = await postDecision(issueKey, request)
-  if ('waiting' in answer && answer.waiting)
+  let status = 0
+  const answer = await postIdempotent<
+    BeliefDecideRequest,
+    Partial<BeliefDecideResponse> & { message?: string }
+  >(
+    `${MEMORY_API}/beliefs/${encodeURIComponent(issueKey)}/decide`,
+    request,
+    (answered) => (status = answered),
+  )
+  // A 202 of any shape, or a success with no receipt, did nothing yet.
+  if (status === 202 || !answer.receipt)
     throw new DecisionWaiting(answer.message || WAITS)
   return answer as BeliefDecideResponse
 }

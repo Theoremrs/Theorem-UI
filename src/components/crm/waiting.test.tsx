@@ -181,3 +181,17 @@ test("a field's correction that waits is not reported as saved", async () => {
   await waitFor(() => container.textContent.includes(MESSAGE))
   saidItWaits()
 })
+
+for (const [shape, body] of [
+  ['an empty body', {}],
+  ['a body this app does not know', { queued: true, receipt: { receiptId: 'rcpt:9' } }],
+] as const)
+  test(`a 202 with ${shape} is not done either`, async () => {
+    server(() => Response.json(body, { status: 202 }))
+    const { container } = await review()
+    await click(await waitFor(() => buttonNamed(container, 'Yes')))
+    await waitFor(() =>
+      container.textContent.includes('This is waiting for your answer in Review.'),
+    )
+    expect(buttonNamed(document.body, 'Undo')).toBeUndefined()
+  })
