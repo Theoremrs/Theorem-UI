@@ -506,6 +506,7 @@ interface Drawing<T> {
   openId: string | undefined
   onOpen: ((row: T) => void) | undefined
   marking: Marking | undefined
+  selectable?: (row: T) => boolean
   /** Columns written under the first, where the table does not fit. */
   folded: readonly ListColumn<T>[]
 }
@@ -610,14 +611,22 @@ function Row<T>({ row, drawing }: { row: T; drawing: Drawing<T> }) {
       data-focus-key={`row:${id}`}
       aria-current={open ? 'true' : undefined}
       onClick={(event) => {
-        if (!(event.target as HTMLElement).closest(OWN_CLICK)) onOpen?.(row)
+        const target = event.target as HTMLElement
+        // A dialog opened from a cell bubbles here though it is drawn elsewhere.
+        if (!event.currentTarget.contains(target)) return
+        if (!target.closest(OWN_CLICK)) onOpen?.(row)
       }}
       className={cn(
         'border-b border-separator',
         lit ? 'bg-selected' : 'hover:bg-hover',
       )}
     >
-      {marking && <MarkOne id={id} label={rowLabel(row)} marking={marking} />}
+      {marking &&
+        (drawing.selectable?.(row) === false ? (
+          <td />
+        ) : (
+          <MarkOne id={id} label={rowLabel(row)} marking={marking} />
+        ))}
       <RowCells row={row} drawing={drawing} lit={lit} />
     </tr>
   )
@@ -742,7 +751,9 @@ function Grid<T>({
           {marking && (
             <MarkAll
               label={label}
-              ids={rows.map(drawing.rowId)}
+              ids={rows
+                .filter((row) => drawing.selectable?.(row) !== false)
+                .map(drawing.rowId)}
               marking={marking}
             />
           )}
@@ -866,6 +877,7 @@ export function ListTable<T>({
   onOpen,
   selected,
   onSelectedChange,
+  selectable,
   actions,
   options,
   empty,
@@ -886,6 +898,8 @@ export function ListTable<T>({
   onOpen?: (row: T) => void
   selected?: ReadonlySet<string>
   onSelectedChange?: (next: Set<string>) => void
+  /** Which rows can be marked; every one when unsaid. */
+  selectable?: (row: T) => boolean
   /** What acts on the marked rows, in the view bar. */
   actions?: ReactNode
   /** More items for the Options menu. */
@@ -916,6 +930,7 @@ export function ListTable<T>({
     openId,
     onOpen,
     marking,
+    selectable,
   }
 
   return (

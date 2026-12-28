@@ -104,7 +104,10 @@ interface DecideOptions {
 }
 
 /** What is being answered, and the revision of it the person is looking at. */
-export type Answered = Pick<ReviewQueueItem, 'issueKey' | 'currentAssessment'>
+export type Answered = Pick<
+  ReviewQueueItem,
+  'issueKey' | 'currentAssessment' | 'request'
+>
 
 export type Decision = DecideOptions & {
   item: Answered
@@ -130,19 +133,33 @@ export function useDecide() {
       effectiveFrom,
     }: Decision) =>
       decideBelief(item.issueKey, {
-        action,
-        allowPersonalization,
-        newValue,
-        effectiveFrom,
+        // A request is answered with exactly what it asked for, or declined.
+        ...(item.request
+          ? action === 'skip'
+            ? { action }
+            : item.request.answer
+          : {
+              action,
+              allowPersonalization,
+              newValue,
+              effectiveFrom,
+              ...(action === 'changed_on'
+                ? { effectiveMode: 'rescheduled' }
+                : {}),
+              // An edit from the field says the past was wrong; a new value on
+              // a question is the same claim.
+              ...(action === 'edit' ? { effectiveMode: 'correction' } : {}),
+            }),
         expectedRevision: item.currentAssessment.revision,
-        ...(action === 'changed_on' ? { effectiveMode: 'rescheduled' } : {}),
-        // An edit from the field says the past was wrong; a new value on a
-        // question is the same claim.
-        ...(action === 'edit' ? { effectiveMode: 'correction' } : {}),
       }),
     onSuccess: (res, { item, action }) => {
-      // What was erased cannot be brought back, so Forget offers no Undo.
-      if (action !== 'forget') {
+      // What was erased cannot be brought back, so Forget offers no Undo; nor
+      // does declining a request, or agreeing to take an earlier answer back.
+      const final =
+        action === 'forget' ||
+        action === 'revert' ||
+        (item.request !== undefined && action === 'skip')
+      if (!final) {
         receipts = [
           ...receipts,
           {

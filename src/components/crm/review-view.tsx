@@ -34,6 +34,7 @@ import {
   useMemoryNavigate,
 } from './navigation'
 import { useDataModel } from '@/components/records/queries'
+import { RequestAnswers, RequestNote } from './review-request'
 import { requestCorrection } from './field-belief'
 import { crmTypes, typeByName } from './model'
 import {
@@ -120,6 +121,20 @@ function Answers({
   openBelief,
   correct,
 }: Answering & { item: ReviewQueueItem }) {
+  const asked = item.request
+  if (asked)
+    return (
+      <RequestAnswers
+        item={item}
+        unable={unable}
+        describedBy={
+          refused === item.issueKey ? `${item.issueKey}:refused` : undefined
+        }
+        answer={(said) =>
+          answer(item, said === 'skip' ? 'skip' : asked.answer.action)
+        }
+      />
+    )
   return (
     <span className="flex items-center gap-1">
       <Button
@@ -186,11 +201,13 @@ function reviewColumns(acts: Answering): ListColumn<ReviewQueueItem>[] {
           >
             {item.prompt}
           </button>
+          {item.request && <RequestNote request={item.request} />}
           {acts.refused === item.issueKey && (
             <DecisionError
               id={`${item.issueKey}:refused`}
               error={acts.error}
-              about={acts.about}
+              // A request has no value to choose between.
+              about={acts.about?.request ? undefined : acts.about}
               onDone={acts.onAsked}
             />
           )}
@@ -263,7 +280,9 @@ function useBatch(
 ) {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   // A question answered elsewhere is no longer among the marked.
-  const marked = items.filter((item) => selected.has(item.issueKey))
+  const marked = items.filter(
+    (item) => selected.has(item.issueKey) && !item.request,
+  )
   const batch = async (action: 'confirm' | 'skip') => {
     clearReceipts()
     for (const item of marked) {
@@ -378,6 +397,7 @@ export function ReviewView() {
           onOpen={(item) => openBelief(item.issueKey)}
           selected={selected}
           onSelectedChange={setSelected}
+          selectable={(item) => !item.request}
           empty={
             <p className="px-3 py-3 text-ink-muted">
               Nothing needs your answer right now.

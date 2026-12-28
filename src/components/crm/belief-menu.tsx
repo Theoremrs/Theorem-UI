@@ -22,10 +22,11 @@ import {
 import type {
   BeliefAssessmentView,
   BeliefDecisionAction,
+  ReviewQueueItem,
 } from '@/lib/theorem/memory'
 import {
   describeScope, FORGET_EXPLANATION } from './belief-model'
-import { useHeld } from './held-state'
+import { release, useHeld } from './held-state'
 import { useMemoryNavigate } from './navigation'
 import {
   DecisionError,
@@ -93,7 +94,10 @@ function ConfirmChange({
   asked,
   onAsked,
   onDone,
+  request,
 }: {
+  /** Set when this agrees to what an agent asked. */
+  request?: ReviewQueueItem['request']
   /** The belief as it is now, which may be newer than what was asked about. */
   assessment: BeliefAssessmentView
   asking: (typeof ACTIONS)[number]
@@ -127,6 +131,7 @@ function ConfirmChange({
         item: {
           issueKey: seen.issueKey,
           currentAssessment: seen,
+          request,
         },
         action: asking.action,
         allowPersonalization: false,
@@ -194,6 +199,38 @@ function ConfirmChange({
         </Button>
       </DialogFooter>
     </DialogContent>
+  )
+}
+
+/** Agreeing to a request to forget, confirmed as forgetting is from the menu. */
+export function ForgetAsked({
+  item,
+  onDone,
+}: {
+  item: ReviewQueueItem
+  onDone: () => void
+}) {
+  const [asked, setAsked] = useHeld<Asked>(`forget-asked:${item.issueKey}`, {
+    action: 'forget',
+    day: '',
+    next: '',
+    seen: item.currentAssessment,
+  })
+  const done = () => {
+    release(`forget-asked:${item.issueKey}`)
+    onDone()
+  }
+  return (
+    <Dialog open onOpenChange={(open) => !open && done()}>
+      <ConfirmChange
+        assessment={item.currentAssessment}
+        asking={ACTIONS.find((entry) => entry.action === 'forget')!}
+        asked={asked}
+        onAsked={setAsked}
+        onDone={done}
+        request={item.request}
+      />
+    </Dialog>
   )
 }
 

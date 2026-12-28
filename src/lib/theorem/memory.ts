@@ -750,6 +750,14 @@ export interface ReviewQueueItem {
   whyNow: string
   options: string[]
   currentAssessment: BeliefAssessmentView
+  /** An agent asked for this and it waits for the person (contract, "Who may answer"). */
+  request?: {
+    /** What `decide` is sent to agree. */
+    answer: BeliefDecideRequest
+    /** The name the agent gave itself; not proof of who it was. */
+    askedBy: string
+    askedAt: string
+  }
 }
 
 export interface ReviewListParams {

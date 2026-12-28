@@ -38,6 +38,7 @@ import { EpistemicStatusBadge } from './belief-status'
 import { hold, useHeld } from './held-state'
 import { RecordLink } from './context-manifest-part'
 import { CorrectValue, ReviewAnswer } from './review-decisions'
+import { RequestQuestion } from './review-request'
 import { useReviews } from './review-view'
 import { SidePanel } from './side-panel'
 import { DetailsRow } from './twenty/details-row'
@@ -416,7 +417,11 @@ function OpenQuestion({ item }: { item: PanelBelief['question'] }) {
       <p className="text-xs wrap-anywhere text-ink-muted">
         {item.evidenceSummary} · Why now: {item.whyNow}
       </p>
-      <ReviewAnswer key={item.currentAssessment.revision} item={item} />
+      {item.request ? (
+        <RequestQuestion key={item.currentAssessment.revision} item={item} />
+      ) : (
+        <ReviewAnswer key={item.currentAssessment.revision} item={item} />
+      )}
     </div>
   )
 }
