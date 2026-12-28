@@ -55,6 +55,21 @@ export function EmailConsent() {
       return undefined
     }
   })()
+  const rawRedirect = query.get('redirect_uri')
+  const redirectState:
+    | { kind: 'host'; host: string }
+    | { kind: 'missing' }
+    | { kind: 'unreadable' } = (() => {
+    if (!rawRedirect || !rawRedirect.trim()) return { kind: 'missing' }
+    try {
+      const parsed = new URL(rawRedirect.trim())
+      return parsed.host
+        ? { kind: 'host', host: parsed.host }
+        : { kind: 'unreadable' }
+    } catch {
+      return { kind: 'unreadable' }
+    }
+  })()
   const scopes = (query.get('scope') ?? '').split(' ').filter(Boolean)
   const busy = answer.isPending || answer.isSuccess
   const loadingClient = authorizing && client.isPending
@@ -64,6 +79,7 @@ export function EmailConsent() {
     clientId ?? '',
     clientName ?? null,
     host ?? null,
+    redirectState,
     lookupFailed,
     scopes,
   ])
@@ -150,6 +166,21 @@ export function EmailConsent() {
                 )}
               </div>
             )}
+            <p className="mt-3 text-sm leading-6 text-ink-muted">
+              {redirectState.kind === 'host' ? (
+                <>
+                  Access will be sent to{' '}
+                  <span className="font-medium break-all text-foreground">
+                    <VisibleText text={redirectState.host} />
+                  </span>
+                  .
+                </>
+              ) : redirectState.kind === 'missing' ? (
+                'This request does not include a redirect address, so where access will be sent is unknown.'
+              ) : (
+                'This request’s redirect address could not be read, so where access will be sent is unknown.'
+              )}
+            </p>
             {scopes.length > 0 && (
               <div className="mt-4">
                 <p className="text-xs font-medium text-ink-muted">

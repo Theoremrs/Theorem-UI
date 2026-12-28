@@ -1052,3 +1052,62 @@ test('GrantForm holds repeats until settled, blocks Space-before-settle and Ente
     () => fake!.at('POST', '/api/environment/v1/program-grants').length === 1,
   )
 })
+
+test('ApprovalRow holds manual Approve and run when the open graph has unsaved edits, keeps Decline usable, and lets triggered Approve keep working', async () => {
+  let dismissed = false
+  const triggeredProposal = {
+    ...proposal,
+    id: 'prop-triggered',
+    trigger_refs: ['schedule:2026-12-28T06:00:00Z'],
+  }
+  const proposals = [proposal, triggeredProposal]
+  fake = installMediaFake({
+    tools: {
+      agency_proposals: () => ({ proposals }),
+      agency_dismiss: () => {
+        dismissed = true
+        return {}
+      },
+    },
+    routes: {
+      [`POST ${APPROVALS}`]: () => ({ approval_receipt_id: 'receipt-1' }),
+      [`POST ${RUNS}`]: () => ({ run_id: 'run-1' }),
+    },
+  })
+  open(program('authorization_commit', 'external'))
+  const { container } = await view(<ApprovalSection />)
+  await waitFor(() => buttonNamed(container, 'Approve and run'))
+  await waitFor(() => buttonNamed(container, 'Approve'))
+
+  // Make an unsaved edit to the open graph.
+  await act(async () => {
+    useProgramDoc.getState().setIdentity({ name: 'Edited unsaved name' })
+  })
+
+  // Manual "Approve and run" is held with a plain explanation, while Decline works.
+  const manualApprove = buttonNamed(container, 'Approve and run')!
+  expect(manualApprove.disabled).toBe(true)
+  expect(container.textContent).toContain(
+    'This graph has unsaved edits, so it no longer matches this request.',
+  )
+  await click(manualApprove)
+  expect(fake.at('POST', APPROVALS)).toHaveLength(0)
+  expect(fake.at('POST', RUNS)).toHaveLength(0)
+
+  // Decline on the manual row works immediately.
+  const manualRow = manualApprove.closest('li')!
+  await click(buttonNamed(manualRow, 'Decline')!)
+  await waitFor(() => dismissed)
+
+  // A triggered request that resumes on its own still approves after settle.
+  const triggeredApprove = buttonNamed(container, 'Approve')!
+  expect(triggeredApprove.disabled).toBe(false)
+  await waitFor(() => triggeredApprove.getAttribute('aria-disabled') !== 'true')
+  await click(triggeredApprove)
+  await waitFor(() => fake!.at('POST', APPROVALS).length === 1)
+  // Triggered approval resumes on the server and does not start a manual run.
+  expect(fake.at('POST', RUNS)).toHaveLength(0)
+
+  // Keep lint happy with proposals binding.
+  expect(proposals.length).toBe(2)
+})

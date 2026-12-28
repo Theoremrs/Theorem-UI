@@ -286,6 +286,8 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
   // A triggered request resumes on its own once approved; a person's own run is started
   // here. Theorem files that one under `manual:<when>`.
   const manual = proposal.trigger_refs.every((ref) => ref.startsWith('manual:'))
+  // Manual approval would run the open graph on screen; hold it while unsaved edits exist.
+  const blockedByEdits = manual && edited
   const approve = useMutation({
     mutationFn: async () => {
       // The graph as approved: it is the one that runs, even if closed meanwhile.
@@ -340,10 +342,17 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
           <Fact label="Offer expires" value={when(proposal.expires_at_ms)} />
         </dl>
         <ToolError error={approve.error ?? dismiss.error} />
+        {blockedByEdits && (
+          <p role="status" className="text-xs text-ink-muted">
+            This graph has unsaved edits, so it no longer matches this request.
+          </p>
+        )}
         <div className="flex gap-1">
           <Button
             size="xs"
-            {...allowButtonProps(() => approve.mutate(), approve.isPending)}
+            {...allowButtonProps(() => {
+              if (!blockedByEdits) approve.mutate()
+            }, approve.isPending || blockedByEdits)}
           >
             {manual ? 'Approve and run' : 'Approve'}
           </Button>

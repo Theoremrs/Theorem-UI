@@ -262,3 +262,62 @@ test('EmailConsent falls back to identifier for blank app name, spells out hidde
     'could not load this app’s registered name or website',
   )
 })
+
+test('EmailConsent shows the redirect host spelled out when present, says when it is missing or unreadable, and sends the same consent body', async () => {
+  const consentCalls: Array<{ accept: boolean }> = []
+  mockFetch(async (input, init) => {
+    const url =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url
+    if (url.includes('public-client')) {
+      return Response.json({
+        client_name: 'Notebook Sync',
+        client_uri: 'https://sync.example.invalid',
+      })
+    }
+    if (url.includes('consent')) {
+      consentCalls.push(
+        JSON.parse(String(init?.body ?? '{}')) as { accept: boolean },
+      )
+      return Response.json({ redirect: false })
+    }
+    return new Response('not found', { status: 404 })
+  })
+
+  // Valid redirect_uri shows the host access is sent to.
+  const withHost = await mountConsent(
+    `?sig=abc&client_id=sync-app&redirect_uri=${encodeURIComponent('https://callback.example.invalid:8443/done')}&scope=openid`,
+  )
+  await waitFor(() => withHost.container.textContent.includes('Notebook Sync'))
+  expect(withHost.container.textContent).toContain(
+    'Access will be sent to callback.example.invalid:8443.',
+  )
+  const allowBtn = buttonNamed(withHost.container, 'Allow')!
+  await waitFor(() => allowBtn.getAttribute('aria-disabled') !== 'true')
+  await click(allowBtn)
+  await waitFor(() => consentCalls.length === 1)
+  expect(consentCalls).toEqual([{ accept: true }])
+  cleanup()
+
+  // Missing redirect_uri says so plainly.
+  const missing = await mountConsent('?sig=abc&client_id=sync-app&scope=openid')
+  await waitFor(() => missing.container.textContent.includes('Notebook Sync'))
+  expect(missing.container.textContent).toContain(
+    'This request does not include a redirect address, so where access will be sent is unknown.',
+  )
+  cleanup()
+
+  // Unreadable redirect_uri (invalid or hidden bidi char in host) says so plainly.
+  const unreadable = await mountConsent(
+    `?sig=abc&client_id=sync-app&redirect_uri=${encodeURIComponent('https://bad\u202E.example.invalid/cb')}&scope=openid`,
+  )
+  await waitFor(() =>
+    unreadable.container.textContent.includes('Notebook Sync'),
+  )
+  expect(unreadable.container.textContent).toContain(
+    'This request’s redirect address could not be read, so where access will be sent is unknown.',
+  )
+})
