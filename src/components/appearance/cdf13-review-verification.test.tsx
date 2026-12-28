@@ -12,7 +12,7 @@ import { CDF13_PUBLIC_CONTROLS } from '@/lib/cdf'
 import {
   CdfProfileScope,
 } from '@/components/ui/cdf-profile-scope'
-import { cleanup, click, render } from '../../../test/blocks/render'
+import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
 import { AppearanceEditorControls } from './appearance-editor-controls'
 import { useCustomizeUi } from './customize-store'
 
@@ -50,14 +50,13 @@ function ScopedProbeInner({ testId }: { testId: string }) {
 }
 
 async function setSelectValue(trigger: HTMLElement, optionLabel: string) {
-  await click(trigger)
-  const option = [
-    ...document.querySelectorAll<HTMLElement>('[role="option"]'),
-  ].find((el) => el.textContent?.trim() === optionLabel)
-  if (!option) {
-    throw new Error(`Could not find select option "${optionLabel}"`)
-  }
-  await click(option)
+  await act(async () => trigger.click())
+  const option = await waitFor(() =>
+    [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      (el) => el.textContent.trim() === optionLabel,
+    ),
+  )
+  await act(async () => option.click())
 }
 
 async function setInputValue(el: HTMLInputElement, next: string) {
