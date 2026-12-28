@@ -173,6 +173,16 @@ export function holdRefusedOriginSend(
   )
 }
 
+/** Save an already owner-bound reply across reload without exposing it.
+ * Only a verified session can read it. Sign-out and owner changes sweep it. */
+export function saveHiddenRefusal(
+  threadId: string,
+  record: StoredRefusedOriginSend,
+) {
+  if (currentSessionOwner() || !record.owner) return false
+  return sendRecovery?.holdRefusedOrigin(threadId, record) ?? false
+}
+
 /** Remove only the accepted owner's exact record, even during a refresh.
  * A successor still belongs to that owner and stays hidden until verified. */
 export function retireRefusedOrigin(
@@ -291,13 +301,23 @@ function sweepRefusedOrigins(owner: SendOwner | null) {
   sendRecovery?.sweepRefusedOrigins(owner)
 }
 
+let observedSignOut: string | undefined
+function rememberSignOut(marker: string) {
+  observedSignOut = marker
+  try {
+    window.sessionStorage.setItem(SIGN_OUT_SIGNAL_KEY, marker)
+  } catch {
+    // Keep the in-memory marker if the tab is out of storage.
+  }
+}
+
 function clearCurrentSession(sweepStorage: boolean) {
   bootstrapGeneration++
   authoritativeBootstrap = undefined
   bootstrapPromise = undefined
   latestCsrfToken = undefined
   if (sweepStorage) sweepRefusedOrigins(null)
-  publishSessionOwner(null)
+  publishSessionOwner(null, !sweepStorage)
 }
 
 /** Clears this tab's session and stored refused sends, and signals other open tabs after sign-out succeeds. */
@@ -305,8 +325,11 @@ export function clearSessionOnSignOut() {
   clearCurrentSession(true)
   if (typeof window === 'undefined') return
   try {
-    window.localStorage.setItem(SIGN_OUT_SIGNAL_KEY, String(Date.now()))
-    window.localStorage.removeItem(SIGN_OUT_SIGNAL_KEY)
+    // Suspended tabs can miss storage events. Leave a non-identifying
+    // marker so their next bootstrap also observes this sign-out.
+    const marker = crypto.randomUUID()
+    window.localStorage.setItem(SIGN_OUT_SIGNAL_KEY, marker)
+    rememberSignOut(marker)
   } catch {
     // Ignore restricted storage failures.
   }
@@ -351,16 +374,16 @@ function sessionOwner(session: Theorem.Bootstrap): SessionOwner | null {
   return tenantId && principalId ? { tenantId, principalId, personKey } : null
 }
 
-type OwnerListener = (
-  owner: SessionOwner | null,
-  transientFailure?: boolean,
-) => void
+type OwnerListener = (owner: SessionOwner | null, unverified?: boolean) => void
 const sessionOwnerListeners = new Set<OwnerListener>()
 
 export function subscribeSessionOwner(listener: OwnerListener): () => void {
   forgetSessionOnLeave()
   sessionOwnerListeners.add(listener)
-  if (authoritativeBootstrap) listener(sessionOwner(authoritativeBootstrap))
+  if (authoritativeBootstrap) {
+    const owner = sessionOwner(authoritativeBootstrap)
+    listener(owner, !owner)
+  }
   return () => {
     sessionOwnerListeners.delete(listener)
   }
@@ -372,10 +395,9 @@ export function isCurrentBootstrap(session: Theorem.Bootstrap): boolean {
 
 function publishSessionOwner(
   owner: SessionOwner | null,
-  transientFailure = false,
+  unverified = false,
 ): void {
-  for (const listener of sessionOwnerListeners)
-    listener(owner, transientFailure)
+  for (const listener of sessionOwnerListeners) listener(owner, unverified)
 }
 
 /** Returns the most recently fetched CSRF token without triggering a network call. */
@@ -402,17 +424,30 @@ function forgetSessionOnLeave() {
   forgetsOnLeave = true
   window.addEventListener('pagehide', () => clearCurrentSession(false))
   window.addEventListener('pageshow', (event) => {
-    if (event.persisted) void bootstrap().catch(() => undefined)
+    if (event.persisted) void bootstrap(true).catch(() => undefined)
   })
   window.addEventListener('storage', (event) => {
     if (event.key !== SIGN_OUT_SIGNAL_KEY || !event.newValue) return
     clearCurrentSession(true)
+    rememberSignOut(event.newValue)
   })
 }
 
 /** Session bootstrap carries the CSRF token. It lives in server memory, so refresh on 403. */
 export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
   forgetSessionOnLeave()
+  if ((force || !bootstrapPromise) && typeof window !== 'undefined') {
+    try {
+      const marker = window.localStorage.getItem(SIGN_OUT_SIGNAL_KEY)
+      if (marker && marker !== observedSignOut) {
+        if (marker !== window.sessionStorage.getItem(SIGN_OUT_SIGNAL_KEY))
+          clearCurrentSession(true)
+        rememberSignOut(marker)
+      }
+    } catch {
+      // Restricted storage still requires server verification on return.
+    }
+  }
   if (force || !bootstrapPromise) {
     const generation = ++bootstrapGeneration
     authoritativeBootstrap = undefined
@@ -424,7 +459,7 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
           latestCsrfToken = session.csrfToken
           const owner = sessionOwner(session)
           if (owner) sendRecovery?.sweepRefusedOrigins(owner)
-          publishSessionOwner(owner)
+          publishSessionOwner(owner, !owner)
         }
         return session
       })

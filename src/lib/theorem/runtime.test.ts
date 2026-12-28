@@ -2964,7 +2964,7 @@ test('recoverPendingSend installs the session via bootstrap(true), avoids races 
   clearRefusedOriginSends()
 })
 
-test('RefusedSend during an in-flight bootstrap(true) waits for refresh, keeps for same account, drops for other account, and defers persistence until verification after a refresh failure', async () => {
+test('RefusedSend during an in-flight bootstrap(true) waits for refresh, keeps for same account, drops for other account, and hides the stored reply until verification after a refresh failure', async () => {
   const stagePending = async (threadId: string, text: string) => {
     bootstrapPrincipal = 'person'
     bootstrapStatus = undefined
@@ -3036,8 +3036,7 @@ test('RefusedSend during an in-flight bootstrap(true) waits for refresh, keeps f
     globalThis.fetch = origFetch
   }
 
-  // Case B: bootstrap(true) refresh in flight fails with 500 -> nothing kept in
-  // storage for another account, and retrySavedSend still rejects with the RefusedSend
+  // Case B: a 500 leaves an owner-bound copy hidden until verification, and retrySavedSend still rejects with the RefusedSend
   // explaining why the send failed.
   const failThread = `thread-r3-fail-${crypto.randomUUID()}`
   await stagePending(failThread, 'Wait for my account')
@@ -3086,7 +3085,7 @@ test('RefusedSend during an in-flight bootstrap(true) waits for refresh, keeps f
     expect((err as TheoremError).statusCode).toBe(409)
     expect(
       window.sessionStorage.getItem(`theorem.refused-origin:${failThread}`),
-    ).toBeNull()
+    ).toContain('Wait for my account')
     expect(currentRefusal(failThread)).toBeUndefined()
     globalThis.fetch = origFetch
     await bootstrap(true)
@@ -4528,7 +4527,14 @@ test('a failed dismissal write leaves the card and recovery available', async ()
   }
 })
 
-test.each(['verified', 'interrupted', 'changed', 'signed out'])(
+test.each([
+  'verified',
+  'interrupted',
+  'changed',
+  'signed out',
+  'suspended',
+  'restored',
+])(
   'retry invariants across dismissal, reply and queue depth with owner %s',
   async (session) => {
     const original = globalThis.fetch
@@ -4627,7 +4633,10 @@ test.each(['verified', 'interrupted', 'changed', 'signed out'])(
                 return revisionConflict()
               }
               dismiss('flight')
-              if (session === 'interrupted') {
+              if (session === 'suspended' || session === 'restored') {
+                suspendPage()
+                if (session === 'restored') await restorePage()
+              } else if (session === 'interrupted') {
                 bootstrapFailures = 1
                 await bootstrap(true).catch(() => undefined)
               } else if (session === 'changed') {
@@ -4667,12 +4676,13 @@ test.each(['verified', 'interrupted', 'changed', 'signed out'])(
             const cancelled =
               revision && ['before', 'history', 'preparing'].includes(timing)
             expect(posts).toBe(cancelled ? 0 : revision ? 2 : 1)
-            if (session !== 'verified' && !cancelled)
+            if (session !== 'verified' && session !== 'restored' && !cancelled)
               expect(currentRefusal(id)).toBeUndefined()
             const left =
               (session === 'changed' || session === 'signed out') && !cancelled
             bootstrapPrincipal = 'person'
-            await bootstrap(true)
+            if (session === 'suspended' && !cancelled) await restorePage()
+            else await bootstrap(true)
             dismiss('after')
             expect(dismissed).toBe(
               timing !== 'none' &&
@@ -4721,6 +4731,8 @@ test.each(['verified', 'interrupted', 'changed', 'signed out'])(
             expect(observed.every((value) => value === key)).toBe(true)
             await drain(runTurn(id, options('Continue')))
             expect(sends.at(-1)?.text).toBe('Continue')
+            expect(sends.at(-1)?.key).toBeTruthy()
+            expect(sends.at(-1)?.key).not.toBe(key)
           } catch (error) {
             throw new Error(label, { cause: error })
           } finally {
@@ -4786,3 +4798,95 @@ test.each([true, false])(
     clearRefusedOriginSend(id)
   },
 )
+
+function suspendPage() {
+  window.dispatchEvent(
+    Object.assign(new Event('pagehide'), { persisted: true }),
+  )
+  expect(cachedCsrfToken()).toBeUndefined()
+  expect(matchesCurrentSession()).toBe(false)
+}
+async function restorePage() {
+  window.dispatchEvent(
+    Object.assign(new Event('pageshow'), { persisted: true }),
+  )
+  await bootstrap()
+}
+
+test.each([
+  'during',
+  'after outage',
+  'reload',
+  'other account',
+  'signed out elsewhere',
+  'unauthorized',
+  'repeat outage',
+])('mounted saved refusal across page suspension: %s', async (mode) => {
+  const id = crypto.randomUUID()
+  await bootstrap(true)
+  lostReplies = 1
+  await expect(
+    drain(
+      runTurn(id, {
+        ...options('Please keep this'),
+        runConfig: {
+          custom: {
+            theoremTurnOptions: { origin: { kind: 'app', name: 'Budget' } },
+          },
+        },
+      }),
+    ),
+  ).rejects.toThrow()
+  const key = pendingSendKey(id)
+  let finish!: (response: Response) => void
+  answers = [new Promise<Response>((resolve) => (finish = resolve))]
+  const view = await openChat(id)
+  await view.retry()
+  await waitFor(() => sends.length === 2)
+  const slot = 'theorem.refused-origin:' + id
+  await act(async () => {
+    if (mode === 'after outage') {
+      bootstrapFailures = 1
+      await expect(bootstrap(true)).rejects.toThrow()
+    } else suspendPage()
+    finish(revisionConflict())
+    await waitFor(() =>
+      window.sessionStorage.getItem(slot)?.includes('Please keep this'),
+    )
+    if (mode === 'after outage') suspendPage()
+  })
+  expect(document.body.textContent).not.toContain('Please keep this')
+  if (mode === 'reload') {
+    await cleanup()
+    clearRefusedOriginSends()
+  }
+  await act(async () => {
+    if (mode === 'other account') bootstrapPrincipal = 'other'
+    if (mode === 'signed out elsewhere')
+      window.localStorage.setItem(
+        'theorem.session-sign-out',
+        crypto.randomUUID(),
+      )
+    if (mode === 'unauthorized' || mode === 'repeat outage') {
+      bootstrapStatus = mode === 'unauthorized' ? 401 : 503
+      window.dispatchEvent(
+        Object.assign(new Event('pageshow'), { persisted: true }),
+      )
+      await expect(bootstrap()).rejects.toThrow()
+      expect(currentRefusal(id)).toBeUndefined()
+      await bootstrap(true)
+    } else if (mode === 'reload') await bootstrap(true)
+    else await restorePage()
+  })
+  if (mode === 'reload') await openChat(id)
+  if (
+    ['other account', 'signed out elsewhere', 'unauthorized'].includes(mode)
+  ) {
+    expect(window.sessionStorage.getItem(slot)).toBeNull()
+    expect(currentRefusal(id)).toBeUndefined()
+  } else {
+    await waitFor(() => document.body.textContent.includes('Please keep this'))
+    expect(currentRefusal(id)?.retryKey).toBe(key)
+  }
+  clearRefusedOriginSend(id)
+})

@@ -12,6 +12,7 @@ import {
 import {
   bootstrap,
   isSignedOut,
+  isCurrentBootstrap,
   subscribeSessionOwner,
 } from '@/lib/theorem/client'
 import { ownerOf } from './personal-context-api'
@@ -53,9 +54,10 @@ export function useSessionOwner(cacheRoots = PERSONAL_CACHE_ROOTS) {
     () =>
       bootstrap(true)
         // A newer check may have replaced this one; its answer is the one kept.
-        .then(() => bootstrap())
         .then(
-          (session) => adopt(ownerOf(session)),
+          (session) => {
+            if (isCurrentBootstrap(session)) adopt(ownerOf(session))
+          },
           (failure: unknown) => {
             if (seen.current !== undefined && !isSignedOut(failure)) return
             setOwner(undefined)
@@ -67,8 +69,11 @@ export function useSessionOwner(cacheRoots = PERSONAL_CACHE_ROOTS) {
   useEffect(() => {
     // Asked first, so the subscription cannot hand back an earlier answer.
     void check()
-    const unsubscribe = subscribeSessionOwner((next) => {
+    const hide = () => setOwner(undefined)
+    window.addEventListener('pagehide', hide)
+    const unsubscribe = subscribeSessionOwner((next, unverified) => {
       if (next) adopt(ownerOf(next))
+      else if (!unverified) hide()
     })
     const returned = () => {
       if (document.visibilityState !== 'hidden') void check()
@@ -77,6 +82,7 @@ export function useSessionOwner(cacheRoots = PERSONAL_CACHE_ROOTS) {
     document.addEventListener('visibilitychange', returned)
     return () => {
       unsubscribe()
+      window.removeEventListener('pagehide', hide)
       window.removeEventListener('focus', returned)
       document.removeEventListener('visibilitychange', returned)
     }

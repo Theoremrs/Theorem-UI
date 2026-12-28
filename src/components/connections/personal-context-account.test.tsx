@@ -454,3 +454,22 @@ test('a read answered for the next person is neither shown nor cached for the fi
   // Nothing read for the earlier person is kept.
   await waitFor(() => cached() === '[]')
 })
+
+test('page suspension hides personal notes before another account returns', async () => {
+  const { state } = serve()
+  const container = await settings()
+  await tickSecondNote(container)
+  expect(container.textContent).toContain('alice/two.md')
+  await act(async () => {
+    window.dispatchEvent(new Event('pagehide'))
+  })
+  nothingOfAlices(container)
+  state.signedIn = 'bob'
+  await act(async () => {
+    window.dispatchEvent(
+      Object.assign(new Event('pageshow'), { persisted: true }),
+    )
+  })
+  await waitFor(() => container.textContent.includes('Selection saved'))
+  nothingOfAlices(container)
+})

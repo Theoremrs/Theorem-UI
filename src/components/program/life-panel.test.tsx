@@ -3610,7 +3610,16 @@ test('Call 1 checks the signed-in owner after pagehide or another view refresh a
     },
   )
   await waitFor(() => row(c2, 'a'))
-  window.dispatchEvent(new Event('pagehide'))
+  await act(async () => {
+    window.dispatchEvent(new Event('pagehide'))
+  })
+  expect(row(c2, 'a')).toBeFalsy()
+  await act(async () => {
+    window.dispatchEvent(
+      Object.assign(new Event('pageshow'), { persisted: true }),
+    )
+  })
+  await waitFor(() => row(c2, 'a'))
   await click(buttonNamed(row(c2, 'a')!, 'Sync')!)
   await says(c2, '5 messages saved.')
   expect(sameCalls).toBe(1)

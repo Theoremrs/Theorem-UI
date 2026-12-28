@@ -70,6 +70,7 @@ import {
   describeError,
   describeRunFailure,
   holdRefusedOriginSend,
+  saveHiddenRefusal,
   holdRefusedText,
   matchesCurrentSession,
   hasStatus,
@@ -857,7 +858,7 @@ export function useRefusedOriginSend(): RefusedOriginSend | undefined {
   )
 }
 
-// A transient bootstrap failure hides unsaved messages until their owner returns.
+// Page leave and failed refreshes hide messages until their owner returns.
 const hiddenRefusals = new Map<
   string,
   StoredRefusedOriginSend & { memoryOnly?: boolean; deferred?: boolean }
@@ -942,15 +943,15 @@ subscribeRefusedOriginCleared((threadId) => {
 })
 
 let lastOriginSendOwnerKey: string | undefined
-subscribeSessionOwner((owner, transientFailure) => {
+subscribeSessionOwner((owner, unverified) => {
   // A new refresh failure must never restore a retry from a session
   // that signed out or changed accounts while its response was in flight.
   for (const active of retryingSends.values()) {
-    if (!transientFailure && !matchesCurrentSession(active.owner))
+    if (!unverified && !matchesCurrentSession(active.owner))
       active.owner = undefined
-    active.interrupted = Boolean(transientFailure && active.owner)
+    active.interrupted = Boolean(unverified && active.owner)
   }
-  if (transientFailure) {
+  if (unverified) {
     for (const [id, record] of Object.entries(
       useRefusedOriginSends.getState(),
     )) {
@@ -1046,8 +1047,10 @@ function settleRefusal(
       ? { ...current, waiting: [...(current.waiting ?? []), item] }
       : { ...item, waiting: current?.waiting, owner }
   if (matchesCurrentSession(owner)) keepRefusal(threadId, queue)
-  else if (active.interrupted)
-    hiddenRefusals.set(threadId, { ...queue, deferred: true })
+  else if (active.interrupted) {
+    const deferred = !saveHiddenRefusal(threadId, queue)
+    hiddenRefusals.set(threadId, { ...queue, deferred })
+  }
 }
 
 /** An explicit retry can refresh a refused revision once after a durable read. */
