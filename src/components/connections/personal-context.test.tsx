@@ -595,8 +595,36 @@ test('multi-file review opens every preview, spells out hidden characters, holds
       : Response.json(applied),
   )
   const { container } = await settings()
-  await submit(container)
-  await waitFor(() => offered(container))
+
+  // Hold the 500 ms callback from the action that starts the settle window.
+  // Other timers (including query notifications) keep running normally.
+  async function holdSettle(start: () => Promise<void>) {
+    const schedule = globalThis.setTimeout
+    const pending: Array<() => void> = []
+    const timer = spyOn(globalThis, 'setTimeout').mockImplementation(((
+      fn: (...args: unknown[]) => void,
+      ms?: number,
+      ...args: unknown[]
+    ) => {
+      if (ms !== 500) return schedule(fn, ms, ...args)
+      pending.push(() => fn(...args))
+      return undefined
+    }) as typeof setTimeout)
+    try {
+      await start()
+    } finally {
+      timer.mockRestore()
+    }
+    expect(pending).toHaveLength(1)
+    return pending[0]!
+  }
+
+  const settle = await holdSettle(async () => {
+    await submit(container)
+    const apply = await waitFor(() => offered(container))
+    expect(apply.getAttribute('aria-disabled')).toBe('true')
+  })
+  const applyBtn = offered(container)!
 
   // Both file previews are open so nothing is hidden behind a closed disclosure.
   const openPreviews = [
@@ -620,33 +648,6 @@ test('multi-file review opens every preview, spells out hidden characters, holds
   await click(diffToggle)
   expect(diffToggle.getAttribute('aria-expanded')).toBe('true')
 
-  // Restart the visible settle window and hold only its 500 ms callback.
-  // Other timers (including query notifications) keep running normally.
-  function holdSettle() {
-    const schedule = globalThis.setTimeout
-    const pending: Array<() => void> = []
-    const timer = spyOn(globalThis, 'setTimeout').mockImplementation(((
-      fn: (...args: unknown[]) => void,
-      ms?: number,
-      ...args: unknown[]
-    ) => {
-      if (ms !== 500) return schedule(fn, ms, ...args)
-      pending.push(() => fn(...args))
-      return undefined
-    }) as typeof setTimeout)
-    try {
-      act(() => {
-        window.dispatchEvent(new Event('pageshow'))
-      })
-    } finally {
-      timer.mockRestore()
-    }
-    expect(pending).toHaveLength(1)
-    return pending[0]!
-  }
-
-  const applyBtn = offered(container)!
-  const settle = holdSettle()
   expect(applyBtn.getAttribute('aria-disabled')).toBe('true')
   await click(applyBtn)
   expect(operations.filter((op) => op.path.endsWith('/applications'))).toEqual(
@@ -656,7 +657,11 @@ test('multi-file review opens every preview, spells out hidden characters, holds
   expect(applyBtn.hasAttribute('aria-disabled')).toBe(false)
 
   // Discard still works while Apply is held.
-  holdSettle()
+  await holdSettle(async () => {
+    await act(async () => {
+      window.dispatchEvent(new Event('pageshow'))
+    })
+  })
   expect(applyBtn.getAttribute('aria-disabled')).toBe('true')
   await click(buttonNamed(container, 'Discard review')!)
   expect(offered(container)).toBeUndefined()
