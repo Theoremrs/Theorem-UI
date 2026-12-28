@@ -9,6 +9,9 @@ import {
   SettingsSection,
 } from '@/components/settings/settings-frame'
 import { Button } from '@/components/ui/button'
+import { useAllowSettle } from '@/components/ui/use-allow-settle'
+import { VisibleText } from '@/components/ui/visible-text'
+import { visibleText } from '@/lib/theorem/visible-text'
 import { useOpenFolder } from '@/lib/workspace/workspaces'
 import {
   applyProposal,
@@ -579,6 +582,13 @@ function ReviewFile({
   // Nothing is applied unless every change it would apply could be shown.
   const complete = !changes || !!review?.answer.preview?.length
   const busy = reviewed.isPending || approved.isPending
+  const canApplyDirectly = Boolean(
+    review && !approved.data && !held && changes && complete,
+  )
+  const { allowButtonProps } = useAllowSettle(
+    canApplyDirectly,
+    review?.answer.digest ?? '',
+  )
   const forgetApply = () => {
     approved.reset()
     setUnanswered(false)
@@ -659,24 +669,29 @@ function ReviewFile({
       {plan && !approved.data && (
         <ul className="text-sm">
           {plan.edits.map((path) => (
-            <li key={`edit/${path}`}>Edit {path}</li>
+            <li key={`edit/${path}`}>
+              Edit <VisibleText text={path} />
+            </li>
           ))}
           {plan.creations.map((path) => (
-            <li key={`create/${path}`}>Create {path}</li>
+            <li key={`create/${path}`}>
+              Create <VisibleText text={path} />
+            </li>
           ))}
           {plan.deletions.map((path) => (
             <li key={`retire/${path}`}>
-              Retire {path} (recoverable in Theorem)
+              Retire <VisibleText text={path} /> (recoverable in Theorem)
             </li>
           ))}
           {Object.entries(plan.renames).map(([from, to]) => (
             <li key={`move/${from}`}>
-              Move {from} to {to}
+              Move <VisibleText text={from} /> to <VisibleText text={to} />
             </li>
           ))}
           {plan.conflicts.map(({ path, detail }) => (
             <li key={`conflict/${path}`}>
-              Conflict: {path} · {detail}
+              Conflict: <VisibleText text={path} /> ·{' '}
+              <VisibleText text={detail} />
             </li>
           ))}
         </ul>
@@ -694,9 +709,9 @@ function ReviewFile({
           <CurrentNote key={path} path={path} />
         ))}
       {review?.answer.preview?.map((edit) => (
-        <details key={edit.newPath ?? edit.oldPath} open={changes === 1}>
+        <details key={edit.newPath ?? edit.oldPath} open>
           <summary className="cursor-pointer wrap-anywhere focus-visible:outline-2 focus-visible:outline-focus">
-            {edit.newPath ?? edit.oldPath}
+            <VisibleText text={edit.newPath ?? edit.oldPath ?? ''} />
             {edit.basePosition !== null && ` · revision ${edit.basePosition}`}
           </summary>
           <div className="pt-2">
@@ -721,8 +736,10 @@ function ReviewFile({
           {!held && !!changes && complete && (
             <Button
               size="sm"
-              disabled={approved.isPending}
-              onClick={() => approved.mutate(review)}
+              {...allowButtonProps(
+                () => approved.mutate(review),
+                approved.isPending,
+              )}
             >
               Apply reviewed changes
             </Button>
@@ -741,6 +758,7 @@ function ReviewFile({
                   : 'No note changes. Theorem keeps the conflicting text for you to compare.'
               }
               disabled={approved.isPending}
+              settleKey={review.answer.digest}
               onConfirm={() => approved.mutate(review)}
             />
           )}
@@ -800,17 +818,22 @@ function CurrentNote({ path }: { path: string }) {
   return (
     <details>
       <summary className="cursor-pointer text-sm wrap-anywhere focus-visible:outline-2 focus-visible:outline-focus">
-        Current text in Theorem: {path}
+        Current text in Theorem: <VisibleText text={path} />
       </summary>
       {current.isLoading && <p role="status">Reading the current note…</p>}
       {current.error && <p role="alert">{explain(current.error)}</p>}
       {current.data !== undefined && (
         <pre
           tabIndex={0}
-          aria-label={`${path}, current text`}
+          role="region"
+          aria-label={`${visibleText(path)}, current text`}
           className="mt-2 max-h-48 overflow-auto rounded-md border border-separator p-2 text-xs wrap-break-word whitespace-pre-wrap focus-visible:outline-2 focus-visible:outline-focus"
         >
-          {current.data?.text ?? 'Nothing is at this path now.'}
+          {current.data?.text !== undefined ? (
+            <VisibleText text={current.data.text} />
+          ) : (
+            'Nothing is at this path now.'
+          )}
         </pre>
       )}
     </details>

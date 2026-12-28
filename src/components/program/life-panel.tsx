@@ -28,6 +28,7 @@ import {
   useSessionOwner,
 } from '@/components/connections/personal-context-owner'
 import { Button } from '@/components/ui/button'
+import { VisibleText } from '@/components/ui/visible-text'
 import {
   bootstrap,
   describeError,
@@ -38,6 +39,7 @@ import {
 import type { MutationGuard } from '@/lib/theorem/client'
 import { callTool, isMissingTool, NativeToolError } from '@/lib/theorem/native'
 import { theoremJson } from '@/lib/theorem/passthrough'
+import { visibleText } from '@/lib/theorem/visible-text'
 import { Choice, Section, ToolError } from './section'
 
 const LIFE_CACHE_ROOTS = ['life', 'life-unsaved', 'life-mail-sync'] as const
@@ -1255,11 +1257,13 @@ function InboxRow({
       tabIndex={-1}
       className="flex flex-wrap items-center gap-1.5"
     >
-      <span className="min-w-0 flex-1 truncate text-ink capitalize">
+      <span className="min-w-0 flex-1 break-words text-ink capitalize">
         {source}
         {connected && account.account?.label && (
           <span className="ml-1.5 text-ink-muted normal-case">
-            <bdi>{account.account.label}</bdi>
+            <bdi>
+              <VisibleText text={account.account.label} />
+            </bdi>
           </span>
         )}
       </span>
@@ -1580,7 +1584,7 @@ function JmapAccounts() {
             onChange={(event) => edit({ bearer_token: event.target.value })}
           />
           {find.data?.mailboxes.map((mailbox) => (
-            <label key={mailbox.id} className="flex items-center gap-1.5">
+            <label key={mailbox.id} className="flex items-start gap-1.5">
               <Checkbox
                 checked={chosen.includes(mailbox.id)}
                 disabled={connect.isPending}
@@ -1592,8 +1596,10 @@ function JmapAccounts() {
                   )
                 }
               />
-              <span className="min-w-0 truncate text-ink">
-                <bdi>{mailbox.name}</bdi>
+              <span className="min-w-0 break-words text-ink">
+                <bdi>
+                  <VisibleText text={mailbox.name} />
+                </bdi>
               </span>
             </label>
           ))}
@@ -1611,9 +1617,13 @@ function JmapAccounts() {
                 disabled={connect.isPending}
                 onCheckedChange={(value) => setReplacing(value === true)}
               />
-              <span className="min-w-0 text-ink">
-                Replace the account already saved as <bdi>{name}</bdi>. There is
-                one per host, so its saved token and mailboxes are overwritten.
+              <span className="min-w-0 break-words text-ink">
+                Replace the account already saved as{' '}
+                <bdi>
+                  <VisibleText text={name} />
+                </bdi>
+                . There is one per host, so its saved token and mailboxes are
+                overwritten.
               </span>
             </label>
           )}
@@ -1802,12 +1812,14 @@ function MailRow({
   return (
     <li
       tabIndex={-1}
-      aria-label={id}
+      aria-label={visibleText(id)}
       className="flex flex-wrap items-center gap-1.5"
     >
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-ink">
-          <bdi>{id}</bdi>
+        <span className="block break-words text-ink">
+          <bdi>
+            <VisibleText text={id} />
+          </bdi>
         </span>
         <span className="block truncate">
           {mailStatusLabel(account.last_status)}
