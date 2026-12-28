@@ -635,10 +635,10 @@ test('a run the page lost has no verdict', () => {
 test('a later App under another title is the draft’s only if its own call made it', () => {
   const draft = data({ title: 'Dune field', streaming: false, callId: 'c1' })
   const made = [call(), script({ providerCallId: 'script', result: {} })]
-  // The write never answered; a script then made a different App.
+  // The write never answered. A different title alone cannot rule out a rename.
   expect(
     stateOf([draft, ...made, artifact('other', 'Tide table')], false),
-  ).toBe('unsaved')
+  ).toBe('unmatched')
   // Under the draft's own title it is still the draft's.
   expect(stateOf([draft, ...made, artifact('doc', 'Dune field')], false)).toBe(
     'settled',
@@ -674,7 +674,10 @@ test('an untitled draft belongs to its own call even when another script saves a
     result: {},
   })
   const saved = artifact('other', 'Tide table')
-  expect(stateOf([draft, own, later, saved], false)).toBe('unsaved')
+  expect(stateOf([draft, own, later, saved], false)).toBe('unmatched')
+  expect(stateOf([draft, { ...own, result: {} }, later, saved], false)).toBe(
+    'unsaved',
+  )
   expect(stateOf([draft, own, saved], false)).toBe('settled')
 })
 
@@ -1086,4 +1089,16 @@ test('a backwards step cannot register an earlier draft for a later call', () =>
     patchCall('old', { isError: true }),
   ]
   expect(stateAt(msg, 1)).toBe('unsaved')
+})
+
+test('two drafts sharing a script id and title cannot rule out a save for either', () => {
+  const drafts = ['a', 'b'].map((partId) =>
+    data({ partId, callId: 'script', title: 'Map', status: 'complete' }),
+  )
+  const msg = [
+    ...drafts,
+    script({ providerCallId: 'script' }),
+    artifact('doc', 'Map'),
+  ]
+  expect([stateAt(msg, 0), stateAt(msg, 1)]).toEqual(['unmatched', 'unmatched'])
 })

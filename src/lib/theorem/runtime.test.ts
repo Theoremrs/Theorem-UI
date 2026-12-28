@@ -1101,6 +1101,160 @@ test("a run's tool calls keep the model's id for them, live and tailed", async (
   expect(tailed.at(-1)?.content).toContainEqual(joined)
 })
 
+type Wire = { type: string; partId: string; [key: string]: unknown }
+async function appProjections(parts: Wire[]) {
+  const stream = [
+    ...parts.map((part, i) => ({
+      seq: i + 1,
+      sourceEventType: 'CHAT.MESSAGE.PART',
+      payload: { part },
+    })),
+    { seq: parts.length + 1, sourceEventType: 'RUN.CLOSED', payload: {} },
+  ]
+    .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+    .join('')
+  const [history] = toHistoryMessages([
+    {
+      schema: 'theorem.chat.message.v1',
+      messageId: 'm',
+      tenantId: 't',
+      threadId: 'thread',
+      originBranchId: 'branch',
+      role: 'assistant',
+      createdAtMs: 0,
+      parts: [
+        ...new Map(parts.map((part) => [part.partId, part])).values(),
+      ].map((payload) => ({
+        type: payload.type,
+        partId: payload.partId,
+        payload,
+      })),
+    },
+  ])
+  const projections: unknown[] = [history?.content]
+  runEvents.push(stream, stream)
+  for (const run of [
+    runTurn(`thread-${crypto.randomUUID()}`, options('Retry')),
+    tailRun('run-retry', new AbortController().signal),
+  ]) {
+    let last: ChatModelRunResult | undefined
+    for await (const step of run) if (step.content) last = step
+    projections.push(last?.content)
+  }
+  return projections.map((reply) => {
+    const content = reply as ReadonlyArray<ContentPart>
+    const stale = recordStale(new Map(), content)
+    return progressParts(content).map(({ progress, index }) => ({
+      title: progress.title,
+      state: progressState(content, progress, index, false, stale),
+    }))
+  })
+}
+
+// The save mask is the execution history, independent of the projected calls.
+// When neither call has an owner, vary both sets of revisions independently.
+// A named direct call can only save its own draft.
+for (const count of [1, 2, 3]) {
+  for (const ids of ['shared', 'distinct', 'none', 'mixed']) {
+    test(`saved Apps survive both call orders and all projections (${count}, ${ids})`, async () => {
+      const docs = ['Lake', 'Map', 'Hill'].slice(0, count)
+      for (let flags = 0; flags < 16; flags++) {
+        const withDoc = Boolean(flags & 1)
+        const duplicate = Boolean(flags & 2)
+        const scriptFirst = Boolean(flags & 4)
+        const scriptOnly = Boolean(flags & 8)
+        const toolName = withDoc ? 'patch_app' : 'write_app'
+        const directId = ids === 'shared' ? 'script' : 'direct'
+        const drafts = docs.map((doc, i) => ({
+          type: 'tool_progress',
+          toolName,
+          partId: 'p' + i,
+          step: 1,
+          callIndex: i,
+          streaming: false,
+          callId:
+            ids === 'none' || (ids === 'mixed' && i === 0)
+              ? undefined
+              : i === 0 && !scriptOnly
+                ? directId
+                : 'script',
+          documentId: withDoc ? doc : undefined,
+          title: duplicate ? 'Same' : doc,
+        }))
+        const independent = ids === 'none' && scriptOnly
+        const subsets = 1 << count
+        for (
+          let mask = 0;
+          mask < (independent ? subsets * subsets : subsets);
+          mask++
+        ) {
+          const directSaves = independent
+            ? mask >> count
+            : scriptOnly
+              ? 0
+              : mask & 1
+          const scriptSaves = scriptOnly ? mask % subsets : mask & ~1
+          const invocation = (script: boolean) => {
+            const saves = script ? scriptSaves : directSaves
+            const toolCallId = script ? 's' : 'd'
+            const name = script ? 'codemode' : toolName
+            const revisions = drafts.flatMap((draft, i) =>
+              saves & (1 << i)
+                ? [
+                    {
+                      type: 'artifact',
+                      partId: 'a' + toolCallId + i,
+                      artifactId: docs[i],
+                      artifactKind: 'app',
+                      payload: { title: draft.title, documentId: docs[i] },
+                    },
+                  ]
+                : [],
+            )
+            return [
+              {
+                type: 'tool_call',
+                toolCallId,
+                partId: toolCallId,
+                toolName: name,
+                providerCallId: script ? 'script' : directId,
+              },
+              ...revisions,
+              {
+                type: 'tool_result',
+                toolCallId,
+                partId: 'end' + toolCallId,
+                toolName: name,
+                status: revisions.length ? 'complete' : 'failed',
+                safeOutput: { saved: Boolean(revisions.length) },
+              },
+            ]
+          }
+          // A direct call without a draft can run before the script starts drafting.
+          const parts =
+            scriptOnly && !independent && !scriptFirst
+              ? [...invocation(false), ...drafts, ...invocation(true)]
+              : [
+                  ...drafts,
+                  ...invocation(scriptFirst),
+                  ...invocation(!scriptFirst),
+                ]
+          for (const states of await appProjections(parts)) {
+            expect(states.length).toBe(count)
+            states.forEach(({ state }, i) => {
+              const saved = (directSaves | scriptSaves) & (1 << i)
+              if (!saved) expect(state).not.toBe('settled')
+              else if (withDoc || !duplicate || count === 1)
+                expect(state).toBe('settled')
+              else expect(['settled', 'unmatched']).toContain(state)
+            })
+          }
+        }
+      }
+    }, 30000)
+  }
+}
+
 for (const named of [false, true]) {
   test(`App outcomes across history, live and reconnect (named=${named})`, async () => {
     const draft = (
@@ -1149,57 +1303,11 @@ for (const named of [false, true]) {
     const lake = draft('first', 'Lake')
     const map = draft('new', 'Map', 1, 2)
     const retry = draft('retry', 'Lake', 0, 2)
-    type Wire = { type: string; partId: string; [key: string]: unknown }
     const check = async (parts: Wire[], expected: string[]) => {
-      const stream = [
-        ...parts.map((part, i) => ({
-          seq: i + 1,
-          sourceEventType: 'CHAT.MESSAGE.PART',
-          payload: { part },
-        })),
-        { seq: parts.length + 1, sourceEventType: 'RUN.CLOSED', payload: {} },
-      ]
-        .map((event) => `data: ${JSON.stringify(event)}\n\n`)
-        .join('')
-      const [history] = toHistoryMessages([
-        {
-          schema: 'theorem.chat.message.v1',
-          messageId: 'm',
-          tenantId: 't',
-          threadId: 'thread',
-          originBranchId: 'branch',
-          role: 'assistant',
-          createdAtMs: 0,
-          parts: [
-            ...new Map(parts.map((part) => [part.partId, part])).values(),
-          ].map((payload) => ({
-            type: payload.type,
-            partId: payload.partId,
-            payload,
-          })),
-        },
-      ])
-      const projections: unknown[] = [history?.content]
-      runEvents.push(stream, stream)
-      for (const run of [
-        runTurn(`thread-${crypto.randomUUID()}`, options('Retry')),
-        tailRun('run-retry', new AbortController().signal),
-      ]) {
-        let last: ChatModelRunResult | undefined
-        for await (const step of run) if (step.content) last = step
-        projections.push(last?.content)
-      }
-      for (const reply of projections) {
-        const content = reply as ReadonlyArray<ContentPart>
-        const stale = recordStale(new Map(), content)
-        const states = progressParts(content).map(
-          ({ progress, index }) =>
-            progress.title +
-            ' ' +
-            progressState(content, progress, index, false, stale),
+      for (const states of await appProjections(parts))
+        expect(states.map(({ title, state }) => title + ' ' + state)).toEqual(
+          expected,
         )
-        expect(states).toEqual(expected)
-      }
     }
     await check([lake], ['Lake unsaved'])
     await check(
