@@ -4,7 +4,7 @@
 // posts only on a trusted person press of Send after 500 ms unchanged while
 // the page is visible.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react'
+import type { FocusEvent, KeyboardEvent, MouseEvent, PointerEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { useAllowSettle } from '@/components/ui/use-allow-settle'
 import { subscribeSessionOwner } from '@/lib/theorem/client'
@@ -85,6 +85,9 @@ export function AppAskConfirm({
     },
     onKeyUp: (event: KeyboardEvent<HTMLButtonElement>) => {
       if (event.nativeEvent.isTrusted) guardProps.onKeyUp(event)
+    },
+    onBlur: (event: FocusEvent<HTMLButtonElement>) => {
+      if (event.nativeEvent.isTrusted) guardProps.onBlur()
     },
     onClick: (event: MouseEvent<HTMLButtonElement>) => {
       if (event.nativeEvent.isTrusted) guardProps.onClick(event)

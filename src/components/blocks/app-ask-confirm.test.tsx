@@ -138,3 +138,20 @@ test('a new primary touch replaces a drag that ended off the button', async () =
   pointer('click')
   expect(sent).toEqual(['A'])
 })
+
+test('only a trusted focusout ends a held Space press', async () => {
+  const { sent, ready, dispatch } = await prompt()
+  await ready()
+  const space = (type: 'keydown' | 'keyup') =>
+    dispatch(
+      new KeyboardEvent(type, { key: ' ', bubbles: true, cancelable: true }),
+    )
+  for (const trusted of [false, true]) {
+    space('keydown')
+    dispatch(new FocusEvent('focusout', { bubbles: true }), trusted)
+    const allowed = space('keyup')
+    expect(allowed).toBe(!trusted)
+    if (allowed) dispatch(new MouseEvent('click', { bubbles: true, detail: 0 }))
+    expect(sent).toEqual(['A'])
+  }
+})
