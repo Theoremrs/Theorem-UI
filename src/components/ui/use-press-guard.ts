@@ -13,17 +13,11 @@ const INVALID = -1
  *
  * Each way of pressing is judged on its own, so a second press made while the
  * first is still held can never vouch for it. No timer and no microtask:
- * - Pointer: a primary press (`isPrimary !== false` and primary button `0`) is
- *   recorded on pointerdown and judged on its click (`event.detail >= 1`).
- *   Non-primary pointers (such as a second touch finger) and non-primary mouse
- *   buttons neither record nor clear an in-progress primary press. A primary
- *   `pointercancel` clears the record. A press dragged off the button leaves
- *   its record until the next click, so it may swallow one later `<label>`
- *   click; that fails closed and is accepted so a press released on a wrapping
- *   `<label>` can never confirm new content. Clicks that arrive with
- *   `event.detail >= 1` and no recorded pointerdown (`began === null`) — such
- *   as `<label>` clicks/taps and assistive or voice-control clicks — are
- *   allowed once the control is ready.
+ * - Mouse, pen and touch can each have a primary pointer at once. Match
+ *   native clicks by id. Older Firefox and Safari send MouseEvents instead:
+ *   an ambiguous click cannot act while any stale press remains, or erase
+ *   a press that has not yet been released. A drag off the button may leave
+ *   a stale record until the next primary down of that type.
  * - Space: browsers click on keyup, unless keyup is cancelled. The press is
  *   recorded on keydown and judged on keyup. It may be held long enough to
  *   repeat and still acts once, on release; blur ends it.
@@ -34,13 +28,15 @@ const INVALID = -1
  * - Refusal buttons never use this guard.
  */
 export function usePressGuard(revision: number, ready: boolean) {
-  /** The revision each press began on, `INVALID`, or null when not pressed. */
-  const pointerRef = useRef<number | null>(null)
+  /** Each press keeps its starting revision or INVALID until it ends. */
+  const pointers = useRef(
+    new Map<number, { type: string; revision: number; released: boolean }>(),
+  )
   const spaceRef = useRef<number | null>(null)
 
   useIsomorphicLayoutEffect(() => {
     if (ready) return
-    if (pointerRef.current !== null) pointerRef.current = INVALID
+    for (const press of pointers.current.values()) press.revision = INVALID
     if (spaceRef.current !== null) spaceRef.current = INVALID
   }, [ready, revision])
 
@@ -58,12 +54,25 @@ export function usePressGuard(revision: number, ready: boolean) {
         // buttons must neither record nor clear an existing press.
         if (isPrimary === false) return
         if (typeof button === 'number' && button !== 0) return
-        pointerRef.current = canPress() ? revision : INVALID
+        // Only one primary per type. Retire a drag that ended elsewhere,
+        // including touches whose next contact gets a new id.
+        for (const [id, press] of pointers.current) {
+          if (event.pointerType && press.type === event.pointerType)
+            pointers.current.delete(id)
+        }
+        pointers.current.set(event.pointerId, {
+          type: event.pointerType,
+          revision: canPress() ? revision : INVALID,
+          released: false,
+        })
+      },
+      onPointerUp: (event: PointerEvent<HTMLButtonElement>) => {
+        if (event.isPrimary === false || event.button !== 0) return
+        const press = pointers.current.get(event.pointerId)
+        if (press) press.released = true
       },
       onPointerCancel: (event: PointerEvent<HTMLButtonElement>) => {
-        const { isPrimary } = event as Partial<PointerEvent<HTMLButtonElement>>
-        if (isPrimary === false) return
-        pointerRef.current = null
+        if (event.isPrimary !== false) pointers.current.delete(event.pointerId)
       },
       onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
         if (event.key === 'Enter') {
@@ -91,12 +100,28 @@ export function usePressGuard(revision: number, ready: boolean) {
       onClick: (event: MouseEvent<HTMLButtonElement>) => {
         let stale = false
         if (event.detail >= 1) {
-          const began = pointerRef.current
-          pointerRef.current = null
-          // Label clicks/taps and detail >= 1 assistive/voice-control clicks
-          // arrive without a pointerdown on the button (began === null), so
-          // only a recorded press from an earlier revision or wait is stale.
-          stale = began !== null && began !== revision
+          const presses = pointers.current
+          const { pointerId } =
+            event.nativeEvent as Partial<globalThis.PointerEvent>
+          const match =
+            pointerId === undefined ? undefined : presses.get(pointerId)
+          if (match && pointerId !== undefined) {
+            stale = match.revision !== revision
+            presses.delete(pointerId)
+          } else {
+            // A label or assistive click may have no corresponding down.
+            // Never guess which still-held pointer an anonymous click ended.
+            const released = []
+            for (const [id, press] of presses) {
+              if (press.revision !== revision) stale = true
+              if (
+                pointerId === undefined &&
+                (press.released || id === undefined)
+              )
+                released.push(id)
+            }
+            if (released.length === 1) presses.delete(released[0]!)
+          }
         }
         if (stale || !canPress()) {
           event.preventDefault()

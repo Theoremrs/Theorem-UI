@@ -74,6 +74,9 @@ export function AppAskConfirm({
     onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
       if (event.nativeEvent.isTrusted) guardProps.onPointerDown(event)
     },
+    onPointerUp: (event: PointerEvent<HTMLButtonElement>) => {
+      if (event.nativeEvent.isTrusted) guardProps.onPointerUp(event)
+    },
     onPointerCancel: (event: PointerEvent<HTMLButtonElement>) => {
       if (event.nativeEvent.isTrusted) guardProps.onPointerCancel(event)
     },
