@@ -21,6 +21,8 @@ type PressRecord = {
  *   allowed when `ready`.
  * - A held key stays invalid across every re-arm; blur ends a key press;
  *   invalid Space keyup calls `preventDefault()`.
+ * - A valid Space press may be held long enough to repeat: it still acts once,
+ *   on release. Repeated Enter never acts.
  * - Refusal buttons never use this guard.
  */
 export function usePressGuard(revision: number, ready: boolean) {
@@ -49,6 +51,15 @@ export function usePressGuard(revision: number, ready: boolean) {
       if (!isConfirm) return
       const canStart =
         ready && !extraDisabled && document.visibilityState !== 'hidden'
+      const held = pressRef.current
+      if (
+        event.repeat &&
+        event.key !== 'Enter' &&
+        canStart &&
+        held?.kind === 'key' &&
+        held.revision === revision
+      )
+        return
       if (event.repeat || !canStart) {
         event.preventDefault()
         pressRef.current = { kind: 'key', revision: -1 }
@@ -57,9 +68,14 @@ export function usePressGuard(revision: number, ready: boolean) {
       pressRef.current = { kind: 'key', revision }
     },
     onKeyUp: (event: KeyboardEvent<HTMLButtonElement>) => {
+      const started = pressRef.current
+      if (event.key === 'Enter') {
+        // Enter clicks on keydown, so its record has done its job here.
+        if (started?.kind === 'key') pressRef.current = null
+        return
+      }
       const isSpace = event.key === ' ' || event.key === 'Spacebar'
       if (!isSpace) return
-      const started = pressRef.current
       const invalid =
         !ready ||
         extraDisabled ||

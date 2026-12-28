@@ -229,3 +229,73 @@ test('usePressGuard blocks pointer presses started while blocked or before a cha
   })
   expect(calls).toBe(3)
 })
+
+test('usePressGuard lets a slow Space press act once on release and a blocked Enter leaves nothing behind for a later assistive click', async () => {
+  let calls = 0
+  const view = await render(
+    <SettleHarness fingerprint="h-1" onAllow={() => (calls += 1)} />,
+  )
+  const btn = view.container.querySelector('button')!
+  const key = (type: 'keydown' | 'keyup', name: string, repeat = false) => {
+    const event = new KeyboardEvent(type, {
+      key: name,
+      repeat,
+      bubbles: true,
+      cancelable: true,
+    })
+    btn.dispatchEvent(event)
+    return event
+  }
+  const keyClick = () =>
+    btn.dispatchEvent(
+      new MouseEvent('click', { detail: 0, bubbles: true, cancelable: true }),
+    )
+
+  // Enter pressed and released during the wait; the later click still counts.
+  await act(async () => {
+    expect(key('keydown', 'Enter').defaultPrevented).toBe(true)
+    key('keyup', 'Enter')
+  })
+  await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    keyClick()
+  })
+  expect(calls).toBe(1)
+
+  // Space held long enough to repeat, on an unchanged settled request.
+  await act(async () => {
+    key('keydown', ' ')
+    expect(key('keydown', ' ', true).defaultPrevented).toBe(false)
+    expect(key('keydown', ' ', true).defaultPrevented).toBe(false)
+    expect(key('keyup', ' ').defaultPrevented).toBe(false)
+    keyClick()
+  })
+  expect(calls).toBe(2)
+
+  // The same long press across a change stays blocked.
+  await act(async () => {
+    key('keydown', ' ')
+  })
+  await view.rerender(
+    <SettleHarness fingerprint="h-2" onAllow={() => (calls += 1)} />,
+  )
+  await act(async () => {
+    key('keydown', ' ', true)
+  })
+  await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    expect(key('keydown', ' ', true).defaultPrevented).toBe(true)
+    expect(key('keyup', ' ').defaultPrevented).toBe(true)
+    keyClick()
+  })
+  expect(calls).toBe(2)
+
+  // Holding Enter acts once, for the first press only.
+  await act(async () => {
+    expect(key('keydown', 'Enter').defaultPrevented).toBe(false)
+    keyClick()
+    expect(key('keydown', 'Enter', true).defaultPrevented).toBe(true)
+    key('keyup', 'Enter')
+  })
+  expect(calls).toBe(3)
+})
