@@ -1,7 +1,7 @@
 'use client'
 
 import { useRef } from 'react'
-import type { KeyboardEvent, MouseEvent } from 'react'
+import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react'
 import { useIsomorphicLayoutEffect } from '@/components/assistant-ui/utils/useIsomorphicLayoutEffect'
 
 /** Marks a press that must not confirm anything, however long it is held. */
@@ -13,8 +13,13 @@ const INVALID = -1
  *
  * Each way of pressing is judged on its own, so a second press made while the
  * first is still held can never vouch for it. No timer and no microtask:
- * - Pointer: the press is recorded on pointerdown and judged on its click
- *   (`event.detail >= 1`).
+ * - Pointer: a primary press (`isPrimary !== false` and primary button `0`) is
+ *   recorded on pointerdown and judged on its click (`event.detail >= 1`).
+ *   Non-primary pointers (such as a second touch finger) and non-primary mouse
+ *   buttons neither record nor clear an in-progress primary press. Clicks that
+ *   arrive with `event.detail >= 1` and no recorded pointerdown (`began === null`)
+ *   — such as `<label>` clicks/taps and assistive or voice-control clicks — are
+ *   allowed once the control is ready.
  * - Space: browsers click on keyup, unless keyup is cancelled. The press is
  *   recorded on keydown and judged on keyup. It may be held long enough to
  *   repeat and still acts once, on release; blur ends it.
@@ -41,7 +46,14 @@ export function usePressGuard(revision: number, ready: boolean) {
     return {
       disabled: extraDisabled || undefined,
       'aria-disabled': extraDisabled || !ready || undefined,
-      onPointerDown: () => {
+      onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
+        const { isPrimary, button } = event as Partial<
+          PointerEvent<HTMLButtonElement>
+        >
+        // Non-primary pointers (e.g. a second touch finger) and non-primary
+        // buttons must neither record nor clear an existing press.
+        if (isPrimary === false) return
+        if (typeof button === 'number' && button !== 0) return
         pointerRef.current = canPress() ? revision : INVALID
       },
       onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -72,7 +84,10 @@ export function usePressGuard(revision: number, ready: boolean) {
         if (event.detail >= 1) {
           const began = pointerRef.current
           pointerRef.current = null
-          stale = began !== revision
+          // Label clicks/taps and detail >= 1 assistive/voice-control clicks
+          // arrive without a pointerdown on the button (began === null), so
+          // only a recorded press from an earlier revision or wait is stale.
+          stale = began !== null && began !== revision
         }
         if (stale || !canPress()) {
           event.preventDefault()
