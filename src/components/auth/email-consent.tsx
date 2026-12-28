@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { useAllowSettle } from '@/components/ui/use-allow-settle'
 import { VisibleText } from '@/components/ui/visible-text'
 import { hasAuthorizationQuery, neonAuth } from '@/lib/theorem/neon-auth'
+import { visibleText } from '@/lib/theorem/visible-text'
 
 /**
  * Neon Auth's consent page for Theorem. Theorem's issuer is registered at
@@ -38,7 +39,13 @@ export function EmailConsent() {
       if (error) throw new Error(error.message ?? 'consent failed')
     },
   })
-  const clientName = client.data?.client_name ?? undefined
+  // Blank ASCII whitespace falls back to the identifier, while a name made of
+  // hidden characters is kept so its character codes stay spelled out.
+  const rawClientName = client.data?.client_name
+  const clientName =
+    rawClientName && visibleText(rawClientName).trim()
+      ? rawClientName
+      : undefined
   const host = (() => {
     try {
       return client.data?.client_uri
@@ -51,8 +58,8 @@ export function EmailConsent() {
   const scopes = (query.get('scope') ?? '').split(' ').filter(Boolean)
   const busy = answer.isPending || answer.isSuccess
   const loadingClient = authorizing && client.isPending
-  const lookupFailed =
-    authorizing && !client.isPending && (client.isError || !client.data)
+  // Keep already-loaded details if a later background refetch fails transiently.
+  const lookupFailed = authorizing && !client.isPending && !client.data
   const settleFingerprint = JSON.stringify([
     clientId ?? '',
     clientName ?? null,

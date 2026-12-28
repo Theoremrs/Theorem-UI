@@ -264,6 +264,7 @@ function ToolFallbackArgs({
     >
       <pre
         tabIndex={0}
+        role="region"
         aria-label="Tool arguments"
         className="aui-tool-fallback-args-value bg-muted/50 text-foreground/90 max-h-[min(48dvh,24rem)] overflow-y-auto rounded-md p-2.5 text-xs break-words whitespace-pre-wrap focus-visible:outline-2 focus-visible:outline-focus"
       >

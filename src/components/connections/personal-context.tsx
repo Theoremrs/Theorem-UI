@@ -11,6 +11,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { useAllowSettle } from '@/components/ui/use-allow-settle'
 import { VisibleText } from '@/components/ui/visible-text'
+import { visibleText } from '@/lib/theorem/visible-text'
 import { useOpenFolder } from '@/lib/workspace/workspaces'
 import {
   applyProposal,
@@ -581,11 +582,11 @@ function ReviewFile({
   // Nothing is applied unless every change it would apply could be shown.
   const complete = !changes || !!review?.answer.preview?.length
   const busy = reviewed.isPending || approved.isPending
-  const canApply = Boolean(
-    review && !approved.data && complete && (changes || held),
+  const canApplyDirectly = Boolean(
+    review && !approved.data && !held && changes && complete,
   )
   const { allowButtonProps } = useAllowSettle(
-    canApply,
+    canApplyDirectly,
     review?.answer.digest ?? '',
   )
   const forgetApply = () => {
@@ -757,7 +758,7 @@ function ReviewFile({
                   : 'No note changes. Theorem keeps the conflicting text for you to compare.'
               }
               disabled={approved.isPending}
-              allowButtonProps={allowButtonProps}
+              settleKey={review.answer.digest}
               onConfirm={() => approved.mutate(review)}
             />
           )}
@@ -824,7 +825,8 @@ function CurrentNote({ path }: { path: string }) {
       {current.data !== undefined && (
         <pre
           tabIndex={0}
-          aria-label={`${path}, current text`}
+          role="region"
+          aria-label={`${visibleText(path)}, current text`}
           className="mt-2 max-h-48 overflow-auto rounded-md border border-separator p-2 text-xs wrap-break-word whitespace-pre-wrap focus-visible:outline-2 focus-visible:outline-focus"
         >
           {current.data?.text !== undefined ? (

@@ -1,3 +1,4 @@
+import { act } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
@@ -33,10 +34,12 @@ afterEach(() => {
   globalThis.fetch = originalFetch
 })
 
-async function mountConsent(search: string) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  })
+async function mountConsent(search: string, queryClient?: QueryClient) {
+  const client =
+    queryClient ??
+    new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
   const rootRoute = createRootRoute({
     component: () => (
       <QueryClientProvider client={client}>
@@ -172,4 +175,90 @@ test('EmailConsent says what is unknown when app details cannot load, and allows
   await click(allowOk)
   await waitFor(() => consentCalls.length === 1)
   expect(consentCalls).toEqual([{ accept: true }])
+})
+
+test('EmailConsent falls back to identifier for blank app name, spells out hidden-only names, and keeps loaded details on refetch failure', async () => {
+  let mode: 'blank' | 'hidden-only' | 'loaded' | 'fail' = 'blank'
+  mockFetch(async (input) => {
+    const url =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url
+    if (url.includes('public-client')) {
+      if (mode === 'blank') {
+        return Response.json({
+          client_name: '   ',
+          client_uri: 'https://blank.example.invalid',
+        })
+      }
+      if (mode === 'hidden-only') {
+        return Response.json({
+          client_name: '\u00A0\u200B',
+          client_uri: 'https://hidden.example.invalid',
+        })
+      }
+      if (mode === 'loaded') {
+        return Response.json({
+          client_name: 'Stable App',
+          client_uri: 'https://stable.example.invalid',
+        })
+      }
+      return Response.json({ message: 'blip' }, { status: 500 })
+    }
+    return new Response('not found', { status: 404 })
+  })
+
+  // Blank ASCII name falls back to client_id instead of rendering empty.
+  const blank = await mountConsent(
+    '?sig=abc&client_id=fallback-id&scope=openid',
+  )
+  await waitFor(() =>
+    blank.container.textContent.includes('blank.example.invalid'),
+  )
+  expect(blank.container.textContent).toContain('fallback-id')
+  expect(blank.container.textContent).toContain(
+    'This app did not provide a registered name; its identifier is shown above.',
+  )
+  cleanup()
+
+  // A name made only of hidden characters is still shown spelled out (not dropped as blank).
+  mode = 'hidden-only'
+  const hiddenOnly = await mountConsent(
+    '?sig=abc&client_id=hidden-name-id&scope=openid',
+  )
+  await waitFor(() =>
+    hiddenOnly.container.textContent.includes('⟨U+00A0⟩⟨U+200B⟩'),
+  )
+  expect(hiddenOnly.container.textContent).not.toContain('hidden-name-id')
+  cleanup()
+
+  // A failed background refetch keeps the details already loaded.
+  mode = 'loaded'
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const refetched = await mountConsent(
+    '?sig=abc&client_id=stable-id&scope=openid',
+    queryClient,
+  )
+  await waitFor(() => refetched.container.textContent.includes('Stable App'))
+  mode = 'fail'
+  await act(async () => {
+    await queryClient.refetchQueries({
+      queryKey: ['neon-auth', 'client', 'stable-id'],
+    })
+    // Flush TanStack Query's notifyManager macrotask so React re-renders with error status.
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  })
+  await waitFor(
+    () =>
+      queryClient.getQueryState(['neon-auth', 'client', 'stable-id'])
+        ?.status === 'error',
+  )
+  expect(refetched.container.textContent).toContain('Stable App')
+  expect(refetched.container.textContent).not.toContain(
+    'could not load this app’s registered name or website',
+  )
 })

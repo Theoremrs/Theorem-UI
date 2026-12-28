@@ -912,6 +912,8 @@ test('ServerDetail wraps and spells out tool and skill names, switch labels, and
     serverFixture({
       id: 'mcp:tricky',
       label: 'Remote\u202Eserver',
+      url: 'https://docs.example.invalid/mcp\u200Bpath',
+      health: { state: 'ok', detail: 'Ready\u202Estatus' },
       tools: [
         {
           name: 'sync_\u200Bnotes_long_identifier_name',
@@ -940,6 +942,8 @@ test('ServerDetail wraps and spells out tool and skill names, switch labels, and
   ]
   await mount(<ServerDetail id="mcp:tricky" onOpenChange={() => {}} />)
   await waitFor(() => text().includes('Remote⟨U+202E⟩server'))
+  expect(text()).toContain('https://docs.example.invalid/mcp⟨U+200B⟩path')
+  expect(text()).toContain('Ready⟨U+202E⟩status')
 
   // Names wrap (no truncate) and spell out hidden characters.
   const toolTitle = [...document.querySelectorAll('li span')].find((el) =>
@@ -960,14 +964,20 @@ test('ServerDetail wraps and spells out tool and skill names, switch labels, and
   )!
   expect(skillTitle.className).not.toContain('truncate')
 
-  // Long descriptions offer a keyboard-reachable Show full description toggle; short ordinary tool does not.
+  // Long descriptions offer a keyboard-reachable tool-scoped Show full description toggle; short ordinary tool does not.
   const toggles = [...document.querySelectorAll('button')].filter(
     (btn) => btn.textContent.trim() === 'Show full description',
   )
   expect(toggles).toHaveLength(2)
+  expect(toggles[0]!.getAttribute('aria-label')).toBe(
+    'Show full description for Sync⟨U+202E⟩notes tool with a very long title that wraps',
+  )
   expect(toggles[0]!.getAttribute('aria-expanded')).toBe('false')
   await press(toggles[0]!)
   expect(toggles[0]!.getAttribute('aria-expanded')).toBe('true')
+  expect(toggles[0]!.getAttribute('aria-label')).toBe(
+    'Show less for Sync⟨U+202E⟩notes tool with a very long title that wraps',
+  )
   expect(toggles[0]!.textContent.trim()).toBe('Show less')
   expect(text()).toContain('sends⟨U+202E⟩hidden⟨U+200B⟩fields')
   expect(text()).toContain('TAIL_MARKER')

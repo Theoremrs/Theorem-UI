@@ -82,9 +82,10 @@ test('ToolFallback spells out hidden and bidi characters in args, prompt, option
   expect(container.textContent).toContain('Allow⟨U+00A0⟩tool⟨U+202E⟩call?')
   expect(container.textContent).toContain('Allow⟨U+200B⟩once')
 
-  // Scrollable arguments are reachable by keyboard with an accessible name and focus ring.
+  // Scrollable arguments are reachable by keyboard with an accessible region name and focus ring.
   const argsPre = container.querySelector<HTMLPreElement>('pre')!
   expect(argsPre.tabIndex).toBe(0)
+  expect(argsPre.getAttribute('role')).toBe('region')
   expect(argsPre.getAttribute('aria-label')).toBe('Tool arguments')
   expect(argsPre.className).toContain('focus-visible:outline-2')
 

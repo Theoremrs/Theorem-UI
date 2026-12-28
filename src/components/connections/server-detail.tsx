@@ -31,9 +31,16 @@ const SEARCHABLE = 8
 /** Drawn character threshold past which a description gets an inline expand toggle. */
 const LONG_DESCRIPTION_CHARS = 160
 
-function ExpandableDescription({ text }: { text: string }) {
+function ExpandableDescription({
+  text,
+  label,
+}: {
+  text: string
+  label: string
+}) {
   const [expanded, setExpanded] = useState(false)
   const spelled = visibleText(text)
+  const spelledLabel = visibleText(label)
   const isLong =
     spelled.length > LONG_DESCRIPTION_CHARS || spelled.split('\n').length > 2
   if (!isLong) {
@@ -57,6 +64,11 @@ function ExpandableDescription({ text }: { text: string }) {
       <button
         type="button"
         aria-expanded={expanded}
+        aria-label={
+          expanded
+            ? `Show less for ${spelledLabel}`
+            : `Show full description for ${spelledLabel}`
+        }
         onClick={() => setExpanded((now) => !now)}
         className="text-xs font-medium text-link underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-focus"
       >
@@ -108,7 +120,7 @@ function Body({ server }: { server: McpServer }) {
           <StatusBadge status={server.status} health={server.health} />
         </DialogTitle>
         <DialogDescription className="break-all font-mono text-xs">
-          {addressOf(server)}
+          <VisibleText text={addressOf(server)} />
         </DialogDescription>
       </DialogHeader>
 
@@ -140,7 +152,9 @@ function Body({ server }: { server: McpServer }) {
           error={test.error}
         />
         {server.health.detail && server.status === 'connected' && (
-          <p className="text-xs text-ink-muted">{server.health.detail}</p>
+          <p className="text-xs break-words whitespace-pre-wrap text-ink-muted">
+            <VisibleText text={server.health.detail} />
+          </p>
         )}
       </section>
 
@@ -213,7 +227,10 @@ function Body({ server }: { server: McpServer }) {
                     </span>
                   )}
                   {tool.description && (
-                    <ExpandableDescription text={tool.description} />
+                    <ExpandableDescription
+                      text={tool.description}
+                      label={tool.title ?? tool.name}
+                    />
                   )}
                 </div>
                 <EffectBadge effect={tool.effect} />
@@ -257,7 +274,10 @@ function Body({ server }: { server: McpServer }) {
                     <VisibleText text={skill.name} />
                   </span>
                   {skill.description && (
-                    <ExpandableDescription text={skill.description} />
+                    <ExpandableDescription
+                      text={skill.description}
+                      label={skill.name}
+                    />
                   )}
                 </div>
                 {skill.dynamic && <Badge variant="outline">Dynamic</Badge>}

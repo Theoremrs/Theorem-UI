@@ -5,7 +5,7 @@ import type { ReactNode } from 'react'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { TextDiff } from '@/components/ui/text-diff'
-import type { useAllowSettle } from '@/components/ui/use-allow-settle'
+import { useAllowSettle } from '@/components/ui/use-allow-settle'
 import { VisibleText } from '@/components/ui/visible-text'
 import { visibleText } from '@/lib/theorem/visible-text'
 
@@ -55,6 +55,7 @@ function Exact({ label, text }: { label: string; text: string | null }) {
       <p className="text-sm text-ink-muted">{label}</p>
       <pre
         tabIndex={0}
+        role="region"
         aria-label={`${label}, exact text`}
         className="max-h-48 overflow-auto rounded-md border border-separator p-2 text-xs wrap-break-word whitespace-pre-wrap focus-visible:outline-2 focus-visible:outline-focus"
       >
@@ -143,14 +144,15 @@ export function ConfirmAction({
   confirmLabel,
   explanation,
   disabled,
-  allowButtonProps,
+  settleKey,
   onConfirm,
 }: {
   label: string
   confirmLabel: string
   explanation: ReactNode
   disabled?: boolean
-  allowButtonProps?: ReturnType<typeof useAllowSettle>['allowButtonProps']
+  /** When set, restarts a 500 ms visible-settle wait each time the confirm step opens. */
+  settleKey?: string
   onConfirm: () => void
 }) {
   const [asking, setAsking] = useState(false)
@@ -164,6 +166,10 @@ export function ConfirmAction({
     prevAsking.current = asking
   }, [asking])
   const close = () => setAsking(false)
+  const { allowButtonProps } = useAllowSettle(
+    Boolean(settleKey) && asking,
+    settleKey ?? '',
+  )
   if (!asking)
     return (
       <Button
@@ -195,7 +201,7 @@ export function ConfirmAction({
           ref={confirm}
           size="sm"
           aria-describedby={explains}
-          {...(allowButtonProps
+          {...(settleKey
             ? allowButtonProps(() => {
                 close()
                 onConfirm()

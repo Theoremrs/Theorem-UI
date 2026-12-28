@@ -375,6 +375,8 @@ test('conflicting edits are held only after confirming, and the rest applied', a
   const { container } = await settings()
   await submit(container)
   await waitFor(() => buttonNamed(container, 'Apply 1 and hold 1'))
+  // Wait past the initial 500 ms so the review itself is settled BEFORE opening step 2.
+  await new Promise((resolve) => setTimeout(resolve, 550))
   // Nothing applies around the conflict without saying what happens to it.
   expect(offered(container)).toBeUndefined()
   expect(container.textContent).toContain('Conflict: notes/other.md')
@@ -386,7 +388,7 @@ test('conflicting edits are held only after confirming, and the rest applied', a
     document.getElementById(confirm.getAttribute('aria-describedby')!)!
       .textContent,
   ).toContain('The conflicting edits are not')
-  // Confirming a conflict-branch apply is held during the 500 ms settle window.
+  // Opening the second step restarts the 500 ms settle wait even after reading the review.
   expect(confirm.getAttribute('aria-disabled')).toBe('true')
   await click(confirm)
   expect(operations).toHaveLength(1)
@@ -610,6 +612,11 @@ test('multi-file review opens every preview, spells out hidden characters, holds
   expect(container.textContent).toContain('Original⟨U+00A0⟩text')
   expect(container.textContent).toContain('Proposed⟨U+200B⟩⟨U+202E⟩text')
   expect(container.textContent).toContain('Second after')
+  expect(
+    container.querySelector(
+      'pre[role="region"][aria-label="Before, exact text"]',
+    ),
+  ).not.toBeNull()
 
   // Opening Show line changes feeds spelled-out text to the diff view too.
   const diffToggle = buttonNamed(container, 'Show line changes')!
