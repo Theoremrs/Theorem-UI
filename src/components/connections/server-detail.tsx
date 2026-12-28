@@ -11,9 +11,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { VisibleText } from '@/components/ui/visible-text'
 import { describeError } from '@/lib/theorem/client'
 import { useMcpMutations, useMcpServers } from '@/lib/theorem/connections'
 import type { McpServer } from '@/lib/theorem/connections'
+import { visibleText } from '@/lib/theorem/visible-text'
 import { EffectBadge, StatusBadge, addressOf, ago } from './parts'
 import { matching } from './search'
 import {
@@ -25,6 +27,44 @@ import {
 
 /** Past this many tools the list gets a search box. */
 const SEARCHABLE = 8
+
+/** Drawn character threshold past which a description gets an inline expand toggle. */
+const LONG_DESCRIPTION_CHARS = 160
+
+function ExpandableDescription({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false)
+  const spelled = visibleText(text)
+  const isLong =
+    spelled.length > LONG_DESCRIPTION_CHARS || spelled.split('\n').length > 2
+  if (!isLong) {
+    return (
+      <span className="text-xs break-words whitespace-pre-wrap text-ink-muted">
+        <VisibleText text={text} />
+      </span>
+    )
+  }
+  return (
+    <div className="flex flex-col items-start gap-0.5">
+      <span
+        className={
+          expanded
+            ? 'text-xs break-words whitespace-pre-wrap text-ink-muted'
+            : 'line-clamp-2 text-xs break-words whitespace-pre-wrap text-ink-muted'
+        }
+      >
+        <VisibleText text={text} />
+      </span>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((now) => !now)}
+        className="text-xs font-medium text-link underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-focus"
+      >
+        {expanded ? 'Show less' : 'Show full description'}
+      </button>
+    </div>
+  )
+}
 
 /** One server in full: how it is doing, how it signs in, and each tool it offers. */
 export function ServerDetail({
@@ -61,8 +101,10 @@ function Body({ server }: { server: McpServer }) {
   return (
     <div className="flex flex-col gap-5">
       <DialogHeader>
-        <DialogTitle className="flex items-center gap-2 pe-8">
-          <span className="min-w-0 truncate">{server.label}</span>
+        <DialogTitle className="flex items-start gap-2 pe-8">
+          <span className="min-w-0 break-words whitespace-pre-wrap">
+            <VisibleText text={server.label} />
+          </span>
           <StatusBadge status={server.status} health={server.health} />
         </DialogTitle>
         <DialogDescription className="break-all font-mono text-xs">
@@ -160,25 +202,23 @@ function Body({ server }: { server: McpServer }) {
         ) : (
           <ul className="flex max-h-72 flex-col divide-y divide-separator overflow-y-auto rounded-lg border border-separator">
             {tools.map((tool) => (
-              <li key={tool.name} className="flex items-center gap-3 px-3 py-2">
-                <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-sm">
-                    {tool.title ?? tool.name}
+              <li key={tool.name} className="flex items-start gap-3 px-3 py-2">
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="text-sm break-words whitespace-pre-wrap">
+                    <VisibleText text={tool.title ?? tool.name} />
                   </span>
                   {tool.title && tool.title !== tool.name && (
-                    <span className="truncate font-mono text-xs text-ink-faint">
-                      {tool.name}
+                    <span className="font-mono text-xs break-all text-ink-faint">
+                      <VisibleText text={tool.name} />
                     </span>
                   )}
                   {tool.description && (
-                    <span className="line-clamp-2 text-xs text-ink-muted">
-                      {tool.description}
-                    </span>
+                    <ExpandableDescription text={tool.description} />
                   )}
                 </div>
                 <EffectBadge effect={tool.effect} />
                 <Switch
-                  aria-label={`Allow ${tool.title ?? tool.name}`}
+                  aria-label={`Allow ${visibleText(tool.title ?? tool.name)}`}
                   checked={tool.enabled}
                   onCheckedChange={(enabled) =>
                     setToolEnabled.mutate({
@@ -211,13 +251,13 @@ function Body({ server }: { server: McpServer }) {
           </h3>
           <ul className="flex max-h-72 flex-col divide-y divide-separator overflow-y-auto rounded-lg border border-separator">
             {server.skills.map((skill) => (
-              <li key={skill.uri} className="flex items-center gap-3 px-3 py-2">
-                <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-sm">{skill.name}</span>
+              <li key={skill.uri} className="flex items-start gap-3 px-3 py-2">
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="text-sm break-words whitespace-pre-wrap">
+                    <VisibleText text={skill.name} />
+                  </span>
                   {skill.description && (
-                    <span className="line-clamp-2 text-xs text-ink-muted">
-                      {skill.description}
-                    </span>
+                    <ExpandableDescription text={skill.description} />
                   )}
                 </div>
                 {skill.dynamic && <Badge variant="outline">Dynamic</Badge>}

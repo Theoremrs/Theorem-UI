@@ -1,7 +1,9 @@
-// SOURCING: @neon/auth client (src/lib/theorem/neon-auth.ts) for the client lookup and the consent call, @tanstack/react-query, existing Base UI Button and theme tokens.
+// SOURCING: @neon/auth client (src/lib/theorem/neon-auth.ts) for the client lookup and the consent call, @tanstack/react-query, existing Base UI Button, VisibleText, useAllowSettle, and theme tokens.
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useLocation } from '@tanstack/react-router'
 import { Button } from '@/components/ui/button'
+import { useAllowSettle } from '@/components/ui/use-allow-settle'
+import { VisibleText } from '@/components/ui/visible-text'
 import { hasAuthorizationQuery, neonAuth } from '@/lib/theorem/neon-auth'
 
 /**
@@ -20,10 +22,11 @@ export function EmailConsent() {
     queryKey: ['neon-auth', 'client', clientId],
     queryFn: async () => {
       const auth = await neonAuth()
-      const { data } = await auth.oauth2.publicClient({
+      const { data, error } = await auth.oauth2.publicClient({
         query: { client_id: clientId! },
       })
-      return data ?? null
+      if (error) throw new Error(error.message ?? 'client lookup failed')
+      return data
     },
     enabled: authorizing,
     retry: false,
@@ -35,7 +38,7 @@ export function EmailConsent() {
       if (error) throw new Error(error.message ?? 'consent failed')
     },
   })
-  const name = client.data?.client_name ?? clientId
+  const clientName = client.data?.client_name ?? undefined
   const host = (() => {
     try {
       return client.data?.client_uri
@@ -47,6 +50,20 @@ export function EmailConsent() {
   })()
   const scopes = (query.get('scope') ?? '').split(' ').filter(Boolean)
   const busy = answer.isPending || answer.isSuccess
+  const loadingClient = authorizing && client.isPending
+  const lookupFailed =
+    authorizing && !client.isPending && (client.isError || !client.data)
+  const settleFingerprint = JSON.stringify([
+    clientId ?? '',
+    clientName ?? null,
+    host ?? null,
+    lookupFailed,
+    scopes,
+  ])
+  const { allowButtonProps } = useAllowSettle(
+    authorizing && !loadingClient && !busy,
+    settleFingerprint,
+  )
 
   return (
     <main className="flex min-h-dvh items-center justify-center bg-background px-6 py-12 text-foreground">
@@ -70,12 +87,82 @@ export function EmailConsent() {
           </p>
         ) : (
           <>
-            <p className="mt-3 text-sm leading-6 text-ink-muted">
-              <span className="font-medium text-foreground">{name}</span>
-              {host && <> ({host})</>} wants to use your account
-              {scopes.length > 0 && <> for: {scopes.join(', ')}</>}. Allow it
-              only if you started this yourself.
-            </p>
+            {loadingClient ? (
+              <p
+                role="status"
+                className="mt-3 text-sm leading-6 text-ink-muted"
+              >
+                Loading details for app identifier{' '}
+                <span className="font-medium break-all text-foreground">
+                  <VisibleText text={clientId!} />
+                </span>
+                …
+              </p>
+            ) : lookupFailed ? (
+              <div className="mt-3 space-y-2 text-sm leading-6 text-ink-muted">
+                <p>
+                  App identifier{' '}
+                  <span className="font-medium break-all text-foreground">
+                    <VisibleText text={clientId!} />
+                  </span>{' '}
+                  wants to use your account.
+                </p>
+                <p role="status">
+                  Theorem could not load this app’s registered name or website,
+                  so both are unknown. Allow it only if you recognize this
+                  identifier and started this yourself.
+                </p>
+              </div>
+            ) : (
+              <div className="mt-3 space-y-2 text-sm leading-6 text-ink-muted">
+                <p>
+                  <span className="font-medium break-words whitespace-pre-wrap text-foreground">
+                    <VisibleText text={clientName ?? clientId!} />
+                  </span>
+                  {host && (
+                    <>
+                      {' '}
+                      (
+                      <span className="break-all">
+                        <VisibleText text={host} />
+                      </span>
+                      )
+                    </>
+                  )}{' '}
+                  wants to use your account. Allow it only if you started this
+                  yourself.
+                </p>
+                {(!clientName || !host) && (
+                  <p role="status">
+                    {!clientName && !host
+                      ? 'This app did not provide a registered name or website.'
+                      : !clientName
+                        ? 'This app did not provide a registered name; its identifier is shown above.'
+                        : 'This app did not provide a valid website address.'}
+                  </p>
+                )}
+              </div>
+            )}
+            {scopes.length > 0 && (
+              <div className="mt-4">
+                <p className="text-xs font-medium text-ink-muted">
+                  Requested permissions
+                </p>
+                <ul
+                  aria-label="Requested permissions"
+                  className="mt-1.5 flex flex-wrap gap-1.5"
+                >
+                  {scopes.map((scope, index) => (
+                    <li
+                      key={`${scope}:${index}`}
+                      className="rounded border border-separator bg-raised px-2 py-0.5 font-mono text-xs break-all text-foreground"
+                    >
+                      <VisibleText text={scope} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {answer.isError && (
               <p role="alert" className="mt-6 text-sm leading-6">
                 That didn’t go through. This request may have expired; start
@@ -86,8 +173,10 @@ export function EmailConsent() {
               <Button
                 size="lg"
                 className="flex-1"
-                disabled={busy}
-                onClick={() => answer.mutate(true)}
+                {...allowButtonProps(
+                  () => answer.mutate(true),
+                  busy || loadingClient,
+                )}
               >
                 Allow
               </Button>
