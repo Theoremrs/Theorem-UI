@@ -203,6 +203,9 @@ export function Pointing({ view, plan, active, picks, onPick, onDone }: Pointing
   const overBox = over === undefined ? undefined : boxes.get(over)
   const apart = active && lastBox && overBox && lastBox !== overBox ? distance(lastBox, overBox) : undefined
 
+  // Nothing to take the pointer and nothing to mark: no box over the view, which a scrolled panel would cut off.
+  if (!active && picks.length === 0) return null
+
   return (
     <div
       ref={surface}

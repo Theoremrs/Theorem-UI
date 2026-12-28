@@ -142,3 +142,31 @@ test('Use/Design switcher uses SegmentedControl buttons and toggles mode state',
     expect(el.className).toContain('pointer-coarse:min-w-11')
   }
 })
+
+test('an idle pointing overlay is not drawn; Point puts it up and takes it down', async () => {
+  const mounted = await render(
+    <QueryClientProvider client={new QueryClient()}>
+      <InterfacePanel />
+    </QueryClientProvider>,
+  )
+  await click(await waitFor(() => buttonNamed(mounted.container, 'Make interface')))
+  await waitFor(() => mounted.container.querySelector('[data-slot="studio-region"]'))
+  const overlay = () => mounted.container.querySelector('[data-slot="studio-pointing"]')
+  expect(overlay()).toBeNull()
+  await click(buttonNamed(mounted.container, 'Point')!)
+  expect(overlay()?.getAttribute('data-active')).toBe('true')
+  await click(buttonNamed(mounted.container, 'Point')!)
+  expect(overlay()).toBeNull()
+})
+
+test('a slider thumb in the region is large enough to hold its own input', async () => {
+  const mounted = await render(
+    <QueryClientProvider client={new QueryClient()}>
+      <InterfacePanel />
+    </QueryClientProvider>,
+  )
+  await click(await waitFor(() => buttonNamed(mounted.container, 'Make interface')))
+  const slider = await waitFor(() => mounted.container.querySelector('[data-slot="studio-region"] [data-slot="slider"]'))
+  expect(slider.className).toContain('[&_[data-slot=slider-thumb]]:size-7')
+  expect(slider.className).toContain('min-h-7')
+})

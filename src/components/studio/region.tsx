@@ -193,7 +193,7 @@ function ValueControl({ control, id, labelId, label, value, problem, disabled, s
           <Slider
             aria-label={labelId ? undefined : label}
             aria-labelledby={labelId}
-            className="min-w-16 flex-1 pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+            className="flex min-h-7 min-w-16 flex-1 items-center pointer-coarse:min-h-11 [&_[data-slot=slider-thumb]]:size-7"
             value={[number ?? limits.min!]}
             min={limits.min}
             max={limits.max}
