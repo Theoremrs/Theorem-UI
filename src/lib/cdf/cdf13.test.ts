@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
 import {
   APPEARANCE_STORAGE_KEY,
   DEFAULT_APPEARANCE,
@@ -33,6 +33,23 @@ import {
 } from './index'
 
 describe('CDF 1.3 Core Math, Resolver & Transactional Store', () => {
+  // The appearance store is shared by every file in a bun run: leave it as found, with
+  // no imported profile (persisted as its receipt) for a later file to trip over.
+  afterAll(() => {
+    window.localStorage.clear()
+    useAppearance.setState({
+      ...useAppearance.getState(),
+      agentProposals: [],
+      committedCustomProfiles: {},
+      customProfiles: {},
+      profileImports: [],
+      previewSelection: null,
+      previewTransaction: null,
+      previewBackup: null,
+    })
+    useAppearance.getState().loadSelection(DEFAULT_APPEARANCE)
+  })
+
   beforeEach(() => {
     window.localStorage.clear()
     useAppearance.setState({

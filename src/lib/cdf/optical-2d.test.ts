@@ -57,6 +57,8 @@ describe('CDF 1.3 Continuous 2D Spatial Optical Contrast Compensation (C13-07..0
 
   afterEach(async () => {
     await cleanup()
+    // Leave the shared store as found for the next file in the run.
+    resetAppearanceStore()
   })
 
   test('full backup round trips personal profiles, overrides and mode through one cancellable preview', () => {
