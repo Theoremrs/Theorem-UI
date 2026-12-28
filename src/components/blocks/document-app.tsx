@@ -34,7 +34,7 @@ import type { AppProblem } from '@/lib/blocks/app-source'
 import { traceFrameError } from '@/lib/blocks/app-trace'
 import { documentAppHost, useDocumentReplica } from '@/lib/blocks/document-app'
 import * as hosted from '@/lib/blocks/hosted-app'
-import { trackRunningApp } from '@/lib/blocks/running-apps'
+import { createViewHandle } from '@/lib/blocks/running-apps'
 import type { AppDossier } from '@/lib/blocks/bridge'
 import type {
   AppSelection,
@@ -335,23 +335,21 @@ function AppPreview({
     start.current = onStart
   })
   // The handle of the frame now shown: what is selected in it is this view's.
-  const viewId = useRef<string>(undefined)
+  const [view] = useState(createViewHandle)
   const shownRevision = shown && String(shown.snapshot.revision.position)
   const connected = useCallback(
     (connection: Parameters<typeof hosted.followTheme>[0]) => {
       start.current?.()
       const unfollow = hosted.followTheme(connection)
-      const view = trackRunningApp(app.documentId, snapshot.title, connection, {
+      const untrack = view.track(app.documentId, snapshot.title, connection, {
         revision: shownRevision,
       })
-      viewId.current = view.viewId
       return () => {
-        if (viewId.current === view.viewId) viewId.current = undefined
-        view.untrack()
+        untrack()
         unfollow()
       }
     },
-    [app.documentId, snapshot.title, shownRevision],
+    [view, app.documentId, snapshot.title, shownRevision],
   )
   const [thrown, setThrown] = useState<{
     src: string
@@ -411,7 +409,7 @@ function AppPreview({
             shownHtml,
             app.getSnapshot(),
             selection,
-            viewId.current,
+            view.current(),
           )
           onSelection(context)
         },
@@ -419,6 +417,7 @@ function AppPreview({
       },
     [
       app,
+      view,
       shownHtml,
       declarations,
       state,

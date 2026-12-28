@@ -94,6 +94,28 @@ export function trackRunningApp(
   return { viewId, untrack }
 }
 
+/**
+ * The handle of the view a frame is showing now. A selection belongs to the view
+ * it was made in, and a frame that connects again is another view, so the handle
+ * is read when the selection arrives, never kept from before. It is an object of
+ * its own rather than a React ref so a host built in render can carry it.
+ */
+export function createViewHandle() {
+  let id: string | undefined
+  return {
+    current: () => id,
+    /** As `trackRunningApp`, and the handle follows the frame until it is untracked. */
+    track(...args: Parameters<typeof trackRunningApp>): () => void {
+      const view = trackRunningApp(...args)
+      id = view.viewId
+      return () => {
+        if (id === view.viewId) id = undefined
+        view.untrack()
+      }
+    },
+  }
+}
+
 const viewOf = ({ rpc: _, operate: __, ...view }: Running): RunningView => view
 
 /** Each view open on the page, newest first. */

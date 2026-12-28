@@ -28,7 +28,7 @@ import type { AppSelection } from '@/lib/blocks/sandbox/protocol'
 import { documentAppDatabases } from '@/lib/blocks/app-db'
 import { pinnedAppHost, pinnedAppState } from '@/lib/blocks/document-app'
 import { followTheme, hostedAppDocument } from '@/lib/blocks/hosted-app'
-import { trackRunningApp } from '@/lib/blocks/running-apps'
+import { createViewHandle } from '@/lib/blocks/running-apps'
 import { useSnapshot } from '@/lib/blocks/snapshots'
 import { appDocumentFor } from '@/lib/theorem/apps'
 import { describeError } from '@/lib/theorem/client'
@@ -171,7 +171,7 @@ export function PinnedAppFrame({
   )
   useEffect(() => () => databases.dispose(), [databases])
   // The handle of the frame shown: a selection belongs to the view it was made in.
-  const viewId = useRef<string>(undefined)
+  const [view] = useState(createViewHandle)
   const host = useMemo(
     () =>
       state &&
@@ -187,8 +187,8 @@ export function PinnedAppFrame({
           },
         ),
         onSelection: (selection: AppSelection) =>
-          onSelection?.(selection, viewId.current),
-        onSelectionRefused: () => onSelection?.({ text: '' }, viewId.current),
+          onSelection?.(selection, view.current()),
+        onSelectionRefused: () => onSelection?.({ text: '' }, view.current()),
       },
     [
       artifact.content,
@@ -201,6 +201,7 @@ export function PinnedAppFrame({
       state,
       databases,
       onSelection,
+      view,
     ],
   )
   const position = String(artifact.documentPosition ?? artifact.revision)
@@ -215,16 +216,11 @@ export function PinnedAppFrame({
   }, [])
   useEffect(() => {
     if (!interactive || !connection) return
-    const view = trackRunningApp(documentId, artifact.title, connection, {
+    return view.track(documentId, artifact.title, connection, {
       revision: position,
       pinned: true,
     })
-    viewId.current = view.viewId
-    return () => {
-      if (viewId.current === view.viewId) viewId.current = undefined
-      view.untrack()
-    }
-  }, [interactive, connection, documentId, artifact.title, position])
+  }, [view, interactive, connection, documentId, artifact.title, position])
   const readinessPolicy = useMemo(
     () => detectExplicitReadinessPolicy(artifact.content),
     [artifact.content],
