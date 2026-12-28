@@ -1,7 +1,7 @@
 // SOURCING: SPEC §3.5 & M13 one-file portable memory export and staged restore with explicit principal remapping & collision preview
 import { useMutation } from '@tanstack/react-query'
 import { Download, Lock, Upload } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Input } from '@/components/coss/input'
@@ -22,6 +22,8 @@ import type {
   ArchivePreviewResponse,
   ArchiveRestoreResponse,
 } from '@/lib/theorem/memory'
+import { RESTORE_HELD, endRestorePreview } from './restore-preview'
+import { ServerFailure, TechnicalDetail } from './technical-detail'
 
 const counted = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
@@ -101,12 +103,10 @@ const HELD = {
   passphrase: 'archive:export:passphrase',
   ticket: 'archive:export:ticket',
   made: 'archive:export:made',
-  file: 'archive:restore:file',
+  ...RESTORE_HELD,
   latestFile: 'archive:restore:latest',
   restorePassphrase: 'archive:restore:passphrase',
   generation: 'archive:restore:generation',
-  confirmed: 'archive:restore:confirmed',
-  preview: 'archive:restore:preview',
   restored: 'archive:restore:restored',
 }
 
@@ -249,6 +249,32 @@ const unreadable = (error: unknown) =>
   error instanceof TheoremError &&
   UNREADABLE.has((error.body as { code?: unknown } | undefined)?.code)
 
+const codeOf = (error: unknown) =>
+  error instanceof TheoremError
+    ? (error.body as { code?: unknown } | undefined)?.code
+    : undefined
+
+/** A restore that got no answer may have begun writing. */
+const UNANSWERED =
+  'The restore may not have finished. Restore the file again: until then you may see statements you had set aside or excluded.'
+
+function RestoreFailure({ error }: { error: unknown }) {
+  // The preview is gone and the panel says so itself.
+  if (codeOf(error) === 'archive_staging_not_found') return null
+  if (codeOf(error) === 'archive_restore_unfinished')
+    return <ServerFailure error={error} />
+  if (error instanceof TheoremError && error.statusCode !== undefined)
+    return <ArchiveFailure error={error} />
+  return (
+    <div className="flex flex-col gap-1">
+      <p role="alert" className="text-error-ink">
+        {UNANSWERED}
+      </p>
+      <TechnicalDetail text={[describeError(error)]} />
+    </div>
+  )
+}
+
 function ArchiveFailure({ error }: { error: unknown }) {
   if (!unreadable(error))
     return (
@@ -262,10 +288,7 @@ function ArchiveFailure({ error }: { error: unknown }) {
         This file could not be opened as a Theorem archive. Choose the file you
         downloaded from Export, and check the passphrase if it has one.
       </p>
-      <details className="text-ink-muted">
-        <summary className="cursor-pointer">Technical detail</summary>
-        <p className="wrap-anywhere">{describeError(error)}</p>
-      </details>
+      <TechnicalDetail text={[describeError(error)]} />
     </div>
   )
 }
@@ -305,11 +328,16 @@ function useArchiveAnswers(generation: number) {
   })
   const restoreMut = useMutation({
     mutationFn: async (asked: { generation: number; stagingId: string }) => {
-      const answer = await restoreMemoryArchive({
-        stagingId: asked.stagingId,
-        confirmPrincipalRemap: true,
-      })
-      keep(HELD.restored, asked.generation, answer)
+      try {
+        const answer = await restoreMemoryArchive({
+          stagingId: asked.stagingId,
+          confirmPrincipalRemap: true,
+        })
+        keep(HELD.restored, asked.generation, answer)
+      } catch (error) {
+        if (codeOf(error) === 'archive_staging_not_found') endRestorePreview()
+        throw error
+      }
     },
   })
 
@@ -321,9 +349,8 @@ function useArchiveAnswers(generation: number) {
     checking: previewMut.isPending && current(previewMut.variables),
     preview: current(checked) ? checked?.answer : undefined,
     restored: current(done) ? done?.answer : undefined,
-    failed:
-      (current(previewMut.variables) ? previewMut.error : null) ??
-      (current(restoreMut.variables) ? restoreMut.error : null),
+    checkFailed: current(previewMut.variables) ? previewMut.error : null,
+    restoreFailed: current(restoreMut.variables) ? restoreMut.error : null,
   }
 }
 
@@ -337,13 +364,18 @@ function useRestore() {
   const [passphrase, setPassphrase] = useHeld(HELD.restorePassphrase, '')
   const [confirmed, setConfirmed] = useHeld(HELD.confirmed, '')
   const startAgain = () => setGeneration((n) => n + 1)
-  const file = useArchiveFile(startAgain)
+  const [ended, setEnded] = useHeld(HELD.ended, false)
+  const file = useArchiveFile(() => {
+    setEnded(false)
+    startAgain()
+  })
 
   const answers = useArchiveAnswers(generation)
   const { previewMut, restoreMut, preview, checking } = answers
   const confirmRemap = Boolean(preview) && confirmed === preview?.stagingId
 
   return {
+    ended,
     fileName: file.fileName,
     passphrase,
     checking,
@@ -351,7 +383,8 @@ function useRestore() {
     restored: answers.restored,
     confirmRemap,
     restoring: restoreMut.isPending,
-    error: file.readError ?? answers.failed,
+    checkError: file.readError ?? answers.checkFailed,
+    restoreError: answers.restoreFailed,
     canPreview: file.archiveBase64 !== '' && !checking && !restoreMut.isPending,
     chooseFile: file.chooseFile,
     changePassphrase: (next: string) => {
@@ -449,10 +482,38 @@ function RestoreInputs({
   )
 }
 
+/** The staged file is gone: said plainly, with the way to choose it again. */
+function PreviewEnded({ onChoose }: { onChoose: () => void }) {
+  return (
+    <div className="flex flex-col items-start gap-1.5">
+      <p role="alert" className="text-ochre-ink">
+        This preview is over. Forgetting something removes every archive file
+        waiting to be restored, so choose the file again.
+      </p>
+      <Button size="xs" variant="outline" onClick={onChoose}>
+        Choose the file again
+      </Button>
+    </div>
+  )
+}
+
 export function RestoreArchiveSection() {
   const restore = useRestore()
+  const section = useRef<HTMLDivElement>(null)
+  const chooseAgain = () => {
+    const input = section.current?.querySelector<HTMLInputElement>(
+      'input[type="file"]',
+    )
+    if (!input) return
+    // Cleared, so choosing the same file is a change.
+    input.value = ''
+    input.click()
+  }
   return (
-    <div className="flex flex-col gap-2 border-t border-separator pt-3">
+    <div
+      ref={section}
+      className="flex flex-col gap-2 border-t border-separator pt-3"
+    >
       <h3 className="flex items-center gap-1.5 text-sm font-medium text-ink">
         <Upload aria-hidden className="size-4 text-ink-muted" />
         Restore memory archive
@@ -479,7 +540,13 @@ export function RestoreArchiveSection() {
       )}
 
       <RestoredSummary restored={restore.restored} />
-      {Boolean(restore.error) && <ArchiveFailure error={restore.error} />}
+      {restore.ended && <PreviewEnded onChoose={chooseAgain} />}
+      {Boolean(restore.checkError) && (
+        <ArchiveFailure error={restore.checkError} />
+      )}
+      {Boolean(restore.restoreError) && !restore.ended && (
+        <RestoreFailure error={restore.restoreError} />
+      )}
     </div>
   )
 }

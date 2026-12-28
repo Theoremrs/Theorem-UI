@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useOnline } from './use-online'
+import { endRestorePreview } from '@/components/sources/restore-preview'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Input } from '@/components/coss/input'
 import { Button } from '@/components/ui/button'
@@ -159,6 +160,7 @@ export function useDecide() {
         action === 'forget' ||
         action === 'revert' ||
         (item.request !== undefined && action === 'skip')
+      if (action === 'forget') endRestorePreview()
       if (!final) {
         receipts = [
           ...receipts,

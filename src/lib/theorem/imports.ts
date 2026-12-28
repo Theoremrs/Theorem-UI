@@ -31,7 +31,13 @@ export type ImportRecord = {
   title: string
   origin?: string
   status: ImportStatus
-  error?: { code: string; detail?: string }
+  /** `message` or `detail` is for the person, `technicalDetail` for whoever fixes it. */
+  error?: {
+    code: string
+    message?: string
+    detail?: string
+    technicalDetail?: string
+  }
   documentId?: string
   chunks?: number
   characters?: number

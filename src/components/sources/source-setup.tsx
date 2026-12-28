@@ -46,7 +46,7 @@ import { TransportDisclosure } from './transport-disclosure'
 /** What "Import a newer export" starts from: the source already connected. */
 export interface NewerExport {
   readonly adapter: string
-  readonly accountRef: string
+  readonly accountRef?: string
 }
 
 interface Selection {

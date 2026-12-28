@@ -75,7 +75,7 @@ test('a removal is read from the source while it runs, and an uncounted backup i
           reads === 1
             ? { state: 'running', attempts: 1, derivativesCleared: false }
             : {
-                state: 'failed',
+                state: 'running',
                 attempts: 2,
                 error: 'The index did not answer',
                 derivativesCleared: false,
@@ -92,8 +92,9 @@ test('a removal is read from the source while it runs, and an uncounted backup i
   expect(container.textContent).toContain(
     'How many backups still hold it is not known.',
   )
-  await waitFor(() => container.textContent.includes('Removal failed'), 6000)
-  expect(container.textContent).toContain('The index did not answer')
+  await waitFor(() => container.textContent.includes('The last try did not finish.'), 6000)
+  expect(container.textContent).toContain('2 attempts so far.')
+  expect(container.querySelector('aside details')!.textContent).toContain('The index did not answer')
 })
 
 test('a control answer with no backup count does not print one', () => {

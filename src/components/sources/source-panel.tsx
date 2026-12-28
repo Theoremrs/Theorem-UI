@@ -22,6 +22,7 @@ import type {
   SourceRunEvent,
 } from '@/lib/theorem/memory'
 import {
+  SOURCE_TROUBLE,
   describeAccount,
   describeBackups,
   describeLocation,
@@ -36,13 +37,8 @@ import {
 } from './source-actions'
 import { SourceMenu } from './source-menu'
 import { SourceStatusTag } from './source-status'
+import { ServerFailure, TechnicalDetail } from './technical-detail'
 import { SurvivingRecords } from './surviving-records'
-
-const REMOVAL_WORDS = {
-  running: 'Removal is running.',
-  done: 'Removed.',
-  failed: 'Removal failed.',
-} as const
 
 /**
  * How far a removal has got, as the server has it; nothing when none is known.
@@ -70,10 +66,16 @@ function Removal({ source }: { source: SourceConnectionView }) {
       {erasure && (
         <>
           <span>
-            {REMOVAL_WORDS[erasure.state]}
+            {/* It is retried until it is done; there is no failed removal. */}
+            {erasure.state === 'done' ? 'Removed.' : 'Removal is running.'}
             {erasure.attempts > 1 && ` ${erasure.attempts} attempts so far.`}
           </span>
-          {erasure.error && <span className="text-error-ink">{erasure.error}</span>}
+          {erasure.error && (
+            <>
+              <span className="text-ochre-ink">The last try did not finish.</span>
+              <TechnicalDetail text={[erasure.error]} />
+            </>
+          )}
           <span className="text-ink-muted">
             {erasure.derivativesCleared
               ? 'Derived items cleared.'
@@ -108,11 +110,16 @@ function SourceErrorList({
     >
       {errors.map((err) => (
         <li
-          key={`${err.code}:${err.message}`}
-          className="flex items-center gap-1.5 text-error-ink"
+          key={`${err.code}:${err.message}:${err.detail}`}
+          className="flex items-start gap-1.5 text-error-ink"
         >
-          <AlertCircle aria-hidden className="size-3.5 shrink-0" />
-          <span className="flex-1">{err.message}</span>
+          <AlertCircle aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <p>{err.message ?? SOURCE_TROUBLE}</p>
+            <TechnicalDetail
+              text={[err.detail, err.technicalDetail, err.reason]}
+            />
+          </div>
           {err.retryRef && (
             <Button
               data-retry
@@ -144,7 +151,6 @@ function RunEvents({ events }: { events: readonly SourceRunEvent[] }) {
               {event.disposition === event.stage
                 ? ''
                 : `: ${predicateWords(event.disposition)}`}
-              {event.detail ? ` — ${event.detail}` : ''}
               {event.title ? ` · ${event.title}` : ''}
             </span>
             {event.explainId && (
@@ -156,6 +162,7 @@ function RunEvents({ events }: { events: readonly SourceRunEvent[] }) {
                 Explain
               </Button>
             )}
+            <TechnicalDetail text={[event.detail]} />
           </li>
         ))}
       </ul>
@@ -185,6 +192,13 @@ function SourceRows({ source }: { source: SourceConnectionView }) {
           {offline ? ' (offline — last known coverage)' : ''}
         </span>
       </DetailsRow>
+      {Boolean(source.undatedItems) && (
+        <DetailsRow label="Undated" startIcon={<Calendar />}>
+          {source.undatedItems === 1
+            ? '1 item carries no date'
+            : `${source.undatedItems} items carry no date`}
+        </DetailsRow>
+      )}
       {latest && (
         <DetailsRow label="Covered" startIcon={<Calendar />}>
           {formatDay(latest.start)} – {formatDay(latest.end)}
@@ -251,11 +265,7 @@ function ChangeLines({
           <SurvivingRecords records={outcome.surviving} />
         </div>
       )}
-      {Boolean(error) && (
-        <p role="alert" className="text-error-ink">
-          {describeError(error)}
-        </p>
-      )}
+      {Boolean(error) && <ServerFailure error={error} />}
     </>
   )
 }

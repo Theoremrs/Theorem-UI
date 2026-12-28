@@ -2,7 +2,6 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Badge } from '@/components/coss/badge'
 import { Empty, EmptyDescription, EmptyTitle } from '@/components/coss/empty'
 import { Input } from '@/components/coss/input'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/coss/tabs'
@@ -14,14 +13,13 @@ import {
   SettingsSection,
 } from '@/components/settings/settings-frame'
 import { SOURCES_VIEW_ID } from '@/components/index/programs'
+import { ImportList } from '@/components/settings/import-list'
 import { ModelsSetting } from '@/components/sources/models-setting'
 import { useActiveProject } from '@/components/shell/projects'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { describeError } from '@/lib/theorem/client'
-import { isRunning, useImportMutations, useImports } from '@/lib/theorem/imports'
-import type { ImportRecord, ImportStatus } from '@/lib/theorem/imports'
-import { isNotServed } from '@/lib/theorem/passthrough'
+import { useImportMutations } from '@/lib/theorem/imports'
 
 export const Route = createFileRoute('/settings/import')({
   component: ImportSettings,
@@ -193,93 +191,6 @@ function AddImport({ projectId }: { projectId: string }) {
         </TabsPanel>
       </Tabs>
       {error && <p className="text-sm text-redwood">{describeError(error)}</p>}
-    </SettingsSection>
-  )
-}
-
-const STATUS: Record<ImportStatus, { label: string; variant: 'secondary' | 'info' | 'success' | 'error' }> = {
-  queued: { label: 'Queued', variant: 'secondary' },
-  extracting: { label: 'Extracting', variant: 'info' },
-  indexing: { label: 'Indexing', variant: 'info' },
-  ready: { label: 'Ready', variant: 'success' },
-  failed: { label: 'Failed', variant: 'error' },
-}
-
-const KIND_MARK = { url: Icon.Link, upload: Icon.Attachment, text: Icon.Article } as const
-
-function describeUserModel(record: ImportRecord) {
-  const model = record.userModel
-  if (!model) return undefined
-  if (model.state === 'pending') return 'Reading for your UserModel...'
-  if (model.state === 'failed') return 'Your UserModel was not updated'
-  if (model.state !== 'applied') return undefined
-  if (!model.applied && !model.held) return 'Nothing about you to note'
-  return [
-    model.applied && `${model.applied} added to your UserModel`,
-    model.held && `${model.held} kept as evidence`,
-  ]
-    .filter(Boolean)
-    .join(', ')
-}
-
-function describe(record: ImportRecord) {
-  if (record.status === 'failed') return record.error?.detail ?? record.error?.code
-  const parts = [record.origin]
-  if (record.status === 'ready' && record.chunks) parts.push(`${record.chunks} passages`)
-  parts.push(describeUserModel(record))
-  return parts.filter(Boolean).join(' · ')
-}
-
-function ImportList({ projectId }: { projectId: string }) {
-  const { data: imports, error, isPending } = useImports(projectId)
-  const { remove } = useImportMutations(projectId)
-
-  return (
-    <SettingsSection title="Imported" description="What your chats can draw on.">
-      {error ? (
-        <Empty className="rounded-lg border border-separator">
-          <EmptyTitle>
-            {isNotServed(error) ? 'This Theorem does not import yet' : 'Theorem did not list the imports'}
-          </EmptyTitle>
-          <EmptyDescription>
-            {isNotServed(error)
-              ? 'Until it does, attach a file to a message to put it in that turn.'
-              : describeError(error)}
-          </EmptyDescription>
-        </Empty>
-      ) : isPending ? (
-        <p className="px-1 text-sm text-ink-muted">Loading...</p>
-      ) : !imports.length ? (
-        <p className="px-1 text-sm text-ink-muted">Nothing imported into this project yet.</p>
-      ) : (
-        <SettingsBox>
-          {imports.map((record) => (
-            <SettingsRow
-              key={record.importId}
-              Mark={KIND_MARK[record.kind]}
-              title={
-                <span className="flex items-center gap-2">
-                  <span className="truncate">{record.title}</span>
-                  <Badge variant={STATUS[record.status].variant} size="sm">
-                    {STATUS[record.status].label}
-                  </Badge>
-                </span>
-              }
-              description={describe(record)}
-            >
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`Remove ${record.title}`}
-                disabled={isRunning(record) || remove.isPending}
-                onClick={() => remove.mutate(record.importId)}
-              >
-                <Icon.Delete className="size-3.5" />
-              </Button>
-            </SettingsRow>
-          ))}
-        </SettingsBox>
-      )}
     </SettingsSection>
   )
 }

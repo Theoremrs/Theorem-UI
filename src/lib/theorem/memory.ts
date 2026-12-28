@@ -280,7 +280,12 @@ export interface SourceGap {
 
 export interface SourceActionableError {
   code: string
-  message: string
+  /** For the person. */
+  message?: string
+  /** For whoever fixes it. */
+  detail?: string
+  technicalDetail?: string
+  reason?: string
   retryRef?: string
 }
 
@@ -288,7 +293,7 @@ export interface SourceConnectionView {
   id: string
   adapter: string
   preset: string
-  accountRef: string
+  accountRef?: string
   deviceRef?: string
   status: SourceStatus
   keepUpToDate: boolean
@@ -296,6 +301,8 @@ export interface SourceConnectionView {
   policyEpoch: number
   lastSuccessAt?: string
   coveredIntervals: SourceInterval[]
+  /** Items read that carry no time, which no interval holds. */
+  undatedItems?: number
   gaps: SourceGap[]
   nextCheckAt?: string
   processingLocation: string

@@ -77,14 +77,17 @@ export const describeLocation = (location: string): string =>
   LOCATION_WORDS[location] ?? location
 
 /** The server's placeholder for an account nobody named: `default:{adapter}`. */
-export const namedAccount = (accountRef: string): string | undefined =>
-  accountRef.startsWith('default:') ? undefined : accountRef
+export const namedAccount = (accountRef?: string): string | undefined =>
+  accountRef?.startsWith('default:') ? undefined : accountRef
 
-export const describeAccount = (accountRef: string): string =>
+export const describeAccount = (accountRef?: string): string =>
   namedAccount(accountRef) ?? 'Not named'
 
+/** Said when the server sent no sentence for a source's error. */
+export const SOURCE_TROUBLE = 'Something went wrong with this source.'
+
 /** A source as it is called: its kind, and whose it is when that was said. */
-export const describeSource = (label: string, accountRef: string): string =>
+export const describeSource = (label: string, accountRef?: string): string =>
   namedAccount(accountRef) ? `${label} (${accountRef})` : label
 
 /** Sources that cannot be used, gathered under the reason they share. */

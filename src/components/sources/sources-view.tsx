@@ -48,6 +48,7 @@ import type {
 import { isNotServed } from '@/lib/theorem/passthrough'
 import { ExportArchiveSection, RestoreArchiveSection } from './archive-panel'
 import {
+  SOURCE_TROUBLE,
   describeAccount,
   describeLocation,
   formatStageCounts,
@@ -279,7 +280,7 @@ function StateCell({ source }: { source: SourceConnectionView }) {
       <RunState source={source} />
       {problem && (
         <span className="basis-full text-xs break-words whitespace-normal text-error-ink">
-          {problem.message}
+          {problem.message ?? SOURCE_TROUBLE}
         </span>
       )}
     </span>
@@ -329,7 +330,7 @@ function useColumns(
       label: 'Account',
       icon: AtSign,
       width: 150,
-      sort: (s) => s.accountRef,
+      sort: (s) => s.accountRef ?? '',
       cell: (s) => <Tag tone="neutral">{describeAccount(s.accountRef)}</Tag>,
     },
     {

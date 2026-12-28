@@ -59,7 +59,12 @@ export function RequestAnswers({
       >
         Agree
       </Button>
-      <Button size="xs" variant="ghost" disabled={unable} onClick={() => answer('skip')}>
+      <Button
+        size="xs"
+        variant="ghost"
+        disabled={unable}
+        onClick={() => answer('skip')}
+      >
         No
       </Button>
       {forgetting && (

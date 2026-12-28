@@ -1,5 +1,10 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
-import { buttonNamed, cleanup, click, waitFor } from '../../../test/blocks/render'
+import {
+  buttonNamed,
+  cleanup,
+  click,
+  waitFor,
+} from '../../../test/blocks/render'
 // First: the change card sits on an import cycle that only loads from this side.
 import {
   MemoryIndex,
@@ -14,7 +19,9 @@ import { releaseAll } from './held-state'
 import { clearReceipts } from './review-decisions'
 import type { StubbedRequest } from './memory-test-kit'
 
-const page = (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM
+const page = (
+  window as unknown as { happyDOM: { setURL: (url: string) => void } }
+).happyDOM
 const realFetch = window.fetch
 
 beforeAll(() => page.setURL('http://localhost:3000/'))
@@ -94,12 +101,19 @@ function saidItWaits() {
 test('Forget from the menu that only waits keeps the dialog, says so and removes nothing', async () => {
   const seen = server(() => waits('forget'))
   const { container } = await review('/index?item=belief:issue%3Acpp')
-  await click(await waitFor(() => container.querySelector('aside [aria-label="More"]')))
+  await click(
+    await waitFor(() => container.querySelector('aside [aria-label="More"]')),
+  )
   await click(await menuItem('Forget…'))
-  const dialog = await waitFor(() => document.querySelector<HTMLElement>('[role="dialog"]'))
+  const dialog = await waitFor(() =>
+    document.querySelector<HTMLElement>('[role="dialog"]'),
+  )
   await click(buttonNamed(dialog, 'Forget')!)
   await waitFor(() => dialog.textContent.includes(MESSAGE))
-  expect(decisions(seen)[0]!.body).toMatchObject({ action: 'forget', expectedRevision: 4 })
+  expect(decisions(seen)[0]!.body).toMatchObject({
+    action: 'forget',
+    expectedRevision: 4,
+  })
   saidItWaits()
   expect(document.querySelector('[role="dialog"]')).not.toBeNull()
   // Asking again would only be the same request.
@@ -111,7 +125,11 @@ test('Forget from the menu that only waits keeps the dialog, says so and removes
 test('an answer in a review row that only waits is said on that row, with no Undo', async () => {
   const seen = server(() => waits('dislike'))
   const { container } = await review()
-  await click(await waitFor(() => container.querySelector('[aria-label^="Other answers"]')))
+  await click(
+    await waitFor(() =>
+      container.querySelector('[aria-label^="Other answers"]'),
+    ),
+  )
   await click(await menuItem('I dislike it'))
   await waitFor(() => container.textContent.includes(MESSAGE))
   expect(decisions(seen)[0]!.body).toMatchObject({ action: 'dislike' })
@@ -124,7 +142,9 @@ test('an answer in a review row that only waits is said on that row, with no Und
 test('an answer in the panel that only waits is said there', async () => {
   server(() => waits('dislike'))
   const { container } = await review('/index?item=belief:issue%3Acpp')
-  const panel = await waitFor(() => container.querySelector<HTMLElement>('aside'))
+  const panel = await waitFor(() =>
+    container.querySelector<HTMLElement>('aside'),
+  )
   await click(await waitFor(() => buttonNamed(panel, 'I dislike it')))
   await waitFor(() => panel.textContent.includes(MESSAGE))
   saidItWaits()
@@ -135,7 +155,11 @@ test('Undo that only waits does not say the answer was taken back', async () => 
     body?.action === 'revert'
       ? waits('revert')
       : {
-          receipt: { receiptId: 'rcpt:1', issueKey: 'issue:cpp', summary: 'You confirmed C++.' },
+          receipt: {
+            receiptId: 'rcpt:1',
+            issueKey: 'issue:cpp',
+            summary: 'You confirmed C++.',
+          },
           staleDraftIds: [],
         },
   )
@@ -143,7 +167,10 @@ test('Undo that only waits does not say the answer was taken back', async () => 
   await click(await waitFor(() => buttonNamed(container, 'Yes')))
   await click(await waitFor(() => buttonNamed(document.body, 'Undo')))
   await waitFor(() => document.body.textContent.includes(MESSAGE))
-  expect(decisions(seen)[1]!.body).toMatchObject({ action: 'revert', revertsReceiptId: 'rcpt:1' })
+  expect(decisions(seen)[1]!.body).toMatchObject({
+    action: 'revert',
+    revertsReceiptId: 'rcpt:1',
+  })
   await waitFor(() => !buttonNamed(document.body, 'Undo'))
 })
 
@@ -164,7 +191,9 @@ test("the chat's change card says a correction waits and keeps offering nothing 
     affectedCount: 0,
     effectiveAssumed: true,
   })!
-  const { container } = await mountWithRouter(() => <BeliefChangeCard entry={entry} />)
+  const { container } = await mountWithRouter(() => (
+    <BeliefChangeCard entry={entry} />
+  ))
   await click(await waitFor(() => buttonNamed(container, 'It was always C++')))
   await waitFor(() => container.textContent.includes(MESSAGE))
   expect(decisions(seen)).toHaveLength(1)
@@ -184,14 +213,19 @@ test("a field's correction that waits is not reported as saved", async () => {
 
 for (const [shape, body] of [
   ['an empty body', {}],
-  ['a body this app does not know', { queued: true, receipt: { receiptId: 'rcpt:9' } }],
+  [
+    'a body this app does not know',
+    { queued: true, receipt: { receiptId: 'rcpt:9' } },
+  ],
 ] as const)
   test(`a 202 with ${shape} is not done either`, async () => {
     server(() => Response.json(body, { status: 202 }))
     const { container } = await review()
     await click(await waitFor(() => buttonNamed(container, 'Yes')))
     await waitFor(() =>
-      container.textContent.includes('This is waiting for your answer in Review.'),
+      container.textContent.includes(
+        'This is waiting for your answer in Review.',
+      ),
     )
     expect(buttonNamed(document.body, 'Undo')).toBeUndefined()
   })
