@@ -10,6 +10,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { nitro } from 'nitro/vite'
 import svgr from 'vite-plugin-svgr'
 import { theoremVars } from './theorem-vars'
+import { bundledSource } from './vite-bundled-source'
 
 // `bun run deploy:cloudflare` builds for Workers; every other build is the Bun server.
 const cloudflare = process.env.NITRO_PRESET === 'cloudflare_module'
@@ -542,6 +543,7 @@ const config = defineConfig({
   },
   plugins: [
     automerge,
+    bundledSource(),
     workerEditorBoundary,
     diffsServerStub,
     rustyredServerStub,
@@ -652,6 +654,9 @@ const config = defineConfig({
           '/api/project-files/v1/**': { handler: './src/server/api-proxy.ts' },
           '/api/spaces/v1/**': { handler: './src/server/api-proxy.ts' },
           '/api/publish/v1/**': { handler: './src/server/publish-nitro.ts' },
+          '/api/releases/v1/status': {
+            handler: './src/server/release-status.ts',
+          },
         }),
         // Dictation upgrades to a WebSocket on both hosts: the fetch proxy
         // drops the upgrade header, so this nitro route hands it to crossws

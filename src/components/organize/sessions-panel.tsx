@@ -60,6 +60,7 @@ import {
   useThreadEdits,
 } from '@/lib/theorem/organization'
 import type { ProjectEntry, ThreadEntry } from '@/lib/theorem/organization'
+import { useSidebarPrefs } from '@/lib/theorem/sidebar-prefs'
 import { useStartThreadFrom } from '@/lib/theorem/thread-tree'
 import { cn } from '@/lib/utils'
 import { ProjectGlyph, SessionGlyph } from './glyphs'
@@ -264,7 +265,9 @@ function SessionList({
   shown: number
 }) {
   const openId = useShell((s) => s.chatThreadId)
-  const [showAll, setShowAll] = useState(false)
+  const listKey = `code:${place}`
+  const showAll = useSidebarPrefs((s) => s.expandedLists[listKey] ?? false)
+  const setExpandedList = useSidebarPrefs((s) => s.setExpandedList)
   const visible = showAll
     ? threads
     : threads.filter(
@@ -280,7 +283,7 @@ function SessionList({
         <li>
           <button
             type="button"
-            onClick={() => setShowAll(true)}
+            onClick={() => setExpandedList(listKey, true)}
             className="flex h-8 w-full items-center rounded-lg px-2 ps-8.5 text-sm text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
           >
             Show {hidden} more
@@ -505,7 +508,8 @@ export function SessionsPanel({ switcher }: { switcher: ReactNode }) {
   const openId = useShell((s) => s.chatThreadId)
   const projectEdits = useProjectEdits()
   const [doomed, setDoomed] = useState<ProjectEntry>()
-  const [view, setView] = useState<'sessions' | 'review'>('sessions')
+  const view = useSidebarPrefs((s) => s.codeTab)
+  const setView = useSidebarPrefs((s) => s.setCodeTab)
   const [filtering, setFiltering] = useState(false)
   const [filter, setFilter] = useState('')
   const [creating, setCreating] = useState(false)

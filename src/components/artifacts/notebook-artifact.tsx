@@ -72,7 +72,10 @@ import type {
   AppSelection,
   CellStatus,
   FrameError,
+  SandboxExperimentInput,
+  SandboxExperimentRecord,
   SandboxMethods,
+  SandboxObservation,
 } from '@/lib/blocks/sandbox/protocol'
 import { resolvedTheme } from '@/lib/blocks/sandbox/theme'
 import type { ThemeState } from '@/lib/blocks/sandbox/theme'
@@ -152,6 +155,15 @@ export function notebookHost(
   onStatus?: (status: CellStatus) => void,
   lent: NotebookLoan = {},
   onSelectionRefused?: () => void,
+  onObservation?: (
+    observation: SandboxObservation,
+  ) => boolean | void | Promise<boolean | void>,
+  onRecordExperiments?: (
+    entries: Array<SandboxExperimentInput>,
+  ) => number | Promise<number>,
+  onListExperiments?: () =>
+    | Array<SandboxExperimentRecord>
+    | Promise<Array<SandboxExperimentRecord>>,
 ): BridgeHost {
   return {
     state: lent.state ?? NO_STATE,
@@ -164,6 +176,9 @@ export function notebookHost(
     run: denied('starts no agents'),
     onSelection,
     onSelectionRefused,
+    onObservation,
+    onRecordExperiments,
+    onListExperiments,
     onError,
     onStatus,
   }
@@ -229,6 +244,9 @@ export function NotebookFrame({
   loading,
   onSelection,
   onSelectionRefused,
+  onObservation,
+  onRecordExperiments,
+  onListExperiments,
   onError,
   onStatus,
   onBuildError,
@@ -248,6 +266,15 @@ export function NotebookFrame({
   onSelection: (selection: AppSelection, viewId?: string) => void
   /** The frame named a selection the page cannot take: nothing is selected, and saved views stay as they were. */
   onSelectionRefused?: () => void
+  onObservation?: (
+    observation: SandboxObservation,
+  ) => boolean | void | Promise<boolean | void>
+  onRecordExperiments?: (
+    entries: Array<SandboxExperimentInput>,
+  ) => number | Promise<number>
+  onListExperiments?: () =>
+    | Array<SandboxExperimentRecord>
+    | Promise<Array<SandboxExperimentRecord>>
   onError?: (error: FrameError) => void
   onStatus?: (status: CellStatus) => void
   onBuildError?: (message: string) => void
@@ -268,11 +295,29 @@ export function NotebookFrame({
   const viewId = useRef<string>(undefined)
   const host = useMemo(
     () => ({
-      ...notebookHost(undefined, onError, onStatus, lend, onSelectionRefused),
+      ...notebookHost(
+        undefined,
+        onError,
+        onStatus,
+        lend,
+        onSelectionRefused,
+        onObservation,
+        onRecordExperiments,
+        onListExperiments,
+      ),
       onSelection: (selection: AppSelection) =>
         onSelection(selection, viewId.current),
     }),
-    [onSelection, onSelectionRefused, onError, onStatus, lend],
+    [
+      onSelection,
+      onSelectionRefused,
+      onError,
+      onStatus,
+      lend,
+      onObservation,
+      onRecordExperiments,
+      onListExperiments,
+    ],
   )
   useEffect(() => {
     if (!page.error) return

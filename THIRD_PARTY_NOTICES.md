@@ -162,3 +162,16 @@ it came under. Packages installed from a registry carry their own licences in
   - `op-studio/build.sh` generates the complete per-crate notice list into
     `THIRD_PARTY_CRATES.txt` beside `editor.wasm` via
     `op-studio/crate-notices.mjs` from `cargo metadata`.
+
+## Over9k Sidebar (`over9k-sidebar`)
+
+- Source: https://github.com/herunan/herdr-over9k, `over9k-sidebar`, read at
+  commit `617c8cb`
+- Licence: MIT. Copyright (c) 2026 the Over9k authors
+- Where: `src/components/agent-sidebar/agent-sidebar.tsx`,
+  `src/components/organize/thread-row-bands.tsx`, and the two glyphs
+  copied unchanged as `src/assets/icons/tree/over9k-subagent.svg` and
+  `src/assets/icons/tree/over9k-github.svg`
+- What: the sidebar's row anatomy, sizes and states, re-expressed as React
+  components with Theorem's fonts and colours. No upstream code was copied.
+- Full licence text: `src/components/agent-sidebar/LICENSE-over9k.md`

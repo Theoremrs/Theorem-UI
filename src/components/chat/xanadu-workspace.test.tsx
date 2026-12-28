@@ -3,6 +3,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, useEffect } from 'react'
 import { render, waitFor } from '../../../test/blocks/render'
 import { installFakeTheorem } from '@/stories/fake-theorem'
+import { useArtifactView } from '@/components/artifacts/artifact-view'
+import { useComposerReferences } from './composer-references'
+import { useXanaduDock } from '@/lib/theorem/xanadu-dock'
+import { useXanaduInstrumentLinks } from '@/lib/theorem/xanadu-instruments'
 import type { ResponseBlock } from './response-blocks'
 import { useXanaduSurface } from './xanadu-surface'
 import { XanaduThreadWorkspaceView } from './xanadu-workspace'
@@ -85,7 +89,7 @@ const BOOTSTRAP = {
 }
 
 describe('XanaduThreadWorkspaceView mounted integration', () => {
-  test('keeps ordinary chat uncluttered when empty, opens drop zone on drag, pulls block into adjacent child thread, and supports placement undo', async () => {
+  test('keeps ordinary chat uncluttered when empty, opens drop zone on drag, places a block without creating a discussion, and supports placement undo', async () => {
     const placementsByThread: Record<string, unknown[]> = {
       thread_a: [],
       thread_child: [],
@@ -124,44 +128,31 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
         branches: [],
         messages: [],
       }),
-      'POST /api/xanadu/v1/discussions/from-seeds': () => {
-        const rec = {
-          schema: 'theorem.chat/1',
-          placementId: 'place_1',
-          tenantId: 't1',
-          threadId: 'thread_child',
-          surface: { kind: 'discussion' },
-          blockId: SAMPLE_BLOCK.blockId,
-          revisionId: SAMPLE_BLOCK.revisionId,
-          sourceThreadId: 'thread_a',
-          sourceMessageId: SAMPLE_BLOCK.messageId,
-          ordinal: 0,
-          state: { status: 'active' },
-          revision: 1,
-          createdAtMs: 100,
-          updatedAtMs: 100,
-        }
-        placementsByThread.thread_child = [rec]
-        return {
-          record: {
-            thread: {
-              threadId: 'thread_child',
-              title: 'Child thread',
-              revision: 1,
-            },
-            branch: { branchId: 'b_child' },
-            placements: [rec],
-            lineage: [],
-            parentThreadIds: ['thread_a'],
-          },
-        }
+      'POST /api/xanadu/v1/placements': (_params, request) => {
+        return request.json().then((body) => {
+          expect(body.targetThreadId).toBe('thread_a')
+          expect(body.expectedRevisionId).toBe(SAMPLE_BLOCK.revisionId)
+          const record = {
+            ...body,
+            ...SAMPLE_BLOCK,
+            placementId: 'place_1',
+            threadId: 'thread_a',
+            sourceThreadId: 'thread_a',
+            sourceMessageId: SAMPLE_BLOCK.messageId,
+            revision: 1,
+            ordinal: 0,
+            state: { status: 'active' },
+          }
+          placementsByThread.thread_a = [record]
+          return { record }
+        })
       },
       'POST /api/xanadu/v1/placements/:placementId/undo': (
         _params,
         request,
       ) => {
         expect(request.headers.get('if-match')).toBe('1')
-        placementsByThread.thread_child = []
+        placementsByThread.thread_a = []
         return {
           record: {
             placementId: 'place_1',
@@ -209,7 +200,6 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
         mounted.container.querySelector('[data-slot="xanadu-drop-hint"]'),
       ).toBeTruthy()
 
-      // Pulling the settled block out creates a child thread and opens it alongside (no navigation away).
       const moveBtn = mounted.container.querySelector(
         '[data-slot="probe-move"]',
       ) as HTMLButtonElement
@@ -219,12 +209,14 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
 
       await waitFor(() =>
         Boolean(
-          mounted.container.querySelector('[data-placement-id="place_1"]') &&
-          mounted.container.querySelector(
-            '[data-slot="xanadu-side-thread-composer"]',
-          ),
+          mounted.container.querySelector('[data-placement-id="place_1"]'),
         ),
       )
+      expect(
+        mounted.container.querySelector(
+          '[data-slot="xanadu-side-thread-composer"]',
+        ),
+      ).toBeNull()
       expect(navigated).toEqual([])
 
       // Placement-only undo sends If-Match: 1 and clears placement without altering source.
@@ -239,15 +231,6 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
           mounted.container.querySelector('[data-placement-id="place_1"]') ===
           null,
       )
-
-      // Promoting the adjacent thread navigates to it in full view.
-      const promoteBtn = mounted.container.querySelector(
-        '[data-slot="xanadu-promote-side-thread"]',
-      ) as HTMLButtonElement
-      await act(async () => {
-        promoteBtn.click()
-      })
-      expect(navigated).toEqual(['thread_child'])
     } finally {
       await mounted.unmount()
       restore()
@@ -341,6 +324,7 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
               updatedAtMs: 50,
             },
             presentation: {
+              signalId: 'sig_1',
               runtimeLabel: 'Completed (exit 0, unverified)',
               runtimeIcon: 'check-circle-dashed',
               signalLabel: 'Verified concern: Checksum mismatch',
@@ -433,6 +417,13 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
         selectBtn.click()
       })
 
+      await waitFor(() =>
+        Boolean(
+          mounted.container.querySelector(
+            '[data-slot="xanadu-start-discussion"]',
+          ),
+        ),
+      )
       const startBtn = mounted.container.querySelector(
         '[data-slot="xanadu-start-discussion"]',
       ) as HTMLButtonElement
@@ -460,7 +451,7 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
     }
   })
 
-  test('pointer drag never remounts children and drops into the right landing zone to open a child thread', async () => {
+  test('pointer drag never remounts children and drops into the right landing zone to place in the margin', async () => {
     let mountCount = 0
     const onMount = () => {
       mountCount += 1
@@ -502,13 +493,11 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
         branches: [],
         messages: [],
       }),
-      'POST /api/xanadu/v1/discussions/from-seeds': () => {
-        const rec = {
-          schema: 'theorem.chat/1',
+      'POST /api/xanadu/v1/placements': () => {
+        const record = {
           placementId: 'place_drag',
-          tenantId: 't1',
-          threadId: 'thread_dragged',
-          surface: { kind: 'discussion' },
+          threadId: 'thread_a',
+          surface: { kind: 'margin' },
           blockId: SAMPLE_BLOCK.blockId,
           revisionId: SAMPLE_BLOCK.revisionId,
           sourceThreadId: 'thread_a',
@@ -516,23 +505,9 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
           ordinal: 0,
           state: { status: 'active' },
           revision: 1,
-          createdAtMs: 100,
-          updatedAtMs: 100,
         }
-        placementsByThread.thread_dragged = [rec]
-        return {
-          record: {
-            thread: {
-              threadId: 'thread_dragged',
-              title: 'Dragged thread',
-              revision: 1,
-            },
-            branch: { branchId: 'b_dragged' },
-            placements: [rec],
-            lineage: [],
-            parentThreadIds: ['thread_a'],
-          },
-        }
+        placementsByThread.thread_a = [record]
+        return { record }
       },
     })
 
@@ -594,9 +569,7 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
       })
       await waitFor(() =>
         Boolean(
-          mounted.container.querySelector(
-            '[data-slot="xanadu-side-thread-header"][data-thread-id="thread_dragged"]',
-          ),
+          mounted.container.querySelector('[data-placement-id="place_drag"]'),
         ),
       )
       expect(mountCount).toBe(1)
@@ -721,11 +694,19 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
     )
 
     try {
-      const moveBtn = mounted.container.querySelector(
-        '[data-slot="probe-move"]',
+      const selectBtn = mounted.container.querySelector(
+        '[data-slot="probe-select"]',
       ) as HTMLButtonElement
       await act(async () => {
-        moveBtn.click()
+        selectBtn.click()
+      })
+      const start = await waitFor(() =>
+        mounted.container.querySelector<HTMLButtonElement>(
+          '[data-slot="xanadu-start-discussion"]',
+        ),
+      )
+      await act(async () => {
+        start.click()
       })
       await waitFor(
         () =>
@@ -754,6 +735,905 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
         return ids[0] === 'place_second' && ids[1] === 'place_first'
       })
     } finally {
+      await mounted.unmount()
+      restore()
+    }
+  })
+
+  describe('recipient control: one request route for direct, group, note and private', () => {
+    type Seen = { body: Record<string, unknown>; key: string | null }
+    const member = (id: string, name: string) => ({
+      schema: 'theorem.chat/1',
+      membershipId: `mem_${id}`,
+      tenantId: 't1',
+      threadId: 'thread_a',
+      participantId: id,
+      displayName: name,
+      kind: 'peer_agent',
+      modelFamily: 'Claude',
+      modelId: 'claude-sonnet',
+      provider: 'anthropic',
+      audience: { kind: 'whole_activity' },
+      capabilities: ['read_context'],
+      accessibleThreadIds: ['thread_a'],
+      budgetLimitMicros: 0,
+      budgetSpentMicros: 0,
+      invitedBy: 'alice',
+      state: 'active',
+      revision: 1,
+      createdAtMs: 1,
+      updatedAtMs: 1,
+    })
+    const reply = (status: number, body: unknown) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      })
+    const ok = (respondents: string[], lanes?: Array<[string, number, unknown]>) => ({
+      contribution: { messageId: 'm1', record: {}, receipt: {}, replayed: false },
+      audience: { kind: 'activity' },
+      respondents,
+      requests: (lanes ?? respondents.map((r) => [r, 202, {}] as [string, number, unknown])).map(
+        ([participantId, status, body]) => ({
+          participantId,
+          membershipId: `mem_${participantId}`,
+          status,
+          body,
+        }),
+      ),
+    })
+
+    async function mountRecipients(
+      names: string[],
+      answer: (seen: Seen, n: number) => Response | Promise<Response>,
+    ) {
+      const seen: Seen[] = []
+      const restore = installFakeTheorem({
+        ...BOOTSTRAP,
+        'GET /api/xanadu/v1/threads/:threadId/placements': () => ({ placements: [] }),
+        'GET /api/xanadu/v1/blocks/:blockId/traces': () => ({ traces: [] }),
+        'POST /api/xanadu/v1/lineage/traverse': () => ({
+          seed: { resource: { kind: 'conversation', threadId: 'thread_a' } },
+          steps: [],
+          edges: [],
+          truncated: false,
+          snapshotMarker: '0',
+          nodesVisited: 0,
+          edgesVisited: 0,
+        }),
+        'GET /api/xanadu/v1/threads/:threadId/roster': () => ({
+          threadId: 'thread_a',
+          participants: names.map((n) => member(n.toLowerCase(), `Peer ${n}`)),
+          activeFamilyCounts: { Claude: names.length },
+        }),
+        'GET /api/xanadu/v1/threads/:threadId/terminals': () => ({ terminals: [] }),
+        'POST /api/xanadu/v1/threads/:threadId/requests': (_p, req) =>
+          req.json().then((body) => {
+            const entry = { body, key: req.headers.get('Idempotency-Key') }
+            seen.push(entry)
+            return answer(entry, seen.length)
+          }),
+      })
+      const mounted = await render(
+        <QueryClientProvider client={makeQueryClient()}>
+          <XanaduThreadWorkspaceView
+            threadId="thread_a"
+            threadTitle="Alpha thread"
+            projectId="proj_1"
+            settledBlocks={[SAMPLE_BLOCK]}
+          >
+            <ProbeThread />
+          </XanaduThreadWorkspaceView>
+        </QueryClientProvider>,
+      )
+      const chip = (name: string) =>
+        waitFor(() =>
+          Array.from(
+            mounted.container.querySelectorAll<HTMLButtonElement>(
+              '[data-slot="xanadu-participants"] button',
+            ),
+          ).find((b) => b.textContent.includes(`@Peer ${name}`)),
+        )
+      const form = () =>
+        mounted.container.querySelector<HTMLElement>(
+          '[data-slot="xanadu-direct-request"]',
+        )
+      const type = async (text: string) => {
+        const input = await waitFor(() =>
+          form()?.querySelector<HTMLInputElement>('input[type="text"]'),
+        )
+        const setter = Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          'value',
+        )!.set!
+        await act(async () => {
+          setter.call(input, text)
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+        return input
+      }
+      const press = (slot: string) =>
+        act(async () => {
+          form()!.querySelector<HTMLButtonElement>(`[data-slot="${slot}"]`)!.click()
+        })
+      const status = () =>
+        form()?.querySelector('[role="status"]')?.textContent ?? ''
+      const clickChip = async (name: string) => {
+        const b = await chip(name)
+        await act(async () => {
+          b.click()
+        })
+      }
+      return {
+        mounted,
+        seen,
+        chip,
+        clickChip,
+        form,
+        type,
+        press,
+        status,
+        done: async () => {
+          await mounted.unmount()
+          restore()
+        },
+      }
+    }
+
+    test('asking one participant sends one direct request in the whole activity', async () => {
+      const t = await mountRecipients(['A'], () => reply(202, ok(['a'])))
+      try {
+        await t.clickChip('A')
+        await t.type('Direct question')
+        await t.press('xanadu-send-direct-request')
+        await waitFor(() => t.seen.length === 1)
+        expect(t.seen[0]!.body).toEqual({
+          text: 'Direct question',
+          audience: { kind: 'activity' },
+          respondents: ['a'],
+        })
+        await waitFor(() => t.status().includes('Asked @Peer A.'))
+      } finally {
+        await t.done()
+      }
+    })
+
+    test('selecting two participants asks both in one request', async () => {
+      const t = await mountRecipients(['A', 'B'], () => reply(202, ok(['a', 'b'])))
+      try {
+        await t.clickChip('A')
+        await t.clickChip('B')
+        await t.type('Compare notes')
+        await t.press('xanadu-send-direct-request')
+        await waitFor(() => t.seen.length === 1)
+        expect(t.seen[0]!.body).toEqual({
+          text: 'Compare notes',
+          audience: { kind: 'activity' },
+          respondents: ['a', 'b'],
+        })
+        await waitFor(() => t.status().includes('Asked @Peer A and @Peer B.'))
+      } finally {
+        await t.done()
+      }
+    })
+
+    test('Post note sends no respondents so nobody is asked to reply', async () => {
+      const t = await mountRecipients(['A'], () => reply(201, ok([])))
+      try {
+        await t.clickChip('A')
+        await t.type('Just so you know')
+        await t.press('xanadu-post-contribution')
+        await waitFor(() => t.seen.length === 1)
+        expect(t.seen[0]!.body).toEqual({
+          text: 'Just so you know',
+          audience: { kind: 'activity' },
+          respondents: [],
+        })
+        await waitFor(() => t.status().includes('Note posted for @Peer A.'))
+      } finally {
+        await t.done()
+      }
+    })
+
+    test('Private narrows the audience to the selected participants for an ask and for a note', async () => {
+      const t = await mountRecipients(['A', 'B'], (_s, n) =>
+        n === 1 ? reply(202, ok(['a', 'b'])) : reply(201, ok([])),
+      )
+      try {
+        await t.clickChip('A')
+        await t.clickChip('B')
+        const box = t.form()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+        expect(t.form()!.textContent).toContain('only the selected participants and you can see it')
+        await act(async () => {
+          box.click()
+        })
+        await t.type('Between us')
+        await t.press('xanadu-send-direct-request')
+        await waitFor(() => t.seen.length === 1)
+        expect(t.seen[0]!.body).toEqual({
+          text: 'Between us',
+          audience: { kind: 'participants', participantIds: ['a', 'b'] },
+          respondents: ['a', 'b'],
+        })
+        await waitFor(() => t.status().includes('Asked @Peer A and @Peer B (private).'))
+
+        await t.type('Private note')
+        await t.press('xanadu-post-contribution')
+        await waitFor(() => t.seen.length === 2)
+        expect(t.seen[1]!.body).toEqual({
+          text: 'Private note',
+          audience: { kind: 'participants', participantIds: ['a', 'b'] },
+          respondents: [],
+        })
+      } finally {
+        await t.done()
+      }
+    })
+
+    test('the seventh recipient cannot be selected', async () => {
+      const names = ['A', 'B', 'C', 'D', 'E', 'F', 'G']
+      const t = await mountRecipients(names, () => reply(202, ok([])))
+      try {
+        for (const n of names.slice(0, 6)) await t.clickChip(n)
+        const seventh = await t.chip('G')
+        expect(seventh.disabled).toBe(true)
+        expect(seventh.title).toMatch(/at most 6/i)
+        const first = await t.chip('A')
+        expect(first.disabled).toBe(false)
+        expect(first.getAttribute('aria-pressed')).toBe('true')
+      } finally {
+        await t.done()
+      }
+    })
+
+    test('a partly failed ask names each failed participant and does not claim success', async () => {
+      const t = await mountRecipients(['A', 'B'], () =>
+        reply(
+          202,
+          ok(['a', 'b'], [
+            ['a', 202, {}],
+            ['b', 422, { code: 'xanadu_budget_or_policy_refused' }],
+          ]),
+        ),
+      )
+      try {
+        await t.clickChip('A')
+        await t.clickChip('B')
+        await t.type('Both please')
+        await t.press('xanadu-send-direct-request')
+        await waitFor(() => t.status().includes('Peer B'))
+        const text = t.status()
+        expect(text).toMatch(/@Peer B.*(budget|policy)/i)
+        expect(text).not.toMatch(/Asked @Peer A and @Peer B\./)
+        // The asked-and-accepted participant is reported as accepted, the draft is spent.
+        expect(text).toContain('@Peer A')
+      } finally {
+        await t.done()
+      }
+    })
+
+    test('a refusal keeps the draft, and a retry of the same submission reuses its idempotency key', async () => {
+      const t = await mountRecipients(['A'], (_s, n) =>
+        n === 1
+          ? reply(422, { code: 'xanadu_budget_or_policy_refused' })
+          : reply(202, ok(['a'])),
+      )
+      try {
+        await t.clickChip('A')
+        const input = await t.type('Please retry me')
+        await t.press('xanadu-send-direct-request')
+        await waitFor(() => t.status().match(/budget|policy/i) !== null)
+        expect(input.value).toBe('Please retry me')
+
+        await t.press('xanadu-send-direct-request')
+        await waitFor(() => t.seen.length === 2)
+        expect(t.seen[0]!.key).toBeTruthy()
+        expect(t.seen[1]!.key).toBe(t.seen[0]!.key)
+        await waitFor(() => t.status().includes('Asked @Peer A.'))
+        expect(input.value).toBe('')
+      } finally {
+        await t.done()
+      }
+    })
+
+    test('editing the draft after a refusal is a new submission with a new key', async () => {
+      const t = await mountRecipients(['A'], (_s, n) =>
+        n === 1
+          ? reply(422, { code: 'xanadu_budget_or_policy_refused' })
+          : reply(202, ok(['a'])),
+      )
+      try {
+        await t.clickChip('A')
+        await t.type('First wording')
+        await t.press('xanadu-send-direct-request')
+        await waitFor(() => t.seen.length === 1)
+        await waitFor(() => t.status().match(/budget|policy/i) !== null)
+        await t.type('Second wording')
+        await t.press('xanadu-send-direct-request')
+        await waitFor(() => t.seen.length === 2)
+        expect(t.seen[1]!.key).not.toBe(t.seen[0]!.key)
+      } finally {
+        await t.done()
+      }
+    })
+
+    test('a double submit sends one request', async () => {
+      let release: (r: Response) => void = () => {}
+      const t = await mountRecipients(
+        ['A'],
+        () => new Promise<Response>((resolve) => (release = resolve)),
+      )
+      try {
+        await t.clickChip('A')
+        await t.type('Only once')
+        const ask = t.form()!.querySelector<HTMLButtonElement>(
+          '[data-slot="xanadu-send-direct-request"]',
+        )!
+        await act(async () => {
+          ask.click()
+          ask.click()
+        })
+        await waitFor(() => t.seen.length === 1)
+        expect(ask.disabled).toBe(true)
+        await act(async () => {
+          release(reply(202, ok(['a'])))
+        })
+        await waitFor(() => t.status().includes('Asked @Peer A.'))
+        expect(t.seen.length).toBe(1)
+      } finally {
+        await t.done()
+      }
+    })
+
+    test('Clear empties the selection and closes the form', async () => {
+      const t = await mountRecipients(['A'], () => reply(202, ok(['a'])))
+      try {
+        await t.clickChip('A')
+        await t.type('x')
+        await act(async () => {
+          t.form()!
+            .querySelector<HTMLButtonElement>('[aria-label="Clear recipients"]')!
+            .click()
+        })
+        expect(t.form()).toBeNull()
+        expect((await t.chip('A')).getAttribute('aria-pressed')).toBe('false')
+      } finally {
+        await t.done()
+      }
+    })
+  })
+
+  test('Xanadu 1.1: Cite in reply attaches structured askAbout ref, Explore interactively records pending provenance, Open in split delegates to Dockview, observations render, and cross-pane trace connects to docked instruments', async () => {
+    useComposerReferences.setState({ references: [] })
+    useXanaduInstrumentLinks.getState().reset()
+    useXanaduDock.getState().reset()
+
+    const dockedRequests: Array<{ discussionThreadId: string; seedBlockId?: string }> = []
+    useXanaduDock.setState({
+      dock: {
+        openDiscussionBeside: (req) => {
+          dockedRequests.push({
+            discussionThreadId: req.discussionThreadId,
+            seedBlockId: req.seedBlockId,
+          })
+        },
+        closeDiscussion: () => {},
+      },
+    })
+
+    const explored: string[] = []
+    const restore = installFakeTheorem({
+      ...BOOTSTRAP,
+      'GET /api/xanadu/v1/threads/:threadId/placements': () => ({
+        placements: [
+          {
+            schema: 'theorem.chat/1',
+            placementId: 'place_thermal',
+            tenantId: 't1',
+            threadId: 'thread_a',
+            surface: { kind: 'margin' },
+            blockId: SAMPLE_BLOCK.blockId,
+            revisionId: SAMPLE_BLOCK.revisionId,
+            sourceThreadId: 'thread_a',
+            sourceMessageId: SAMPLE_BLOCK.messageId,
+            ordinal: 0,
+            state: { status: 'active' },
+            revision: 3,
+            createdAtMs: 100,
+            updatedAtMs: 100,
+          },
+          {
+            schema: 'theorem.chat/1',
+            placementId: 'place_resource',
+            tenantId: 't1',
+            threadId: 'thread_a',
+            surface: { kind: 'margin' },
+            blockId: '',
+            revisionId: '',
+            sourceThreadId: 'thread_a',
+            sourceMessageId: '',
+            ordinal: 1,
+            state: { status: 'active' },
+            revision: 1,
+            createdAtMs: 101,
+            updatedAtMs: 101,
+            resourceLocation: {
+              resource: {
+                kind: 'graph-object',
+                objectId: 'app_thermal_1',
+                objectType: 'theorem.app',
+              },
+              revision: '2',
+            },
+            selectionSnapshot: {
+              title: 'Thermal model',
+              excerpt: 'Pinned thermal response curve',
+              state: { wallThicknessMm: 240 },
+            },
+          },
+        ],
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/observations': () => ({
+        observations: [
+          {
+            observationId: 'obs_1',
+            threadId: 'thread_a',
+            source: {
+              resource: {
+                kind: 'graph-object',
+                objectId: 'app_thermal_1',
+                objectType: 'theorem.app',
+              },
+              revision: '2',
+            },
+            kind: 'finding_preserved',
+            summary: 'Concrete 240 mm attenuates peak to 26.1 C',
+            state: { wallThicknessMm: 240, peakIndoorC: 26.1 },
+            delivery: 'context_only',
+            createdAtMs: 500,
+          },
+        ],
+      }),
+      'GET /api/xanadu/v1/blocks/:blockId/traces': () => ({ traces: [] }),
+      'POST /api/xanadu/v1/lineage/traverse': () => ({
+        seed: { resource: { kind: 'conversation', threadId: 'thread_a' } },
+        steps: [],
+        edges: [],
+        truncated: false,
+        snapshotMarker: '0',
+        nodesVisited: 0,
+        edgesVisited: 0,
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/roster': () => ({
+        threadId: 'thread_a',
+        participants: [],
+        activeFamilyCounts: {},
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/terminals': () => ({
+        terminals: [],
+      }),
+      'POST /api/xanadu/v1/discussions/from-seeds': () => ({
+        record: {
+          thread: {
+            threadId: 'thread_split_1',
+            title: 'Split Thermal Investigation',
+            revision: 1,
+          },
+          branch: { branchId: 'b_split' },
+          placements: [],
+          lineage: [],
+          parentThreadIds: ['thread_a'],
+        },
+      }),
+    })
+
+    const qc = makeQueryClient()
+    const mounted = await render(
+      <QueryClientProvider client={qc}>
+        <XanaduThreadWorkspaceView
+          threadId="thread_a"
+          threadTitle="Alpha thread"
+          projectId="proj_1"
+          settledBlocks={[SAMPLE_BLOCK]}
+          onExploreIdea={(placement) => explored.push(placement.placementId)}
+        >
+          <ProbeThread />
+        </XanaduThreadWorkspaceView>
+      </QueryClientProvider>,
+    )
+
+    try {
+      await waitFor(() =>
+        Boolean(
+          mounted.container.querySelector('[data-placement-id="place_thermal"]') &&
+            mounted.container.querySelector('[data-placement-id="place_resource"]') &&
+            mounted.container.querySelector('[data-observation-id="obs_1"]'),
+        ),
+      )
+
+      // Generalized resource placement renders its selectionSnapshot excerpt.
+      const resCard = mounted.container.querySelector<HTMLElement>(
+        '[data-placement-id="place_resource"]',
+      )!
+      expect(resCard.textContent).toContain('Pinned thermal response curve')
+
+      // Preserved finding observation renders cleanly inside xanadu-observations.
+      const obsEl = mounted.container.querySelector<HTMLElement>(
+        '[data-observation-id="obs_1"]',
+      )!
+      expect(obsEl.textContent).toContain('Concrete 240 mm attenuates peak')
+
+      // Cite in reply attaches structured revision-pinned TheoremContextReference.
+      const citeBtn = mounted.container.querySelector<HTMLButtonElement>(
+        '[data-placement-id="place_thermal"] [data-slot="xanadu-reintroduce-placement"]',
+      )!
+      await act(async () => {
+        citeBtn.click()
+      })
+      const refsAfterCite = useComposerReferences.getState().references
+      expect(refsAfterCite).toHaveLength(1)
+      expect(refsAfterCite[0]!.location).toEqual({
+        resource: {
+          kind: 'message',
+          threadId: 'thread_a',
+          messageId: SAMPLE_BLOCK.messageId,
+        },
+        revision: SAMPLE_BLOCK.revisionId,
+      })
+
+      // Explore interactively registers pending provenance and triggers callback.
+      const exploreBtn = mounted.container.querySelector<HTMLButtonElement>(
+        '[data-placement-id="place_thermal"] [data-action="explore-interactively"]',
+      )!
+      await act(async () => {
+        exploreBtn.click()
+      })
+      expect(explored).toEqual(['place_thermal'])
+      const pending = useXanaduInstrumentLinks
+        .getState()
+        .getPendingProvenance('thread_a')
+      expect(pending?.blockId).toBe(SAMPLE_BLOCK.blockId)
+      expect(pending?.placementId).toBe('place_thermal')
+      expect(pending?.placementRevision).toBe(3)
+
+      // Open in split calls startDiscussionFromSeeds and opens via useXanaduDock.
+      const splitBtn = mounted.container.querySelector<HTMLButtonElement>(
+        '[data-placement-id="place_thermal"] [data-action="open-discussion-split"]',
+      )!
+      await act(async () => {
+        splitBtn.click()
+      })
+      await waitFor(() => dockedRequests.length === 1)
+      expect(dockedRequests[0]).toEqual({
+        discussionThreadId: 'thread_split_1',
+        seedBlockId: SAMPLE_BLOCK.blockId,
+      })
+    } finally {
+      useComposerReferences.setState({ references: [] })
+      useXanaduInstrumentLinks.getState().reset()
+      useXanaduDock.getState().reset()
+      await mounted.unmount()
+      restore()
+    }
+  })
+
+  test('Xanadu 1.1: cross-pane curvilinear connector resolves a docked sibling instrument panel outside the workspace', async () => {
+    useXanaduInstrumentLinks.getState().reset()
+    useXanaduInstrumentLinks.getState().bindInstrument('thread_a', 'app_thermal_1', {
+      blockId: SAMPLE_BLOCK.blockId,
+      placementId: 'place_thermal',
+    })
+
+    const restore = installFakeTheorem({
+      ...BOOTSTRAP,
+      'GET /api/xanadu/v1/threads/:threadId/placements': () => ({
+        placements: [],
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/observations': () => ({
+        observations: [],
+      }),
+      'GET /api/xanadu/v1/blocks/:blockId/traces': () => ({ traces: [] }),
+      'POST /api/xanadu/v1/lineage/traverse': () => ({
+        seed: { resource: { kind: 'conversation', threadId: 'thread_a' } },
+        steps: [],
+        edges: [],
+        truncated: false,
+        snapshotMarker: '0',
+        nodesVisited: 0,
+        edgesVisited: 0,
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/roster': () => ({
+        threadId: 'thread_a',
+        participants: [],
+        activeFamilyCounts: {},
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/terminals': () => ({
+        terminals: [],
+      }),
+    })
+
+    function CrossPaneProbe() {
+      const surface = useXanaduSurface()
+      return (
+        <div
+          data-block-id={SAMPLE_BLOCK.blockId}
+          data-block-state="settled"
+          onMouseEnter={() => surface.setActiveTraceBlockId(SAMPLE_BLOCK.blockId)}
+        >
+          Thermal mass delays peak.
+        </div>
+      )
+    }
+
+    const qc = makeQueryClient()
+    const mounted = await render(
+      <div className="flex">
+        <QueryClientProvider client={qc}>
+          <XanaduThreadWorkspaceView
+            threadId="thread_a"
+            threadTitle="Alpha thread"
+            projectId="proj_1"
+            settledBlocks={[SAMPLE_BLOCK]}
+          >
+            <CrossPaneProbe />
+          </XanaduThreadWorkspaceView>
+        </QueryClientProvider>
+        <div data-xanadu-instrument-for={SAMPLE_BLOCK.blockId}>
+          Docked thermal instrument
+        </div>
+      </div>,
+    )
+
+    try {
+      const originEl = mounted.container.querySelector<HTMLElement>(
+        `[data-block-id="${SAMPLE_BLOCK.blockId}"][data-block-state="settled"]`,
+      )!
+      const dockedEl = mounted.container.querySelector<HTMLElement>(
+        `[data-xanadu-instrument-for="${SAMPLE_BLOCK.blockId}"]`,
+      )!
+      originEl.getBoundingClientRect = () => ({
+        left: 80,
+        top: 120,
+        right: 320,
+        bottom: 160,
+        width: 240,
+        height: 40,
+        x: 80,
+        y: 120,
+        toJSON: () => ({}),
+      })
+      dockedEl.getBoundingClientRect = () => ({
+        left: 640,
+        top: 100,
+        right: 1040,
+        bottom: 600,
+        width: 400,
+        height: 500,
+        x: 640,
+        y: 100,
+        toJSON: () => ({}),
+      })
+
+      await act(async () => {
+        originEl.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      })
+
+      const svg = await waitFor(() =>
+        document.querySelector<SVGSVGElement>(
+          'svg[data-slot="xanadu-trace-leader"][data-cross-pane="true"]',
+        ),
+      )
+      expect(svg.getAttribute('data-for-block')).toBe(SAMPLE_BLOCK.blockId)
+      expect(svg.getAttribute('class')).toContain('fixed')
+      expect(svg.querySelector('path')?.getAttribute('d')).toMatch(/^M.*C/)
+    } finally {
+      useXanaduInstrumentLinks.getState().reset()
+      await mounted.unmount()
+      restore()
+    }
+  })
+
+  test('renders addressable hypotheses, experiment ledger, epistemic warrant badges, and non-committal layout proposal chip (Xanadu 1.1 Amended)', async () => {
+    const acceptedProposals: string[] = []
+    const restore = installFakeTheorem({
+      ...BOOTSTRAP,
+      'GET /api/xanadu/v1/threads/:threadId/placements': () => ({
+        placements: [],
+      }),
+      'GET /api/xanadu/v1/blocks/:blockId/traces': () => ({ traces: [] }),
+      'POST /api/xanadu/v1/lineage/traverse': () => ({
+        seed: { resource: { kind: 'conversation', threadId: 'thread_x' } },
+        steps: [],
+        edges: [],
+        truncated: false,
+        snapshotMarker: '0',
+        nodesVisited: 0,
+        edgesVisited: 0,
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/roster': () => ({
+        threadId: 'thread_x',
+        participants: [],
+        activeFamilyCounts: {},
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/terminals': () => ({
+        terminals: [],
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/observations': () => ({
+        observations: [
+          {
+            observationId: 'obs_app',
+            threadId: 'thread_x',
+            source: {
+              resource: {
+                kind: 'graph-object',
+                objectId: 'app_thermal',
+                objectType: 'theorem.app',
+              },
+              revision: '2',
+            },
+            kind: 'finding_preserved',
+            stratum: 'computational_result',
+            warrant: 'app_reported',
+            summary: 'Diminishing lag returns beyond 260 mm concrete',
+            evidence: {
+              inputSnapshot: { wallMm: 300 },
+              units: { wallMm: 'mm' },
+              assumptions: ['1D Fourier harmonic model'],
+              hypothesisEvaluation: {
+                hypothesisId: 'xanhyp_linear',
+                stance: 'challenges',
+              },
+            },
+            delivery: 'context_only',
+            createdAtMs: 500,
+          },
+          {
+            observationId: 'obs_verified',
+            threadId: 'thread_x',
+            source: {
+              resource: {
+                kind: 'graph-object',
+                objectId: 'app_thermal',
+                objectType: 'theorem.app',
+              },
+              revision: '2',
+            },
+            kind: 'finding_preserved',
+            stratum: 'computational_result',
+            warrant: 'authoritative_execution',
+            summary: 'Server solver confirmed peak delay = 4.8 h',
+            delivery: 'context_only',
+            createdAtMs: 600,
+          },
+        ],
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/hypotheses': () => ({
+        hypotheses: [
+          {
+            hypothesisId: 'xanhyp_linear',
+            threadId: 'thread_x',
+            claim: 'Thermal mass delays indoor peak linearly with wall thickness',
+            status: 'challenged',
+            instrumentLocations: [
+              {
+                resource: {
+                  kind: 'graph-object',
+                  objectId: 'app_thermal',
+                  objectType: 'theorem.app',
+                },
+              },
+            ],
+            supportingFindingIds: ['obs_verified'],
+            challengingFindingIds: ['obs_app'],
+            revision: 2,
+          },
+        ],
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/experiments': () => ({
+        experiments: [
+          {
+            experimentId: 'exp_brick_240',
+            threadId: 'thread_x',
+            instrumentId: 'app_thermal',
+            label: 'Brick 240mm',
+            inputs: { wallMm: 240 },
+            outputs: { lagHours: 4.8 },
+            units: { wallMm: 'mm', lagHours: 'h' },
+            executorKind: 'deterministic_program',
+            createdAtMs: 400,
+          },
+        ],
+      }),
+    })
+
+    const qc = makeQueryClient()
+    const mounted = await render(
+      <QueryClientProvider client={qc}>
+        <XanaduThreadWorkspaceView
+          threadId="thread_x"
+          threadTitle="Thermal mass"
+          projectId="proj_1"
+          settledBlocks={[]}
+          layoutProposal={{
+            artifactId: 'art_thermal',
+            documentId: 'app_thermal',
+            title: 'Thermal Response Explorer',
+          }}
+          onAcceptLayoutProposal={(p) => acceptedProposals.push(p.artifactId)}
+        >
+          <div>Thread body</div>
+        </XanaduThreadWorkspaceView>
+      </QueryClientProvider>,
+    )
+
+    try {
+      const hypSection = await waitFor(() =>
+        mounted.container.querySelector('[data-slot="xanadu-hypotheses"]'),
+      )
+      const hypItem = hypSection.querySelector(
+        '[data-hypothesis-id="xanhyp_linear"][data-hypothesis-status="challenged"]',
+      )
+      expect(hypItem).not.toBeNull()
+      expect(hypItem!.textContent).toContain('1 instrument')
+      expect(hypItem!.textContent).toContain('1 supporting')
+      expect(hypItem!.textContent).toContain('1 challenging')
+
+      const expSection = await waitFor(() =>
+        mounted.container.querySelector('[data-slot="xanadu-experiments"]'),
+      )
+      expect(expSection.textContent).toContain('Experiments (1)')
+      expect(expSection.textContent).toContain('Brick 240mm')
+
+      // Epistemic warrant badges clearly distinguish App-reported from Verified run.
+      const appBadge = mounted.container.querySelector(
+        '[data-slot="xanadu-warrant-badge"][data-warrant="app_reported"]',
+      )
+      const verifiedBadge = mounted.container.querySelector(
+        '[data-slot="xanadu-warrant-badge"][data-warrant="authoritative_execution"]',
+      )
+      expect(appBadge?.textContent).toBe('App-reported')
+      expect(verifiedBadge?.textContent).toBe('Verified run')
+
+      // Non-committal layout proposal chip lets the user accept without hijacking layout.
+      const proposal = mounted.container.querySelector(
+        '[data-slot="xanadu-layout-proposal"]',
+      )
+      expect(proposal).not.toBeNull()
+      const acceptBtn = proposal!.querySelector<HTMLButtonElement>(
+        '[data-action="accept-layout-proposal"]',
+      )!
+      await act(async () => {
+        acceptBtn.click()
+      })
+      expect(acceptedProposals).toEqual(['art_thermal'])
+
+      // Opening a docked ArtifactPanel collapses the inline md:w-80 rail into a drawer toggle
+      // so the main conversation column is never double-squeezed alongside a Dockview split.
+      await act(async () => {
+        useArtifactView.getState().open('art_thermal')
+      })
+      const drawerToggle = await waitFor(() =>
+        mounted.container.querySelector<HTMLButtonElement>(
+          '[data-slot="xanadu-margin-drawer-toggle"]',
+        ),
+      )
+      expect(drawerToggle.getAttribute('aria-expanded')).toBe('false')
+      expect(
+        mounted.container.querySelector('[data-slot="xanadu-side-rail"]'),
+      ).toBeNull()
+
+      await act(async () => {
+        drawerToggle.click()
+      })
+      const overlayRail = await waitFor(() =>
+        mounted.container.querySelector<HTMLElement>(
+          '[data-slot="xanadu-side-rail"][data-rail-presentation="drawer"]',
+        ),
+      )
+      expect(overlayRail.className).toContain('absolute')
+      expect(drawerToggle.getAttribute('aria-expanded')).toBe('true')
+    } finally {
+      useArtifactView.getState().reset()
       await mounted.unmount()
       restore()
     }

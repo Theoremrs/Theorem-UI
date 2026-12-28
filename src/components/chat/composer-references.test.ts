@@ -2,7 +2,12 @@ import { afterEach, expect, test } from 'bun:test'
 import { act, createElement } from 'react'
 import { holdPick, newPick, pickReference, usePicks } from '@/lib/studio/picks'
 import { cleanup, click, render } from '../../../test/blocks/render'
-import { ComposerReferences, useComposerReferences } from './composer-references'
+import {
+  ComposerReferences,
+  referenceKey,
+  referenceLabel,
+  useComposerReferences,
+} from './composer-references'
 
 afterEach(() => {
   cleanup()
@@ -124,4 +129,18 @@ test('ComposerReferences tool buttons and PickNote input meet 44px coarse-pointe
   expect(
     container.querySelector('input[aria-label="Note on 1 Increment"]'),
   ).not.toBeNull()
+})
+
+test('conversation references produce a stable key and Conversation fallback label', () => {
+  const ref = {
+    location: {
+      resource: {
+        kind: 'conversation' as const,
+        threadId: 'thread-abc',
+      },
+    },
+  }
+  expect(referenceKey(ref)).toBe('conversation:thread-abc')
+  expect(referenceLabel(ref)).toBe('Conversation')
+  expect(referenceLabel({ ...ref, label: 'Prior chat' })).toBe('Prior chat')
 })

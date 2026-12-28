@@ -185,7 +185,7 @@ export function focusComposer(): boolean {
   return false
 }
 
-function referenceLabel({ label, location }: ComposerReference): string {
+export function referenceLabel({ label, location }: ComposerReference): string {
   if (label) return label
   const { resource } = location
   switch (resource.kind) {
@@ -196,6 +196,8 @@ function referenceLabel({ label, location }: ComposerReference): string {
       return 'Delegated work'
     case 'artifact':
       return 'Artifact'
+    case 'conversation':
+      return 'Conversation'
     case 'message':
       return 'Message'
     case 'run':

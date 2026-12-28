@@ -213,3 +213,38 @@ test('a selection of more records than a reference holds says how many it left o
   expect(said.selection.ids).toEqual(ids.slice(0, said.selection.ids.length))
   expect(said.view).toEqual({ viewId: 'view-1' })
 })
+
+test('selection with ids or non-empty state is recognized as meaningful context', async () => {
+  const store = await appDocumentFixture()
+  const app = new AppDocument('app-document', store.api, store.change)
+  const snapshot = await app.load()
+
+  const idsSelection = { text: '', ids: ['wall-a', 'wall-b'] }
+  const idsRef = appContextReference(snapshot, {
+    source: snapshot.html,
+    revision: snapshot.revision,
+    selection: idsSelection,
+  })
+  expect(idsRef.label).toBe(`${snapshot.title}: 2 selected`)
+  expect(JSON.parse(idsRef.excerpt!).selection).toEqual(idsSelection)
+
+  const stateSelection = {
+    text: '',
+    entityLabel: 'Concrete 240mm',
+    state: { wallThicknessMm: 240, material: 'concrete' },
+  }
+  const stateRef = appContextReference(snapshot, {
+    source: snapshot.html,
+    revision: snapshot.revision,
+    selection: stateSelection,
+  })
+  expect(stateRef.label).toBe(`${snapshot.title}: Concrete 240mm`)
+  expect(JSON.parse(stateRef.excerpt!).selection).toEqual(stateSelection)
+
+  const emptyStateRef = appContextReference(snapshot, {
+    source: snapshot.html,
+    revision: snapshot.revision,
+    selection: { text: '', ids: [], state: {} },
+  })
+  expect(emptyStateRef.excerpt).toBeUndefined()
+})

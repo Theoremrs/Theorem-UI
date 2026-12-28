@@ -2,10 +2,11 @@ import { act } from 'react'
 import type { ReactNode } from 'react'
 import * as esbuild from 'esbuild-wasm'
 import { APP_CONTROL, answerAppRequest } from '@/lib/blocks/app-operations'
-import { runningApps } from '@/lib/blocks/running-apps'
-import { call, serve } from '@/lib/blocks/sandbox/protocol'
+import { runningApps, trackRunningApp } from '@/lib/blocks/running-apps'
+import { call, rpcOver, serve } from '@/lib/blocks/sandbox/protocol'
 import type {
   DossierState,
+  FrameHandoffSnapshot,
   PageMethods,
   SandboxMethods,
 } from '@/lib/blocks/sandbox/protocol'
@@ -19,8 +20,12 @@ import {
 import type { AppendMessage, ThreadMessageLike } from '@assistant-ui/react'
 import type { TheoremContextReference } from '@theoremharness/sdk'
 import { AppDocument } from '@/lib/theorem/apps'
+import { useReciprocalControl } from '@/lib/blocks/reciprocal-control'
+import type { FrameConnection } from '@/lib/blocks/executor'
 import { useComposerReferences } from '@/components/chat/composer-references'
 import { DOSSIER_METADATA } from '@/lib/theorem/app-dossier'
+import { useXanaduDock } from '@/lib/theorem/xanadu-dock'
+import { installFakeTheorem } from '@/stories/fake-theorem'
 import { connectAppFrame } from '../../../test/blocks/app-frame'
 import { appDocumentFixture } from '../../../test/blocks/app-documents'
 import {
@@ -659,3 +664,130 @@ test('S17: with one App open twice, an operation reaches the view it names and n
     compile.mockRestore()
   }
 }, 30_000)
+
+test('DocumentAppView renders reciprocal control receipt with one-click Undo and standalone Start investigation button (Spec §1.1, §2.3)', async () => {
+  const happyPage = (
+    window as unknown as { happyDOM?: { setURL: (url: string) => void } }
+  ).happyDOM
+  const prevHref = window.location.href
+  happyPage?.setURL('http://localhost:3000/')
+  useReciprocalControl.getState().reset()
+  useXanaduDock.getState().reset()
+  const store = await appDocumentFixture()
+  const app = new AppDocument('app-reciprocal', store.api, store.change)
+
+  let restoredSnapshot: FrameHandoffSnapshot | undefined
+  const ch = new MessageChannel()
+  const hostRpc = rpcOver(ch.port1)
+  const frameRpc = rpcOver(ch.port2)
+  serve<SandboxMethods, 'frame.adopt_state'>(
+    frameRpc,
+    'frame.adopt_state',
+    ({ snapshot }) => {
+      restoredSnapshot = snapshot
+      return { adopted: true }
+    },
+  )
+  const tracked = trackRunningApp('app-reciprocal', 'Thermal model', {
+    connected: Promise.resolve(hostRpc),
+  } as unknown as FrameConnection)
+
+  const openedDiscussions: string[] = []
+  useXanaduDock.setState({
+    dock: {
+      openDiscussionBeside: (req) => openedDiscussions.push(req.discussionThreadId),
+      closeDiscussion: () => {},
+    },
+  })
+  const restoreHttp = installFakeTheorem({
+    'GET /api/chat/v1/bootstrap': () => ({
+      contract: 'theorem.chat/1',
+      tenantId: 't1',
+      principalId: 'alice',
+      csrfToken: 'csrf_test_token',
+      sessionId: 'sess_1',
+      capabilities: [],
+    }),
+    'POST /api/xanadu/v1/activities/from-resource': async (_p, request) => {
+      const body = (await request.json()) as {
+        originResource: { resource: { objectId: string } }
+      }
+      expect(body.originResource.resource.objectId).toBe('app-reciprocal')
+      return {
+        record: {
+          discussion: {
+            thread: {
+              threadId: 'thread_from_instrument',
+              title: 'Thermal model',
+              revision: 1,
+            },
+            branch: { branchId: 'b1' },
+            placements: [],
+            lineage: [],
+            parentThreadIds: [],
+          },
+          originResource: body.originResource,
+        },
+      }
+    },
+  })
+
+  try {
+    const { container } = await render(<DocumentAppView app={app} />)
+    await waitFor(() =>
+      container.querySelector('[data-action="start-investigation-from-resource"]'),
+    )
+
+    // Emit reciprocal control receipt from Theo
+    await act(async () => {
+      useReciprocalControl.getState().recordReceipt({
+        id: 'recip_test_1',
+        documentId: 'app-reciprocal',
+        viewId: tracked.viewId,
+        actorKind: 'agent',
+        actorLabel: 'Theo',
+        action: 'controls.set',
+        summary: 'Set Wall thickness to 260',
+        controlName: 'wallThicknessMm',
+        priorControlValue: 180,
+        priorSnapshot: {
+          schema: 'thermal/1',
+          stateGeneration: 2,
+          payload: { wallThicknessMm: 180 },
+        },
+        createdAtMs: Date.now(),
+      })
+    })
+
+    const receiptEl = await waitFor(() =>
+      container.querySelector('[data-slot="reciprocal-control-receipt"]'),
+    )
+    expect(receiptEl.textContent).toContain('Updated by Theo')
+    const undoBtn = receiptEl.querySelector<HTMLButtonElement>(
+      '[data-action="undo-reciprocal-control"]',
+    )!
+    await click(undoBtn)
+    await waitFor(
+      () =>
+        container.querySelector('[data-slot="reciprocal-control-receipt"]') ===
+        null,
+    )
+    expect(restoredSnapshot?.payload).toEqual({ wallThicknessMm: 180 })
+
+    // Standalone "Start investigation" calls /activities/from-resource and opens discussion beside
+    const startBtn = container.querySelector<HTMLButtonElement>(
+      '[data-action="start-investigation-from-resource"]',
+    )!
+    await click(startBtn)
+    await waitFor(() => openedDiscussions.length === 1)
+    expect(openedDiscussions).toEqual(['thread_from_instrument'])
+  } finally {
+    tracked.untrack()
+    restoreHttp()
+    useReciprocalControl.getState().reset()
+    useXanaduDock.getState().reset()
+    ch.port1.close()
+    ch.port2.close()
+    happyPage?.setURL(prevHref || 'about:blank')
+  }
+})

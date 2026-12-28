@@ -82,7 +82,8 @@ function revisionReference(
     selection?.text.slice(0, 60) ||
     (selection?.cellId && `cell ${selection.cellId}`) ||
     // `Table.tsx:21:13` is named by its file and line.
-    selection?.source?.replace(/:\d+$/, '')
+    selection?.source?.replace(/:\d+$/, '') ||
+    (selection?.ids?.length ? `${selection.ids.length} selected` : undefined)
   const naming = (excerpt?: Record<string, unknown>): TheoremContextReference => ({
     label: named ? `${label}: ${named}` : label,
     location: {

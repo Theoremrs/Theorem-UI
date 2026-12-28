@@ -151,6 +151,16 @@ export function cachedCsrfToken(): string | undefined {
   return latestCsrfToken
 }
 
+/** Clears the cached session bootstrap and CSRF token (on page leave or fake-server swap). */
+export function resetSessionBootstrap(): void {
+  bootstrapGeneration++
+  authoritativeBootstrap = undefined
+  // Nothing verified the owner of the session that is gone, so a failed read after this is nobody's.
+  hasVerifiedSessionOwner = false
+  bootstrapPromise = undefined
+  latestCsrfToken = undefined
+}
+
 /**
  * A page the browser leaves keeps no session. One it restores from the
  * back/forward cache may be signed in as someone else by then, and a send made
@@ -160,13 +170,7 @@ export function cachedCsrfToken(): string | undefined {
 function forgetSessionOnLeave() {
   if (forgetsOnLeave || typeof window === 'undefined') return
   forgetsOnLeave = true
-  window.addEventListener('pagehide', () => {
-    bootstrapGeneration++
-    authoritativeBootstrap = undefined
-    hasVerifiedSessionOwner = false
-    bootstrapPromise = undefined
-    latestCsrfToken = undefined
-  })
+  window.addEventListener('pagehide', resetSessionBootstrap)
 }
 
 /** Session bootstrap carries the CSRF token. It lives in server memory, so refresh on 403. */
@@ -211,26 +215,35 @@ export type MutationHeaders = {
   'Idempotency-Key': string
 }
 
+export class SessionOwnerChangedError extends Error {}
+
+export class StaleRequestError extends Error {}
+
 export type MutationGuard = {
   owner: Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>
   isCurrent: () => boolean
 }
 
-/** Runs one mutation with fresh CSRF and a stable idempotency key, re-bootstrapping once on 403. */
+/**
+ * Runs one mutation with fresh CSRF and a stable idempotency key, re-bootstrapping once on 403.
+ * A caller that must make a repeat of the same submission idempotent (a dialog that can be
+ * submitted again after a failure) passes the key it keeps for that submission.
+ */
 export async function mutate<T>(
   run: (headers: MutationHeaders) => Promise<T>,
   guard?: MutationGuard,
   verifiedSession?: Theorem.Bootstrap,
+  idempotencyKey?: string,
 ): Promise<T> {
-  const key = crypto.randomUUID()
+  const key = idempotencyKey ?? crypto.randomUUID()
   const checkCurrent = () => {
     if (guard && !guard.isCurrent())
-      throw new Error('The canvas request is no longer current.')
+      throw new StaleRequestError('The canvas request is no longer current.')
   }
   const checkSession = (session: Theorem.Bootstrap) => {
     checkCurrent()
     if ((guard || verifiedSession) && !isCurrentBootstrap(session))
-      throw new Error('The canvas request is no longer current.')
+      throw new StaleRequestError('The canvas request is no longer current.')
   }
   const dispatch = async (session: Theorem.Bootstrap) => {
     checkSession(session)
@@ -238,7 +251,7 @@ export async function mutate<T>(
       !guard.owner.tenantId || !guard.owner.principalId ||
       session.tenantId !== guard.owner.tenantId ||
       session.principalId !== guard.owner.principalId
-    )) throw new Error('The canvas account changed before the request could finish.')
+    )) throw new SessionOwnerChangedError('The canvas account changed before the request could finish.')
     return run({ 'X-CSRF-Token': session.csrfToken, 'Idempotency-Key': key })
   }
   checkCurrent()
@@ -258,7 +271,7 @@ export async function mutate<T>(
     checkSession(latest)
     if (!guard || latest.tenantId !== guard.owner.tenantId ||
         latest.principalId !== guard.owner.principalId) {
-      throw new Error('The canvas request is no longer current.')
+      throw new StaleRequestError('The canvas request is no longer current.')
     }
   }
   return result

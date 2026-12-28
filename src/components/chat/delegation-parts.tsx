@@ -10,7 +10,7 @@
 import type { DataMessagePartComponent } from '@assistant-ui/react'
 import { useTheme } from 'next-themes'
 import type { FC, ReactNode } from 'react'
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
 import {
   CollapsibleContent,
   CollapsibleRoot,
@@ -24,6 +24,7 @@ import { askAbout } from '@/components/chat/composer-references'
 import { useOpenChanges } from '@/components/ide/follow'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { VisibleText } from '@/components/ui/visible-text'
 import { useCodeThemes } from '@/lib/palette'
 import { withoutCode } from '@/lib/theorem/client'
 import {
@@ -47,6 +48,7 @@ import type {
   ReceiptCheck,
   ReviewVerdict,
 } from '@/lib/theorem/delegations'
+import { graphemeClusters, visibleText } from '@/lib/theorem/visible-text'
 import { cn } from '@/lib/utils'
 import { thingProps } from '@/lib/face/things'
 
@@ -737,30 +739,221 @@ const DelegationCard: DataMessagePartComponent = ({ data }) => {
 
 /* -------------------------------------------------------- review and intent */
 
+/** Files named before the rest are asked for, and the most ever listed. */
+const FILES_SHOWN = 3
+const FILES_LISTED = 50
+/** Drawn characters and unit budget kept from each end of a path too long to draw. */
+const PATH_END = 500
+const PATH_END_UNITS = PATH_END * 2
+/** UTF-16 slice inspected at each end when a path exceeds twice this bound. */
+const PATH_SLICE = PATH_END_UNITS * 2
+
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff
+const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff
+
+const sliceHead = (text: string, maxUnits: number): string => {
+  let end = maxUnits
+  if (
+    end > 0 &&
+    end < text.length &&
+    isHighSurrogate(text.charCodeAt(end - 1)) &&
+    isLowSurrogate(text.charCodeAt(end))
+  ) {
+    end -= 1
+  }
+  return text.slice(0, end)
+}
+
+const sliceTail = (text: string, maxUnits: number): string => {
+  let start = text.length - maxUnits
+  if (
+    start > 0 &&
+    start < text.length &&
+    isHighSurrogate(text.charCodeAt(start - 1)) &&
+    isLowSurrogate(text.charCodeAt(start))
+  ) {
+    start += 1
+  }
+  return text.slice(start)
+}
+
+/** Text on one line: a line break or tab in it is spelled out as well. */
+const oneLine = (text: string) =>
+  visibleText(text).replace(/[\n\t]/g, (char) =>
+    char === '\n' ? '⟨U+000A⟩' : '⟨U+0009⟩',
+  )
+
+const takePathEnd = (clusters: string[], fromEnd: boolean): string => {
+  const out: string[] = []
+  let count = 0
+  let units = 0
+  const step = fromEnd ? -1 : 1
+  for (
+    let i = fromEnd ? clusters.length - 1 : 0;
+    i >= 0 && i < clusters.length && count < PATH_END;
+    i += step
+  ) {
+    const cluster = clusters[i]!
+    const clusterUnits = oneLine(cluster).length
+    if (units + clusterUnits > PATH_END_UNITS) {
+      if (out.length === 0) {
+        const cps = Array.from(cluster)
+        const part: string[] = []
+        let partUnits = 0
+        for (
+          let j = fromEnd ? cps.length - 1 : 0;
+          j >= 0 && j < cps.length;
+          j += step
+        ) {
+          const cp = cps[j]!
+          const cpUnits = oneLine(cp).length
+          if (part.length > 0 && partUnits + cpUnits > PATH_END_UNITS) break
+          part.push(cp)
+          partUnits += cpUnits
+        }
+        if (fromEnd) part.reverse()
+        out.push(part.join(''))
+      }
+      break
+    }
+    out.push(cluster)
+    units += clusterUnits
+    count += 1
+  }
+  if (fromEnd) out.reverse()
+  return out.join('')
+}
+
+/** Cut in the middle between drawn characters within a per-end unit budget. */
+const readablePath = (path: string) => {
+  if (path.length <= PATH_SLICE * 2) {
+    const clusters = graphemeClusters(path)
+    if (clusters.length <= PATH_END * 2) {
+      const whole = oneLine(path)
+      if (whole.length <= PATH_END_UNITS * 2) return whole
+    }
+    return `${oneLine(takePathEnd(clusters, false))}…${oneLine(takePathEnd(clusters, true))}`
+  }
+  const head = graphemeClusters(sliceHead(path, PATH_SLICE))
+  if (head.length > 1) head.pop()
+  const tail = graphemeClusters(sliceTail(path, PATH_SLICE))
+  if (tail.length > 1) tail.shift()
+  return `${oneLine(takePathEnd(head, false))}…${oneLine(takePathEnd(tail, true))}`
+}
+
+/** The files kept without a commit, which tell like-named workers apart. */
+function KeptFiles({
+  paths,
+  workerLabel,
+  multipleWorkers,
+}: {
+  paths: string[]
+  workerLabel?: string
+  multipleWorkers: boolean
+}) {
+  const listId = useId()
+  const firstMoreRef = useRef<HTMLLIElement>(null)
+  const focusFirstMore = useRef(false)
+  const [open, setOpen] = useState(false)
+  const listed = paths.slice(0, FILES_LISTED)
+  const visible = open ? listed : listed.slice(0, FILES_SHOWN)
+  const hiddenCount = listed.length - FILES_SHOWN
+  const unlisted = paths.length - listed.length
+  const buttonText = open
+    ? 'Show fewer files'
+    : `Show ${hiddenCount} more ${hiddenCount === 1 ? 'file' : 'files'}`
+  const buttonAriaLabel =
+    multipleWorkers && workerLabel
+      ? `${buttonText} for ${workerLabel}`
+      : undefined
+
+  useEffect(() => {
+    if (open && focusFirstMore.current) {
+      focusFirstMore.current = false
+      firstMoreRef.current?.focus()
+    }
+  }, [open])
+
+  return (
+    <div className="mt-1 flex min-w-0 flex-col gap-1 text-xs">
+      <ul id={listId} className="flex list-disc flex-col gap-1 pl-4">
+        {visible.map((path, index) => (
+          <li
+            key={index}
+            ref={index === FILES_SHOWN ? firstMoreRef : undefined}
+            tabIndex={index === FILES_SHOWN ? -1 : undefined}
+            className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          >
+            {/* Wrapped, not cut off: the file name is at the end. */}
+            <code className="font-mono break-all">{readablePath(path)}</code>
+          </li>
+        ))}
+      </ul>
+      {hiddenCount > 0 && (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={listId}
+          aria-label={buttonAriaLabel}
+          className="self-start py-1 text-ink-muted underline underline-offset-2 hover:text-ink"
+          onClick={(event) => {
+            const next = !open
+            // Keyboard or screen-reader activation (detail === 0) moves focus
+            // to the first newly shown file so forward navigation reads it.
+            if (next && event.detail === 0) focusFirstMore.current = true
+            setOpen(next)
+          }}
+        >
+          {buttonText}
+        </button>
+      )}
+      {unlisted > 0 && (
+        <p className="text-ink-faint">{unlisted} more not listed.</p>
+      )}
+    </div>
+  )
+}
+
 const OUTCOME_LABELS = {
   accepted: 'Intent accepted',
   remains_open: 'Intent remains open',
   closed_incomplete: 'Closed incomplete',
 } as const
 
-const ReviewCard: DataMessagePartComponent = ({ data }) => {
+export const ReviewCard: DataMessagePartComponent = ({ data }) => {
   const review = readReview(data)
   if (!review) return null
   const troubledAdmissions = review.admissions.filter((a) =>
     troubled(a.admission),
   )
+  const notCommitted = review.notCommitted ?? []
+  const roleLabels = new Map<string, string>()
+  for (const verdict of review.verdicts) {
+    const label = verdict.roleLabel?.trim()
+    if (label) roleLabels.set(verdict.delegationId, oneLine(label))
+  }
   return (
     <CollapsibleRoot
       data-slot="theorem-review-card"
       className={cn(card, liveEnter)}
     >
-      <CollapsibleTrigger className="flex items-center gap-3 p-4 text-start">
+      <CollapsibleTrigger className="flex w-full items-center gap-3 p-4 text-start">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-raised text-ink-muted">
-          <Icon.Eye className="size-5" />
+          <Icon.Eye aria-hidden="true" className="size-5" />
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-sm font-medium">
-            {OUTCOME_LABELS[review.intentOutcome]}
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-medium">
+              {OUTCOME_LABELS[review.intentOutcome]}
+            </span>
+            {notCommitted.length > 0 && (
+              <span
+                data-slot="theorem-review-uncommitted-notice"
+                className="shrink-0 rounded-sm bg-ochre-container px-1.5 py-0.5 text-[11px] font-medium text-ochre-ink"
+              >
+                Changes kept on disk without a commit
+              </span>
+            )}
           </span>
           <span className="line-clamp-2 text-sm text-ink-muted">
             {review.summary}
@@ -788,6 +981,44 @@ const ReviewCard: DataMessagePartComponent = ({ data }) => {
                 </li>
               ))}
             </ul>
+          </Section>
+        )}
+        {notCommitted.length > 0 && (
+          <Section title="Not committed">
+            <ul className="flex flex-col gap-1.5 text-sm">
+              {notCommitted.map((entry, index) => {
+                const roleLabel = roleLabels.get(entry.delegationId)
+                return (
+                  <li
+                    key={`${entry.delegationId}:${index}`}
+                    className="leading-6 break-words"
+                  >
+                    {roleLabel && (
+                      <span className="font-medium">{roleLabel}: </span>
+                    )}
+                    <span className="whitespace-pre-wrap text-ink-muted">
+                      {/[^\t\n\r ]/.test(entry.reason) ? (
+                        <VisibleText text={entry.reason} />
+                      ) : (
+                        'No reason given.'
+                      )}
+                    </span>
+                    {entry.paths && (
+                      <KeptFiles
+                        paths={entry.paths}
+                        workerLabel={roleLabel}
+                        multipleWorkers={notCommitted.length > 1}
+                      />
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+            <p className="text-sm">
+              These changes are still in this run's working copy on the server,
+              but they are not in a commit. Commit them there, or ask whoever
+              runs the server to.
+            </p>
           </Section>
         )}
         {troubledAdmissions.length > 0 && (
