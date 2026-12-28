@@ -6,6 +6,7 @@ import { autoType, csvParse } from 'd3-dsv'
 import picomatch from 'picomatch'
 import { z } from 'zod'
 import type { AppCompute } from '@/lib/theorem/app-compute'
+import type { ReviewBridgeHost } from '@/lib/customize/review-bridge'
 import type { WorkspaceClient } from '@/lib/workspace/types'
 import type { Capabilities } from './declarations'
 import {
@@ -155,6 +156,8 @@ export interface BridgeHost {
   capability?: AppCapabilities
   /** Theorem's computations (theorem/app-compute.ts). Absent where no Theorem backend is reached. */
   compute?: AppCompute
+  /** Scoped read-only Review/SCM bridge for customized Review role variants. */
+  review?: ReviewBridgeHost
 }
 
 /**
@@ -382,6 +385,38 @@ const params = {
     // What is on the page by role and name. Longer than the limit is dropped,
     // not refused: the copy is still good.
     outline: z.string().optional(),
+  }),
+  reviewRead: z.object({
+    sourceKind: z.enum(['working', 'staged', 'branch', 'run']).optional(),
+    baseRef: z.string().max(200).optional(),
+    runId: z.string().max(200).optional(),
+  }),
+  reviewSelectFile: z.object({
+    path: z.string().min(1).max(1000),
+    line: z.number().int().positive().optional(),
+  }),
+  reviewOpenLine: z.object({
+    path: z.string().min(1).max(1000),
+    line: z.number().int().positive(),
+  }),
+  reviewInspectHistorical: z.object({
+    path: z.string().min(1).max(1000),
+    line: z.number().int().positive().optional(),
+    revision: z.string().max(200).optional(),
+  }),
+  reviewAttachReference: z.object({
+    requestId: z.string().min(1).max(200),
+    targetDraftId: z.string().min(1).max(200),
+    path: z.string().min(1).max(1000),
+    startLine: z.number().int().positive(),
+    endLine: z.number().int().positive(),
+    side: z.enum(['additions', 'deletions', 'file']),
+    snippet: z.string().max(16_384),
+    headOid: z.string().max(200).optional(),
+  }),
+  reviewForbidden: z.object({
+    action: z.string().min(1).max(120),
+    detail: z.record(z.string(), z.json()).optional(),
   }),
 }
 
@@ -730,6 +765,46 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
     return host.recording(params.trace.parse(raw))
   })
 
+  const reviewBridge = () => {
+    if (!host.review) {
+      throw new BridgeDenied('Scoped review capability is not granted to this module.')
+    }
+    return host.review
+  }
+  serve<PageMethods, 'review.refresh'>(rpc, 'review.refresh', async (raw) =>
+    reviewBridge().refresh(params.reviewRead.parse(raw ?? {})),
+  )
+  serve<PageMethods, 'review.showDiff'>(rpc, 'review.showDiff', async (raw) =>
+    reviewBridge().showDiff(params.reviewRead.parse(raw ?? {})),
+  )
+  serve<PageMethods, 'review.selectFile'>(rpc, 'review.selectFile', async (raw) =>
+    reviewBridge().selectFile(params.reviewSelectFile.parse(raw)),
+  )
+  serve<PageMethods, 'review.openLine'>(rpc, 'review.openLine', async (raw) =>
+    reviewBridge().openLine(params.reviewOpenLine.parse(raw)),
+  )
+  serve<PageMethods, 'review.inspectHistorical'>(
+    rpc,
+    'review.inspectHistorical',
+    async (raw) =>
+      reviewBridge().inspectHistorical(params.reviewInspectHistorical.parse(raw)),
+  )
+  serve<PageMethods, 'review.attachReference'>(
+    rpc,
+    'review.attachReference',
+    async (raw) =>
+      reviewBridge().attachReference(params.reviewAttachReference.parse(raw)),
+  )
+  serve<PageMethods, 'review.forbidden'>(rpc, 'review.forbidden', async (raw) => {
+    const { action, detail } = params.reviewForbidden.parse(raw)
+    if (host.review) return host.review.forbidden(action, detail)
+    return {
+      ok: false,
+      code: 'permission_denied',
+      message: `Guest module is not granted "${action}" capability (permission_denied).`,
+    }
+  })
+
   return () => {
     watching?.()
     for (const unsubscribe of subscriptions.values()) unsubscribe()
@@ -872,6 +947,26 @@ export function createAuthoritativeHost(
           return host.compute!.call(request)
         },
         output: (job, outputName) => host.compute!.output(job, outputName),
+      },
+    }),
+    ...(host.review && {
+      review: {
+        refresh: (readParams) => host.review!.refresh(readParams),
+        showDiff: (readParams) => host.review!.showDiff(readParams),
+        selectFile: (selParams) => host.review!.selectFile(selParams),
+        openLine: (openParams) => {
+          requireAuthority('review.openLine')
+          return host.review!.openLine(openParams)
+        },
+        inspectHistorical: (histParams) => {
+          requireAuthority('review.inspectHistorical')
+          return host.review!.inspectHistorical(histParams)
+        },
+        attachReference: (attachParams) => {
+          requireAuthority('review.attachReference')
+          return host.review!.attachReference(attachParams)
+        },
+        forbidden: (action, detail) => host.review!.forbidden(action, detail),
       },
     }),
     onSelection: (selection) => {

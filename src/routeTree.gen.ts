@@ -69,6 +69,7 @@ import { Route as ApiArtifactsV1SplatRouteImport } from './routes/api/artifacts/
 import { Route as ApiCapabilitiesV1SplatRouteImport } from './routes/api/capabilities/v1/$'
 import { Route as ApiChatV1SplatRouteImport } from './routes/api/chat/v1/$'
 import { Route as ApiComputeV1SplatRouteImport } from './routes/api/compute/v1/$'
+import { Route as ApiCustomizeV1SplatRouteImport } from './routes/api/customize/v1/$'
 import { Route as ApiDocumentsV2SplatRouteImport } from './routes/api/documents/v2/$'
 import { Route as ApiEnvironmentV1SplatRouteImport } from './routes/api/environment/v1/$'
 import { Route as ApiFilesV1SplatRouteImport } from './routes/api/files/v1/$'
@@ -413,6 +414,11 @@ const ApiComputeV1SplatRoute = ApiComputeV1SplatRouteImport.update({
   path: '/api/compute/v1/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiCustomizeV1SplatRoute = ApiCustomizeV1SplatRouteImport.update({
+  id: '/api/customize/v1/$',
+  path: '/api/customize/v1/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiDocumentsV2SplatRoute = ApiDocumentsV2SplatRouteImport.update({
   id: '/api/documents/v2/$',
   path: '/api/documents/v2/$',
@@ -711,6 +717,7 @@ export interface FileRoutesByFullPath {
   '/api/capabilities/v1/$': typeof ApiCapabilitiesV1SplatRoute
   '/api/chat/v1/$': typeof ApiChatV1SplatRoute
   '/api/compute/v1/$': typeof ApiComputeV1SplatRoute
+  '/api/customize/v1/$': typeof ApiCustomizeV1SplatRoute
   '/api/documents/v2/$': typeof ApiDocumentsV2SplatRoute
   '/api/environment/v1/$': typeof ApiEnvironmentV1SplatRoute
   '/api/files/v1/$': typeof ApiFilesV1SplatRoute
@@ -813,6 +820,7 @@ export interface FileRoutesByTo {
   '/api/capabilities/v1/$': typeof ApiCapabilitiesV1SplatRoute
   '/api/chat/v1/$': typeof ApiChatV1SplatRoute
   '/api/compute/v1/$': typeof ApiComputeV1SplatRoute
+  '/api/customize/v1/$': typeof ApiCustomizeV1SplatRoute
   '/api/documents/v2/$': typeof ApiDocumentsV2SplatRoute
   '/api/environment/v1/$': typeof ApiEnvironmentV1SplatRoute
   '/api/files/v1/$': typeof ApiFilesV1SplatRoute
@@ -918,6 +926,7 @@ export interface FileRoutesById {
   '/api/capabilities/v1/$': typeof ApiCapabilitiesV1SplatRoute
   '/api/chat/v1/$': typeof ApiChatV1SplatRoute
   '/api/compute/v1/$': typeof ApiComputeV1SplatRoute
+  '/api/customize/v1/$': typeof ApiCustomizeV1SplatRoute
   '/api/documents/v2/$': typeof ApiDocumentsV2SplatRoute
   '/api/environment/v1/$': typeof ApiEnvironmentV1SplatRoute
   '/api/files/v1/$': typeof ApiFilesV1SplatRoute
@@ -1023,6 +1032,7 @@ export interface FileRouteTypes {
     | '/api/capabilities/v1/$'
     | '/api/chat/v1/$'
     | '/api/compute/v1/$'
+    | '/api/customize/v1/$'
     | '/api/documents/v2/$'
     | '/api/environment/v1/$'
     | '/api/files/v1/$'
@@ -1125,6 +1135,7 @@ export interface FileRouteTypes {
     | '/api/capabilities/v1/$'
     | '/api/chat/v1/$'
     | '/api/compute/v1/$'
+    | '/api/customize/v1/$'
     | '/api/documents/v2/$'
     | '/api/environment/v1/$'
     | '/api/files/v1/$'
@@ -1229,6 +1240,7 @@ export interface FileRouteTypes {
     | '/api/capabilities/v1/$'
     | '/api/chat/v1/$'
     | '/api/compute/v1/$'
+    | '/api/customize/v1/$'
     | '/api/documents/v2/$'
     | '/api/environment/v1/$'
     | '/api/files/v1/$'
@@ -1306,6 +1318,7 @@ export interface RootRouteChildren {
   ApiCapabilitiesV1SplatRoute: typeof ApiCapabilitiesV1SplatRoute
   ApiChatV1SplatRoute: typeof ApiChatV1SplatRoute
   ApiComputeV1SplatRoute: typeof ApiComputeV1SplatRoute
+  ApiCustomizeV1SplatRoute: typeof ApiCustomizeV1SplatRoute
   ApiDocumentsV2SplatRoute: typeof ApiDocumentsV2SplatRoute
   ApiEnvironmentV1SplatRoute: typeof ApiEnvironmentV1SplatRoute
   ApiFilesV1SplatRoute: typeof ApiFilesV1SplatRoute
@@ -1771,6 +1784,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiComputeV1SplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/customize/v1/$': {
+      id: '/api/customize/v1/$'
+      path: '/api/customize/v1/$'
+      fullPath: '/api/customize/v1/$'
+      preLoaderRoute: typeof ApiCustomizeV1SplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/documents/v2/$': {
       id: '/api/documents/v2/$'
       path: '/api/documents/v2/$'
@@ -2198,6 +2218,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiCapabilitiesV1SplatRoute: ApiCapabilitiesV1SplatRoute,
   ApiChatV1SplatRoute: ApiChatV1SplatRoute,
   ApiComputeV1SplatRoute: ApiComputeV1SplatRoute,
+  ApiCustomizeV1SplatRoute: ApiCustomizeV1SplatRoute,
   ApiDocumentsV2SplatRoute: ApiDocumentsV2SplatRoute,
   ApiEnvironmentV1SplatRoute: ApiEnvironmentV1SplatRoute,
   ApiFilesV1SplatRoute: ApiFilesV1SplatRoute,

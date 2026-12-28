@@ -27,9 +27,12 @@ import type {
   DependencyClosure,
   ExtractedDefinition,
   ExtractedDependency,
+  ExtractedOperationBinding,
+  ExtractedSettingSpec,
   ObjectRef,
   PortDescriptor,
   Relationship,
+  SignalConnection,
 } from './types'
 
 /** Creates one object of a definition, as an act of the construction. */
@@ -63,6 +66,10 @@ export interface ExtractArgs {
   definition: DefinitionRef
   /** The objects it composes, in order: at least one, each named exactly. */
   members: ReadonlyArray<ObjectRef>
+  /** Optional member operations to expose on the extracted definition (`BS-012`). */
+  exportOperations?: ReadonlyArray<ExtractedOperationBinding>
+  /** Optional typed settings to preserve on the extracted definition (`BS-012`). */
+  settings?: ReadonlyArray<ExtractedSettingSpec>
 }
 
 /** Whether a call is the shape this act takes: the SDK fills the rest of it. */
@@ -222,6 +229,16 @@ export const extractSelection: SemanticOperation<ExtractArgs> = {
       members: {
         type: 'array',
         description: 'the objects it composes, in order',
+      },
+      exportOperations: {
+        type: 'array',
+        description:
+          'optional member operations exported on the extracted definition',
+      },
+      settings: {
+        type: 'array',
+        description:
+          'optional typed settings preserved on the extracted definition',
       },
     },
   },
@@ -470,6 +487,49 @@ function extracted(
       )
   }
   const inside = new Set(members.map((member) => member.id))
+  const interiorWires: Array<SignalConnection> = scene.connections
+    .filter(
+      (connection) =>
+        inside.has(connection.from.object.id) &&
+        inside.has(connection.to.object.id),
+    )
+    .map((connection) => structuredClone(connection))
+
+  const exportedOperations: Array<ExtractedOperationBinding> = []
+  const seenExportedNames = new Set<string>()
+  for (const binding of args.exportOperations ?? []) {
+    if (!inside.has(binding.memberId)) {
+      throw refuse(
+        'unknown-target',
+        `Cannot export operation "${binding.name}": member "${binding.memberId}" is not in the extracted selection.`,
+      )
+    }
+    if (seenExportedNames.has(binding.name)) {
+      throw refuse(
+        'duplicate-operation',
+        `Exported operation "${binding.name}" is declared more than once on ${args.definition.id}.`,
+      )
+    }
+    const memberObj = held.get(binding.memberId)!
+    const memberDef = definitions.get(memberObj.definition.id)
+    if (!memberDef || !memberDef.operations.includes(binding.memberOperation)) {
+      throw refuse(
+        'undeclared-operation',
+        `Member "${binding.memberId}" (${memberObj.definition.id}) does not declare operation "${binding.memberOperation}".`,
+      )
+    }
+    seenExportedNames.add(binding.name)
+    exportedOperations.push({
+      name: binding.name,
+      memberId: binding.memberId,
+      memberOperation: binding.memberOperation,
+    })
+  }
+
+  const settings = args.settings?.length
+    ? structuredClone(args.settings)
+    : undefined
+
   return {
     id: args.definition.id,
     version: args.definition.version,
@@ -487,6 +547,9 @@ function extracted(
     ports: boundaryPorts(inside, scene, held, definitions),
     dependencies: closureOf(members, definitions, args.definition.id),
     external: boundaries(inside, scene, held, definitions),
+    ...(exportedOperations.length > 0 && { operations: exportedOperations }),
+    ...(settings && { settings }),
+    ...(interiorWires.length > 0 && { interiorWires }),
     at: scene.revision,
   }
 }

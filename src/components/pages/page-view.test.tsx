@@ -15,6 +15,7 @@ import {
 import { pageText, parsePage } from '@/lib/modules/contract'
 import { pagesUnsaved, usePageDrafts } from '@/lib/modules/drafts'
 import { newPage } from '@/lib/modules/layout'
+import { builtin, registerBuiltin } from '@/lib/modules/registry'
 import { patchPage, savePage } from '@/lib/pages/api'
 import type { PageDocument } from '@/lib/modules/contract'
 import type { WorkspaceClient, WorkspaceEvent } from '@/lib/workspace/types'
@@ -553,5 +554,70 @@ test('a previewed version that does not open says so, a refused restore says why
   } finally {
     owner.restore()
     happyDom.setURL('about:blank')
+  }
+})
+
+// BS-019: a mode's required module is only given up for one that does its job.
+// Until then the change stays unsaved, and the mode keeps what it had.
+const viewPage = (module?: string): PageDocument => ({
+  ...newPage('Index mode'),
+  layout: {
+    root: { props: {} },
+    content: module ? [{ type: module, props: { id: 'view' } }] : [],
+  },
+})
+
+async function unsavedIndex(draft: PageDocument) {
+  const path = 'Modes/index.page.json'
+  const saved = viewPage('theorem.index.view')
+  const fake = fakeWorkspace({ [path]: pageText(saved) })
+  const { hash } = await fake.client.readText(path)
+  usePageDrafts.getState().keep(`mode:${fake.client.workspace.id}:index`, {
+    held: { hash, page: saved },
+    draft,
+  })
+  const { container } = await render(
+    <VaultModePage client={fake.client} mode="index" />,
+  )
+  await waitFor(() => container.textContent.includes('Unsaved changes'))
+  return { container, stored: () => parsePage(path, fake.text(path)!), saved }
+}
+
+test('a mode without its required module stays unsaved and says what it needs', async () => {
+  const { container, stored, saved } = await unsavedIndex(viewPage())
+  expect(container.textContent).toContain('Index mode needs Index view')
+  expect(button(container, 'Save')).toBeUndefined()
+  expect(button(container, 'Discard')).toBeDefined()
+  expect(pagesUnsaved()).toBe(true)
+  expect(stored()).toEqual(saved)
+})
+
+test('a module that takes and sends all the required one did can replace it', async () => {
+  const port = (name: string, kind: 'item' | 'json' | 'text' = 'item') => ({
+    name,
+    label: name,
+    type: kind,
+  })
+  const remove = registerBuiltin(
+    builtin({
+      id: 'acme.view',
+      label: 'Another view',
+      outputs: [port('selected')],
+      events: [port('opened')],
+      actions: [
+        port('select'),
+        port('deselect', 'json'),
+        port('openFields', 'text'),
+      ],
+      Component: () => <p>Another view</p>,
+    }),
+  )
+  try {
+    const { container, stored } = await unsavedIndex(viewPage('acme.view'))
+    act(() => button(container, 'Save')!.click())
+    await waitFor(() => !pagesUnsaved())
+    expect(stored()).toEqual(viewPage('acme.view'))
+  } finally {
+    remove()
   }
 })

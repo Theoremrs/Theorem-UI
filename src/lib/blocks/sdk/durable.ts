@@ -634,6 +634,29 @@ export async function reopenConstruction(given: {
       },
     }
   const snapshot = parsed as ConstructionSnapshot
+  // Derive any extracted definitions saved in the snapshot so instances of them
+  // reopen with their composed codecs without requiring callers to re-declare them.
+  if (snapshot.definitions && snapshot.definitions.length > 0) {
+    try {
+      const declaredHost = new Construction({
+        definitions: given.definitions,
+        source: given.source,
+        declare: snapshot.definitions,
+      })
+      for (const decl of snapshot.definitions) {
+        const composed = declaredHost.definition(decl.id)
+        if (composed && !definitions.has(decl.id)) {
+          definitions.set(decl.id, composed)
+        }
+      }
+    } catch (error) {
+      return {
+        status: 'refused',
+        at,
+        reason: refusalReason(error, 'unknown-definition'),
+      }
+    }
+  }
   const restore: Array<RestoredObject> = []
   const migrations: Array<{ object: string; from: string; to: string }> = []
   for (const object of snapshot.objects) {

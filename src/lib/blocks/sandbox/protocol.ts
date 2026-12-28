@@ -390,6 +390,44 @@ export interface PageMethods {
   'compute.call': { params: { request: Record<string, unknown> }; result: unknown }
   /** A computation's output by job and name: its bytes and media type. */
   'compute.output': { params: { job: string; name: string }; result: { bytes: Uint8Array; mediaType: string } }
+  /** Scoped read-only Review/SCM bridge methods for customized Review modules (v1-wire-contract §3.2). */
+  'review.refresh': {
+    params: { sourceKind?: 'working' | 'staged' | 'branch' | 'run'; baseRef?: string }
+    result: unknown
+  }
+  'review.showDiff': {
+    params: { sourceKind?: 'working' | 'staged' | 'branch' | 'run'; baseRef?: string; runId?: string }
+    result: unknown
+  }
+  'review.selectFile': {
+    params: { path: string; line?: number }
+    result: unknown
+  }
+  'review.openLine': {
+    params: { path: string; line: number }
+    result: unknown
+  }
+  'review.inspectHistorical': {
+    params: { path: string; line?: number; revision?: string }
+    result: unknown
+  }
+  'review.attachReference': {
+    params: {
+      requestId: string
+      targetDraftId: string
+      path: string
+      startLine: number
+      endLine: number
+      side: 'additions' | 'deletions' | 'file'
+      snippet: string
+      headOid?: string
+    }
+    result: unknown
+  }
+  'review.forbidden': {
+    params: { action: string; detail?: Record<string, unknown> }
+    result: unknown
+  }
 }
 
 /** A kept run as it is read back, from this or any other conversation or App. */

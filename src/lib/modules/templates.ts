@@ -220,10 +220,21 @@ export const BUILTIN_TEMPLATES: ReadonlyArray<PageTemplate> = [
   ...WORK_TEMPLATES,
 ]
 
-/** The modes that are pages: where each is kept, and what it starts as. */
+/**
+ * The modes that are pages: where each is kept, what it starts as, and the
+ * modules it does not save without (./required-roles).
+ */
 export const MODE_PAGES = {
-  index: { title: 'Index mode', template: INDEX_TEMPLATE },
-  code: { title: 'Code mode', template: CODE_TEMPLATE },
+  index: {
+    title: 'Index mode',
+    template: INDEX_TEMPLATE,
+    required: ['theorem.index.view'],
+  },
+  code: {
+    title: 'Code mode',
+    template: CODE_TEMPLATE,
+    required: ['theorem.conversation', 'theorem.code.review'],
+  },
 } as const
 export type PageMode = keyof typeof MODE_PAGES
 

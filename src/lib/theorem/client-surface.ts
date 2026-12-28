@@ -4,6 +4,8 @@
 // client_operation), so the page's surfaces are put together here.
 import { DISPLAYED_CAPABILITIES } from '@/lib/artifacts/capabilities/records'
 import { appTurnOptions } from '@/lib/blocks/app-operations'
+import { blockReuseTurnOptions } from '@/lib/blocks/reuse/operations'
+import { customizeTurnOptions } from '@/lib/customize/operations'
 import { faceTurnOptions } from '@/lib/face/operations'
 import { generativeTurnOptions } from '@/lib/generative/operations'
 import { kitTurnOptions } from '@/lib/kit/operations'
@@ -27,16 +29,25 @@ import { workbenchTurnOptions } from '@/lib/workbench/agent/operations'
  */
 export function clientSurfaceTurnOptions() {
   const kit = kitTurnOptions()
+  const customize = customizeTurnOptions()
+  const blockReuse = blockReuseTurnOptions()
+  const operations = [
+    ...('clientOperations' in kit ? kit.clientOperations : []),
+    ...appTurnOptions().clientOperations,
+    ...pythonTurnOptions().clientOperations,
+    ...machineTurnOptions().clientOperations,
+    ...faceTurnOptions().clientOperations,
+    ...workbenchTurnOptions().clientOperations,
+    ...generativeTurnOptions().clientOperations,
+    ...(customize.clientOperations ?? []),
+  ]
+  // Blocks are offered whenever there is room under the cap.
+  const reuse = blockReuse.clientOperations ?? []
   return {
-    clientOperations: [
-      ...('clientOperations' in kit ? kit.clientOperations : []),
-      ...appTurnOptions().clientOperations,
-      ...pythonTurnOptions().clientOperations,
-      ...machineTurnOptions().clientOperations,
-      ...faceTurnOptions().clientOperations,
-      ...workbenchTurnOptions().clientOperations,
-      ...generativeTurnOptions().clientOperations,
-    ],
+    clientOperations:
+      operations.length + reuse.length <= 20
+        ? [...operations, ...reuse]
+        : operations,
     clientSurface: {
       ...('clientSurface' in kit ? kit.clientSurface : { revision: 0 }),
       capabilities: [...DISPLAYED_CAPABILITIES],

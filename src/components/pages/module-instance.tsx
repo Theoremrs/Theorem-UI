@@ -33,6 +33,10 @@ import {
   usePageRuntime,
   useScope,
 } from './page-runtime'
+import {
+  RoleModuleHost,
+  isCustomizableRole,
+} from '@/components/customize/role-module-host'
 import { SandboxedModule } from './sandboxed-module'
 
 /** Renders saved content (a composite's) with the page's own components. */
@@ -166,6 +170,25 @@ function PlacedModule({
     (empty: boolean) => side?.empty(view.path, empty),
     [side, view.path],
   )
+  const renderImplementation = () => (
+    <ModuleBoundary label={title}>
+      {/* A composite's parts belong to it, not to the side around it. */}
+      <SideContext.Provider value={null}>
+        <EmptyReportContext.Provider value={report}>
+          {implementation.kind === 'builtin' && (
+            <implementation.Component {...view} />
+          )}
+          {implementation.kind === 'sandboxed-html' && (
+            <SandboxedModule definition={definition} view={view} />
+          )}
+          {implementation.kind === 'composite' && (
+            <CompositeModule definition={definition} view={view} />
+          )}
+        </EmptyReportContext.Provider>
+      </SideContext.Provider>
+    </ModuleBoundary>
+  )
+
   return (
     <InstanceProvider path={view.path}>
       {/* A person's pointer or key here starts this instance's next chain. */}
@@ -180,22 +203,15 @@ function PlacedModule({
           arranging={arranging}
           height={definition.category === 'Composite' ? undefined : 420}
         >
-          <ModuleBoundary label={title}>
-            {/* A composite's parts belong to it, not to the side around it. */}
-            <SideContext.Provider value={null}>
-              <EmptyReportContext.Provider value={report}>
-                {implementation.kind === 'builtin' && (
-                  <implementation.Component {...view} />
-                )}
-                {implementation.kind === 'sandboxed-html' && (
-                  <SandboxedModule definition={definition} view={view} />
-                )}
-                {implementation.kind === 'composite' && (
-                  <CompositeModule definition={definition} view={view} />
-                )}
-              </EmptyReportContext.Provider>
-            </SideContext.Provider>
-          </ModuleBoundary>
+          {isCustomizableRole(definition.id) ? (
+            <RoleModuleHost
+              definition={definition}
+              view={view}
+              renderStock={renderImplementation}
+            />
+          ) : (
+            renderImplementation()
+          )}
         </ModuleFrame>
       </div>
     </InstanceProvider>

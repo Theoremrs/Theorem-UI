@@ -11,7 +11,7 @@ import { Puck, Render } from '@puckeditor/core'
 import type { Data } from '@puckeditor/core'
 import '@puckeditor/core/no-external.css'
 import { Pin, PinOff } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -22,8 +22,13 @@ import type {
 } from '@/lib/modules/contract'
 import { validateConnections } from '@/lib/modules/connections'
 import { usePageDrafts } from '@/lib/modules/drafts'
-import { prepareLayout, restoreLayout } from '@/lib/modules/layout'
+import {
+  pageComponents,
+  prepareLayout,
+  restoreLayout,
+} from '@/lib/modules/layout'
 import { moduleById, useModuleCatalog } from '@/lib/modules/registry'
+import { removedRoles } from '@/lib/modules/required-roles'
 import {
   hasPageHistory,
   useInstalledModules,
@@ -50,6 +55,7 @@ import './builtins'
 import { ContentRendererContext } from './module-instance'
 import { PageHistory, RevisionPreviewBar } from './page-history'
 import { PageFileContext } from './page-route'
+import { useReleaseRemovedBlocks } from './reusable-block-release'
 import { PageRuntimeProvider, PageScopeProvider } from './page-runtime'
 import { PageSettingsProvider, withInstanceProps } from './page-settings'
 import type { WriteInstanceProps } from './page-settings'
@@ -309,6 +315,7 @@ function VersionPreview({
   title,
   dirty,
   restore,
+  refused,
   conflict,
   config,
   lookup,
@@ -322,6 +329,8 @@ function VersionPreview({
   title: string
   dirty: boolean
   restore: ReturnType<typeof useRestorePage>
+  /** Why this version cannot be the page, if it cannot. */
+  refused?: string
   /** The page changed in the vault since the revision on screen was read. */
   conflict: boolean
   config: ReturnType<typeof usePageConfig>
@@ -345,7 +354,7 @@ function VersionPreview({
             ? 'This version did not open, so it cannot be restored.'
             : dirty
               ? 'Save or discard your changes to this page first.'
-              : undefined
+              : refused
         }
         restoring={restore.isPending}
         failed={restore.error && !conflict ? restore.error.message : undefined}
@@ -418,6 +427,7 @@ function PageEditor({
   const catalog = useModuleCatalog()
   const config = usePageConfig()
 
+  useReleaseRemovedBlocks(loaded.path, held.page.layout)
   const shown = draft ?? held.page
   const dirty = !!draft && !samePage(draft, held.page)
   const newer =
@@ -438,6 +448,10 @@ function PageEditor({
     () => prepareLayout(shown.layout, lookup, (type) => LAYOUT_TYPES.has(type)),
     [shown.layout, lookup],
   )
+  // What a mode would lose that it cannot do without: the change stays unsaved.
+  const mode = kind.kind === 'mode' ? kind : undefined
+  const refusal = (next: PageDocument | undefined) =>
+    mode && next && refusedRoles(mode.mode, held.page, next, lookup)
   const problems = useMemo(
     () => (arranging ? validateConnections(shown.layout, lookup) : []),
     [arranging, shown.layout, lookup],
@@ -445,6 +459,20 @@ function PageEditor({
   // Arranging starts from the layout as it was when Arrange opened; Puck
   // keeps the working copy from there.
   const [start, setStart] = useState(prepared)
+
+  // Removing a module takes its Delete button, and the keyboard's place, with
+  // it; the arrangement takes the focus so the next key still lands on the page.
+  const canvas = useRef<HTMLElement>(null)
+  const placed = [...pageComponents(shown.layout)].length
+  const placedBefore = useRef(placed)
+  useEffect(() => {
+    if (
+      placed < placedBefore.current &&
+      document.activeElement === document.body
+    )
+      canvas.current?.focus()
+    placedBefore.current = placed
+  }, [placed])
 
   // Settled through the save's promise, not mutate's callbacks: those do not
   // run once the view is gone, and a page saved and left must not stay unsaved.
@@ -528,7 +556,6 @@ function PageEditor({
     lookup,
   )
 
-  const mode = kind.kind === 'mode' ? kind : undefined
   const header = (extra?: ReactNode) => (
     <PageHeader
       page={shown}
@@ -582,6 +609,7 @@ function PageEditor({
           newer={newer && !conflict}
           newerProblem={conflict ? undefined : newerProblem}
           problems={problems.length}
+          refused={dirty ? refusal(shown) : undefined}
           onSave={() => draft && commit(draft, held.hash, held.page)}
           onDiscard={() => {
             setDraft(null)
@@ -614,6 +642,7 @@ function PageEditor({
           title={shown.title}
           dirty={dirty}
           restore={restore}
+          refused={refusal(previewed.data?.page)}
           conflict={restoreConflict}
           config={config}
           lookup={lookup}
@@ -648,27 +677,34 @@ function PageEditor({
               setDraft((current) => ({ ...(current ?? held.page), layout }))
             }}
           >
-            <div className="flex h-full min-h-0 flex-col">
+            <div className="@container/arrange flex h-full min-h-0 flex-col">
               {header(<SaveAsModule client={client} />)}
-              <div className="flex min-h-0 flex-1">
-                <aside className="flex w-56 shrink-0 flex-col gap-3 overflow-y-auto border-e border-separator p-2 text-sm">
-                  <section>
+              {/* Too narrow for three columns, they stack and scroll as one, with
+                  the lists kept short so the page itself stays in view. */}
+              <div className="flex min-h-0 flex-1 flex-col overflow-y-auto @4xl/arrange:flex-row @4xl/arrange:overflow-visible">
+                <aside className="flex shrink-0 gap-3 border-b border-separator p-2 text-sm @4xl/arrange:w-56 @4xl/arrange:flex-col @4xl/arrange:overflow-y-auto @4xl/arrange:border-e @4xl/arrange:border-b-0">
+                  <section className="max-h-48 min-w-0 flex-1 overflow-y-auto @4xl/arrange:max-h-none @4xl/arrange:flex-none @4xl/arrange:overflow-visible">
                     <h2 className="px-1 pb-1 text-xs font-medium text-ink-muted">
                       Add
                     </h2>
                     <Puck.Components />
                   </section>
-                  <section>
+                  <section className="max-h-48 min-w-0 flex-1 overflow-y-auto @4xl/arrange:max-h-none @4xl/arrange:flex-none @4xl/arrange:overflow-visible">
                     <h2 className="px-1 pb-1 text-xs font-medium text-ink-muted">
                       On this page
                     </h2>
                     <Puck.Outline />
                   </section>
                 </aside>
-                <main className="min-w-0 flex-1 overflow-auto bg-sheet">
+                <main
+                  ref={canvas}
+                  tabIndex={-1}
+                  aria-label="Arrangement"
+                  className="min-h-80 min-w-0 shrink-0 bg-sheet outline-none @4xl/arrange:min-h-0 @4xl/arrange:flex-1 @4xl/arrange:shrink @4xl/arrange:overflow-auto focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50"
+                >
                   <Puck.Preview />
                 </main>
-                <aside className="w-72 shrink-0 overflow-y-auto border-s border-separator text-sm">
+                <aside className="shrink-0 border-t border-separator text-sm @4xl/arrange:w-72 @4xl/arrange:overflow-y-auto @4xl/arrange:border-s @4xl/arrange:border-t-0">
                   <Puck.Fields />
                 </aside>
               </div>
@@ -821,6 +857,21 @@ function PageHeader({
   )
 }
 
+/** Why `mode` cannot take `next` in place of `page`, or nothing if it can. */
+function refusedRoles(
+  mode: PageMode,
+  page: PageDocument,
+  next: PageDocument,
+  lookup: (type: string) => ReturnType<typeof moduleById>,
+): string | undefined {
+  const { title, required } = MODE_PAGES[mode]
+  const names = removedRoles(required, page.layout, next.layout, lookup).map(
+    (role) => lookup(role)?.label ?? role,
+  )
+  if (!names.length) return undefined
+  return `${title} needs ${names.join(' and ')}. Put ${names.length > 1 ? 'them' : 'it'} back, or add a module that does the same, to save.`
+}
+
 function SaveStatus({
   dirty,
   saving,
@@ -829,6 +880,7 @@ function SaveStatus({
   newer,
   newerProblem,
   problems,
+  refused,
   onSave,
   onDiscard,
   onKeepMine,
@@ -842,6 +894,8 @@ function SaveStatus({
   newer: boolean
   newerProblem?: string
   problems: number
+  /** Why the change cannot be saved as it is, if it cannot. */
+  refused?: string
   onSave: () => void
   onDiscard: () => void
   onKeepMine: () => void
@@ -865,7 +919,15 @@ function SaveStatus({
       </>
     )
   } else if (saving) message = 'Saving…'
-  else if (failed) {
+  else if (refused) {
+    message = `Unsaved changes. ${refused}`
+    tone = 'error'
+    actions = (
+      <Button variant="ghost" size="xs" onClick={onDiscard}>
+        Discard
+      </Button>
+    )
+  } else if (failed) {
     message = `It did not save: ${failed}`
     tone = 'error'
     actions = dirty && (

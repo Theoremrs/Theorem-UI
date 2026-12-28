@@ -11,6 +11,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 
+import { BlockExtractedOffer } from '@/components/blocks/reuse-placements-offer'
 import { SignInReturn } from '@/components/connections/sign-in-return'
 import { MotionRoot } from '@/components/motion'
 import { getDesktopHost, isDesktopDocument } from '@/lib/desktop/host'
@@ -100,6 +101,8 @@ function RootDocument({ children }: { children: ReactNode }) {
           {/* A sign-in the person was sent back from is finished on whatever page they return to. */}
           <SignInReturn />
           {children}
+          {/* A block just extracted offers its place on a page, wherever it was made. */}
+          <BlockExtractedOffer />
         </ThemeProvider>
         <Scripts />
       </body>
