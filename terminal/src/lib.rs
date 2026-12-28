@@ -2778,19 +2778,16 @@ fn tool_row_extra(
         _ => ("◌", p.accent, p.bright),
     };
     let lead = format!("{INDENT}{glyph} ");
-    let extra_cols: usize = extra.iter().map(|span| span.content.chars().count()).sum();
-    let used = lead.chars().count() + name.chars().count() + 2;
+    let width_of = |t: &str| unicode_width::UnicodeWidthStr::width(t);
+    let extra_cols: usize = extra
+        .iter()
+        .map(|span| width_of(span.content.as_ref()))
+        .sum();
+    let used = width_of(&lead) + width_of(name) + 2;
     let room = (width as usize).saturating_sub(used + extra_cols);
-    let mut summary: String = summary.replace('\n', " ");
-    if summary.chars().count() > room {
-        summary = summary
-            .chars()
-            .take(room.saturating_sub(1))
-            .collect::<String>()
-            + "…";
-    }
+    let summary = blocks::fit(&summary.replace('\n', " "), room);
     let from = used;
-    let to = used + summary.chars().count();
+    let to = used + width_of(&summary);
     let fill = (width as usize).saturating_sub(to + extra_cols);
     let mut spans = vec![
         Span::styled(lead, Style::new().fg(color)),
@@ -4889,6 +4886,95 @@ mod tests {
         );
         assert!(!transcript.contains("\\u{a}"), "{transcript}");
         assert!(!transcript.contains("\\u{9}"), "{transcript}");
+    }
+
+    #[test]
+    fn diff_row_path_cols_measures_display_width_for_wide_paths_and_emoji_names() {
+        let wait_raw = "src/日本語\u{2800}.rs";
+        let wait_spelled = "src/日本語\\u{2800}.rs";
+        let done_raw = "src/日本語.rs";
+        let state = serde_json::json!({
+            "messages": [
+                {
+                    "role": "assistant",
+                    "parts": [
+                        {
+                            "type": "tool",
+                            "id": "call-wide-done",
+                            "name": "edit\u{1f525}",
+                            "summary": "done",
+                            "status": "complete",
+                            "open": { "path": done_raw },
+                            "output": {
+                                "diff": [{ "k": "add", "t": [{ "t": "let a = 1;" }] }]
+                            }
+                        },
+                        {
+                            "type": "tool",
+                            "id": "call-wide-wait",
+                            "name": "edit\u{1f525}",
+                            "summary": "waiting",
+                            "status": "approval",
+                            "open": { "path": wait_raw, "start": 1 },
+                            "output": {
+                                "diff": [{ "k": "add", "t": [{ "t": "let b = 2;" }] }]
+                            }
+                        }
+                    ]
+                }
+            ],
+            "approval": {
+                "id": "ap-wide",
+                "tool": "edit\u{1f525}",
+                "summary": "Edit wide path",
+            },
+        })
+        .to_string();
+        let mut app = App::new(false);
+        let mut s = Session::new("t".into(), "T".into(), false);
+        s.set_state(&state).unwrap();
+        app.sessions.push(s);
+        let _ = drawer_frame(&mut app, 100, 24);
+
+        let session = &app.sessions[0];
+        let body = session.body;
+        // INDENT (2) + glyph (1) + space (1) + "edit🔥" (6 display cols) + "  " (2) = 12.
+        let expected_from = 12u16;
+        for (key, raw, drawn) in [
+            ("diff:call-wide-done", done_raw, done_raw),
+            ("diff:call-wide-wait", wait_raw, wait_spelled),
+        ] {
+            let block = session
+                .blocks
+                .iter()
+                .find(|b| b.key == key)
+                .expect("diff block");
+            let expected_width = unicode_width::UnicodeWidthStr::width(drawn) as u16;
+            let expected = (expected_from, expected_from + expected_width);
+            assert_eq!(block.path_cols, Some(expected), "{key}");
+            assert_eq!(block.open.as_ref().map(|o| o.path.as_str()), Some(raw));
+
+            // Clicking the last displayed column of the path hits the path and opens the file;
+            // one column past the end is outside the path.
+            let row = session.rows[block.line];
+            let y = body.y + (row - session.top) as u16;
+            let last_cell = Position::new(body.x + expected.1 - 1, y);
+            let past_cell = Position::new(body.x + expected.1, y);
+            assert_eq!(
+                session
+                    .block_at(last_cell)
+                    .map(|(b, on)| (b.key.as_str(), on)),
+                Some((key, true)),
+                "last col of {key}"
+            );
+            assert_eq!(
+                session
+                    .block_at(past_cell)
+                    .map(|(b, on)| (b.key.as_str(), on)),
+                Some((key, false)),
+                "past end of {key}"
+            );
+        }
     }
 
     #[test]

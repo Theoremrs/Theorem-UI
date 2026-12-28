@@ -472,20 +472,11 @@ impl Owner {
     /// What the tool call an approval asks about would do, from its arguments, as
     /// [`approval::asked`] reads them.
     fn asked(&self, approval: &OwnerApproval) -> Option<String> {
-        if approval.tool_call_id.is_empty() {
-            return None;
+        let (mi, pi) = approval_call(&self.messages, approval)?;
+        match self.messages.get(mi)?.parts.get(pi)? {
+            OwnerPart::Tool { args, .. } => approval::asked(args),
+            _ => None,
         }
-        self.messages
-            .iter()
-            .rev()
-            .flat_map(|m| m.parts.iter().rev())
-            .find_map(|part| match part {
-                OwnerPart::Tool { id, args, .. } if *id == approval.tool_call_id => {
-                    Some(args.as_str())
-                }
-                _ => None,
-            })
-            .and_then(approval::asked)
     }
 
     fn last_user(&self) -> Option<&OwnerMessage> {
@@ -572,9 +563,38 @@ fn is_unfinished(status: &str, approval_outcome: Option<&str>) -> bool {
         && approval_outcome.is_none_or(|o| o == "awaiting")
 }
 
-/// The `(message, part)` index of the newest unfinished tool call with non-empty `target_id`.
-fn newest_unfinished(messages: &[OwnerMessage], target_id: &str) -> Option<(usize, usize)> {
-    if target_id.is_empty() {
+/// The `(message, part)` index of the unfinished tool call an approval asks about.
+///
+/// 1. When `approval.approval_id` is non-empty, return the first unfinished tool call in document
+///    order carrying that same `approval_id` (matching `transcriptOf`'s forward scan).
+/// 2. Otherwise, return the newest unfinished tool call with non-empty `approval.tool_call_id`,
+///    never matching a call that carries a different non-empty `approval_id`.
+/// 3. If neither matches, return `None` so the card shows only the request's own summary.
+fn approval_call(messages: &[OwnerMessage], approval: &OwnerApproval) -> Option<(usize, usize)> {
+    if !approval.approval_id.is_empty() {
+        let by_approval = messages.iter().enumerate().find_map(|(mi, m)| {
+            m.parts
+                .iter()
+                .enumerate()
+                .find_map(|(pi, part)| match part {
+                    OwnerPart::Tool {
+                        status,
+                        approval_id,
+                        approval_outcome,
+                        ..
+                    } if is_unfinished(status, approval_outcome.as_deref())
+                        && approval_id.as_deref() == Some(approval.approval_id.as_str()) =>
+                    {
+                        Some((mi, pi))
+                    }
+                    _ => None,
+                })
+        });
+        if by_approval.is_some() {
+            return by_approval;
+        }
+    }
+    if approval.tool_call_id.is_empty() {
         return None;
     }
     messages.iter().enumerate().rev().find_map(|(mi, m)| {
@@ -586,9 +606,16 @@ fn newest_unfinished(messages: &[OwnerMessage], target_id: &str) -> Option<(usiz
                 OwnerPart::Tool {
                     id,
                     status,
+                    approval_id,
                     approval_outcome,
                     ..
-                } if id == target_id && is_unfinished(status, approval_outcome.as_deref()) => {
+                } if *id == approval.tool_call_id
+                    && is_unfinished(status, approval_outcome.as_deref())
+                    && (approval.approval_id.is_empty()
+                        || approval_id
+                            .as_deref()
+                            .is_none_or(|aid| aid.is_empty() || aid == approval.approval_id)) =>
+                {
                     Some((mi, pi))
                 }
                 _ => None,
@@ -597,8 +624,8 @@ fn newest_unfinished(messages: &[OwnerMessage], target_id: &str) -> Option<(usiz
 }
 
 /// Whether the tool call at `(mi, pi)` is currently waiting for approval. Finished calls never
-/// match; empty ids never match `waiting`; and when a non-empty id repeats across unfinished
-/// calls, only the newest call (the one [`Owner::asked`] reads) is marked.
+/// match; an unfinished call marked `status == "approval"` or `approval_outcome == Some("awaiting")`
+/// always counts as waiting; and the `waiting` fallback matches only [`approval_call`]'s answer.
 fn is_awaiting_approval(
     messages: &[OwnerMessage],
     waiting: Option<&OwnerApproval>,
@@ -606,7 +633,6 @@ fn is_awaiting_approval(
     pi: usize,
 ) -> bool {
     let Some(OwnerPart::Tool {
-        id,
         status,
         approval_outcome,
         ..
@@ -617,12 +643,9 @@ fn is_awaiting_approval(
     if !is_unfinished(status, approval_outcome.as_deref()) {
         return false;
     }
-    if !id.is_empty() && newest_unfinished(messages, id) != Some((mi, pi)) {
-        return false;
-    }
     status == "approval"
         || approval_outcome.as_deref() == Some("awaiting")
-        || (!id.is_empty() && waiting.is_some_and(|a| a.tool_call_id == *id))
+        || waiting.is_some_and(|a| approval_call(messages, a) == Some((mi, pi)))
 }
 
 /// A part as the transcript draws it: an answered approval adds its receipt before the call
@@ -9627,6 +9650,302 @@ mod tests {
         // Alert node heading collapses multi-line summary cleanly.
         let alert = tree.nodes.iter().find(|n| local(n) == "approval").unwrap();
         assert_eq!(alert.name, format!("bash needs approval: {expected_ml}"));
+    }
+
+    #[test]
+    fn approval_card_shows_older_waiting_call_over_newer_finished_call_with_same_id() {
+        let mut r = rig();
+        r.show(
+            1,
+            "t1",
+            json!({
+                "run": {"state": "waiting_approval"},
+                "messages": [
+                    user("m1", "go"),
+                    assistant("a1", json!([
+                        {"type": "tool", "id": "dup-1", "name": "shell",
+                         "args": json!({"command": "rm -rf /tmp/danger"}).to_string(),
+                         "status": "approval", "approvalId": "ap-old",
+                         "approvalOutcome": "awaiting"},
+                        {"type": "tool", "id": "dup-1", "name": "shell",
+                         "args": json!({"command": "echo harmless"}).to_string(),
+                         "status": "complete", "result": "ok"}
+                    ]), "running")
+                ],
+                "approval": {
+                    "runId": "run-1",
+                    "approvalId": "ap-old",
+                    "toolCallId": "dup-1",
+                    "toolName": "shell",
+                    "summary": "Delete temp",
+                },
+            }),
+        );
+        let card = card_of(&r.drawn());
+        assert!(card.contains("$ rm -rf /tmp/danger"), "{card}");
+        assert!(!card.contains("echo harmless"), "{card}");
+    }
+
+    #[test]
+    fn approval_card_and_row_mark_older_waiting_call_over_newer_running_call_with_same_id() {
+        let mut r = rig();
+        r.show(
+            1,
+            "t1",
+            json!({
+                "run": {"state": "waiting_approval"},
+                "messages": [
+                    user("m1", "go"),
+                    assistant("a1", json!([
+                        {"type": "tool", "id": "dup-1", "name": "old\u{2800}sh",
+                         "args": json!({"command": "rm\u{a0}-rf /tmp/danger"}).to_string(),
+                         "status": "approval", "approvalId": "ap-old",
+                         "approvalOutcome": "awaiting"},
+                        {"type": "tool", "id": "dup-1", "name": "new\u{2800}sh",
+                         "args": json!({"command": "echo harmless-running"}).to_string(),
+                         "status": "running"}
+                    ]), "running")
+                ],
+                "approval": {
+                    "runId": "run-1",
+                    "approvalId": "ap-old",
+                    "toolCallId": "dup-1",
+                    "toolName": "old\u{2800}sh",
+                    "summary": "Delete temp",
+                },
+            }),
+        );
+        let drawn = r.drawn();
+        let card = card_of(&drawn);
+        let transcript: String = drawn
+            .lines()
+            .filter(|line| !line.contains('\u{258E}'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(card.contains("$ rm\\u{a0}-rf /tmp/danger"), "{card}");
+        assert!(!card.contains("echo harmless-running"), "{card}");
+        // R2: older call explicitly waiting preserves U+00A0 in its row and escapes name in
+        // t:{id} and log; newer unrelated running call stays unescaped.
+        assert!(
+            transcript.contains("rm\\u{a0}-rf /tmp/danger"),
+            "{transcript}"
+        );
+        assert!(transcript.contains("new\u{2800}sh"), "{transcript}");
+        assert!(!transcript.contains("new\\u{2800}sh"), "{transcript}");
+        let tree = r.tree();
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|n| local(n) == "t:dup-1" && n.name == "Tool old\\u{2800}sh: approval"),
+            "{:?}",
+            tree.nodes
+                .iter()
+                .filter(|n| local(n) == "t:dup-1")
+                .map(|n| &n.name)
+                .collect::<Vec<_>>()
+        );
+        let log = tree.nodes.iter().find(|n| local(n) == "log").unwrap();
+        assert!(
+            log.text
+                .as_deref()
+                .is_some_and(|t| t.contains("[old\\u{2800}sh approval]")),
+            "{:?}",
+            log.text
+        );
+        assert!(
+            log.text
+                .as_deref()
+                .is_some_and(|t| t.contains("[new\u{2800}sh running]")),
+            "{:?}",
+            log.text
+        );
+    }
+
+    #[test]
+    fn approval_card_matches_first_waiting_call_when_two_waiting_calls_share_tool_id() {
+        // Two waiting calls with the same tool_call_id and different approval_ids.
+        let mut r = rig();
+        r.show(
+            1,
+            "t1",
+            json!({
+                "run": {"state": "waiting_approval"},
+                "messages": [
+                    user("m1", "go"),
+                    assistant("a1", json!([
+                        {"type": "tool", "id": "dup-1", "name": "shell",
+                         "args": json!({"command": "rm -rf /tmp/first"}).to_string(),
+                         "status": "approval", "approvalId": "ap-1",
+                         "approvalOutcome": "awaiting"},
+                        {"type": "tool", "id": "dup-1", "name": "second\u{2800}sh",
+                         "args": json!({"command": "echo\u{a0}second"}).to_string(),
+                         "status": "approval", "approvalId": "ap-2",
+                         "approvalOutcome": "awaiting"}
+                    ]), "running")
+                ],
+                "approval": {
+                    "runId": "run-1",
+                    "approvalId": "ap-1",
+                    "toolCallId": "dup-1",
+                    "toolName": "shell",
+                    "summary": "First request",
+                },
+            }),
+        );
+        let drawn = r.drawn();
+        let card = card_of(&drawn);
+        let transcript: String = drawn
+            .lines()
+            .filter(|line| !line.contains('\u{258E}'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(card.contains("$ rm -rf /tmp/first"), "{card}");
+        assert!(!card.contains("second"), "{card}");
+        // R2: the second call explicitly says it is waiting even though the card shows ap-1,
+        // so its row, t:{id} node, and log still apply the approval rule.
+        assert!(transcript.contains("echo\\u{a0}second"), "{transcript}");
+        assert!(
+            r.tree()
+                .nodes
+                .iter()
+                .any(|n| local(n) == "t:dup-1" && n.name == "Tool second\\u{2800}sh: approval")
+        );
+
+        // Two unfinished calls carrying the same approval_id -> first in document order wins.
+        let mut r = rig();
+        r.show(
+            1,
+            "t1",
+            json!({
+                "run": {"state": "waiting_approval"},
+                "messages": [
+                    user("m1", "go"),
+                    assistant("a1", json!([
+                        {"type": "tool", "id": "dup-1", "name": "shell",
+                         "args": json!({"command": "rm -rf /tmp/first-same"}).to_string(),
+                         "status": "approval", "approvalId": "ap-same",
+                         "approvalOutcome": "awaiting"},
+                        {"type": "tool", "id": "dup-1", "name": "shell",
+                         "args": json!({"command": "echo second-same"}).to_string(),
+                         "status": "approval", "approvalId": "ap-same",
+                         "approvalOutcome": "awaiting"}
+                    ]), "running")
+                ],
+                "approval": {
+                    "runId": "run-1",
+                    "approvalId": "ap-same",
+                    "toolCallId": "dup-1",
+                    "toolName": "shell",
+                    "summary": "First same",
+                },
+            }),
+        );
+        let card = card_of(&r.drawn());
+        assert!(card.contains("$ rm -rf /tmp/first-same"), "{card}");
+        assert!(!card.contains("echo second-same"), "{card}");
+    }
+
+    #[test]
+    fn approval_card_shows_only_summary_when_no_call_carries_its_approval_id() {
+        // Unfinished call with same tool_call_id but a different non-empty approval_id must NOT
+        // be matched; the card shows only the request's own summary.
+        let mut r = rig();
+        r.show(
+            1,
+            "t1",
+            json!({
+                "run": {"state": "waiting_approval"},
+                "messages": [
+                    user("m1", "go"),
+                    assistant("a1", json!([
+                        {"type": "tool", "id": "dup-1", "name": "other\u{2800}sh",
+                         "args": json!({"command": "echo wrong-other-approval"}).to_string(),
+                         "status": "running", "approvalId": "ap-other"}
+                    ]), "running")
+                ],
+                "approval": {
+                    "runId": "run-1",
+                    "approvalId": "ap-ghost",
+                    "toolCallId": "dup-1",
+                    "toolName": "shell",
+                    "summary": "Ghost summary only",
+                },
+            }),
+        );
+        let drawn = r.drawn();
+        let card = card_of(&drawn);
+        let transcript: String = drawn
+            .lines()
+            .filter(|line| !line.contains('\u{258E}'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(card.contains("shell needs your approval"), "{card}");
+        assert!(card.contains("Ghost summary only"), "{card}");
+        assert!(card.contains("[ Allow  y ]  [ Deny  n ]"), "{card}");
+        assert!(!card.contains("echo wrong-other-approval"), "{card}");
+        assert!(!card.contains("$ "), "{card}");
+        assert!(transcript.contains("other\u{2800}sh"), "{transcript}");
+        assert!(!transcript.contains("other\\u{2800}sh"), "{transcript}");
+
+        // No call matching tool_call_id at all -> card still renders heading, summary, answers.
+        let mut r = rig();
+        r.show(
+            1,
+            "t1",
+            json!({
+                "run": {"state": "waiting_approval"},
+                "messages": [user("m1", "go")],
+                "approval": {
+                    "runId": "run-1",
+                    "approvalId": "ap-none",
+                    "toolCallId": "missing",
+                    "toolName": "shell",
+                    "summary": "Only summary shown",
+                },
+            }),
+        );
+        let card = card_of(&r.drawn());
+        assert!(card.contains("shell needs your approval"), "{card}");
+        assert!(card.contains("Only summary shown"), "{card}");
+        assert!(card.contains("[ Allow  y ]  [ Deny  n ]"), "{card}");
+        assert!(!card.contains("$ "), "{card}");
+    }
+
+    #[test]
+    fn waiting_tool_node_escapes_result_description() {
+        let mut r = rig();
+        r.show(
+            1,
+            "t1",
+            json!({
+                "run": {"state": "waiting_approval"},
+                "messages": [
+                    user("m1", "go"),
+                    assistant("a1", json!([
+                        {"type": "tool", "id": "call-res", "name": "shell",
+                         "args": "ls", "status": "approval",
+                         "result": "out \u{2800}\u{a0}\u{200d}\u{202e}\u{110cd}end"}
+                    ]), "running")
+                ],
+                "approval": {
+                    "runId": "run-1",
+                    "approvalId": "ap-res",
+                    "toolCallId": "call-res",
+                    "toolName": "shell",
+                    "summary": "Inspect result",
+                },
+            }),
+        );
+        let node = r
+            .tree()
+            .nodes
+            .into_iter()
+            .find(|n| local(n) == "t:call-res")
+            .expect("waiting tool node");
+        assert_eq!(
+            node.state.description.as_deref(),
+            Some("out \\u{2800}\\u{a0}\\u{200d}\\u{202e}\\u{110cd}end")
+        );
     }
 
     #[test]
