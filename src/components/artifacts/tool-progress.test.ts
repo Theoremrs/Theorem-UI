@@ -1119,3 +1119,27 @@ test('an extra call can only reuse a slot from its own numbered step', () => {
   ]
   expect([stateAt(msg, 0), stateAt(msg, 3)]).toEqual(['settled', 'refused'])
 })
+
+test('known slots take waiting drafts out of order and remove only their own entry', () => {
+  const drafts = [patchOf({ partId: 'lake' }), patchOf({ partId: 'map' })]
+  const map = patchCall('b', {
+    progressPartId: 'map',
+    result: { saved: false },
+  })
+  for (const progressPartId of ['lake', undefined]) {
+    const lake = patchCall('a', { progressPartId, result: { saved: true } })
+    const msg = [...drafts, map, lake, artifact('doc')]
+    expect([stateAt(msg, 0), stateAt(msg, 1)]).toEqual(['settled', 'refused'])
+  }
+})
+
+test('a missing slot cannot consume a waiting draft or reuse an earlier step', () => {
+  const msg = [
+    patchOf({ partId: 'lake', step: 1 }),
+    patchCall('a', { result: { saved: true } }),
+    artifact('doc'),
+    patchOf({ partId: 'map', step: 2 }),
+    patchCall('b', { progressPartId: 'lake', result: { saved: false } }),
+  ]
+  expect([stateAt(msg, 0), stateAt(msg, 3)]).toEqual(['settled', 'unsaved'])
+})

@@ -242,8 +242,8 @@ export function useStaleCalls(
 }
 
 /**
- * Named drafts claim their calls first. The remaining calls answer finished
- * unnamed drafts of the same tool in order. An extra call can reuse a part.
+ * An explicit progress slot takes precedence. Named drafts claim their calls.
+ * Otherwise answer finished drafts in order and reuse only a lone draft.
  */
 function directCalls(
   content: ReadonlyArray<ContentPart>,
@@ -253,15 +253,13 @@ function directCalls(
   const owners = new Map<number, { index: number; revisionOnly?: boolean }>()
   const unfinished: number[] = []
   const reserved = new Map<string, number[]>()
-  const waiting: Array<{ index: number; partId: string }> = []
-  const answered: Array<{ index: number; partId: string }> = []
+  const slots: Array<{ index: number; partId: string; answered: boolean }> = []
   let step = 0
   for (const [at, part] of content.entries()) {
     const draft = progressOf(part)
     if (draft?.toolName === toolName) {
       if (step && draft.step > step) {
-        answered.length = 0
-        waiting.length = 0
+        slots.length = 0
         unfinished.length = 0
       }
       step = Math.max(step, draft.step)
@@ -271,9 +269,22 @@ function directCalls(
         reserved.set(draft.callId, queue)
       } else if (!draft.streaming && draft.status !== 'incomplete') {
         // Older history marks finished arguments with streaming: false alone.
-        waiting.push({ index: at, partId: draft.partId })
+        slots.push({ index: at, partId: draft.partId, answered: false })
       } else unfinished.push(at)
     } else if (part.type === 'tool-call' && part.toolName === toolName) {
+      // A retry can arrive alongside a new draft. Its slot wins even if
+      // that draft has already answered. Never borrow a missing slot.
+      if (part.progressPartId !== undefined) {
+        const matching = slots.filter(
+          (slot) => slot.partId === part.progressPartId,
+        )
+        if (matching.length === 1) {
+          const slot = matching[0]!
+          slot.answered = true
+          owners.set(at, { index: slot.index })
+        }
+        continue
+      }
       const id = callIdentity(part)
       const queue = id && reserved.get(id)
       if (queue) {
@@ -281,18 +292,13 @@ function directCalls(
         if (owner !== undefined) owners.set(at, { index: owner })
         continue
       }
-      const next = waiting.shift()
-      if (next !== undefined) {
-        answered.push(next)
+      const next =
+        slots.find((slot) => !slot.answered) ??
+        (slots.length === 1 ? slots[0] : undefined)
+      if (next) {
+        next.answered = true
         owners.set(at, { index: next.index })
-      } else if (answered.length) {
-        // Repeated progress occupies its original position. Without a
-        // surviving slot we can only identify a single possible retry.
-        const possible = part.progressPartId
-          ? answered.filter((slot) => slot.partId === part.progressPartId)
-          : answered
-        if (possible.length === 1) owners.set(at, { index: possible[0]!.index })
-      } else if (unfinished.length === 1) {
+      } else if (!slots.length && unfinished.length === 1) {
         // History can lose the final streaming update. A revision can still
         // identify a lone draft, but a call result alone cannot settle it.
         owners.set(at, { index: unfinished[0]!, revisionOnly: true })

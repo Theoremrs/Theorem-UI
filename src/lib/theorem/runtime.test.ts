@@ -20,6 +20,9 @@ import type { ChatModelRunOptions, ChatModelRunResult } from '@assistant-ui/reac
 import { act, createElement, useEffect, useState } from 'react'
 import { cleanup, render, waitFor } from '../../../test/workspace'
 import { ComposerSavedSend } from '@/components/chat/composer-saved-send'
+import { progressParts, progressState, recordStale } from '@/components/artifacts/tool-progress'
+import type { ContentPart, ProgressState } from '@/components/artifacts/tool-progress'
+import { toHistoryMessages } from './message-history'
 import { usePlanning, useWebSearch } from '@/components/chat/composer-tools'
 import { usePendingStyle } from './response-styles'
 import {
@@ -1125,6 +1128,100 @@ test('live and tailed retries keep the repeated progress slot', async () => {
     }))
   }
 })
+
+for (const accepted of [false, true]) {
+  test(`a retry alongside a new patch keeps its slot through history, live and reconnect (accepted=${accepted})`, async () => {
+    const slot = (callIndex: number) => ({
+      type: 'tool_progress',
+      toolName: 'patch_app',
+      partId: 'p' + callIndex,
+      callIndex,
+      documentId: callIndex ? 'Map' : 'Lake',
+      streaming: false,
+    })
+    const patch = (id: string, documentId: string, saved: boolean) => [
+      {
+        type: 'tool_call',
+        toolName: 'patch_app',
+        partId: 'start' + id,
+        toolCallId: id,
+      },
+      {
+        type: 'tool_result',
+        toolName: 'patch_app',
+        partId: 'end' + id,
+        toolCallId: id,
+        safeOutput: { saved },
+        status: saved ? 'complete' : 'failed',
+      },
+      ...(saved
+        ? [
+            {
+              type: 'artifact',
+              partId: 'app' + id,
+              artifactId: documentId,
+              revision: '1',
+              kind: 'app',
+              payload: { title: documentId, documentId },
+            },
+          ]
+        : []),
+    ]
+    const parts = [
+      slot(0),
+      ...patch('first', 'Lake', !accepted),
+      slot(0),
+      slot(1),
+      ...patch('retry', 'Lake', accepted),
+      ...patch('new', 'Map', true),
+    ]
+    const stream = [
+      ...parts.map((part, i) => ({
+        seq: i + 1,
+        sourceEventType: 'CHAT.MESSAGE.PART',
+        payload: { part },
+      })),
+      { seq: parts.length + 1, sourceEventType: 'RUN.CLOSED', payload: {} },
+    ]
+      .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+      .join('')
+    const [history] = toHistoryMessages([
+      {
+        schema: 'theorem.chat.message.v1',
+        messageId: 'm',
+        tenantId: 't',
+        threadId: 'thread',
+        originBranchId: 'branch',
+        role: 'assistant',
+        createdAtMs: 0,
+        parts: parts.map((payload) => ({
+          type: payload.type,
+          partId: payload.partId,
+          payload,
+        })),
+      },
+    ])
+    const projections: unknown[] = [history?.content]
+    runEvents.push(stream, stream)
+    for (const run of [
+      runTurn(`thread-${crypto.randomUUID()}`, options('Retry')),
+      tailRun('run-retry', new AbortController().signal),
+    ]) {
+      let last: ChatModelRunResult | undefined
+      for await (const step of run) if (step.content) last = step
+      projections.push(last?.content)
+    }
+    const states = projections.map((reply) => {
+      const content = reply as ReadonlyArray<ContentPart>
+      const stale = recordStale(new Map(), content)
+      return progressParts(content).map(({ progress, index }) =>
+        progressState(content, progress, index, false, stale),
+      )
+    })
+    const expected: ProgressState[] = [accepted ? 'settled' : 'refused', 'settled']
+    expect(states).toEqual([expected, expected, expected])
+  })
+}
 
 test('existing New Chat rows get meaningful projected titles without revision writes', async () => {
   titleThreads.set('title-old', {
