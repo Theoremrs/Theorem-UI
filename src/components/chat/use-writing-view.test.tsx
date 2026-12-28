@@ -2,7 +2,7 @@
 // the real useWritingView over an assistant-ui external-store runtime, with a ResizeObserver
 // the test drives by hand so the observer's lifetime and what it reports can be counted.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { act, useEffect, useRef, useState } from 'react'
+import { act, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   AssistantRuntimeProvider,
   useAui,
@@ -33,7 +33,7 @@ class FakeResizeObserver {
     FakeResizeObserver.live.delete(this)
   }
   fire() {
-    this.callback([], this as unknown as ResizeObserver)
+    this.callback([], this)
   }
 }
 
@@ -41,7 +41,7 @@ const NativeResizeObserver = globalThis.ResizeObserver
 beforeEach(() => {
   FakeResizeObserver.created = 0
   FakeResizeObserver.live.clear()
-  globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver
+  globalThis.ResizeObserver = FakeResizeObserver
 })
 afterEach(async () => {
   globalThis.ResizeObserver = NativeResizeObserver
@@ -62,19 +62,25 @@ function block(lines: number) {
   return element
 }
 
-let composer: ReturnType<typeof useAui>['composer']
-let writing: ReturnType<typeof useWritingView>
-let swap: (editorKey: string) => void
+/** What the mounted probe last rendered, for the test to read. */
+const live: {
+  composer?: ReturnType<typeof useAui>['composer']
+  writing?: ReturnType<typeof useWritingView>
+  swap?: (editorKey: string) => void
+} = {}
 
 function Probe() {
   const aui = useAui()
   const shellRef = useRef<HTMLDivElement>(null)
   const trackRef = useRef<HTMLDivElement>(null)
   const [key, setKey] = useState('a')
-  swap = setKey
-  writing = useWritingView({ shellRef, trackRef, lineBudget: 6 })
+  const writing = useWritingView({ shellRef, trackRef, lineBudget: 6 })
+  useLayoutEffect(() => {
+    live.swap = setKey
+    live.writing = writing
+  }, [writing])
   useEffect(() => {
-    composer = aui.composer
+    live.composer = aui.composer
   }, [aui])
   return (
     <div ref={shellRef}>
@@ -124,11 +130,11 @@ test('typing does not rebuild the observer or read block heights', async () => {
   const created = FakeResizeObserver.created
   expect(FakeResizeObserver.live.size).toBe(1)
   // The first character leaves the empty state, which is one real re-measure.
-  await act(async () => composer.setText('h'))
+  await act(async () => live.composer!.setText('h'))
   heightReads = 0
   const afterFirst = FakeResizeObserver.created
   for (const text of ['he', 'hel', 'hell', 'hello', 'hello ', 'hello w']) {
-    await act(async () => composer.setText(text))
+    await act(async () => live.composer!.setText(text))
   }
   expect(FakeResizeObserver.created).toBe(afterFirst)
   expect(afterFirst).toBeGreaterThanOrEqual(created)
@@ -140,25 +146,25 @@ test('a pasted long draft switches to the writing view inside the observer callb
   const { container } = await render(<Harness />)
   const surface = editor(container)
   surface.append(block(1))
-  await act(async () => composer.setText('x'))
-  expect(writing.view).toBe('compact')
+  await act(async () => live.composer!.setText('x'))
+  expect(live.writing!.view).toBe('compact')
   // The paste lands as a tall block; the next observer report is committed
   // synchronously, so no clipped frame is painted before the view changes.
   surface.append(block(20))
   report()
-  expect(writing.view).toBe('full')
-  expect(writing.lines).toBe(21)
+  expect(live.writing!.view).toBe('full')
+  expect(live.writing!.lines).toBe(21)
 })
 
 test('a swapped editor is observed, and a long draft in it still switches the view', async () => {
   const { container } = await render(<Harness />)
   const first = editor(container)
   first.append(block(1))
-  await act(async () => composer.setText('x'))
-  expect(writing.view).toBe('compact')
+  await act(async () => live.composer!.setText('x'))
+  expect(live.writing!.view).toBe('compact')
   expect(observer().targets.has(first)).toBe(true)
 
-  await act(async () => swap('b'))
+  await act(async () => live.swap!('b'))
   const second = editor(container)
   expect(second).not.toBe(first)
   expect(second.dataset.editor).toBe('b')
@@ -171,7 +177,7 @@ test('a swapped editor is observed, and a long draft in it still switches the vi
 
   second.append(block(30))
   report()
-  expect(writing.view).toBe('full')
+  expect(live.writing!.view).toBe('full')
 })
 
 test('blocks added to the editor are observed and removed ones are released', async () => {

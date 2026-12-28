@@ -85,9 +85,12 @@ describe('CdfProfileScope identity-only wrappers', () => {
 
   test('an inert scope reuses the root appearance object', async () => {
     const root = useAppearance.getState().appearance
-    let seen: unknown
+    const seen: { appearance?: unknown } = {}
     function Capture() {
-      seen = useScopedAppearance()
+      const appearance = useScopedAppearance()
+      useEffect(() => {
+        seen.appearance = appearance
+      })
       return null
     }
     await render(
@@ -95,7 +98,7 @@ describe('CdfProfileScope identity-only wrappers', () => {
         <Capture />
       </CdfProfileScope>,
     )
-    expect(seen).toBe(root)
+    expect(seen.appearance).toBe(root)
   })
 
   test('portals under an inert scope see no scope, but the identity is still readable', async () => {
