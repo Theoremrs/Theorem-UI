@@ -19,6 +19,7 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { filmEnd } from './film-glb.mjs'
 
 const OUT = resolve(process.env.FILM_OUT ?? 'film-out')
 const QUALITY = process.env.FILM_QUALITY ?? 'draft'
@@ -341,8 +342,15 @@ async function film(name) {
     ) && kept.every((source) => source.assetId.endsWith(source.sha256)),
     kept.map((source) => source.label).join(', '),
   )
-  const scene = kept.find((source) => source.label === 'Film scene')
-  const says = told(JSON.parse(readFileSync(join(OUT, scene.file), 'utf8')))
+  const read = (label) =>
+    readFileSync(join(OUT, kept.find((source) => source.label === label).file))
+  const says = told(JSON.parse(read('Film scene')))
+  const glb = filmEnd(
+    read('Boards as glTF, Y up'),
+    JSON.parse(read('Film scene')),
+    JSON.parse(read('Poses, frame by frame')),
+  )
+  check(`${name}: the glTF shows how the film ends`, glb.ok, glb.said)
   const expected = SAYS[name]
   check(
     `${name}: the boards say who waited, who took which receipt, and that it is a fixture`,

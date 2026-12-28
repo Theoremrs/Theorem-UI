@@ -26,6 +26,7 @@ import {
   Client,
   StreamableHTTPClientTransport,
 } from '@modelcontextprotocol/client'
+import { filmEnd } from './film-glb.mjs'
 import { startStack, turnedAway } from './media-stack.mjs'
 
 const OUT = resolve(process.env.FILM_OUT ?? 'film-doors-out')
@@ -235,6 +236,13 @@ async function door(name, command, args, extra) {
       ),
     ),
   )
+  const file = (name) => readFileSync(join(folder, name))
+  const glb = filmEnd(
+    file('boards-as-gltf-y-up.glb'),
+    JSON.parse(file('film-scene.json')),
+    JSON.parse(file('poses-frame-by-frame.json')),
+  )
+  check(`${name}: the glTF shows how the film ends`, glb.ok, glb.said)
   const { scene, boards, render, film } = answer.receipts
   check(
     `${name}: the receipts say what was drawn and that it was a fixture`,
