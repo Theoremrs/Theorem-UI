@@ -96,6 +96,7 @@ export function openFrame(frame: HTMLIFrameElement, limited = false): void {
  * code navigated it) is cut off rather than handed a second bridge.
  */
 export class FrameConnection {
+  private port: MessagePort | undefined
   private rpc: Rpc | null = null
   private stopBridge: (() => void) | null = null
   private loads = 0
@@ -128,7 +129,8 @@ export class FrameConnection {
       return
     }
     const channel = new MessageChannel()
-    this.rpc = rpcOver(channel.port1)
+    this.port = channel.port1
+    this.rpc = rpcOver(this.port)
     this.stopBridge = serveBridge(this.rpc, this.host)
     // The frame's origin is opaque, so no narrower target origin exists; the
     // port goes to this frame's window only.
@@ -162,6 +164,12 @@ export class FrameConnection {
     this.closed = true
     window.removeEventListener('message', this.onMessage)
     this.frame.removeEventListener('load', this.onLoad)
+    // A queued state.open must not subscribe again after bridge teardown.
+    if (this.port) {
+      this.port.onmessage = null
+      this.port.close()
+      this.port = undefined
+    }
     this.stopBridge?.()
     this.rpc?.rejectAllPendingRequests('The block frame closed')
   }

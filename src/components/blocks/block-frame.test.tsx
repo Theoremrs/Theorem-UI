@@ -10,7 +10,7 @@ import type {
   PageMethods,
   SandboxMethods,
 } from '@/lib/blocks/sandbox/protocol'
-import type { FrameConnection } from '@/lib/blocks/executor'
+import { FrameConnection } from '@/lib/blocks/executor'
 import { StateReplica } from '@/lib/blocks/state'
 import type {
   FrameRoom,
@@ -1025,3 +1025,106 @@ for (const ending of [
     }
   }, 10000)
 }
+
+test('a queued state.open cannot subscribe after frame disposal', async () => {
+  const bridge = host()
+  const subscribed: Array<string> = []
+  const stopped: Array<string> = []
+  bridge.state.subscribe = (name) => {
+    subscribed.push(name)
+    return () => {
+      stopped.push(name)
+    }
+  }
+  const parent = document.createElement('div')
+  const frame = document.createElement('iframe')
+  parent.append(frame)
+  const connection = new FrameConnection(frame, bridge)
+  const child = await connectAppFrame(parent)
+  try {
+    await call<PageMethods, 'state.open'>(child.rpc, 'state.open', {
+      name: 'live',
+    })
+    void call<PageMethods, 'state.open'>(child.rpc, 'state.open', {
+      name: 'queued',
+    }).catch(() => {})
+    connection.dispose()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(subscribed).toEqual(['live'])
+    expect(stopped).toEqual(['live'])
+  } finally {
+    child.close()
+  }
+})
+
+test('a presentation change cannot restart a cancelled standby observer', async () => {
+  const original = globalThis.ResizeObserver
+  const active = new Set<ResizeObserver>()
+  globalThis.ResizeObserver = class {
+    observe() {
+      active.add(this)
+    }
+    unobserve() {
+      active.delete(this)
+    }
+    disconnect() {
+      active.delete(this)
+    }
+  }
+  try {
+    const bridge = host()
+    const app = (rev: number, cancelled = false, presentation?: FrameRoom) => (
+      <BlockFrame
+        src={`https://blocks.test/v${rev}.html`}
+        host={bridge}
+        title="App"
+        doubleBuffer
+        cancelled={cancelled}
+        presentation={presentation}
+      />
+    )
+    const { container, rerender, unmount } = await render(app(1))
+    const count = active.size
+    expect(count).toBeGreaterThan(0)
+    await rerender(app(2))
+    expect(active.size).toBeGreaterThan(count)
+    await rerender(app(2, true))
+    expect(active.size).toBe(count)
+    await rerender(app(2, true, { mode: 'panel', room: container }))
+    expect(active.size).toBe(count)
+    await unmount()
+    expect(active.size).toBe(0)
+  } finally {
+    globalThis.ResizeObserver = original
+  }
+})
+
+test('a removed single frame cannot announce activation on a later animation frame', async () => {
+  const saved = globalThis.requestAnimationFrame
+  const callbacks: Array<FrameRequestCallback> = []
+  const activated: Array<number | undefined> = []
+  const bridge = host()
+  const app = (rev: number) => (
+    <BlockFrame
+      src={`https://blocks.test/v${rev}.html`}
+      host={bridge}
+      title="App"
+      candidateRevision={rev}
+      onActivated={(receipt) => activated.push(receipt.sourceRevision)}
+    />
+  )
+  const { container, rerender } = await render(app(1))
+  globalThis.requestAnimationFrame = (callback) => callbacks.push(callback)
+  try {
+    const old = await connectAppFrame(container)
+    await rerender(app(2))
+    const next = await connectAppFrame(container)
+    await Promise.resolve()
+    for (const callback of callbacks.splice(0)) callback(0)
+    expect(activated).toEqual([2])
+    old.close()
+    next.close()
+  } finally {
+    globalThis.requestAnimationFrame = saved
+  }
+})
