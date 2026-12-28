@@ -209,10 +209,10 @@ export async function handoffStandbyState(
         1000,
         () => null,
       )
-      return result?.stateGeneration
+      return result?.stateGeneration ?? null
     } catch {
-      // Legacy frames may not implement the generation RPC.
-      return undefined
+      // Legacy exports without a generation never reach this check.
+      return null
     }
   }
 
@@ -351,7 +351,12 @@ export async function handoffStandbyState(
     if (exportedGen !== undefined) {
       const current = await generation()
       if (shouldStop?.()) return stopped
-      if (current !== undefined && current !== exportedGen) return concurrent
+      if (current === null)
+        return {
+          ok: false,
+          reason: 'Could not verify the active frame’s state generation.',
+        }
+      if (current !== exportedGen) return concurrent
     }
     return { ok: true }
   }
@@ -607,6 +612,8 @@ export function BlockFrame({
       standbyPresenting.current = undefined
       resize.current = () => {}
       standbyResize.current = () => {}
+      // Capture the current owner's final saves before revoking the gate.
+      controller.active?.handle.connection.dispose()
       controller.dispose()
       controllerRef.current = null
       lastSubmittedSrcRef.current = undefined

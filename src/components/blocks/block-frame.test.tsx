@@ -3,6 +3,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { act } from 'react'
 import type { BridgeHost } from '@/lib/blocks/bridge'
+import { createAuthoritativeHost, frameWrites } from '@/lib/blocks/bridge'
 import { inlineFillHeight } from '@/lib/blocks/presentation'
 import { call, rpcOver, serve } from '@/lib/blocks/sandbox/protocol'
 import type {
@@ -887,3 +888,129 @@ test('a removed single frame cannot announce activation on a later animation fra
     globalThis.requestAnimationFrame = saved
   }
 })
+
+for (const doubleBuffer of [false, true]) {
+  test(`panel close keeps the last active save (doubleBuffer=${doubleBuffer})`, async () => {
+    const bridge = host()
+    const app = (rev: number) => (
+      <BlockFrame
+        src={`https://blocks.test/${rev}`}
+        host={bridge}
+        title="App"
+        doubleBuffer={doubleBuffer}
+        candidateRevision={rev}
+      />
+    )
+    const { container, unmount, rerender } = await render(app(1))
+    const old = await connectAppFrame(container)
+    const entry = { name: 'notes', key: 'draft' }
+    const save = (frame: typeof old, value: string) =>
+      call<PageMethods, 'state.set'>(frame.rpc, 'state.set', {
+        ...entry,
+        value,
+      })
+    let pending: typeof old | undefined
+    try {
+      await save(old, 'first')
+      if (doubleBuffer) {
+        await rerender(app(2))
+        pending = await connectAppFrame(
+          container,
+          '[data-slot=block-frame-standby] iframe',
+        )
+        await expect(save(pending, 'denied')).rejects.toThrow('fenced')
+      }
+      void save(old, 'last').catch(() => {})
+      if (pending) void save(pending, 'never active').catch(() => {})
+      await unmount()
+      await new Promise((resolve) => setTimeout(resolve, 80))
+      expect(bridge.state.snapshot('notes').draft).toBe('last')
+    } finally {
+      old.close()
+      pending?.close()
+    }
+  })
+}
+
+test('a remounted App wins over an older drain only for keys it changed', () => {
+  const bridge = host()
+  const owner = {}
+  const first = frameWrites({ ...bridge.state, owner })
+  const next = frameWrites({ ...bridge.state, owner })
+  const denied = frameWrites(
+    createAuthoritativeHost(
+      { ...bridge, state: { ...bridge.state, owner } },
+      { isAuthoritative: () => false },
+    ).state,
+  )
+  expect(first.startDrain()).toBe(true)
+  try {
+    expect(denied.startDrain()).toBe(false)
+    expect(() =>
+      denied.write('notes', 'other', (state) =>
+        state.set('notes', 'other', 'denied'),
+      ),
+    ).toThrow('fenced')
+    void next.write('notes', 'draft', (state) =>
+      state.set('notes', 'draft', 'new'),
+    )
+    expect(() =>
+      first.write('notes', 'draft', (state) => state.delete('notes', 'draft')),
+    ).toThrow('newer frame')
+    void first.write('notes', 'other', (state) =>
+      state.set('notes', 'other', 'queued'),
+    )
+    expect(bridge.state.snapshot('notes')).toEqual({
+      draft: 'new',
+      other: 'queued',
+    })
+  } finally {
+    first.stopDrain()
+  }
+})
+
+for (const mode of ['timeout', 'failure', 'legacy']) {
+  test(`generation verification on ${mode}`, async () => {
+    const a = new MessageChannel(),
+      b = new MessageChannel()
+    const old = rpcOver(a.port2),
+      next = rpcOver(b.port2)
+    try {
+      serve<SandboxMethods, 'frame.export_state'>(
+        old,
+        'frame.export_state',
+        () =>
+          mode === 'legacy'
+            ? { schema: 'canvas', payload: { pos: 1 } }
+            : {
+                hasExporter: true,
+                stateGeneration: 1,
+                state: { schema: 'canvas', payload: { pos: 1 } },
+              },
+      )
+      if (mode !== 'legacy')
+        serve<SandboxMethods, 'frame.state_generation'>(
+          old,
+          'frame.state_generation',
+          async () => {
+            if (mode === 'timeout')
+              await new Promise((resolve) => setTimeout(resolve, 1100))
+            throw new Error('generation unavailable')
+          },
+        )
+      serve<SandboxMethods, 'frame.adopt_state'>(
+        next,
+        'frame.adopt_state',
+        () => ({ ok: true, adopted: true }),
+      )
+      const result = await handoffStandbyState(
+        { connected: Promise.resolve(rpcOver(b.port1)) } as FrameConnection,
+        { connected: Promise.resolve(rpcOver(a.port1)) } as FrameConnection,
+      )
+      expect(result.ok).toBe(mode === 'legacy')
+      if (!result.ok) expect(result.reason).toContain('generation')
+    } finally {
+      for (const port of [a.port1, a.port2, b.port1, b.port2]) port.close()
+    }
+  })
+}

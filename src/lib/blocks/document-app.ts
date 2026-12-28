@@ -17,8 +17,10 @@ import { StateReplica } from './state'
 function collections(
   replica: StateReplica,
   saved: () => Promise<void>,
+  owner: object = replica,
 ): StateCollections {
   return {
+    owner,
     snapshot: (name) => replica.snapshot(name),
     set: async (name, id, value) => {
       replica.set(name, id, value)
@@ -46,7 +48,7 @@ export function documentAppState(app: AppDocument) {
     appStateCodec,
   )
   return {
-    state: collections(replica, () => app.flush()),
+    state: collections(replica, () => app.flush(), app),
     ready: replica.ready,
     dispose: () => replica.dispose(),
   }

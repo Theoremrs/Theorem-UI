@@ -63,6 +63,10 @@ import type {
 
 /** Shared state collections, as the page keeps them for a workspace. */
 export interface StateCollections {
+  /** Shared across replicas of one live document. */
+  owner?: object
+  /** Only an active frame may finish already queued saves on unmount. */
+  drainTarget?: () => StateCollections | undefined
   snapshot: (name: string) => Record<string, unknown>
   set: (name: string, key: string, value: unknown) => void | Promise<void>
   delete: (name: string, key: string) => void | Promise<void>
@@ -161,8 +165,7 @@ export interface BridgeHost {
   ) => number | Promise<number>
   /** The frame queried recorded experiments for this instrument. */
   onListExperiments?: () =>
-    | Array<SandboxExperimentRecord>
-    | Promise<Array<SandboxExperimentRecord>>
+    Array<SandboxExperimentRecord> | Promise<Array<SandboxExperimentRecord>>
   /** The App asked where it is shown (`theorem.presentation`). */
   onPresentationRead?: () => void
   /** The frame's code threw and nothing caught it. */
@@ -340,9 +343,12 @@ const params = {
     summary: z.string().trim().min(1).max(MAX_OBSERVATION_SUMMARY),
     state: z
       .record(z.string(), z.json())
-      .refine((state) => JSON.stringify(state).length <= MAX_OBSERVATION_STATE, {
-        message: `An observation's state is at most ${MAX_OBSERVATION_STATE} characters`,
-      })
+      .refine(
+        (state) => JSON.stringify(state).length <= MAX_OBSERVATION_STATE,
+        {
+          message: `An observation's state is at most ${MAX_OBSERVATION_STATE} characters`,
+        },
+      )
       .optional(),
     coalescingKey: z
       .string()
@@ -562,13 +568,61 @@ async function capabilityOutcome(
   }
 }
 
+// Keep only the keys touched during overlapping drains. A later frame's
+// edit takes precedence even if the previous port delivers its save last.
+const drains = new WeakMap<object, Set<Set<string>>>()
+
+export function frameWrites(state: StateCollections) {
+  const owner = state.owner ?? state
+  let draining: Set<string> | undefined
+  let target = state
+  return {
+    startDrain() {
+      const allowed = state.drainTarget ? state.drainTarget() : state
+      if (!allowed) return false
+      target = allowed
+      draining = new Set()
+      const pending = drains.get(owner) ?? new Set<Set<string>>()
+      pending.add(draining)
+      drains.set(owner, pending)
+      return true
+    },
+    stopDrain() {
+      if (draining) drains.get(owner)?.delete(draining)
+    },
+    write(
+      name: string,
+      key: string,
+      apply: (to: StateCollections) => void | Promise<void>,
+    ) {
+      const pending = drains.get(owner)
+      if (!pending?.size) return apply(target)
+      const path = JSON.stringify([name, key])
+      if (draining?.has(path))
+        throw new BridgeDenied('A newer frame already edited this entry.')
+      // The authority check and the replica change are synchronous. A
+      // refused operation must not invalidate an earlier authorised save.
+      const saved = apply(target)
+      for (const older of pending) {
+        if (older === draining) break
+        older.add(path)
+      }
+      return saved
+    },
+  }
+}
+
 /**
  * Serves the page side of one block's bridge. Every call is parsed, and
  * checked against the person's limit when they set one, before it touches
  * the folder.
  * Returns a function that stops the state subscriptions it opened.
  */
-export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
+export function serveBridge(
+  rpc: Rpc,
+  host: BridgeHost,
+  writes = frameWrites(host.state),
+): () => void {
   serve<PageMethods, 'frame.selection'>(rpc, 'frame.selection', (raw) => {
     host.onSelection?.(params.selection.parse(raw))
     return null
@@ -669,13 +723,17 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
 
   serve<PageMethods, 'state.set'>(rpc, 'state.set', async (raw) => {
     const { name: value, key, value: item } = params.set.parse(raw)
-    await host.state.set(collection(value), key, item)
+    await writes.write(collection(value), key, (state) =>
+      state.set(value, key, item),
+    )
     return null
   })
 
   serve<PageMethods, 'state.delete'>(rpc, 'state.delete', async (raw) => {
     const { name: value, key } = params.remove.parse(raw)
-    await host.state.delete(collection(value), key)
+    await writes.write(collection(value), key, (state) =>
+      state.delete(value, key),
+    )
     return null
   })
 
@@ -958,6 +1016,8 @@ export function createAuthoritativeHost(
       },
     },
     state: {
+      owner: host.state.owner ?? host.state,
+      drainTarget: () => (gate.isAuthoritative() ? host.state : undefined),
       snapshot: (collectionName) => host.state.snapshot(collectionName),
       subscribe: (collectionName, listener) =>
         host.state.subscribe(collectionName, listener),
