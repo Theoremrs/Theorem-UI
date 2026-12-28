@@ -64,6 +64,7 @@ import {
   retireRefusedOrigin,
   stageRefusedRetry,
   pendingOrigin,
+  dismissPendingRetry,
   confirmCurrentSession,
   describeError,
   describeRunFailure,
@@ -771,7 +772,6 @@ const retryingSends = new Set<string>()
 /** A refused App/card send kept visible with its label, reason and Retry instead of entering the composer. */
 export interface RefusedOriginSend extends StoredRefusedOriginSend {
   readonly memoryOnly?: boolean
-  readonly waitingForReply?: boolean
   readonly origin: DisplayOrigin
   readonly outgoing?: MessageOrigin
   readonly agent?: string
@@ -878,8 +878,15 @@ export function dismissRefusedOriginSend(
 ) {
   const current = useRefusedOriginSends.getState()[threadId]
   if (shown && shown !== current) return
-  if (current) advanceRefusal(threadId, current)
-  else clearRefusedOriginSend(threadId)
+  if (!current) return clearRefusedOriginSend(threadId)
+  if (
+    current.retryKey &&
+    current.owner &&
+    dismissPendingRetry(threadId, current.retryKey, current.owner) &&
+    !retryingSends.has(threadId)
+  )
+    noteSavedSend(threadId, undefined)
+  advanceRefusal(threadId, current)
 }
 
 export function clearRefusedOriginSends() {
@@ -952,33 +959,6 @@ function refusalCode(error: unknown) {
     : undefined
 }
 
-// The history API does not expose the send key. Do not mistake an older
-// repetition, or the person's own words, for the refused App/card message.
-function appearsInHistory(record: RefusedOriginSend, history: DurableHistory) {
-  const { messages, thread } = history.snapshot
-  if (!record.retryBody || record.afterMessageId === undefined) return false
-  const body = JSON.parse(record.retryBody) as { branchId?: string }
-  if (body.branchId !== thread.selectedBranchId) return false
-  const start = record.afterMessageId
-    ? messages.findIndex((m) => m.messageId === record.afterMessageId)
-    : -1
-  if (record.afterMessageId && start < 0) return false
-  return messages.slice(start + 1).some(
-    (message) =>
-      message.role === 'user' &&
-      message.parts.some((part) => {
-        const payload = part.payload as
-          { text?: unknown; origin?: unknown } | undefined
-        return (
-          part.type === 'text' &&
-          payload?.text === record.text &&
-          JSON.stringify(readDisplayOrigin(payload.origin)) ===
-            JSON.stringify(record.origin)
-        )
-      }),
-  )
-}
-
 /** An explicit retry can refresh a refused revision once after a durable read. */
 export async function retrySavedSend(
   threadId: string,
@@ -991,16 +971,12 @@ export async function retrySavedSend(
   noteSavedSend(threadId, 'retrying')
   let history: DurableHistory | undefined
   let accepted = false
+  let retryingHead = false
   try {
     history = await durableHistory(threadId, signal)
     // This snapshot can name a live run without proving which local request
     // created it. Follow it read-only and retain the local journal.
     if (history.snapshot.liveRun) {
-      if (retry && useRefusedOriginSends.getState()[threadId] === retry) {
-        useRefusedOriginSends.setState({
-          [threadId]: { ...retry, waitingForReply: true },
-        })
-      }
       reportSavedSend(threadId, history)
       return {
         repository: history.repository,
@@ -1010,6 +986,7 @@ export async function retrySavedSend(
 
     hydrateRefusedOriginSend(threadId)
     const head = useRefusedOriginSends.getState()[threadId]
+    retryingHead = head?.retryKey === savedKey
     if (retry) {
       if (head !== retry || pendingSendKey(threadId) || !retry.outgoing) return
       const { selectedBranchId, revision } = history.snapshot.thread
@@ -1086,32 +1063,12 @@ export async function retrySavedSend(
         if (await confirmCurrentSession(error.owner)) {
           hydrateRefusedOriginSend(threadId)
           const current = useRefusedOriginSends.getState()[threadId]
-          // The same key with another revision can be an admission in a
-          // copied tab. Never issue a fresh key on that ambiguous response.
+          // A late response cannot recreate a dismissed retry or replace
+          // the message that advanced into its place.
+          if (retryingHead && current?.retryKey !== savedKey) return
           const conflict = refusalCode(error) === 'chat_idempotency_conflict'
-          const own = current?.retryKey === savedKey ? current : undefined
-          if (conflict && own) {
-            const latest = await durableHistory(threadId, signal).catch(
-              () => undefined,
-            )
-            if (
-              useRefusedOriginSends.getState()[threadId] !== own ||
-              !matchesCurrentSession(own.owner)
-            )
-              throw error
-            if (latest && appearsInHistory(own, latest)) {
-              advanceRefusal(threadId, own)
-              accepted = true
-              return { repository: latest.repository, runId: latest.runId }
-            }
-          }
           const item = {
-            retryKey:
-              own?.retryKey ?? (conflict ? savedKey : crypto.randomUUID()),
-            afterMessageId:
-              own?.afterMessageId ??
-              history!.snapshot.messages.at(-1)?.messageId ??
-              '',
+            retryKey: savedKey,
             ...(conflict ? { checkHistory: true } : {}),
             retryBody: error.retryBody,
             retryRevision: String(history!.snapshot.thread.revision),
@@ -1137,6 +1094,13 @@ export async function retrySavedSend(
               waiting: current?.waiting,
               owner: error.owner,
             })
+          }
+          // History has no authoritative request key. Refresh for the person
+          // to inspect, but never infer acceptance from matching words.
+          if (conflict) {
+            const latest = await durableHistory(threadId, signal)
+            if (matchesCurrentSession(error.owner))
+              return { repository: latest.repository, runId: latest.runId }
           }
         }
       } else {

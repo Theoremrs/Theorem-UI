@@ -50,7 +50,6 @@ export const REFUSED_LIMIT = 8
 const REFUSED_BYTES = 1024 * 1024
 
 interface RefusedOriginItem {
-  readonly afterMessageId?: string
   readonly checkHistory?: boolean
   readonly retryBody?: string
   readonly retryRevision?: string
@@ -306,9 +305,6 @@ export function createSendRecovery(
     )
       return undefined
     return {
-      ...(typeof parsed.afterMessageId === 'string'
-        ? { afterMessageId: parsed.afterMessageId }
-        : {}),
       ...(parsed.checkHistory === true ? { checkHistory: true } : {}),
       ...(typeof parsed.retryBody === 'string'
         ? { retryBody: parsed.retryBody }
@@ -380,7 +376,7 @@ export function createSendRecovery(
     const oldest = owners.keys().next().value
     if (owners.size > 32 && oldest !== undefined) owners.delete(oldest)
   }
-  const trackedFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+  const trackedFetch = async (input: RequestInfo | URL, init?: RequestInit, replay = false) => {
     const request = new Request(input, init)
     const path = new URL(request.url).pathname
     if (request.method === 'GET' && path === '/api/chat/v1/bootstrap') {
@@ -406,6 +402,8 @@ export function createSendRecovery(
       owner,
     }
     const existing = read(threadId)
+    // Dismiss may have removed the journal while the request body was read.
+    if (replay && !existing) throw new Error('This saved send was dismissed.')
     if (existing?.owner && (
       owner?.tenantId !== existing.owner.tenantId || owner.principalId !== existing.owner.principalId
     )) {
@@ -456,7 +454,7 @@ export function createSendRecovery(
       response = await transport(new Request(request, { body: retryPlan.body }))
       answer = await turnAnswer(response)
     }
-    if (settles(response, answer, existing !== undefined))
+    if (settles(response, answer, existing !== undefined) && read(threadId)?.key === key)
       storage.removeItem(slot(threadId))
     return response
   }
@@ -493,6 +491,7 @@ export function createSendRecovery(
           },
           body: pending.body,
         },
+        true,
       )
       const body = await response.json().catch(() => undefined)
       if (!response.ok) {
@@ -534,6 +533,17 @@ export function createSendRecovery(
     /** The idempotency key of the send saved for this thread. */
     pendingKey(threadId: string) {
       return read(threadId)?.key
+    },
+    dismissPending(threadId: string, key: string, owner: SendOwner) {
+      const pending = read(threadId)
+      if (
+        pending?.key !== key ||
+        pending.owner?.tenantId !== owner.tenantId ||
+        pending.owner.principalId !== owner.principalId
+      )
+        return false
+      storage.removeItem(slot(threadId))
+      return true
     },
     pendingOwner(threadId: string) {
       return read(threadId)?.owner

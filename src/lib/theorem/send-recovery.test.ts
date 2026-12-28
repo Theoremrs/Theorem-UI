@@ -1072,3 +1072,56 @@ test('refusal storage bounds both queue length and UTF-8 size without overwritin
   ).toBe(false)
   expect(recovery.readRefusedOrigin('id', owner)).toEqual(first)
 })
+
+test('dismissal checks the owner and stops a replay still preparing its request', async () => {
+  const owner = { tenantId: 'tenant', principalId: 'person' }
+  const storage = storageFixture()
+  let sends = 0
+  const recovery = createSendRecovery(
+    storage,
+    Object.assign(
+      async (input: RequestInfo | URL) => {
+        if (new Request(input).url.endsWith('/bootstrap'))
+          return Response.json({ ...owner, csrfToken: 'token' })
+        sends++
+        return Response.json({ run: { runId: 'run' } })
+      },
+      { preconnect: fetch.preconnect },
+    ),
+  )
+  await recovery.fetch('https://example.test/api/chat/v1/bootstrap')
+  const pending = { owner, key: 'key', body: '{"text":"hello"}', revision: '1' }
+  recovery.stageRetry('id', pending)
+  expect(recovery.dismissPending('id', 'key', { ...owner, principalId: 'other' })).toBe(false)
+  expect(recovery.dismissPending('id', 'key', { ...owner, tenantId: 'other' })).toBe(false)
+  const replay = recovery.resume('id', 'https://example.test', 'token')
+  expect(recovery.dismissPending('id', 'key', owner)).toBe(true)
+  await expect(replay).rejects.toThrow('dismissed')
+  expect(recovery.has('id')).toBe(false)
+  expect(sends).toBe(0)
+})
+
+test('a late admission cannot remove a replacement journal', async () => {
+  const storage = storageFixture()
+  let release!: (response: Response) => void
+  let started!: () => void
+  const ready = new Promise<void>((resolve) => { started = resolve })
+  const recovery = createSendRecovery(
+    storage,
+    Object.assign(
+      () => new Promise<Response>((resolve) => {
+        release = resolve
+        started()
+      }),
+      { preconnect: fetch.preconnect },
+    ),
+  )
+  const pending = { key: 'first', body: '{"text":"hello"}', revision: '1' }
+  recovery.stageRetry('id', pending)
+  const replay = recovery.resume('id', 'https://example.test', 'token')
+  await ready
+  storage.setItem('theorem.pending-send:id', JSON.stringify({ ...pending, key: 'second' }))
+  release(Response.json({ run: { runId: 'run' } }))
+  expect(await replay).toBe('run')
+  expect(recovery.pendingKey('id')).toBe('second')
+})

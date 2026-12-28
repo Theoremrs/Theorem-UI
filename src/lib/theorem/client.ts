@@ -57,6 +57,7 @@ export async function recoverPendingSend(
 ) {
   theorem()
   if (!sendRecovery?.has(threadId)) return undefined
+  const key = sendRecovery.pendingKey(threadId)
   const owner = sendRecovery.pendingOwner(threadId)
   if (verifyOwner && !owner) {
     throw new Error('The owner of this saved send could not be verified.')
@@ -72,6 +73,7 @@ export async function recoverPendingSend(
   if (owner && (session.tenantId !== owner.tenantId || session.principalId !== owner.principalId)) {
     throw new Error('The signed-in account for this saved send has changed.')
   }
+  if (sendRecovery.pendingKey(threadId) !== key) return undefined
   return sendRecovery.resume(
     threadId,
     window.location.origin,
@@ -195,6 +197,14 @@ export function retireRefusedOrigin(
     return false
   if (stored) sendRecovery?.clearRefusedOrigin(threadId)
   return !successor
+}
+
+export function dismissPendingRetry(
+  threadId: string,
+  key: string,
+  owner: SendOwner,
+) {
+  return sendRecovery?.dismissPending(threadId, key, owner)
 }
 
 export function pendingOrigin(threadId: string) {
