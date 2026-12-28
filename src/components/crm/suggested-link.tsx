@@ -5,7 +5,9 @@ import type { SyntheticEvent } from 'react'
 import type { FieldSpec, ObjectType } from '@/components/records/contract'
 import { fieldByKey, recordTitle } from '@/components/records/model'
 import { menuItem, useChromeMenuGlass } from '@/components/shell/chrome-menu'
+import { VisibleText } from '@/components/ui/visible-text'
 import { describeError, withoutCode } from '@/lib/theorem/client'
+import { visibleText } from '@/lib/theorem/visible-text'
 import { cn } from '@/lib/utils'
 import { RecordMark } from './cells'
 import { useCrmScope } from './context'
@@ -38,7 +40,7 @@ export function suggestedTitle(
 /** Where a guess came from, said once in the chip's description. */
 export const suggestionSource = (suggestion: RelationSuggestion) =>
   suggestion.claimText
-    ? `Suggested from “${suggestion.claimText}”`
+    ? `Suggested from “${visibleText(suggestion.claimText)}”`
     : 'Suggested by Theorem'
 
 /**
@@ -77,6 +79,8 @@ export function SuggestedLink({
     (r) => r.suggestion.requestId === suggestion.requestId,
   )
   const failed = refusal ? withoutCode(describeError(refusal.error)) : undefined
+  const spelledTitle = visibleText(title)
+  const spelledField = visibleText(field.label)
   const describe = `${suggestionSource(suggestion)}. Double-click to confirm.`
   const action =
     'inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50'
@@ -95,15 +99,15 @@ export function SuggestedLink({
         <button
           type="button"
           tabIndex={tabIndex}
-          title={failed ? `${describe} ${failed}` : describe}
-          aria-label={`${title}, suggested for ${field.label}`}
+          title={failed ? `${describe} ${visibleText(failed)}` : describe}
+          aria-label={`${spelledTitle}, suggested for ${spelledField}`}
           disabled={busy}
           onDoubleClick={(event) => {
             event.stopPropagation()
             run('accept')
           }}
           className={cn(
-            'box-border inline-flex h-5 max-w-full min-w-0 items-center gap-1 rounded-sm border border-dashed border-ink/25 bg-transparent px-1.5 text-[13px] leading-none text-ink-muted outline-none select-none hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus',
+            'box-border inline-flex min-h-5 max-w-full min-w-0 items-center gap-1 rounded-sm border border-dashed border-ink/25 bg-transparent px-1.5 py-0.5 text-start text-[13px] leading-tight text-ink-muted outline-none select-none hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus',
             busy && 'opacity-60',
             failed && 'border-error-ink/60',
           )}
@@ -113,18 +117,20 @@ export function SuggestedLink({
               <RecordMark
                 type={target}
                 record={record}
-                title={title}
+                title={spelledTitle}
                 size="xs"
               />
             </span>
           )}
-          <span className="min-w-0 truncate">{title}</span>
+          <span className="min-w-0 break-words whitespace-pre-wrap">
+            <VisibleText text={title} />
+          </span>
         </button>
         <span className="hidden items-center group-focus-within/suggested:inline-flex group-hover/suggested:inline-flex">
           <button
             type="button"
             tabIndex={tabIndex}
-            aria-label={`Confirm ${title} for ${field.label}`}
+            aria-label={`Confirm ${spelledTitle} for ${spelledField}`}
             title="Confirm"
             disabled={busy}
             onClick={(event) => {
@@ -138,7 +144,7 @@ export function SuggestedLink({
           <button
             type="button"
             tabIndex={tabIndex}
-            aria-label={`Reject ${title} for ${field.label}`}
+            aria-label={`Reject ${spelledTitle} for ${spelledField}`}
             title="Reject"
             disabled={busy}
             onClick={(event) => {
@@ -154,6 +160,11 @@ export function SuggestedLink({
       <ContextMenu.Portal>
         <ContextMenu.Positioner className="z-50">
           <ContextMenu.Popup ref={attach} className={cn('min-w-40', glass)}>
+            {suggestion.claimText && (
+              <p className="max-w-xs border-b border-separator px-2 py-1.5 text-xs break-words whitespace-pre-wrap text-ink-muted">
+                “<VisibleText text={suggestion.claimText} />”
+              </p>
+            )}
             <ContextMenu.Item
               className={menuItem}
               disabled={busy}
@@ -234,25 +245,28 @@ export function RefusedDecisionLine({
     const held = recordById(id)
     return target && held ? recordTitle(target, held) : undefined
   })
+  const spelledTitle = visibleText(title)
+  const spelledLabel = visibleText(label)
   return (
     <li>
       <div
         role="alert"
         className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1"
       >
-        <p className="min-w-0 flex-1 basis-56 text-xs leading-5 text-ink">
+        <p className="min-w-0 flex-1 basis-56 text-xs leading-5 break-words text-ink">
           {named && subjectType && subject && (
             <span className="font-medium">
-              {recordTitle(subjectType, subject)}:{' '}
+              <VisibleText text={recordTitle(subjectType, subject)} />:{' '}
             </span>
           )}
-          {decision === 'accept' ? 'Confirming' : 'Rejecting'} {title} for{' '}
-          {label} did not go through. {withoutCode(describeError(error))}
+          {decision === 'accept' ? 'Confirming' : 'Rejecting'}{' '}
+          <VisibleText text={title} /> for <VisibleText text={label} /> did not
+          go through. <VisibleText text={withoutCode(describeError(error))} />
         </p>
         <button
           type="button"
           className="shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium text-ink underline-offset-2 hover:bg-hover hover:underline focus-visible:outline-2 focus-visible:outline-focus"
-          aria-label={`Dismiss the message about ${title} for ${label}`}
+          aria-label={`Dismiss the message about ${spelledTitle} for ${spelledLabel}`}
           onClick={(event) => {
             const line = event.currentTarget.closest('li')
             const next = line && afterDismissing(line, suggestion.requestId)

@@ -22,6 +22,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { VisibleText } from '@/components/ui/visible-text'
 import { describeError } from '@/lib/theorem/client'
 import { useMcpMutations, useMcpServers } from '@/lib/theorem/connections'
 import type { McpAuthType, McpServer } from '@/lib/theorem/connections'
@@ -132,8 +133,14 @@ function ServerEditor({
   return (
     <form noValidate onSubmit={submit} className="flex flex-col gap-4">
       <DialogHeader>
-        <DialogTitle>
-          {server ? `Edit ${server.label}` : 'Add MCP server'}
+        <DialogTitle className="break-words">
+          {server ? (
+            <>
+              Edit <VisibleText text={server.label} />
+            </>
+          ) : (
+            'Add MCP server'
+          )}
         </DialogTitle>
         <DialogDescription>
           {server
@@ -190,9 +197,13 @@ function ServerEditor({
           <div className="flex flex-col gap-1">
             <span className="text-sm font-medium">Address</span>
             <p className="break-all font-mono text-xs text-ink-muted">
-              {server.transport === 'http'
-                ? server.url
-                : [server.command, ...(server.args ?? [])].join(' ')}
+              <VisibleText
+                text={
+                  server.transport === 'http'
+                    ? (server.url ?? '')
+                    : [server.command, ...(server.args ?? [])].join(' ')
+                }
+              />
             </p>
           </div>
         ) : (
@@ -394,8 +405,10 @@ function Saved({
   return (
     <div className="flex flex-col gap-4">
       <DialogHeader>
-        <DialogTitle className="flex items-center gap-2">
-          {server.label}
+        <DialogTitle className="flex items-start gap-2">
+          <span className="min-w-0 break-words whitespace-pre-wrap">
+            <VisibleText text={server.label} />
+          </span>
           <StatusBadge status={server.status} health={server.health} />
         </DialogTitle>
         <DialogDescription>
@@ -410,11 +423,18 @@ function Saved({
           {server.tools.map((tool) => (
             <li
               key={tool.name}
-              className="flex items-center gap-2 px-3 py-2 text-sm"
+              className="flex items-start gap-2 px-3 py-2 text-sm"
             >
-              <span className="min-w-0 flex-1 truncate">
-                {tool.title ?? tool.name}
-              </span>
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="break-words whitespace-pre-wrap">
+                  <VisibleText text={tool.title ?? tool.name} />
+                </span>
+                {tool.description && (
+                  <p className="text-xs break-words whitespace-pre-wrap text-ink-muted">
+                    <VisibleText text={tool.description} />
+                  </p>
+                )}
+              </div>
               <EffectBadge effect={tool.effect} />
             </li>
           ))}

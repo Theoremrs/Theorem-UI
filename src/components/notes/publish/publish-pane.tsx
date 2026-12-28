@@ -5,7 +5,10 @@ import { Switch } from '@/components/coss/switch'
 import { Segmented } from '@/components/records/field-form'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useAllowSettle } from '@/components/ui/use-allow-settle'
+import { VisibleText } from '@/components/ui/visible-text'
 import { describeError } from '@/lib/theorem/client'
+import { visibleText } from '@/lib/theorem/visible-text'
 import {
   EMPTY_SITE,
   getSite,
@@ -43,8 +46,11 @@ function PlanList({ label, pages }: { label: string; pages: PlanPage[] }) {
       </h3>
       <ul className="mt-1 flex flex-col gap-0.5 text-sm">
         {pages.map((page) => (
-          <li key={page.path} className="truncate">
-            {page.title}
+          <li
+            key={page.path}
+            className="min-w-0 break-words whitespace-pre-wrap"
+          >
+            <VisibleText text={page.title} />
           </li>
         ))}
       </ul>
@@ -136,6 +142,13 @@ export function PublishPane({
   const changes = plan
     ? plan.added.length + plan.changed.length + plan.removed.length
     : 0
+  const planFingerprint = plan
+    ? JSON.stringify([plan.planId, plan.added, plan.changed, plan.removed])
+    : ''
+  const { allowButtonProps } = useAllowSettle(
+    Boolean(plan) && changes > 0 && !busy,
+    planFingerprint,
+  )
 
   return (
     <div className="flex flex-col gap-4 p-3 text-sm">
@@ -161,7 +174,7 @@ export function PublishPane({
           <option value="">Home note</option>
           {notes.map((row) => (
             <option key={row.path} value={row.path}>
-              {row.path}
+              {visibleText(row.path)}
             </option>
           ))}
         </select>
@@ -175,13 +188,15 @@ export function PublishPane({
           const covered = inside(row, site.entries)
           return (
             <li key={row.path} style={{ paddingLeft: depth(row.path) * 16 }}>
-              <label className="flex items-center gap-2">
+              <label className="flex items-start gap-2">
                 <Checkbox
                   checked={covered || site.entries.includes(entryOf(row))}
                   disabled={covered}
                   onCheckedChange={(on) => toggle(row, on)}
                 />
-                <span className="truncate">{name(row.path)}</span>
+                <span className="min-w-0 break-words whitespace-pre-wrap">
+                  <VisibleText text={name(row.path)} />
+                </span>
               </label>
             </li>
           )
@@ -223,8 +238,11 @@ export function PublishPane({
         </div>
       )}
       {published && site.slug && (
-        <a className="text-link underline" href={`/site/${site.slug}`}>
-          {site.title || site.slug}
+        <a
+          className="break-words text-link underline"
+          href={`/site/${site.slug}`}
+        >
+          <VisibleText text={site.title || site.slug} />
         </a>
       )}
       {error && (
@@ -244,8 +262,7 @@ export function PublishPane({
         {plan ? (
           <>
             <Button
-              disabled={busy || changes === 0}
-              onClick={() => void publish()}
+              {...allowButtonProps(() => void publish(), busy || changes === 0)}
             >
               Publish {changes} {changes === 1 ? 'page' : 'pages'}
             </Button>

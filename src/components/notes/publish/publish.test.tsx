@@ -103,11 +103,100 @@ test('Publish shows added, changed and removed pages first, and publishes exactl
     expect(plan.textContent).toContain('New')
     expect(plan.textContent).toContain('Changed (1)')
     expect(plan.textContent).toContain('Removed (1)')
-    // Nothing is published until the plan is confirmed.
+    // Nothing is published until the plan settles and is confirmed.
     expect(calls).toEqual(['plan'])
+    const confirmBtn = button('Publish 3 pages')!
+    expect(confirmBtn.getAttribute('aria-disabled')).toBe('true')
+    await click(confirmBtn)
+    expect(calls).toEqual(['plan'])
+    await waitFor(
+      () => button('Publish 3 pages')?.getAttribute('aria-disabled') !== 'true',
+    )
     await click(button('Publish 3 pages')!)
     await waitFor(() => calls.length === 2)
     expect(calls[1]).toBe('publish {"plan_id":"plan-1"}')
+  } finally {
+    restore()
+  }
+})
+
+test('PublishPane spells out and wraps page titles and paths, and restarts the wait when the plan changes', async () => {
+  let planCount = 0
+  const calls: string[] = []
+  const restore = installFakeTheorem({
+    'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'c' }),
+    'GET /api/publish/v1/site': () => ({
+      title: 'Notes',
+      slug: 'notes',
+      home: 'Home.md',
+      entries: ['Docs/'],
+      navigation: 'folders',
+      search: true,
+      graph: true,
+    }),
+    'POST /api/publish/v1/site/plans': () => {
+      planCount += 1
+      return {
+        plan_id: `plan-${planCount}`,
+        added: [
+          {
+            path: `Docs/Note${planCount}.md`,
+            title: `Secret\u202EPage ${planCount}`,
+          },
+        ],
+        changed: [],
+        removed: [],
+      }
+    },
+    'POST /api/publish/v1/site/publications': async (_p, request) => {
+      calls.push(`publish ${JSON.stringify(await request.json())}`)
+      return {}
+    },
+  })
+  try {
+    const { container } = await render(
+      <PublishPane
+        tree={async () => [
+          { path: 'Docs', kind: 'directory' },
+          { path: 'Docs/Tricky\u200B.md', kind: 'file' },
+          { path: 'Home.md', kind: 'file' },
+        ]}
+      />,
+    )
+    await waitFor(() => container.textContent.includes('Tricky⟨U+200B⟩.md'))
+    const treeSpan = [
+      ...container.querySelectorAll(
+        'ul[aria-label="Published folders and notes"] span',
+      ),
+    ].find((s) => s.textContent.includes('Tricky⟨U+200B⟩.md'))!
+    expect(treeSpan.className).not.toContain('truncate')
+    expect(treeSpan.className).toContain('break-words')
+
+    await click(button('Publish')!)
+    const plan = await waitFor(() =>
+      container.querySelector('[aria-label="Publication plan"]'),
+    )
+    const item = plan.querySelector('li')!
+    expect(item.textContent).toBe('Secret⟨U+202E⟩Page 1')
+    expect(item.className).not.toContain('truncate')
+    expect(item.className).toContain('break-words')
+
+    // Settle first plan, then cancel and build a new plan: wait restarts.
+    await waitFor(
+      () => button('Publish 1 page')?.getAttribute('aria-disabled') !== 'true',
+    )
+    await click(button('Cancel')!)
+    await waitFor(() => button('Publish'))
+    await click(button('Publish')!)
+    await waitFor(
+      () =>
+        plan.textContent ||
+        container.textContent.includes('Secret⟨U+202E⟩Page 2'),
+    )
+    const secondConfirm = button('Publish 1 page')!
+    expect(secondConfirm.getAttribute('aria-disabled')).toBe('true')
+    await click(secondConfirm)
+    expect(calls).toHaveLength(0)
   } finally {
     restore()
   }
@@ -143,7 +232,14 @@ test('a published site follows a link between pages, reads an unpublished link a
       return {
         results:
           q === 'zebra'
-            ? [{ path: 'Guide', title: 'Guide', snippet: 'zebra care', score: 1 }]
+            ? [
+                {
+                  path: 'Guide',
+                  title: 'Guide',
+                  snippet: 'zebra care',
+                  score: 1,
+                },
+              ]
             : [],
       }
     },

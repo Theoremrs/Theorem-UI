@@ -382,3 +382,82 @@ test.each(['__proto__', 'constructor'])(
     expect(body.connections[name]).toBe('mcp:docs')
   },
 )
+
+test('spells out hidden characters across list, import form, details, setup, and remove, and opens notices before import', async () => {
+  await openImport()
+  await choose(
+    [
+      file(
+        '.claude-plugin/plugin.json',
+        JSON.stringify({
+          name: 'rev\u202Eiew',
+          version: '1.0\u200B.0',
+          mcpServers: {
+            'docs\u202Esrv': { url: 'https://docs.example.test/mcp' },
+          },
+          hooks: {},
+        }),
+      ),
+      file('skills/review/SKILL.md', markdown),
+      file('EXTRA\u200B.md', 'Extra note.'),
+    ],
+    true,
+  )
+  // Import preview spells out package name, version, requirement, and notices,
+  // and notices start open rather than collapsed before Import.
+  expect(text()).toContain('rev⟨U+202E⟩iew')
+  expect(text()).toContain('1.0⟨U+200B⟩.0')
+  expect(text()).toContain('docs⟨U+202E⟩srv')
+  expect(
+    document.querySelector('[aria-label="Connection for docs⟨U+202E⟩srv"]'),
+  ).not.toBeNull()
+  const noticesBox = document.querySelector<HTMLDetailsElement>(
+    '[role="dialog"] details',
+  )
+  expect(noticesBox?.open).toBe(true)
+  expect(noticesBox?.textContent).toContain(
+    'File outside installed skills: EXTRA⟨U+200B⟩.md',
+  )
+  await press(button('Cancel')!)
+
+  // List, details, setup form, and remove dialog spell out hidden characters.
+  installed = [
+    fixture({
+      kind: 'plugin',
+      name: 'pkg\u202Ename',
+      version: '2.0\u200B',
+      source: 'file:src\u202Edir',
+      status: 'needs_setup',
+      skills: [{ id: 'skill:1', name: 'sk\u200Bill' }],
+      requirements: [
+        {
+          name: 'req\u202Ename',
+          connectionId: 'conn\u200Bid',
+          status: 'needs_setup',
+        },
+      ],
+      preserved: ['kept\u202Eskill'],
+      unsupported: ['unsup\u200Bitem'],
+    }),
+  ]
+  await cleanup()
+  await mount()
+  await waitFor(() => text().includes('pkg⟨U+202E⟩name'))
+  expect(text()).toContain('2.0⟨U+200B⟩')
+  expect(text()).toContain('file:src⟨U+202E⟩dir')
+  expect(text()).toContain('sk⟨U+200B⟩ill')
+  expect(text()).toContain('req⟨U+202E⟩name')
+  expect(text()).toContain('conn⟨U+200B⟩id')
+  expect(text()).toContain('kept⟨U+202E⟩skill')
+  expect(text()).toContain('unsup⟨U+200B⟩item')
+
+  await press(button('Set up')!)
+  await waitFor(() => text().includes('Set up pkg⟨U+202E⟩name'))
+  expect(
+    document.querySelector('[aria-label="Connection for req⟨U+202E⟩name"]'),
+  ).not.toBeNull()
+  await press(button('Cancel')!)
+
+  await press(button('Remove')!)
+  await waitFor(() => text().includes('Remove pkg⟨U+202E⟩name?'))
+})
