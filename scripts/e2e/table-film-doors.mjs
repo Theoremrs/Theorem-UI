@@ -241,6 +241,8 @@ async function door(name, command, args, extra) {
     scene.sourceCheck === 'fixture' &&
       boards.shapes.count > 5 &&
       Boolean(render.frameKeysDigest && render.sverchok) &&
+      render.sceneCheck === 'as_composed' &&
+      render.shapesCheck === 'as_composed' &&
       film.decoded.framesDecoded === answer.film.frameCount,
     json({ ...render, engine: undefined }).slice(0, 300),
   )
@@ -546,6 +548,7 @@ check(
   broke.status === 'refused' &&
     broke.failure.code === 'worker_failed' &&
     broke.failure.block === 'render' &&
+    broke.failure.message.includes('killed by signal 9') &&
     broke.film === null &&
     mended.status === 'finished' &&
     mended.receipts.render.reusedFrames >= 3,

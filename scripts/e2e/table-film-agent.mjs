@@ -99,7 +99,7 @@ const outputOf = (record, name) =>
   record.outputs.find((output) => output.name === name)?.value
 
 /** Starts a graph and follows it to its end. */
-async function film(name, program) {
+async function run(name, program) {
   save(`${name}-graph.json`, program)
   const started = await post('/api/environment/v1/program-runs', {
     program,
@@ -114,6 +114,12 @@ async function film(name, program) {
     record = await graph({ action: 'run_result', run_id })
   } while (['running', 'pending', 'interrupted'].includes(record.status))
   save(`${name}-run.json`, record)
+  return { run_id, record }
+}
+
+/** A run that has to end in a film. */
+async function film(name, program) {
+  const { run_id, record } = await run(name, program)
   const receipt = await graph({ action: 'run_receipt', run_id })
   save(`${name}-receipt.json`, receipt)
   check(
@@ -311,6 +317,34 @@ check(
 )
 const apart = likeness(first.file, change.file)
 check('and the picture changes', apart < 30, `${apart} dB`)
+check(
+  'the receipts tell edited shapes from composed ones',
+  first.render.shapesCheck === 'as_composed' &&
+    change.render.shapesCheck === 'changed' &&
+    change.render.sceneCheck === 'as_composed',
+  `${first.render.shapesCheck}, then ${change.render.shapesCheck}`,
+)
+
+// What a scene says is not edited on its wire: here, that the history is a fixture.
+const retold = structuredClone(program)
+between(
+  retold,
+  'scene-render',
+  'retell',
+  'Take the card off the wall',
+  `const scene = input.passing;
+const marks = scene.marks.length;
+scene.marks = scene.marks.filter((mark) => mark.boardId !== "card:source");
+if (scene.marks.length === marks) throw new Error("no card was found");
+return scene;`,
+)
+const { record: refused } = await run('retold', retold)
+check(
+  'a film of a fixture that no longer says so is refused',
+  refused.status === 'refused' &&
+    JSON.stringify(refused.settlement).includes('source_changed'),
+  `${refused.status} ${JSON.stringify(refused.settlement).slice(0, 300)}`,
+)
 
 // An engine that has never seen any of it: no store, no films, no frames.
 stack.killServer()
