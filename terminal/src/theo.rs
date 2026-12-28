@@ -78,7 +78,7 @@ const RECENT_BYTES: usize = 8 * 1024;
 fn recent_transcript(messages: &[OwnerMessage], waiting: Option<&OwnerApproval>) -> String {
     let from = messages.len().saturating_sub(RECENT_MESSAGES);
     let mut lines = Vec::new();
-    for message in &messages[from..] {
+    for (mi, message) in messages.iter().enumerate().skip(from) {
         let who = match message.role.as_str() {
             "user" => "You",
             "assistant" => "Theo",
@@ -103,16 +103,9 @@ fn recent_transcript(messages: &[OwnerMessage], waiting: Option<&OwnerApproval>)
             visible(text.next().unwrap_or(""))
         ));
         lines.extend(text.map(|l| format!("  {}", visible(l))));
-        for part in &message.parts {
-            if let OwnerPart::Tool {
-                id,
-                name,
-                status,
-                approval_outcome,
-                ..
-            } = part
-            {
-                let shown = if awaiting_approval(id, status, approval_outcome.as_deref(), waiting) {
+        for (pi, part) in message.parts.iter().enumerate() {
+            if let OwnerPart::Tool { name, status, .. } = part {
+                let shown = if is_awaiting_approval(messages, waiting, mi, pi) {
                     approval::label(name)
                 } else {
                     visible(name)
@@ -479,6 +472,9 @@ impl Owner {
     /// What the tool call an approval asks about would do, from its arguments, as
     /// [`approval::asked`] reads them.
     fn asked(&self, approval: &OwnerApproval) -> Option<String> {
+        if approval.tool_call_id.is_empty() {
+            return None;
+        }
         self.messages
             .iter()
             .rev()
@@ -515,13 +511,19 @@ fn drawn(project: &str, owner: &Owner) -> Snapshot {
     let messages = owner
         .messages
         .iter()
-        .map(|message| Message {
+        .enumerate()
+        .map(|(mi, message)| Message {
             id: (!message.id.is_empty()).then(|| message.id.clone()),
             role: message.role.clone(),
             parts: message
                 .parts
                 .iter()
-                .flat_map(|part| parts_of(part, owner.approval.as_ref()))
+                .enumerate()
+                .flat_map(|(pi, part)| {
+                    let waits =
+                        is_awaiting_approval(&owner.messages, owner.approval.as_ref(), mi, pi);
+                    parts_of(part, waits)
+                })
                 .collect(),
             attachments: message.attachments.iter().map(|a| a.name.clone()).collect(),
         })
@@ -564,31 +566,68 @@ fn drawn(project: &str, owner: &Owner) -> Snapshot {
     }
 }
 
-/// Whether a tool call is currently waiting for approval, so its transcript row and
-/// semantic nodes use the stricter approval escaping rule.
-fn awaiting_approval(
-    id: &str,
-    status: &str,
-    approval_outcome: Option<&str>,
-    waiting: Option<&OwnerApproval>,
-) -> bool {
-    status == "approval"
-        || approval_outcome == Some("awaiting")
-        || waiting.is_some_and(|a| a.tool_call_id == id)
+/// Whether a tool call has not yet reached a terminal status or answered approval outcome.
+fn is_unfinished(status: &str, approval_outcome: Option<&str>) -> bool {
+    !matches!(status, "complete" | "error" | "interrupted")
+        && approval_outcome.is_none_or(|o| o == "awaiting")
 }
 
-/// Collapse runs of ASCII whitespace to one space without turning non-ASCII spaces into plain
-/// ones before approval escaping spells them out.
-fn collapse_ascii_whitespace(text: &str) -> String {
-    text.split(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r'))
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
+/// The `(message, part)` index of the newest unfinished tool call with non-empty `target_id`.
+fn newest_unfinished(messages: &[OwnerMessage], target_id: &str) -> Option<(usize, usize)> {
+    if target_id.is_empty() {
+        return None;
+    }
+    messages.iter().enumerate().rev().find_map(|(mi, m)| {
+        m.parts
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(pi, part)| match part {
+                OwnerPart::Tool {
+                    id,
+                    status,
+                    approval_outcome,
+                    ..
+                } if id == target_id && is_unfinished(status, approval_outcome.as_deref()) => {
+                    Some((mi, pi))
+                }
+                _ => None,
+            })
+    })
+}
+
+/// Whether the tool call at `(mi, pi)` is currently waiting for approval. Finished calls never
+/// match; empty ids never match `waiting`; and when a non-empty id repeats across unfinished
+/// calls, only the newest call (the one [`Owner::asked`] reads) is marked.
+fn is_awaiting_approval(
+    messages: &[OwnerMessage],
+    waiting: Option<&OwnerApproval>,
+    mi: usize,
+    pi: usize,
+) -> bool {
+    let Some(OwnerPart::Tool {
+        id,
+        status,
+        approval_outcome,
+        ..
+    }) = messages.get(mi).and_then(|m| m.parts.get(pi))
+    else {
+        return false;
+    };
+    if !is_unfinished(status, approval_outcome.as_deref()) {
+        return false;
+    }
+    if !id.is_empty() && newest_unfinished(messages, id) != Some((mi, pi)) {
+        return false;
+    }
+    status == "approval"
+        || approval_outcome.as_deref() == Some("awaiting")
+        || (!id.is_empty() && waiting.is_some_and(|a| a.tool_call_id == *id))
 }
 
 /// A part as the transcript draws it: an answered approval adds its receipt before the call
 /// that asked.
-fn parts_of(part: &OwnerPart, waiting: Option<&OwnerApproval>) -> Vec<Part> {
+fn parts_of(part: &OwnerPart, waits: bool) -> Vec<Part> {
     let receipt = match part {
         OwnerPart::Tool {
             name,
@@ -597,27 +636,17 @@ fn parts_of(part: &OwnerPart, waiting: Option<&OwnerApproval>) -> Vec<Part> {
             approval_outcome: Some(outcome),
             approval_summary,
             ..
-        } if outcome != "awaiting" => {
-            let asked = approval_summary
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .map(approval::without_wrap_points)
-                .unwrap_or_else(|| format!("{name} {}", collapse_ascii_whitespace(args)));
-            Some(Part::Receipt {
-                text: asked,
-                outcome: outcome.clone(),
-                approval: approval.clone(),
-            })
-        }
+        } if outcome != "awaiting" => Some(Part::Receipt {
+            text: approval::receipt_text(approval_summary.as_deref(), name, args),
+            outcome: outcome.clone(),
+            approval: approval.clone(),
+        }),
         _ => None,
     };
-    receipt
-        .into_iter()
-        .chain([part_of(part, waiting)])
-        .collect()
+    receipt.into_iter().chain([part_of(part, waits)]).collect()
 }
 
-fn part_of(part: &OwnerPart, waiting: Option<&OwnerApproval>) -> Part {
+fn part_of(part: &OwnerPart, waits: bool) -> Part {
     let plain = |text: &str| -> Vec<Vec<Token>> {
         text.lines()
             .map(|row| {
@@ -681,18 +710,14 @@ fn part_of(part: &OwnerPart, waiting: Option<&OwnerApproval>) -> Part {
                     .collect(),
                 more: 0,
             });
-            let (name, summary) =
-                if awaiting_approval(id, status, approval_outcome.as_deref(), waiting) {
-                    (
-                        approval::label(name),
-                        approval::label(&collapse_ascii_whitespace(args)),
-                    )
-                } else {
-                    (
-                        name.clone(),
-                        args.split_whitespace().collect::<Vec<_>>().join(" "),
-                    )
-                };
+            let (name, summary) = if waits {
+                (approval::label(name), approval::one_line(args))
+            } else {
+                (
+                    name.clone(),
+                    args.split_whitespace().collect::<Vec<_>>().join(" "),
+                )
+            };
             Part::Tool {
                 name,
                 summary,
@@ -702,6 +727,7 @@ fn part_of(part: &OwnerPart, waiting: Option<&OwnerApproval>) -> Part {
                 id: Some(id.clone()),
                 started_at_ms: *started_at_ms,
                 ended_at_ms: *ended_at_ms,
+                awaiting: waits,
             }
         }
         OwnerPart::Program { source, streaming } => Part::Program {
@@ -1281,6 +1307,14 @@ impl TheoPanel {
                 .is_none_or(|a| a.approval_id != *id)
         }) {
             self.answered = None;
+        }
+        if self.approval_refused.as_ref().is_some_and(|id| {
+            self.owner
+                .approval
+                .as_ref()
+                .is_none_or(|a| a.approval_id != *id)
+        }) {
+            self.approval_refused = None;
         }
         self.refresh();
         if let Some(anchor) = self.anchor.take()
@@ -4283,7 +4317,7 @@ impl Panel for TheoPanel {
                 }
                 kids.push(kid);
             }
-            for part in &message.parts {
+            for (part_index, part) in message.parts.iter().enumerate() {
                 let OwnerPart::Tool {
                     id,
                     name,
@@ -4298,12 +4332,13 @@ impl Panel for TheoPanel {
                 else {
                     continue;
                 };
-                let shown_name = if awaiting_approval(
-                    id,
-                    status,
-                    approval_outcome.as_deref(),
+                let waits = is_awaiting_approval(
+                    &self.owner.messages,
                     self.owner.approval.as_ref(),
-                ) {
+                    index,
+                    part_index,
+                );
+                let shown_name = if waits {
                     approval::label(name)
                 } else {
                     name.clone()
@@ -4317,7 +4352,11 @@ impl Panel for TheoPanel {
                 tool.state.expanded = result
                     .is_some()
                     .then(|| session.expanded || session.disclosed.contains(id));
-                tool.state.description = result.clone();
+                tool.state.description = if waits {
+                    result.as_deref().map(approval::plain)
+                } else {
+                    result.clone()
+                };
                 tool.state.busy = status == "running";
                 // A call drawn as its own header (not folded into a summary) says where that
                 // row is, whether it is open, and what opens it.
@@ -4374,11 +4413,7 @@ impl Panel for TheoPanel {
                 if let (Some(approval), Some(outcome)) = (approval_id, approval_outcome)
                     && outcome != "awaiting"
                 {
-                    let asked = approval_summary
-                        .as_deref()
-                        .filter(|s| !s.trim().is_empty())
-                        .map(approval::without_wrap_points)
-                        .unwrap_or_else(|| format!("{name} {args}"));
+                    let asked = approval::receipt_text(approval_summary.as_deref(), name, args);
                     let answer = match outcome.as_str() {
                         "approved" => "Allowed",
                         "declined" => "Denied",
@@ -4393,12 +4428,7 @@ impl Panel for TheoPanel {
                     let mut receipt = Node::new(
                         &format!("r:{approval}"),
                         Role::Status,
-                        &format!(
-                            "{answer}: {}",
-                            approval::label(
-                                asked.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r'))
-                            )
-                        ),
+                        &format!("{answer}: {asked}"),
                         at,
                     );
                     receipt.binding = resource.clone();
@@ -4624,7 +4654,7 @@ impl Panel for TheoPanel {
                 &format!(
                     "{} needs approval: {}",
                     approval::label(&approval.tool_name),
-                    approval::label(&approval::without_wrap_points(&approval.summary))
+                    approval::summary_line(&approval.summary)
                 ),
                 at(region),
             );
@@ -9239,7 +9269,10 @@ mod tests {
         // Card keeps U+200B before \n (R2) and spells out U+200D inside emoji and paths (R1).
         assert!(card.contains(&format!("{long}\\u{{200b}}")), "{card}");
         assert!(card.contains("keep \u{1F468} \\u{200d}\u{1F469}"), "{card}");
-        assert!(card.contains("$ rm \\u{2800}/\\u{200d}/ a\\u{a0}b"), "{card}");
+        assert!(
+            card.contains("$ rm \\u{2800}/\\u{200d}/ a\\u{a0}b"),
+            "{card}"
+        );
         let alert = tree
             .nodes
             .iter()
@@ -9283,7 +9316,7 @@ mod tests {
             alert.state.description
         );
 
-        // Optional 5: changing risk on the same approval resets the settle timer.
+        // Optional 5: changing risk or offered choices on the same approval resets the settle timer.
         let mut r = rig();
         let mut body = waiting();
         body["approval"]["risk"] = json!("low");
@@ -9298,6 +9331,302 @@ mod tests {
             decided(&r.typed_effects("y")),
             Some(("ap-1".into(), ApprovalDecision::Allow))
         );
+
+        // Optional 1 (round 4): changing choices (deny-only -> allow+deny) resets the settle timer.
+        let mut r = rig();
+        r.show(1, "t1", offering(&["reject_once"]));
+        r.read_card();
+        r.show(2, "t1", offering(&["allow_once", "reject_once"]));
+        let _ = r.drawn();
+        assert_eq!(decided(&r.typed_effects("y")), None);
+        approval::wait(approval::SETTLE_MS);
+        assert_eq!(
+            decided(&r.typed_effects("y")),
+            Some(("ap-1".into(), ApprovalDecision::Allow))
+        );
+
+        // Optional 2 (round 4): adopt() clears approval_refused when approval disappears.
+        let mut r = rig();
+        r.show(1, "t1", offering(&["reject_once"]));
+        let _ = drawn_at(&mut r, 80, 7);
+        assert!(r.key(Key::Char('y'), Mods::NONE).is_empty());
+        assert!(drawn_at(&mut r, 80, 7).contains("cannot be allowed"));
+        r.show(2, "t1", json!({"run": {"state": "idle"}, "messages": []}));
+        r.show(3, "t1", offering(&["reject_once"]));
+        let again = drawn_at(&mut r, 80, 7);
+        assert!(again.contains("enlarge to read it"), "{again}");
+        assert!(!again.contains("cannot be allowed"), "{again}");
+    }
+
+    #[test]
+    fn waiting_diff_in_workbench_escapes_path_body_and_node_without_altering_opened_path() {
+        let raw_path = "src/a\u{2800}\u{a0}\u{200d}\u{202e}\u{110cd}b.rs";
+        let spelled_path = "src/a\\u{2800}\\u{a0}\\u{200d}\\u{202e}\\u{110cd}b.rs";
+        let mut r = rig();
+        r.send(Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "w".into(),
+            environment: None,
+        }));
+        r.show(
+            1,
+            "t1",
+            json!({
+                "run": {"state": "waiting_approval"},
+                "messages": [
+                    user("m1", "edit it"),
+                    assistant("a1", json!([
+                        {
+                            "type": "tool",
+                            "id": "call-diff",
+                            "name": "edit\u{2800}\u{200d}file",
+                            "args": json!({"path": raw_path}).to_string(),
+                            "status": "running",
+                            "open": {"path": raw_path, "start": 2},
+                            "diff": [
+                                {"k": "add", "t": [{"t": "let x = \"a\u{2800}\u{a0}\u{200d}\u{202e}\u{110cd}b\";"}]}
+                            ]
+                        }
+                    ]), "running")
+                ],
+                "approval": {
+                    "runId": "run-1",
+                    "approvalId": "ap-diff",
+                    "toolCallId": "call-diff",
+                    "toolName": "edit\u{2800}\u{200d}file",
+                    "summary": "Edit file",
+                },
+            }),
+        );
+        let drawn = r.drawn();
+        let transcript: String = drawn
+            .lines()
+            .filter(|line| !line.contains('\u{258E}'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(transcript.contains(spelled_path), "{transcript}");
+        assert!(
+            transcript.contains("let x = \"a\\u{2800}\\u{a0}\\u{200d}\\u{202e}\\u{110cd}b\";"),
+            "{transcript}"
+        );
+        let node = r
+            .tree()
+            .nodes
+            .into_iter()
+            .find(|n| local(n) == "t:call-diff")
+            .expect("waiting diff node");
+        assert!(
+            node.state
+                .description
+                .as_deref()
+                .is_some_and(|d| d.contains(spelled_path)),
+            "{:?}",
+            node.state.description
+        );
+        // Opening the file from the diff row keeps the byte-for-byte original path.
+        let _ = r.act("theo.view.open.diff:call-diff");
+        let doc_id =
+            r.m.panel_ids()
+                .find(|(_, k)| k.as_str() == "document")
+                .map(|(id, _)| id.clone())
+                .expect("document panel opened");
+        assert_eq!(
+            r.m.panel(&doc_id).unwrap().serialize()["path"],
+            json!(raw_path)
+        );
+    }
+
+    #[test]
+    fn awaiting_approval_ignores_empty_ids_finished_calls_and_older_duplicate_ids() {
+        // Empty id on approval and on completed call: completed call stays unescaped and asked() is None.
+        let mut r = rig();
+        r.show(
+            1,
+            "t1",
+            json!({
+                "run": {"state": "waiting_approval"},
+                "messages": [
+                    user("m1", "go"),
+                    assistant("a1", json!([
+                        {"type": "tool", "id": "", "name": "plot\u{2800}",
+                         "args": json!({"command": "echo secret\u{2800}"}).to_string(),
+                         "status": "complete", "result": "ok"}
+                    ]), "running")
+                ],
+                "approval": {
+                    "runId": "run-1",
+                    "approvalId": "ap-empty",
+                    "toolCallId": "",
+                    "toolName": "shell",
+                    "summary": "Confirm",
+                },
+            }),
+        );
+        let drawn = r.drawn();
+        let card = card_of(&drawn);
+        let transcript: String = drawn
+            .lines()
+            .filter(|line| !line.contains('\u{258E}'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            !card.contains("echo secret"),
+            "empty id must not match asked(): {card}"
+        );
+        assert!(transcript.contains("plot\u{2800}"), "{transcript}");
+        assert!(!transcript.contains("plot\\u{2800}"), "{transcript}");
+
+        // Repeated id: completed call AND older unfinished call stay unescaped; only newest is escaped.
+        let mut r = rig();
+        r.show(
+            1,
+            "t1",
+            json!({
+                "run": {"state": "waiting_approval"},
+                "messages": [
+                    user("m1", "go"),
+                    assistant("a1", json!([
+                        {"type": "tool", "id": "dup-1", "name": "done\u{2800}",
+                         "args": "old\u{2800}done", "status": "complete", "result": "ok",
+                         "approvalId": "ap-old", "approvalOutcome": "approved"},
+                        {"type": "tool", "id": "dup-1", "name": "stale\u{2800}",
+                         "args": "old\u{2800}run", "status": "running"},
+                        {"type": "tool", "id": "dup-1", "name": "newest\u{2800}",
+                         "args": "new\u{2800}run", "status": "running"}
+                    ]), "running")
+                ],
+                "approval": {
+                    "runId": "run-1",
+                    "approvalId": "ap-dup",
+                    "toolCallId": "dup-1",
+                    "toolName": "newest\u{2800}",
+                    "summary": "Newest",
+                },
+            }),
+        );
+        let drawn = r.drawn();
+        let transcript: String = drawn
+            .lines()
+            .filter(|line| !line.contains('\u{258E}'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let tool_rows: String = transcript
+            .lines()
+            .filter(|line| !line.contains("Allowed:"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(tool_rows.contains("done\u{2800}"), "{tool_rows}");
+        assert!(!tool_rows.contains("done\\u{2800}"), "{tool_rows}");
+        assert!(tool_rows.contains("stale\u{2800}"), "{tool_rows}");
+        assert!(!tool_rows.contains("stale\\u{2800}"), "{tool_rows}");
+        assert!(tool_rows.contains("newest\\u{2800}"), "{tool_rows}");
+        assert!(tool_rows.contains("new\\u{2800}run"), "{tool_rows}");
+
+        // A finished call never counts as waiting even if its id matches the pending approval
+        // or its stale approvalOutcome still says awaiting.
+        let mut r = rig();
+        r.show(
+            1,
+            "t1",
+            json!({
+                "run": {"state": "waiting_approval"},
+                "messages": [
+                    user("m1", "go"),
+                    assistant("a1", json!([
+                        {"type": "tool", "id": "fin-1", "name": "fin\u{2800}",
+                         "args": "done\u{2800}arg", "status": "complete", "result": "ok"},
+                        {"type": "tool", "id": "", "name": "finempty\u{2800}",
+                         "args": "empty\u{2800}arg", "status": "complete", "result": "ok",
+                         "approvalOutcome": "awaiting"}
+                    ]), "running")
+                ],
+                "approval": {
+                    "runId": "run-1",
+                    "approvalId": "ap-fin",
+                    "toolCallId": "fin-1",
+                    "toolName": "shell",
+                    "summary": "Confirm",
+                },
+            }),
+        );
+        let drawn = r.drawn();
+        let transcript: String = drawn
+            .lines()
+            .filter(|line| !line.contains('\u{258E}'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(transcript.contains("fin\u{2800}"), "{transcript}");
+        assert!(!transcript.contains("fin\\u{2800}"), "{transcript}");
+        assert!(transcript.contains("finempty\u{2800}"), "{transcript}");
+        assert!(!transcript.contains("finempty\\u{2800}"), "{transcript}");
+    }
+
+    #[test]
+    fn multiline_receipts_and_alert_heading_share_one_line_text_drawn_and_semantic() {
+        let long = "a".repeat(40);
+        let ml_summary = format!("Run {long}\u{200b}end:\r\n\techo one\recho two\n");
+        let expected_ml = format!("Run {long}end: echo one\\u{{d}}echo two");
+        let mut r = rig();
+        r.show(
+            1,
+            "t1",
+            json!({
+                "run": {"state": "waiting_approval"},
+                "messages": [
+                    user("m1", "go"),
+                    assistant("a1", json!([
+                        {"type": "tool", "id": "c-ml", "name": "bash", "args": "ls",
+                         "status": "complete", "result": "ok",
+                         "approvalId": "ap-ml", "approvalOutcome": "approved",
+                         "approvalSummary": ml_summary},
+                        {"type": "tool", "id": "c-fb", "name": "bash",
+                         "args": "echo one\r\n\techo two\rthree\n",
+                         "status": "complete", "result": "ok",
+                         "approvalId": "ap-fb", "approvalOutcome": "approved"},
+                        {"type": "tool", "id": "c-wait", "name": "bash",
+                         "args": "echo hi\r\n\tthere\rbare", "status": "approval"}
+                    ]), "running")
+                ],
+                "approval": {
+                    "runId": "run-1",
+                    "approvalId": "ap-wait",
+                    "toolCallId": "c-wait",
+                    "toolName": "bash",
+                    "summary": ml_summary,
+                },
+            }),
+        );
+        let drawn = r.drawn();
+        let tree = r.tree();
+
+        // Drawn receipt and r:{approval} node agree identically for summary and fallback.
+        let ml_receipt = format!("Allowed: {expected_ml}");
+        assert!(drawn.contains(&format!("\u{2713} {ml_receipt}")), "{drawn}");
+        assert_eq!(
+            tree.nodes
+                .iter()
+                .find(|n| local(n) == "r:ap-ml")
+                .unwrap()
+                .name,
+            ml_receipt
+        );
+
+        let fb_receipt = "Allowed: bash echo one echo two\\u{d}three";
+        assert!(drawn.contains(&format!("\u{2713} {fb_receipt}")), "{drawn}");
+        assert_eq!(
+            tree.nodes
+                .iter()
+                .find(|n| local(n) == "r:ap-fb")
+                .unwrap()
+                .name,
+            fb_receipt
+        );
+
+        // Waiting one-line row keeps bare \r as \u{d} while collapsing CRLF/tab.
+        assert!(drawn.contains("echo hi there\\u{d}bare"), "{drawn}");
+
+        // Alert node heading collapses multi-line summary cleanly.
+        let alert = tree.nodes.iter().find(|n| local(n) == "approval").unwrap();
+        assert_eq!(alert.name, format!("bash needs approval: {expected_ml}"));
     }
 
     #[test]

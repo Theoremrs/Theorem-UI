@@ -533,6 +533,7 @@ mod tests {
             id: None,
             started_at_ms: None,
             ended_at_ms: None,
+            awaiting: false,
         }
     }
 

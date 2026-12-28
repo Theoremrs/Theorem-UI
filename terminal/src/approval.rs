@@ -163,6 +163,38 @@ pub(crate) fn label(text: &str) -> String {
     spell(text, false)
 }
 
+/// Collapse `\r\n` to `\n`, then runs of space, tab, and `\n` to one space with ends
+/// trimmed, and spell out every remaining control (including bare `\r`) and [`hidden`]
+/// character.
+pub(crate) fn one_line(text: &str) -> String {
+    let normalized = text.replace("\r\n", "\n");
+    let collapsed = normalized
+        .split(|c: char| matches!(c, ' ' | '\t' | '\n'))
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    label(&collapsed)
+}
+
+/// An approval summary as one line: server wrap points are dropped before collapsing
+/// spaces, tabs, and line breaks, and every remaining control or [`hidden`] character
+/// is spelled out.
+pub(crate) fn summary_line(summary: &str) -> String {
+    one_line(&without_wrap_points(summary))
+}
+
+/// One-line text for an answered approval receipt (drawn and semantic): the summary
+/// without its wrap points when non-blank, else `name` and `args`.
+pub(crate) fn receipt_text(summary: Option<&str>, name: &str, args: &str) -> String {
+    match summary.filter(|s| {
+        !s.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r'))
+            .is_empty()
+    }) {
+        Some(summary) => summary_line(summary),
+        None => one_line(&format!("{name} {args}")),
+    }
+}
+
 /// `text` as the card shows it: control and [`hidden`] characters spelled out, line breaks
 /// kept, tabs as spaces.
 pub(crate) fn plain(text: &str) -> String {

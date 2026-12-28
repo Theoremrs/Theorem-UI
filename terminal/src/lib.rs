@@ -484,23 +484,36 @@ impl Snapshot {
                         summary,
                         status,
                         output,
+                        awaiting,
                         ..
                     } => {
-                        if status == "approval" {
+                        let waits = *awaiting || status == "approval";
+                        *awaiting = waits;
+                        if waits {
                             *name = approval::label(name);
-                            *summary = approval::label(summary);
+                            *summary = approval::one_line(summary);
+                            if let Some(output) = output {
+                                output
+                                    .lines
+                                    .iter_mut()
+                                    .flatten()
+                                    .for_each(|t| t.t = approval::label(&t.t));
+                                output.diff.iter_mut().for_each(|d| {
+                                    d.t.iter_mut().for_each(|t| t.t = approval::label(&t.t))
+                                });
+                            }
                         } else {
                             spell(name);
                             spell(summary);
-                        }
-                        if let Some(output) = output {
-                            spell_tokens(&mut output.lines);
-                            spell_diff(&mut output.diff);
+                            if let Some(output) = output {
+                                spell_tokens(&mut output.lines);
+                                spell_diff(&mut output.diff);
+                            }
                         }
                     }
                     Part::Program { lines, .. } => spell_tokens(lines),
                     Part::Input(sent) => spell_sent(sent),
-                    Part::Receipt { text, .. } => *text = approval::label(text),
+                    Part::Receipt { text, .. } => *text = approval::summary_line(text),
                     Part::Code { lang, lines, diff } => {
                         spell(lang);
                         spell_tokens(lines);
@@ -599,6 +612,11 @@ enum Part {
         started_at_ms: Option<f64>,
         #[serde(default, rename = "endedAtMs")]
         ended_at_ms: Option<f64>,
+        /// Whether this call currently waits for approval (set by the workbench or from
+        /// `status == "approval"` in the drawer) so its displayed path, diff and lines use
+        /// the stricter approval escaping rule.
+        #[serde(skip)]
+        awaiting: bool,
     },
     /// The program the native agent writes and runs, streaming as it types.
     Program {
@@ -1424,6 +1442,7 @@ impl Session {
                 id,
                 started_at_ms,
                 ended_at_ms,
+                ..
             } => {
                 out.open_call();
                 if let Some(open) = open {
@@ -1500,6 +1519,7 @@ impl Session {
             output: Some(output),
             open,
             id,
+            awaiting,
             ..
         } = part
         else {
@@ -1513,10 +1533,14 @@ impl Session {
         );
         let shown = self.is_open(&key, self.level != blocks::Activity::Summary);
         let (added, removed) = blocks::counts(&output.diff);
-        let path = open.as_ref().map_or(summary.as_str(), |o| o.path.as_str());
+        let path: std::borrow::Cow<'_, str> = match open {
+            Some(o) if *awaiting => std::borrow::Cow::Owned(approval::label(&o.path)),
+            Some(o) => std::borrow::Cow::Owned(escaped(&o.path)),
+            None => std::borrow::Cow::Borrowed(summary.as_str()),
+        };
         let (header, cols) = tool_row_extra(
             name,
-            path,
+            &path,
             status,
             open.is_some(),
             width,
@@ -4742,6 +4766,129 @@ mod tests {
         assert!(card.contains(&format!("{long}\\u{{200b}}")), "{card}");
         assert!(card.contains("keep \u{1F468} \\u{200d}\u{1F469}"), "{card}");
         assert!(card.contains("$ rm /\\u{200d}/"), "{card}");
+    }
+
+    #[test]
+    fn waiting_diff_in_drawer_escapes_shown_path_and_body_without_altering_opened_path() {
+        let raw_path = "src/a\u{2800}\u{a0}\u{200d}\u{202e}\u{110cd}b.rs";
+        let spelled_path = "src/a\\u{2800}\\u{a0}\\u{200d}\\u{202e}\\u{110cd}b.rs";
+        let long = "a".repeat(40);
+        let state = serde_json::json!({
+            "messages": [
+                {
+                    "role": "assistant",
+                    "parts": [
+                        {
+                            "type": "tool",
+                            "id": "call-done-diff",
+                            "name": "edit_file",
+                            "summary": "done",
+                            "status": "complete",
+                            "open": { "path": "src/ok\u{2800}\u{202e}c.rs" },
+                            "output": {
+                                "diff": [{ "k": "add", "t": [{ "t": "let ok = \"\u{2800}\";" }] }]
+                            }
+                        },
+                        {
+                            "type": "tool",
+                            "id": "call-wait-diff",
+                            "name": "edit\u{2800}file",
+                            "summary": "waiting",
+                            "status": "approval",
+                            "open": { "path": raw_path, "start": 3 },
+                            "output": {
+                                "diff": [
+                                    { "k": "add", "t": [{ "t": "let x = \"a\u{2800}\u{a0}\u{200d}\u{202e}\u{110cd}b\";" }] }
+                                ]
+                            }
+                        },
+                        {
+                            "type": "tool",
+                            "id": "call-wait-lines",
+                            "name": "bash",
+                            "summary": "run",
+                            "status": "approval",
+                            "output": {
+                                "lines": [
+                                    [{ "t": "line \u{2800}\u{a0}\u{200d}\u{202e}\u{110cd}" }]
+                                ]
+                            }
+                        },
+                        {
+                            "type": "receipt",
+                            "text": format!("Run {long}\u{200b}end:\r\n\techo one\recho two\n"),
+                            "outcome": "approved",
+                            "approval": "ap-ml"
+                        }
+                    ]
+                }
+            ],
+            "approval": {
+                "id": "ap-diff",
+                "tool": "edit\u{2800}file",
+                "summary": "Edit file",
+            },
+        })
+        .to_string();
+        let mut app = App::new(false);
+        let mut s = Session::new("t".into(), "T".into(), false);
+        s.expanded = true;
+        s.set_state(&state).unwrap();
+        app.sessions.push(s);
+
+        let drawn = drawer_frame(&mut app, 130, 32);
+        let transcript: String = drawn
+            .lines()
+            .filter(|line| !line.contains('\u{258E}'))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        // Non-waiting diff keeps U+2800 in path/body while escaping U+202E via ordinary escaped.
+        assert!(
+            transcript.contains("src/ok\u{2800}\\u{202e}c.rs"),
+            "{transcript}"
+        );
+        assert!(
+            transcript.contains("let ok = \"\u{2800}\";"),
+            "{transcript}"
+        );
+
+        // Waiting diff spells out all 5 characters in shown path and diff body, and waiting output.lines too.
+        assert!(transcript.contains(spelled_path), "{transcript}");
+        assert!(
+            transcript.contains("let x = \"a\\u{2800}\\u{a0}\\u{200d}\\u{202e}\\u{110cd}b\";"),
+            "{transcript}"
+        );
+        assert!(
+            transcript.contains("line \\u{2800}\\u{a0}\\u{200d}\\u{202e}\\u{110cd}"),
+            "{transcript}"
+        );
+
+        // Opened path stays byte-for-byte original, and path_cols covers the drawn escaped path.
+        let diff_block = app.sessions[0]
+            .blocks
+            .iter()
+            .find(|b| b.key == "diff:call-wait-diff")
+            .expect("waiting diff block");
+        assert_eq!(
+            diff_block.open.as_ref().map(|o| o.path.as_str()),
+            Some(raw_path)
+        );
+        assert!(
+            diff_block.name.contains(spelled_path),
+            "{}",
+            diff_block.name
+        );
+        let (from, to) = diff_block.path_cols.expect("path_cols");
+        assert_eq!(usize::from(to - from), spelled_path.len());
+
+        // R3: multi-line drawer receipt drops wrap points, collapses CRLF/LF/tab, trims ends, keeps bare CR as \u{d}.
+        assert!(
+            transcript.contains(&format!("Allowed: Run {long}end: echo one\\u{{d}}echo two")),
+            "{transcript}"
+        );
+        assert!(!transcript.contains("\\u{a}"), "{transcript}");
+        assert!(!transcript.contains("\\u{9}"), "{transcript}");
     }
 
     #[test]

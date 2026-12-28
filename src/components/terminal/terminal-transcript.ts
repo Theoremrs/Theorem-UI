@@ -134,7 +134,11 @@ function toolSummary(
 ) {
   const first = Object.values(args).find((v) => typeof v === 'string')
   const raw = typeof first === 'string' ? first : argsText
-  return raw.replace(waiting ? /[ \t\r\n]+/g : /\s+/g, ' ')
+  if (!waiting) return raw.replace(/\s+/g, ' ')
+  return raw
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t\n]+/g, ' ')
+    .replace(/^ | $/g, '')
 }
 
 const MAX_OUTSIDE_LINES = 40

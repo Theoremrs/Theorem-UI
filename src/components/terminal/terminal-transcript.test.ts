@@ -404,7 +404,7 @@ test('a request the terminal cannot allow says it can only be denied', () => {
 })
 
 test('a waiting tool call preserves non-ASCII spaces in its summary while non-waiting calls collapse them', () => {
-  const args = { command: 'rm\u00A0a\t\nb' }
+  const args = { command: '  rm\u00A0a\r\n\t\nb\rc  ' }
   const argsText = JSON.stringify(args)
   const drawn = draw([
     {
@@ -438,12 +438,12 @@ test('a waiting tool call preserves non-ASCII spaces in its summary while non-wa
   expect(drawn.messages[0]?.parts[0]).toMatchObject({
     type: 'tool',
     status: 'complete',
-    summary: 'rm a b',
+    summary: ' rm a b c ',
   })
   expect(drawn.messages[0]?.parts[1]).toMatchObject({
     type: 'tool',
     status: 'approval',
-    summary: 'rm\u00A0a b',
+    summary: 'rm\u00A0a b\rc',
   })
 })
 
