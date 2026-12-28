@@ -312,4 +312,45 @@ describe('CdfProfileScope identity-only wrappers', () => {
     expect(mounts).toBe(1)
     expect(unmounts).toBe(0)
   })
+
+  test('a disabled scope passes the parent appearance through, not the root', async () => {
+    await act(async () => {
+      useAppearance
+        .getState()
+        .setOverrides(
+          { corners: { composerRadiusPx: 17 } },
+          { level: 'surface-family', surfaceFamily: 'composer' },
+        )
+    })
+    const { container } = await render(
+      <CdfProfileScope surfaceFamily="composer">
+        <CdfProfileScope enabled={false}>
+          <Probe id="disabled" />
+        </CdfProfileScope>
+      </CdfProfileScope>,
+    )
+    expect(
+      container.querySelector('[data-testid="disabled"]')!.getAttribute(
+        'data-radius',
+      ),
+    ).toBe('17')
+  })
+
+  test('a disabled scope with no parent falls back to the root appearance', async () => {
+    const { container } = await render(
+      <CdfProfileScope enabled={false}>
+        <Probe id="orphan" />
+      </CdfProfileScope>,
+    )
+    expect(
+      container.querySelector('[data-testid="orphan"]')!.getAttribute(
+        'data-radius',
+      ),
+    ).toBe(
+      String(
+        useAppearance.getState().appearance.corners.composerCornerRecipe
+          .radiusPx,
+      ),
+    )
+  })
 })

@@ -187,6 +187,7 @@ export function CdfProfileScope({
   children: ReactNode
 }) {
   const parent = useContext(CdfProfileScopeContext)
+  const parentAppearance = useContext(ScopedAppearanceContext)
   const preset = useAppearance((s) => s.preset)
   const overrides = useAppearance((s) => s.overrides)
   const customProfiles = useAppearance((s) => s.customProfiles)
@@ -349,7 +350,7 @@ export function CdfProfileScope({
         value={
           enabled
             ? (resolvedAppearance ?? rootAppearance)
-            : rootAppearance
+            : (parentAppearance ?? rootAppearance)
         }
       >
         <div
