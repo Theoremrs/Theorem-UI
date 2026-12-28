@@ -7,7 +7,8 @@ export { ACTIVE_SETTLE_MS }
 
 /**
  * Returns true once `key` has stayed non-null and unchanged for 500 ms while
- * the app is in the foreground (`AppState.currentState === 'active'`).
+ * the app is not in the background or inactive (an unknown state at launch
+ * counts as in the foreground).
  * Leaving the app clears readiness even after the wait finishes; returning to
  * `'active'` restarts the full 500 ms wait from zero.
  */

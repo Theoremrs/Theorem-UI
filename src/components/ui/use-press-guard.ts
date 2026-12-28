@@ -4,112 +4,88 @@ import { useRef } from 'react'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { useIsomorphicLayoutEffect } from '@/components/assistant-ui/utils/useIsomorphicLayoutEffect'
 
-type PressRecord = {
-  kind: 'pointer' | 'key'
-  revision: number
-}
+/** Marks a press that must not confirm anything, however long it is held. */
+const INVALID = -1
 
 /**
- * Guards an approval button against pointer or keyboard presses that began
- * while the control was not ready or on an earlier revision.
+ * Guards an approval button against presses that began while the control was not
+ * ready or on an earlier revision.
  *
- * Uses a single press record with no timer and no microtask:
- * - A press counts only if it began while `ready` on the current `revision`.
- * - A pointer click (`event.detail >= 1`) with a pointer record must match it.
- * - A keyboard/assistive click (`event.detail === 0`) with no key record (or
- *   only a stale pointer record from pressing here and releasing elsewhere) is
- *   allowed when `ready`.
- * - A held key stays invalid across every re-arm; blur ends a key press;
- *   invalid Space keyup calls `preventDefault()`.
- * - A valid Space press may be held long enough to repeat: it still acts once,
- *   on release. Repeated Enter never acts.
+ * Each way of pressing is judged on its own, so a second press made while the
+ * first is still held can never vouch for it. No timer and no microtask:
+ * - Pointer: the press is recorded on pointerdown and judged on its click
+ *   (`event.detail >= 1`).
+ * - Space: browsers click on keyup, unless keyup is cancelled. The press is
+ *   recorded on keydown and judged on keyup. It may be held long enough to
+ *   repeat and still acts once, on release; blur ends it.
+ * - Enter: browsers click on keydown, so the click itself is judged and no
+ *   record is needed. Repeats are cancelled and never act.
+ * - Assistive technology clicks without a press (`event.detail === 0`) count
+ *   whenever the control is ready.
  * - Refusal buttons never use this guard.
  */
 export function usePressGuard(revision: number, ready: boolean) {
-  const pressRef = useRef<PressRecord | null>(null)
+  /** The revision each press began on, `INVALID`, or null when not pressed. */
+  const pointerRef = useRef<number | null>(null)
+  const spaceRef = useRef<number | null>(null)
 
   useIsomorphicLayoutEffect(() => {
-    if (!ready && pressRef.current !== null) {
-      pressRef.current = { ...pressRef.current, revision: -1 }
-    }
+    if (ready) return
+    if (pointerRef.current !== null) pointerRef.current = INVALID
+    if (spaceRef.current !== null) spaceRef.current = INVALID
   }, [ready, revision])
 
-  const pressButtonProps = (action: () => void, extraDisabled = false) => ({
-    disabled: extraDisabled || undefined,
-    'aria-disabled': extraDisabled || !ready || undefined,
-    onPointerDown: () => {
-      const canStart =
-        ready && !extraDisabled && document.visibilityState !== 'hidden'
-      pressRef.current = {
-        kind: 'pointer',
-        revision: canStart ? revision : -1,
-      }
-    },
-    onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
-      const isConfirm =
-        event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar'
-      if (!isConfirm) return
-      const canStart =
-        ready && !extraDisabled && document.visibilityState !== 'hidden'
-      const held = pressRef.current
-      if (
-        event.repeat &&
-        event.key !== 'Enter' &&
-        canStart &&
-        held?.kind === 'key' &&
-        held.revision === revision
-      )
-        return
-      if (event.repeat || !canStart) {
+  const pressButtonProps = (action: () => void, extraDisabled = false) => {
+    const canPress = () =>
+      ready && !extraDisabled && document.visibilityState !== 'hidden'
+    return {
+      disabled: extraDisabled || undefined,
+      'aria-disabled': extraDisabled || !ready || undefined,
+      onPointerDown: () => {
+        pointerRef.current = canPress() ? revision : INVALID
+      },
+      onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
+        if (event.key === 'Enter') {
+          if (event.repeat) event.preventDefault()
+          return
+        }
+        if (!isSpace(event)) return
+        const began = event.repeat ? spaceRef.current : revision
+        if (canPress() && began === revision) {
+          spaceRef.current = revision
+          return
+        }
         event.preventDefault()
-        pressRef.current = { kind: 'key', revision: -1 }
-        return
-      }
-      pressRef.current = { kind: 'key', revision }
-    },
-    onKeyUp: (event: KeyboardEvent<HTMLButtonElement>) => {
-      const started = pressRef.current
-      if (event.key === 'Enter') {
-        // Enter clicks on keydown, so its record has done its job here.
-        if (started?.kind === 'key') pressRef.current = null
-        return
-      }
-      const isSpace = event.key === ' ' || event.key === 'Spacebar'
-      if (!isSpace) return
-      const invalid =
-        !ready ||
-        extraDisabled ||
-        document.visibilityState === 'hidden' ||
-        (started?.kind === 'key' && started.revision !== revision)
-      if (invalid) {
-        event.preventDefault()
-        pressRef.current = { kind: 'key', revision: -1 }
-      }
-    },
-    onBlur: () => {
-      if (pressRef.current?.kind === 'key') {
-        pressRef.current = null
-      }
-    },
-    onClick: (event: MouseEvent<HTMLButtonElement>) => {
-      const started = pressRef.current
-      pressRef.current = null
-      if (!ready || extraDisabled || document.visibilityState === 'hidden') {
-        event.preventDefault()
-        return
-      }
-      if (event.detail >= 1) {
-        if (started?.kind === 'pointer' && started.revision !== revision) {
+        spaceRef.current = INVALID
+      },
+      onKeyUp: (event: KeyboardEvent<HTMLButtonElement>) => {
+        if (!isSpace(event)) return
+        const began = spaceRef.current
+        spaceRef.current = null
+        if (!canPress() || began !== revision) event.preventDefault()
+      },
+      onBlur: () => {
+        spaceRef.current = null
+      },
+      onClick: (event: MouseEvent<HTMLButtonElement>) => {
+        let stale = false
+        if (event.detail >= 1) {
+          const began = pointerRef.current
+          pointerRef.current = null
+          stale = began !== null && began !== revision
+        }
+        if (stale || !canPress()) {
           event.preventDefault()
           return
         }
-      } else if (started?.kind === 'key' && started.revision !== revision) {
-        event.preventDefault()
-        return
-      }
-      action()
-    },
-  })
+        action()
+      },
+    }
+  }
 
   return { pressButtonProps }
+}
+
+function isSpace(event: KeyboardEvent) {
+  return event.key === ' ' || event.key === 'Spacebar'
 }

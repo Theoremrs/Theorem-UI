@@ -33,6 +33,42 @@ function setVisibility(state: 'visible' | 'hidden') {
   document.dispatchEvent(new Event('visibilitychange'))
 }
 
+const pointerDown = (btn: Element) =>
+  btn.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+const pointerUp = (btn: Element) =>
+  btn.dispatchEvent(
+    new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
+  )
+const assistiveClick = (btn: Element) =>
+  btn.dispatchEvent(
+    new MouseEvent('click', { detail: 0, bubbles: true, cancelable: true }),
+  )
+
+/** Sends a key event; returns false when the page cancelled it. */
+const key = (
+  btn: Element,
+  type: 'keydown' | 'keyup',
+  name: string,
+  repeat = false,
+) =>
+  btn.dispatchEvent(
+    new KeyboardEvent(type, {
+      key: name,
+      repeat,
+      bubbles: true,
+      cancelable: true,
+    }),
+  )
+
+/** As in browsers, Enter clicks on keydown unless that event is cancelled. */
+const press = (btn: Element, name: string, repeat = false) => {
+  if (key(btn, 'keydown', name, repeat) && name === 'Enter') assistiveClick(btn)
+}
+/** As in browsers, Space clicks on keyup unless that event is cancelled. */
+const release = (btn: Element, name: string) => {
+  if (key(btn, 'keyup', name) && name === ' ') assistiveClick(btn)
+}
+
 test('useAllowSettle holds Allow with visual aria-disabled styles, re-arms after post-settle hide and bfcache, and blocks held Space/Enter across re-arm', async () => {
   let calls = 0
   const view = await render(<SettleHarness onAllow={() => (calls += 1)} />)
@@ -55,12 +91,7 @@ test('useAllowSettle holds Allow with visual aria-disabled styles, re-arms after
   })
   await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
   await act(async () => {
-    btn.dispatchEvent(
-      new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true }),
-    )
-    btn.dispatchEvent(
-      new MouseEvent('click', { bubbles: true, cancelable: true }),
-    )
+    release(btn, ' ')
   })
   expect(calls).toBe(0)
 
@@ -96,12 +127,7 @@ test('useAllowSettle holds Allow with visual aria-disabled styles, re-arms after
   expect(btn.getAttribute('aria-disabled')).toBe('true')
   await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
   await act(async () => {
-    btn.dispatchEvent(
-      new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true }),
-    )
-    btn.dispatchEvent(
-      new MouseEvent('click', { bubbles: true, cancelable: true }),
-    )
+    release(btn, ' ')
   })
   expect(calls).toBe(0)
 
@@ -126,7 +152,7 @@ test('useAllowSettle holds Allow with visual aria-disabled styles, re-arms after
   expect(calls).toBe(1)
 })
 
-test('usePressGuard blocks pointer presses started while blocked or before a change, blocks Space click even after a microtask, and never lets a stale pointer press swallow a later AT/keyboard click', async () => {
+test('usePressGuard blocks pointer presses started while blocked or before a change, blocks a Space press from before the wait, and never lets a stale pointer press swallow a later AT/keyboard click', async () => {
   let calls = 0
   const view = await render(
     <SettleHarness fingerprint="p-1" onAllow={() => (calls += 1)} />,
@@ -160,7 +186,7 @@ test('usePressGuard blocks pointer presses started while blocked or before a cha
   })
   expect(calls).toBe(0)
 
-  // Space pressed while blocked, released after settle, then a microtask runs before native click: STILL blocked.
+  // Space pressed while blocked, released after settle: blocked.
   await view.rerender(
     <SettleHarness fingerprint="p-3" onAllow={() => (calls += 1)} />,
   )
@@ -175,15 +201,7 @@ test('usePressGuard blocks pointer presses started while blocked or before a cha
   })
   await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
   await act(async () => {
-    btn.dispatchEvent(
-      new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true }),
-    )
-  })
-  await Promise.resolve()
-  await act(async () => {
-    btn.dispatchEvent(
-      new MouseEvent('click', { detail: 0, bubbles: true, cancelable: true }),
-    )
+    release(btn, ' ')
   })
   expect(calls).toBe(0)
 
@@ -230,72 +248,172 @@ test('usePressGuard blocks pointer presses started while blocked or before a cha
   expect(calls).toBe(3)
 })
 
-test('usePressGuard lets a slow Space press act once on release and a blocked Enter leaves nothing behind for a later assistive click', async () => {
+test('usePressGuard lets a slow Space press act once on release and a blocked key leaves nothing behind for a later assistive click', async () => {
   let calls = 0
   const view = await render(
     <SettleHarness fingerprint="h-1" onAllow={() => (calls += 1)} />,
   )
   const btn = view.container.querySelector('button')!
-  const key = (type: 'keydown' | 'keyup', name: string, repeat = false) => {
-    const event = new KeyboardEvent(type, {
-      key: name,
-      repeat,
-      bubbles: true,
-      cancelable: true,
-    })
-    btn.dispatchEvent(event)
-    return event
-  }
-  const keyClick = () =>
-    btn.dispatchEvent(
-      new MouseEvent('click', { detail: 0, bubbles: true, cancelable: true }),
-    )
+  const settled = () =>
+    waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
 
-  // Enter pressed and released during the wait; the later click still counts.
+  // Clicks, Enter and Space during the wait do nothing.
   await act(async () => {
-    expect(key('keydown', 'Enter').defaultPrevented).toBe(true)
-    key('keyup', 'Enter')
+    assistiveClick(btn)
+    press(btn, 'Enter')
+    release(btn, 'Enter')
+    press(btn, ' ')
+    release(btn, ' ')
   })
-  await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+  await settled()
+  expect(calls).toBe(0)
   await act(async () => {
-    keyClick()
+    assistiveClick(btn)
   })
   expect(calls).toBe(1)
 
   // Space held long enough to repeat, on an unchanged settled request.
   await act(async () => {
-    key('keydown', ' ')
-    expect(key('keydown', ' ', true).defaultPrevented).toBe(false)
-    expect(key('keydown', ' ', true).defaultPrevented).toBe(false)
-    expect(key('keyup', ' ').defaultPrevented).toBe(false)
-    keyClick()
+    press(btn, ' ')
+    press(btn, ' ', true)
+    press(btn, ' ', true)
+  })
+  expect(calls).toBe(1)
+  await act(async () => {
+    release(btn, ' ')
   })
   expect(calls).toBe(2)
 
-  // The same long press across a change stays blocked.
+  // The same long press across a change stays blocked, then the next click counts.
   await act(async () => {
-    key('keydown', ' ')
+    press(btn, ' ')
   })
   await view.rerender(
     <SettleHarness fingerprint="h-2" onAllow={() => (calls += 1)} />,
   )
   await act(async () => {
-    key('keydown', ' ', true)
+    press(btn, ' ', true)
   })
-  await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+  await settled()
   await act(async () => {
-    expect(key('keydown', ' ', true).defaultPrevented).toBe(true)
-    expect(key('keyup', ' ').defaultPrevented).toBe(true)
-    keyClick()
+    press(btn, ' ', true)
+    release(btn, ' ')
   })
   expect(calls).toBe(2)
+  await act(async () => {
+    assistiveClick(btn)
+  })
+  expect(calls).toBe(3)
 
   // Holding Enter acts once, for the first press only.
   await act(async () => {
-    expect(key('keydown', 'Enter').defaultPrevented).toBe(false)
-    keyClick()
-    expect(key('keydown', 'Enter', true).defaultPrevented).toBe(true)
-    key('keyup', 'Enter')
+    press(btn, 'Enter')
+    press(btn, 'Enter', true)
+    release(btn, 'Enter')
   })
-  expect(calls).toBe(3)
+  expect(calls).toBe(4)
+
+  // Space that arrives already held from another control never acts, nor does
+  // one whose button lost focus while it was held.
+  await act(async () => {
+    press(btn, ' ', true)
+    release(btn, ' ')
+    btn.focus()
+    press(btn, ' ')
+    btn.blur()
+    btn.focus()
+    release(btn, ' ')
+  })
+  expect(calls).toBe(4)
 })
+
+test('a pointer press held while the tab is hidden never confirms on return', async () => {
+  let calls = 0
+  const view = await render(<SettleHarness onAllow={() => (calls += 1)} />)
+  const btn = view.container.querySelector('button')!
+  const settled = () =>
+    waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+  await settled()
+  await act(async () => {
+    pointerDown(btn)
+    setVisibility('hidden')
+  })
+  await act(async () => {
+    setVisibility('visible')
+  })
+  await settled()
+  await act(async () => {
+    pointerUp(btn)
+  })
+  expect(calls).toBe(0)
+  await act(async () => {
+    pointerDown(btn)
+    pointerUp(btn)
+  })
+  expect(calls).toBe(1)
+})
+
+type Hold = 'pointer' | 'space'
+const hold = {
+  pointer: { down: pointerDown, up: pointerUp },
+  space: {
+    down: (btn: Element) => press(btn, ' '),
+    up: (btn: Element) => release(btn, ' '),
+  },
+}
+const tap = {
+  Enter: (btn: Element) => {
+    press(btn, 'Enter')
+    release(btn, 'Enter')
+  },
+  Space: (btn: Element) => {
+    press(btn, ' ')
+    release(btn, ' ')
+  },
+  'a pointer press dragged off': pointerDown,
+}
+
+for (const [held, second] of [
+  ['space', 'Enter'],
+  ['space', 'a pointer press dragged off'],
+  ['pointer', 'Enter'],
+  ['pointer', 'Space'],
+] as Array<[Hold, keyof typeof tap]>)
+  for (const began of ['before a change', 'during the wait'] as const)
+    test(`a ${held} press from ${began} never confirms, even with ${second} in between`, async () => {
+      let calls = 0
+      const onAllow = () => (calls += 1)
+      const view = await render(
+        <SettleHarness fingerprint="c-1" onAllow={onAllow} />,
+      )
+      const btn = view.container.querySelector('button')!
+      const settled = () =>
+        waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+      if (began === 'before a change') {
+        await settled()
+        await act(async () => {
+          hold[held].down(btn)
+        })
+        await view.rerender(
+          <SettleHarness fingerprint="c-2" onAllow={onAllow} />,
+        )
+      } else
+        await act(async () => {
+          hold[held].down(btn)
+        })
+      await act(async () => {
+        tap[second](btn)
+      })
+      await settled()
+      await act(async () => {
+        hold[held].up(btn)
+      })
+      expect(calls).toBe(0)
+
+      // A fresh press of the same kind works at the first try.
+      await act(async () => {
+        hold[held].down(btn)
+        hold[held].up(btn)
+      })
+      expect(calls).toBe(1)
+    })
