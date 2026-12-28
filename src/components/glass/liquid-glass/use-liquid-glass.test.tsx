@@ -911,6 +911,21 @@ async function mountScoped(wrapperAttributes: Record<string, string>) {
 }
 
 async function scopedBackgrounds() {
+  // The store is shared with every other file in the run: start it from rest.
+  window.localStorage.clear()
+  useAppearance.setState({
+    ...useAppearance.getState(),
+    safeMode: false,
+    conflictNotice: null,
+    storageError: null,
+    agentProposals: [],
+    committedCustomProfiles: {},
+    customProfiles: {},
+    profileImports: [],
+    previewSelection: null,
+    previewTransaction: null,
+    previewBackup: null,
+  })
   useAppearance.getState().loadSelection(DEFAULT_APPEARANCE)
   await act(async () => {
     useAppearance.getState().setActiveWorkspaceId('project:alpha')
