@@ -119,3 +119,48 @@ test('the public share page links a shared note and shows an unshared one as pla
     restore()
   }
 })
+
+test('ShareDialog spells out and wraps hidden characters in title and reference titles', async () => {
+  const restore = installFakeTheorem({
+    'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'c' }),
+    'POST /api/publish/v1/shares': () => ({
+      share_id: 'share-tricky',
+      url: '/s/share-tricky/doc%3AA',
+      objects: [],
+    }),
+    'PATCH /api/publish/v1/shares/:id': (p) => ({
+      share_id: p.id,
+      url: `/s/${p.id}/doc%3AA`,
+      objects: [],
+    }),
+    'GET /api/publish/v1/shares/:id/references': () => ({
+      references: [{ entry_id: 'doc:B', title: 'Linked\u200BRef\u202E' }],
+    }),
+  })
+  try {
+    await render(
+      <ShareDialog
+        objects={[{ entryId: 'doc:A', title: 'Main\u202ENote' }]}
+        open
+        onOpenChange={() => {}}
+      />,
+    )
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog.getAttribute('aria-label')).toBe('Share Main⟨U+202E⟩Note')
+    const heading = dialog.querySelector('h2')!
+    expect(heading.textContent).toBe('Main⟨U+202E⟩Note')
+    expect(heading.className).not.toContain('truncate')
+    expect(heading.className).toContain('break-words')
+
+    await click(button('Create link')!)
+    const refSpan = await waitFor(() =>
+      [...dialog.querySelectorAll('li span')].find((s) =>
+        s.textContent.includes('Linked⟨U+200B⟩Ref⟨U+202E⟩'),
+      ),
+    )
+    expect(refSpan.className).not.toContain('truncate')
+    expect(refSpan.className).toContain('break-words')
+  } finally {
+    restore()
+  }
+})

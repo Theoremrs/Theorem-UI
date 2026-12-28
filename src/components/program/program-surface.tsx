@@ -37,6 +37,7 @@ import { LifePanel } from './life-panel'
 import { NodeInspector } from './node-inspector'
 import { ProgramCanvas } from './program-canvas'
 import { ProgramHeader } from './program-header'
+import { PublishDialog, usePublishDialog } from './publish-dialog'
 import { RunRail } from './run-rail'
 import { ToolError } from './section'
 
@@ -245,6 +246,7 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
     () => () => {
       flush()
       stopFollowing()
+      usePublishDialog.getState().setOpen(false)
       useProgramDoc.getState().close()
     },
     [flush],
@@ -351,6 +353,7 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
         </div>
       </div>
       {program.nodes.length > 0 && <SidePanel />}
+      <PublishDialog />
     </div>
   )
 }

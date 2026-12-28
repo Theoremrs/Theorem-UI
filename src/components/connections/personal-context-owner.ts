@@ -21,13 +21,15 @@ export const OwnerContext = createContext('')
 /** The signed-in person the surrounding screen belongs to. */
 export const useOwner = () => useContext(OwnerContext)
 
+const PERSONAL_CACHE_ROOTS: ReadonlyArray<string> = ['personal-context']
+
 /**
  * Who is signed in, asked again when the window is returned to: another tab may
  * have signed someone else in. A check that fails for any reason but a sign-out
  * keeps the last answer; every read and write asks again for itself. What was
  * cached for a person who is no longer signed in is dropped.
  */
-export function useSessionOwner() {
+export function useSessionOwner(cacheRoots = PERSONAL_CACHE_ROOTS) {
   const [owner, setOwner] = useState<string>()
   const [error, setError] = useState<unknown>()
   const [switched, setSwitched] = useState(false)
@@ -43,9 +45,10 @@ export function useSessionOwner() {
   const held = useRef<string>(undefined)
   useEffect(() => {
     if (held.current !== undefined && held.current !== owner)
-      client.removeQueries({ queryKey: ['personal-context', held.current] })
+      for (const root of cacheRoots)
+        client.removeQueries({ queryKey: [root, held.current] })
     held.current = owner
-  }, [client, owner])
+  }, [client, owner, cacheRoots])
   const check = useCallback(
     () =>
       bootstrap(true)
@@ -78,5 +81,6 @@ export function useSessionOwner() {
       document.removeEventListener('visibilitychange', returned)
     }
   }, [adopt, check])
-  return { owner, error, switched, retry: check }
+  const tenantId = owner ? (JSON.parse(owner) as [string])[0] : undefined
+  return { owner, tenantId, error, switched, retry: check }
 }

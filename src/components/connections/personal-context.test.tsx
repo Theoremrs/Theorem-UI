@@ -136,11 +136,11 @@ async function preview(container: HTMLElement) {
   const button = buttonNamed(container, 'Preview edit')!
   expect(button.disabled).toBe(false)
   await click(button)
-  return waitFor(
-    () =>
-      buttonNamed(container, 'Apply reviewed changes') ??
-      container.querySelector('[role=alert]'),
-  )
+  return waitFor(() => {
+    const apply = buttonNamed(container, 'Apply reviewed changes')
+    if (apply && apply.getAttribute('aria-disabled') !== 'true') return apply
+    return container.querySelector('[role=alert]')
+  })
 }
 
 const selected = { revision: 3, documentIds: ['selected-note'] }
@@ -375,6 +375,8 @@ test('conflicting edits are held only after confirming, and the rest applied', a
   const { container } = await settings()
   await submit(container)
   await waitFor(() => buttonNamed(container, 'Apply 1 and hold 1'))
+  // Wait past the initial 500 ms so the review itself is settled BEFORE opening step 2.
+  await new Promise((resolve) => setTimeout(resolve, 550))
   // Nothing applies around the conflict without saying what happens to it.
   expect(offered(container)).toBeUndefined()
   expect(container.textContent).toContain('Conflict: notes/other.md')
@@ -386,6 +388,11 @@ test('conflicting edits are held only after confirming, and the rest applied', a
     document.getElementById(confirm.getAttribute('aria-describedby')!)!
       .textContent,
   ).toContain('The conflicting edits are not')
+  // Opening the second step restarts the 500 ms settle wait even after reading the review.
+  expect(confirm.getAttribute('aria-disabled')).toBe('true')
+  await click(confirm)
+  expect(operations).toHaveLength(1)
+  await waitFor(() => confirm.getAttribute('aria-disabled') !== 'true')
   await click(confirm)
   const done = await waitFor(() =>
     [...container.querySelectorAll('[role=status]')].find((status) =>
@@ -505,7 +512,10 @@ test('each further edit is given its own review key and file', async () => {
   expect(shown(container)).toEqual(first)
 
   await submit(container, { reviewKey: first.key, archive: 'first edit' })
-  await waitFor(() => offered(container))
+  await waitFor(() => {
+    const btn = offered(container)
+    return btn && btn.getAttribute('aria-disabled') !== 'true'
+  })
   await click(offered(container)!)
   await waitFor(() =>
     container.textContent.includes('Theorem applied the reviewed changes'),
@@ -553,4 +563,75 @@ test('a failed re-read keeps the review and the apply still to be retried', asyn
   expect(container.textContent).toContain('did not confirm')
   expect(offered(container)).toBeDefined()
   expect(operations).toHaveLength(2)
+})
+
+test('multi-file review opens every preview, spells out hidden characters, holds Apply until settled, and lets Discard work at once', async () => {
+  const multiReviewed = {
+    digest: 'multi-review-digest',
+    preview: [
+      {
+        oldPath: 'notes/a\u202E.md',
+        newPath: 'notes/a\u202E.md',
+        basePosition: 1,
+        before: 'Original\u00A0text',
+        after: 'Proposed\u200B\u202Etext',
+      },
+      {
+        oldPath: 'notes/b.md',
+        newPath: 'notes/b.md',
+        basePosition: 2,
+        before: 'Second before',
+        after: 'Second after',
+      },
+    ],
+    plan: {
+      edits: ['notes/a\u202E.md', 'notes/b.md'],
+      creations: [],
+      deletions: [],
+      renames: {},
+      conflicts: [],
+    },
+  }
+  const operations = serve(selected, ({ path }) =>
+    path === `${ROOT}/reviews`
+      ? Response.json(multiReviewed)
+      : Response.json(applied),
+  )
+  const { container } = await settings()
+  await submit(container)
+  await waitFor(() => offered(container))
+
+  // Both file previews are open so nothing is hidden behind a closed disclosure.
+  const openPreviews = [
+    ...container.querySelectorAll<HTMLDetailsElement>(
+      '#personal-context-review details[open]',
+    ),
+  ]
+  expect(openPreviews.length).toBeGreaterThanOrEqual(2)
+  expect(container.textContent).toContain('notes/a⟨U+202E⟩.md')
+  expect(container.textContent).toContain('Original⟨U+00A0⟩text')
+  expect(container.textContent).toContain('Proposed⟨U+200B⟩⟨U+202E⟩text')
+  expect(container.textContent).toContain('Second after')
+  expect(
+    container.querySelector(
+      'pre[role="region"][aria-label="Before, exact text"]',
+    ),
+  ).not.toBeNull()
+
+  // Opening Show line changes feeds spelled-out text to the diff view too.
+  const diffToggle = buttonNamed(container, 'Show line changes')!
+  await click(diffToggle)
+  expect(diffToggle.getAttribute('aria-expanded')).toBe('true')
+
+  // Apply reviewed changes is held during the 500 ms settle window.
+  const applyBtn = offered(container)!
+  expect(applyBtn.getAttribute('aria-disabled')).toBe('true')
+  await click(applyBtn)
+  expect(operations.filter((op) => op.path.endsWith('/applications'))).toEqual(
+    [],
+  )
+
+  // Discard review works immediately without waiting for settle.
+  await click(buttonNamed(container, 'Discard review')!)
+  expect(offered(container)).toBeUndefined()
 })

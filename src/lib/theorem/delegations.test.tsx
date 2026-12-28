@@ -1,7 +1,11 @@
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
-import { plainObjective, useLiveDelegation } from './delegations'
+import {
+  plainObjective,
+  readReview,
+  useLiveDelegation,
+} from './delegations'
 import { theorem } from './client'
 import { act } from 'react'
 import type { DelegationPart } from './delegations'
@@ -190,4 +194,92 @@ test('an objective keeps the instructions written beside an id in the same aside
   expect(
     plainObjective('Tidy the page (keep the header, footer and nav; run 0b9d2f8e-6c1a-4f3e-9a7b-2c4d6e8f0a1b) today.'),
   ).toBe('Tidy the page (keep the header, footer and nav) today.')
+})
+
+function reviewPayload(extra?: Record<string, unknown>) {
+  return {
+    reviewId: 'rev-1',
+    intent: { intentId: 'intent-1', revision: 1 },
+    intentOutcome: 'accepted',
+    verdicts: [
+      {
+        delegationId: 'del-1',
+        verdict: 'accept',
+        rationale: 'Tests pass',
+        roleLabel: 'Code implementer',
+      },
+    ],
+    admissions: [],
+    summary: 'Accepted the requested edits.',
+    reviewerRole: 'front',
+    decidedAtMs: 100,
+    ...extra,
+  }
+}
+
+test('readReview preserves undefined when notCommitted is absent', () => {
+  const parsed = readReview(reviewPayload())
+  expect(parsed).toBeDefined()
+  expect(parsed?.notCommitted).toBeUndefined()
+})
+
+test('readReview keeps valid notCommitted entries', () => {
+  const parsed = readReview(
+    reviewPayload({
+      notCommitted: [
+        { delegationId: 'del-1', reason: 'Pre-commit hook failed' },
+        { delegationId: 'del-2', reason: 'Commit signing key unavailable' },
+      ],
+    }),
+  )
+  expect(parsed?.notCommitted).toEqual([
+    { delegationId: 'del-1', reason: 'Pre-commit hook failed' },
+    { delegationId: 'del-2', reason: 'Commit signing key unavailable' },
+  ])
+})
+
+test('readReview normalizes malformed notCommitted payloads without crashing', () => {
+  expect(readReview(reviewPayload({ notCommitted: null }))?.notCommitted).toBeUndefined()
+  expect(readReview(reviewPayload({ notCommitted: 'not-an-array' }))?.notCommitted).toBeUndefined()
+  expect(readReview(reviewPayload({ notCommitted: { delegationId: 'del-1', reason: 'bad' } }))?.notCommitted).toBeUndefined()
+
+  const mixed = readReview(
+    reviewPayload({
+      notCommitted: [
+        null,
+        42,
+        { delegationId: 'del-1' },
+        { delegationId: '', reason: 'Missing id' },
+        { delegationId: 'del-2', reason: '' },
+        { delegationId: 'del-3', reason: 'Hook exited 1', ignored: true },
+      ],
+    }),
+  )
+  expect(mixed?.notCommitted).toEqual([
+    { delegationId: 'del-3', reason: 'Hook exited 1' },
+  ])
+})
+
+test('readReview keeps only the file names that are strings', () => {
+  const read = (paths: unknown) =>
+    readReview(
+      reviewPayload({
+        notCommitted: [{ delegationId: 'del-1', reason: 'Hook', paths }],
+      }),
+    )?.notCommitted?.[0]
+  const bare = { delegationId: 'del-1', reason: 'Hook' }
+  expect(read(['a.ts', 3, null, '', '   ', '\t', {}, 'b.ts'])).toEqual({
+    ...bare,
+    paths: ['a.ts', 'b.ts'],
+  })
+  for (const paths of [
+    undefined,
+    null,
+    'a.ts',
+    { 0: 'a.ts' },
+    [],
+    [1],
+    ['   ', '\t'],
+  ])
+    expect(read(paths)).toStrictEqual(bare)
 })

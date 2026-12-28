@@ -66,6 +66,23 @@ export const BLOCK_ALLOW = [
  */
 export const LIMITED_SANDBOX = 'allow-scripts'
 
+/**
+ * What the hidden frame of an App check gets: an origin of its own, scripts,
+ * and forms (a frame without them never sees a submit event). Nobody sees it,
+ * so it opens no window or dialog, downloads nothing, moves the page nowhere,
+ * and asks for no device.
+ */
+export const CHECK_SANDBOX = 'allow-scripts allow-forms'
+
+/** Gives `frame` what an App check may do, and keeps the person's focus out of it. */
+export function sealFrame(frame: HTMLIFrameElement): void {
+  frame.setAttribute('sandbox', CHECK_SANDBOX)
+  // An App may make a sound as it starts, which is not a problem to report.
+  frame.allow = 'autoplay'
+  frame.referrerPolicy = 'no-referrer'
+  frame.inert = true
+}
+
 /** Gives `frame` what a block frame may do, or only scripts where the person limited it. */
 export function openFrame(frame: HTMLIFrameElement, limited = false): void {
   frame.setAttribute('sandbox', limited ? LIMITED_SANDBOX : BLOCK_SANDBOX)

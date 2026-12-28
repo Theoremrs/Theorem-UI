@@ -2,9 +2,11 @@
 import { useState } from 'react'
 import { Input } from '@/components/coss/input'
 import { Button } from '@/components/ui/button'
+import { VisibleText } from '@/components/ui/visible-text'
 import { describeError } from '@/lib/theorem/client'
 import { useMcpMutations } from '@/lib/theorem/connections'
 import type { McpServer, McpTestResult } from '@/lib/theorem/connections'
+import { visibleText } from '@/lib/theorem/visible-text'
 import { serverHint } from './parts'
 
 type Mutations = ReturnType<typeof useMcpMutations>
@@ -25,7 +27,10 @@ export function ConnectButton({
       onClick={() =>
         connect.mutate(
           { id: server.id, returnTo: location.pathname + location.search },
-          { onSuccess: ({ authorizationUrl }) => location.assign(authorizationUrl) },
+          {
+            onSuccess: ({ authorizationUrl }) =>
+              location.assign(authorizationUrl),
+          },
         )
       }
     >
@@ -55,7 +60,9 @@ export function ServerNotice({
   if (!hint) return null
   return (
     <div className={className}>
-      <p className="text-xs text-warning-foreground">{hint}</p>
+      <p className="break-words text-xs text-warning-foreground">
+        <VisibleText text={hint} />
+      </p>
       {server.auth.type === 'oauth' && server.status === 'needs_auth' && (
         <div className="mt-2 flex items-center gap-2">
           <ConnectButton server={server} connect={connect} />
@@ -92,7 +99,7 @@ export function TestOutcome({
   if (!result.ok)
     return (
       <p role="alert" className="text-xs text-error-ink">
-        {result.error ?? 'The server did not answer.'}
+        <VisibleText text={result.error ?? 'The server did not answer.'} />
       </p>
     )
   const facts = [
@@ -118,7 +125,10 @@ export function TokenReplace({ server }: { server: McpServer }) {
       onSubmit={(event) => {
         event.preventDefault()
         update.mutate(
-          { id: server.id, patch: { auth: { type: 'bearer', token: trimmed } } },
+          {
+            id: server.id,
+            patch: { auth: { type: 'bearer', token: trimmed } },
+          },
           {
             onSuccess: () => {
               setToken('')
@@ -133,7 +143,7 @@ export function TokenReplace({ server }: { server: McpServer }) {
           type="password"
           autoComplete="off"
           spellCheck={false}
-          aria-label={`New token for ${server.label}`}
+          aria-label={`New token for ${visibleText(server.label)}`}
           placeholder={server.auth.configured ? 'New token' : 'Token'}
           value={token}
           onChange={(event) => setToken(event.target.value)}

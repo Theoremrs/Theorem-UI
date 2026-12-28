@@ -37,9 +37,21 @@ export type IntentPart = Theorem.IntentPart
 /** The resources a delegation adds to Theorem's reference vocabulary. */
 export type DelegationResource = Theorem.DelegationResource
 
-/** A review decision. Verdicts name the judged role once Theorem's contract carries it. */
+/** An accepted change a managed checkout kept on disk without committing. */
+export type ReviewNotCommittedEntry = {
+  delegationId: string
+  reason: string
+  /** The files kept, relative to the workspace, when the server names them. */
+  paths?: string[]
+}
+
+/**
+ * A review decision. Verdicts name the judged role once Theorem's contract
+ * carries it, and `notCommitted` lists accepted changes kept without a commit.
+ */
 export type ReviewPart = Omit<Theorem.ReviewPart, 'verdicts'> & {
   verdicts: (Theorem.ReviewPart.Verdicts.Item & { roleLabel?: string })[]
+  notCommitted?: ReviewNotCommittedEntry[]
 }
 
 /** A context reference to a delegation or one of its changes. */
@@ -47,11 +59,44 @@ export type DelegationReference = Omit<TheoremContextReference, 'location'> & {
   location: { resource: DelegationResource; range?: TheoremRange }
 }
 
+function readNotCommitted(
+  value: unknown,
+): ReviewNotCommittedEntry[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const entries: ReviewNotCommittedEntry[] = []
+  for (const item of value) {
+    if (
+      isRecord(item) &&
+      isString(item.delegationId) &&
+      isString(item.reason)
+    ) {
+      const paths = Array.isArray(item.paths)
+        ? item.paths.filter(
+            (path): path is string => isString(path) && path.trim().length > 0,
+          )
+        : []
+      entries.push({
+        delegationId: item.delegationId,
+        reason: item.reason,
+        ...(paths.length > 0 && { paths }),
+      })
+    }
+  }
+  return entries
+}
+
 export function readReview(data: unknown): ReviewPart | undefined {
   if (!isRecord(data)) return undefined
-  return isString(data.reviewId) && Array.isArray(data.verdicts)
-    ? (data as unknown as ReviewPart)
-    : undefined
+  if (!isString(data.reviewId) || !Array.isArray(data.verdicts))
+    return undefined
+  const review = data as unknown as ReviewPart
+  if (!('notCommitted' in data) || data.notCommitted === undefined) {
+    return review
+  }
+  return {
+    ...review,
+    notCommitted: readNotCommitted(data.notCommitted),
+  }
 }
 
 export function readIntent(data: unknown): IntentPart | undefined {

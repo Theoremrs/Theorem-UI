@@ -28,6 +28,7 @@ import type { FC, ReactNode } from 'react'
 import { ApprovalCard } from '@/components/assistant-ui/elements/approval-card'
 import type { ApprovalState } from '@/components/assistant-ui/elements/approval-card'
 import { CodeFile } from '@/components/assistant-ui/elements/code-file'
+import { ChatCollapsibleMessage } from '@/components/coss/chat/chat-collapsible-message'
 import {
   Collapsible,
   CollapsiblePanel,
@@ -102,8 +103,10 @@ import type {
   ApprovalOutcome,
   TheoremApproval,
 } from '@/lib/theorem/approval'
+import { withoutWrapPoints } from '@/lib/theorem/visible-text'
 import { StoredAttachment } from '@/components/chat/stored-attachment'
 import { RESPONSE_BLOCKS_PART } from '@/components/chat/response-blocks'
+import { outsideSource, quoteSafeName } from '@/lib/theorem/outside-origin'
 import { DRAFT_PLAN } from '@/lib/theorem/plans'
 import { cn, humanize } from '@/lib/utils'
 import { appearancePair } from '@/lib/appearance-policy'
@@ -363,8 +366,7 @@ const HostCallPart: DataMessagePartComponent = ({ data }) => {
   const running = useAuiState((s) => s.message.status?.type === 'running')
   const runId = useAuiState((s) => {
     const custom = s.message.metadata.custom as
-      | { theoremRunId?: unknown }
-      | undefined
+      { theoremRunId?: unknown } | undefined
     return str(custom?.theoremRunId)
   })
   const projectId = useShell((s) => s.projectId)
@@ -681,7 +683,7 @@ const TheoremApprovalCard: FC<{
               (outcome === 'failed' ? 'The request failed' : 'Not answered'))
             : undefined
         }
-        title={approval.summary}
+        title={withoutWrapPoints(approval.summary)}
         subtitle={approvalSubtitle(approval)}
         command={argsText || undefined}
         variant={approval.risk === 'high' ? 'destructive' : 'default'}
@@ -772,8 +774,7 @@ function BoundCommandToolCall({
 }) {
   const runId = useAuiState((s) => {
     const custom = s.message.metadata.custom as
-      | { theoremRunId?: unknown }
-      | undefined
+      { theoremRunId?: unknown } | undefined
     return str(custom?.theoremRunId)
   })
   const projectId = useShell((s) => s.projectId)
@@ -797,7 +798,13 @@ export const TheoremToolCall: ToolCallMessagePartComponent = (props) => {
   if (props.toolName === DRAFT_PLAN) return <PlanToolCall {...props} />
   const approval = readApproval(props)
   if (approval && props.result === undefined)
-    return <TheoremApprovalCard approval={approval} argsText={props.argsText} />
+    return (
+      <TheoremApprovalCard
+        key={approval.approvalId}
+        approval={approval}
+        argsText={props.argsText}
+      />
+    )
   const command = readCommand(props.args, props.result)
   if (command)
     return (
@@ -1240,8 +1247,72 @@ const INPUT_REFUSALS: Record<string, string> = {
 }
 
 /**
- * What the person sent while the run worked, drawn where the run took it in;
- * dim with its state until it did.
+ * Words that reached the run from someone other than the person, such as a
+ * GitHub comment. The box names the writer and shows their words as plain
+ * text, so nothing in them can pass for the app or for the person.
+ */
+const OutsideInput: FC<{
+  origin: unknown
+  text: string
+  status: string | undefined
+  note: string | undefined
+}> = ({ origin, text, status, note }) => {
+  const { from, github, item, url } = outsideSource(origin)
+  return (
+    <div
+      data-slot="theorem-outside-input"
+      data-status={status}
+      className="my-2 overflow-hidden rounded-md border border-separator px-3 py-2 text-sm"
+    >
+      <p className="mb-1 break-words text-xs text-ink-muted">
+        {github ? 'GitHub comment' : 'Message from outside'}
+        {from && (
+          <>
+            {github ? ' by “' : ', signed “'}
+            <bdi className="font-medium text-ink">{quoteSafeName(from)}</bdi>
+            {'”'}
+          </>
+        )}
+        {item && (
+          <>
+            {' on '}
+            {url ? (
+              <a
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-xs underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              >
+                <bdi>{item}</bdi>
+              </a>
+            ) : (
+              <bdi>{item}</bdi>
+            )}
+          </>
+        )}
+      </p>
+      <ChatCollapsibleMessage
+        text={text}
+        side="incoming"
+        showMoreLabel="Show more"
+        showLessLabel="Show less"
+        renderText={(shown) => (
+          <p
+            dir="auto"
+            className={`overflow-hidden whitespace-pre-wrap break-words ${status === 'delivered' ? 'text-ink' : 'text-ink-muted'}`}
+          >
+            {shown}
+          </p>
+        )}
+      />
+      {note && <p className="mt-1 text-xs text-ink-faint">{note}</p>}
+    </div>
+  )
+}
+
+/**
+ * What was sent while the run worked, drawn where the run took it in; dim with
+ * its state until it did. Only a part without an origin is the person's own.
  */
 const UserInputPart: DataMessagePartComponent = ({ data }) => {
   const part = object(data)
@@ -1255,6 +1326,15 @@ const UserInputPart: DataMessagePartComponent = ({ data }) => {
       : status === 'not_delivered'
         ? `not delivered${reason && INPUT_REFUSALS[reason] ? `: ${INPUT_REFUSALS[reason]}` : ''}`
         : 'queued for its next step'
+  if (part.origin !== undefined && part.origin !== null)
+    return (
+      <OutsideInput
+        origin={part.origin}
+        text={text}
+        status={status}
+        note={note}
+      />
+    )
   return (
     <div
       data-slot="theorem-user-input"
@@ -1388,7 +1468,8 @@ function ToolProgressPart({ data }: { data: unknown }) {
   const streaming = payload.streaming === true
   const toolName = str(payload.toolName) ?? 'write_app'
   const title = str(payload.title)
-  const bytes = typeof payload.bytesStreamed === 'number' ? payload.bytesStreamed : 0
+  const bytes =
+    typeof payload.bytesStreamed === 'number' ? payload.bytesStreamed : 0
   const modules: Array<Record<string, unknown>> = Array.isArray(payload.modules)
     ? payload.modules
         .map((entry: unknown) => progressRecord(entry))

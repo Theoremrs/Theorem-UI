@@ -14,6 +14,7 @@ import { useMenuGlass } from '@/components/glass/menu-glass'
 import { Icon } from '@/components/icons'
 import { useActiveProject } from '@/components/shell/projects'
 import { Button } from '@/components/ui/button'
+import { VisibleText } from '@/components/ui/visible-text'
 import { describeError } from '@/lib/theorem/client'
 import type { ToolGroup, useConnectionTools } from '@/lib/theorem/connections'
 import { useOrganization } from '@/lib/theorem/organization'
@@ -29,6 +30,7 @@ import {
   useToolSelections,
 } from '@/lib/theorem/tool-selection'
 import type { ToolSelection } from '@/lib/theorem/tool-selection'
+import { visibleText } from '@/lib/theorem/visible-text'
 import { cn } from '@/lib/utils'
 import { COMPOSER_CHIP } from './composer-tools'
 
@@ -191,12 +193,20 @@ export function ComposerConnections({
   )
 }
 
-type Visible = { group: ToolGroup; tools: ToolGroup['tools']; forceOpen: boolean }
+type Visible = {
+  group: ToolGroup
+  tools: ToolGroup['tools']
+  forceOpen: boolean
+}
 
 /** The connections and tools that match what was typed; a connection's own name keeps all its tools. */
 function visible(roster: readonly ToolGroup[], query: string): Visible[] {
   if (!query.trim())
-    return roster.map((group) => ({ group, tools: group.tools, forceOpen: false }))
+    return roster.map((group) => ({
+      group,
+      tools: group.tools,
+      forceOpen: false,
+    }))
   return roster.flatMap((group) => {
     const named = matching([group], query, (entry) => entry.label).length > 0
     const hits = matching(
@@ -235,6 +245,9 @@ function Roster({
 }) {
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
+  const [openDescriptions, setOpenDescriptions] = useState<ReadonlySet<string>>(
+    new Set(),
+  )
   const groups = useMemo(() => visible(roster ?? [], query), [roster, query])
   const connections = connectionsOn(roster ?? [], selection)
   const tools = toolsOn(roster ?? [], selection)
@@ -243,6 +256,12 @@ function Roster({
     setExpanded((current) => {
       const next = new Set(current)
       if (!next.delete(id)) next.add(id)
+      return next
+    })
+  const toggleDescription = (key: string) =>
+    setOpenDescriptions((current) => {
+      const next = new Set(current)
+      if (!next.delete(key)) next.add(key)
       return next
     })
 
@@ -292,23 +311,26 @@ function Roster({
               const available = group.tools.filter((tool) =>
                 tools.has(toolId(id, tool.name)),
               ).length
+              const spelledGroup = visibleText(group.label)
               return (
                 <li key={id} className="flex flex-col">
                   <div className="flex items-center gap-1.5 pe-2">
                     <button
                       type="button"
                       aria-expanded={isOpen}
-                      aria-label={`${isOpen ? 'Hide' : 'Show'} the tools of ${group.label}`}
+                      aria-label={`${isOpen ? 'Hide' : 'Show'} the tools of ${spelledGroup}`}
                       onClick={() => toggleExpanded(id)}
-                      className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-start text-sm outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+                      className="flex min-w-0 flex-1 items-start gap-1.5 rounded-md px-1.5 py-1.5 text-start text-sm outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
                     >
                       <Icon.ChevronRight
                         className={cn(
-                          'size-3.5 shrink-0 transition-transform',
+                          'mt-0.5 size-3.5 shrink-0 transition-transform',
                           isOpen && 'rotate-90',
                         )}
                       />
-                      <span className="min-w-0 flex-1 truncate">{group.label}</span>
+                      <span className="min-w-0 flex-1 break-words whitespace-pre-wrap">
+                        <VisibleText text={group.label} />
+                      </span>
                       <span className="shrink-0 text-xs text-ink-faint">
                         {!group.enabled
                           ? 'Off in Settings'
@@ -318,7 +340,7 @@ function Roster({
                       </span>
                     </button>
                     <Switch
-                      aria-label={`${group.label} available in this conversation`}
+                      aria-label={`${spelledGroup} available in this conversation`}
                       checked={on}
                       disabled={!group.enabled}
                       onCheckedChange={(next) =>
@@ -328,26 +350,51 @@ function Roster({
                   </div>
                   {isOpen && (
                     <ul className="flex flex-col pb-1 ps-7">
-                      {shown.map((tool) => (
-                        <li key={tool.name}>
-                          <label className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-sm hover:bg-hover">
-                            <Checkbox
-                              checked={tools.has(toolId(id, tool.name))}
-                              disabled={!on}
-                              onCheckedChange={(next) =>
-                                onChange({ tool: toolId(id, tool.name), on: next })
-                              }
-                            />
-                            <span
-                              className="min-w-0 flex-1 truncate"
-                              title={tool.description}
-                            >
-                              {tool.title ?? tool.name}
-                            </span>
-                            <EffectBadge effect={tool.effect} />
-                          </label>
-                        </li>
-                      ))}
+                      {shown.map((tool) => {
+                        const key = toolId(id, tool.name)
+                        const rawName = tool.title ?? tool.name
+                        const spelledTool = visibleText(rawName)
+                        const descOpen = openDescriptions.has(key)
+                        return (
+                          <li key={tool.name} className="flex flex-col">
+                            <div className="flex items-start gap-1 pe-1">
+                              <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 rounded-md px-1.5 py-1 text-sm hover:bg-hover">
+                                <Checkbox
+                                  checked={tools.has(key)}
+                                  disabled={!on}
+                                  onCheckedChange={(next) =>
+                                    onChange({ tool: key, on: next })
+                                  }
+                                />
+                                <span className="min-w-0 flex-1 break-words whitespace-pre-wrap">
+                                  <VisibleText text={rawName} />
+                                </span>
+                                <EffectBadge effect={tool.effect} />
+                              </label>
+                              {tool.description && (
+                                <button
+                                  type="button"
+                                  aria-expanded={descOpen}
+                                  aria-label={
+                                    descOpen
+                                      ? `Hide description for ${spelledTool}`
+                                      : `Show description for ${spelledTool}`
+                                  }
+                                  onClick={() => toggleDescription(key)}
+                                  className="mt-0.5 shrink-0 rounded-sm px-1 py-0.5 text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+                                >
+                                  {descOpen ? 'Hide' : 'Info'}
+                                </button>
+                              )}
+                            </div>
+                            {tool.description && descOpen && (
+                              <p className="px-1.5 pb-1 ps-7 text-xs break-words whitespace-pre-wrap text-ink-muted">
+                                <VisibleText text={tool.description} />
+                              </p>
+                            )}
+                          </li>
+                        )
+                      })}
                       {shown.length === 0 && (
                         <li className="px-1.5 py-1 text-xs text-ink-muted">
                           This connection lists no tools.
