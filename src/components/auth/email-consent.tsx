@@ -6,6 +6,7 @@ import { useAllowSettle } from '@/components/ui/use-allow-settle'
 import { VisibleText } from '@/components/ui/visible-text'
 import { hasAuthorizationQuery, neonAuth } from '@/lib/theorem/neon-auth'
 import { visibleText } from '@/lib/theorem/visible-text'
+import { describeConsentRedirect } from './consent-redirect'
 
 /**
  * Neon Auth's consent page for Theorem. Theorem's issuer is registered at
@@ -55,6 +56,7 @@ export function EmailConsent() {
       return undefined
     }
   })()
+  const redirectState = describeConsentRedirect(query.getAll('redirect_uri'))
   const scopes = (query.get('scope') ?? '').split(' ').filter(Boolean)
   const busy = answer.isPending || answer.isSuccess
   const loadingClient = authorizing && client.isPending
@@ -64,6 +66,7 @@ export function EmailConsent() {
     clientId ?? '',
     clientName ?? null,
     host ?? null,
+    redirectState,
     lookupFailed,
     scopes,
   ])
@@ -150,6 +153,45 @@ export function EmailConsent() {
                 )}
               </div>
             )}
+            <p className="mt-3 text-sm leading-6 text-ink-muted">
+              {redirectState.kind === 'https' ? (
+                <>
+                  This request asks to send access to{' '}
+                  <span className="font-medium break-all text-foreground">
+                    <VisibleText text={redirectState.address} />
+                  </span>
+                  .
+                </>
+              ) : redirectState.kind === 'http-loopback' ? (
+                <>
+                  This request asks to send access to an app on this computer (
+                  <span className="font-medium break-all text-foreground">
+                    <VisibleText text={redirectState.address} />
+                  </span>
+                  ).
+                </>
+              ) : redirectState.kind === 'http-insecure' ? (
+                <>
+                  This request asks to send access to{' '}
+                  <span className="font-medium break-all text-foreground">
+                    <VisibleText text={redirectState.address} />
+                  </span>{' '}
+                  (the connection is not encrypted).
+                </>
+              ) : redirectState.kind === 'app' ? (
+                <>
+                  This request asks to send access to an app on this device (
+                  <span className="font-medium break-all text-foreground">
+                    <VisibleText text={redirectState.address} />
+                  </span>
+                  ).
+                </>
+              ) : redirectState.kind === 'missing' ? (
+                'This request does not include a redirect address, so where it asks to send access is unknown.'
+              ) : (
+                'This request’s redirect address could not be read, so where it asks to send access is unknown.'
+              )}
+            </p>
             {scopes.length > 0 && (
               <div className="mt-4">
                 <p className="text-xs font-medium text-ink-muted">

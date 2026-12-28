@@ -1,5 +1,5 @@
 // SOURCING: ui/dialog (Base UI), coss checkbox and switch, ui/button and ui/input, zustand persist for the one setting (as notes-tools keeps its closed tools), lib/theorem/notes-index/publish for the routes. Capacities' share dialog: a link per object, the objects it references listed so each can be included or trimmed.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { Icon } from '@/components/icons'
@@ -13,7 +13,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { VisibleText } from '@/components/ui/visible-text'
 import { describeError } from '@/lib/theorem/client'
+import { visibleText } from '@/lib/theorem/visible-text'
 import {
   createShare,
   revokeShare,
@@ -128,13 +130,20 @@ export function ShareDialog({
     return () => clearTimeout(timer)
   }, [copied])
 
-  const title = objects.map((o) => o.title).join(', ')
+  const titleLabel = objects.map((o) => visibleText(o.title)).join(', ')
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent aria-label={`Share ${title}`}>
+      <DialogContent aria-label={`Share ${titleLabel}`}>
         <DialogHeader>
-          <DialogTitle className="truncate">{title}</DialogTitle>
+          <DialogTitle className="min-w-0 break-words whitespace-pre-wrap">
+            {objects.map((o, index) => (
+              <Fragment key={o.entryId}>
+                {index > 0 ? ', ' : null}
+                <VisibleText text={o.title} />
+              </Fragment>
+            ))}
+          </DialogTitle>
         </DialogHeader>
 
         {share ? (
@@ -162,7 +171,7 @@ export function ShareDialog({
               >
                 {references.map((reference) => (
                   <li key={reference.entryId}>
-                    <label className="flex items-center gap-2 text-sm">
+                    <label className="flex items-start gap-2 text-sm">
                       <Checkbox
                         checked={included.has(reference.entryId)}
                         disabled={busy}
@@ -170,7 +179,9 @@ export function ShareDialog({
                           void toggle(reference.entryId, on)
                         }
                       />
-                      <span className="truncate">{reference.title}</span>
+                      <span className="min-w-0 break-words whitespace-pre-wrap">
+                        <VisibleText text={reference.title} />
+                      </span>
                     </label>
                   </li>
                 ))}

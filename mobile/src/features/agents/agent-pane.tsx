@@ -3,7 +3,7 @@
 // A Claude Code or Codex conversation on a computer. It reads as chat; the
 // terminal behind it shows only for the person who turned on Show terminal.
 // Every state that stops the person from sending says why, in the composer.
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Pressable, StyleSheet } from 'react-native'
 import { router, Stack } from 'expo-router'
 import { describeError } from '@/lib/theorem'
@@ -16,7 +16,7 @@ import { computers } from '../../../modules/theorem-session'
 import { ConversationSurface, EmptyConversation, type SurfaceNote } from '../chat/conversation-surface'
 import { computerById } from './computers'
 import { folderName } from './discovery'
-import { formatHostKeyPrompt, hostKeySettleKey } from './host-key'
+import { formatHostKeyPrompt, hostKeySettleKey, isActiveHostKeyResult, runTrustHostKey } from './host-key'
 import { HostKeyError } from './remote'
 import { useAgentConversation, type AgentTarget } from './runtime'
 import { agentName } from './shell'
@@ -25,7 +25,9 @@ export function AgentPane({ target, titled }: { target: AgentTarget; titled?: bo
   const { palette } = useTheme()
   const view = useAgentConversation(target)
   const showTerminal = useShowTerminal()
-  const [trusting, setTrusting] = useState(false)
+  const [trustingKey, setTrustingKey] = useState<string | null>(null)
+  const [trustError, setTrustError] = useState<{ key: string; error: unknown } | null>(null)
+  const activeHostKeyRef = useRef<string | null>(null)
   const name = agentName[target.agent]
   const computer = computerById(target.computerId)
   const computerName = computer?.name ?? 'the computer'
@@ -39,9 +41,21 @@ export function AgentPane({ target, titled }: { target: AgentTarget; titled?: bo
 
   const notes: SurfaceNote[] = []
   const { error } = view
-  const hostKeyChallenge = error instanceof HostKeyError ? error.challenge : undefined
-  const hostKeySettled = useActiveSettle(hostKeyChallenge ? hostKeySettleKey(hostKeyChallenge) : null)
-  if (error instanceof HostKeyError) {
+  const hostKeyKey =
+    error instanceof HostKeyError ? hostKeySettleKey(error.challenge, error.computerId) : null
+  activeHostKeyRef.current = hostKeyKey
+  useEffect(() => {
+    setTrustError(null)
+  }, [hostKeyKey])
+  useEffect(
+    () => () => {
+      activeHostKeyRef.current = null
+    },
+    [],
+  )
+  const trusting = hostKeyKey !== null && trustingKey === hostKeyKey
+  const hostKeySettled = useActiveSettle(hostKeyKey)
+  if (error instanceof HostKeyError && hostKeyKey) {
     const { challenge } = error
     notes.push({
       tone: challenge.kind === 'changed' ? 'error' : 'attention',
@@ -52,18 +66,31 @@ export function AgentPane({ target, titled }: { target: AgentTarget; titled?: bo
         accessibilityHint: !hostKeySettled
           ? 'Wait a moment to review the host key before trusting.'
           : undefined,
-        onPress: async () => {
+        onPress: () => {
           if (trusting || !hostKeySettled) return
-          setTrusting(true)
-          try {
-            await computers()?.trustHostKey(error.computerId, challenge.fingerprint)
-            view.retry()
-          } finally {
-            setTrusting(false)
-          }
+          const startedKey = hostKeyKey
+          setTrustingKey(startedKey)
+          setTrustError(null)
+          void runTrustHostKey(
+            () => computers()?.trustHostKey(error.computerId, challenge.fingerprint),
+            () => {
+              if (isActiveHostKeyResult(startedKey, activeHostKeyRef.current)) view.retry()
+            },
+          ).then((result) => {
+            if (isActiveHostKeyResult(startedKey, activeHostKeyRef.current) && !result.ok) {
+              setTrustError({ key: startedKey, error: result.error })
+            }
+            setTrustingKey((current) => (current === startedKey ? null : current))
+          })
         },
       },
     })
+    if (trustError?.key === hostKeyKey) {
+      notes.push({
+        tone: 'error',
+        text: describeError(trustError.error),
+      })
+    }
   } else if (error) {
     notes.push({
       tone: 'error',

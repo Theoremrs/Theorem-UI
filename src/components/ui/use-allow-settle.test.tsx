@@ -229,23 +229,275 @@ test('usePressGuard blocks pointer presses started while blocked or before a cha
   })
   expect(calls).toBe(2)
 
-  // Blur ends a key press so a later programmatic click works.
+  // A detail >= 1 click without a preceding pointerdown (e.g. from a <label>
+  // or assistive/voice-control tool) acts once the wait is over.
   await act(async () => {
-    btn.focus()
     btn.dispatchEvent(
-      new KeyboardEvent('keydown', {
-        key: 'Enter',
-        repeat: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    )
-    btn.blur()
-    btn.dispatchEvent(
-      new MouseEvent('click', { detail: 0, bubbles: true, cancelable: true }),
+      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
     )
   })
   expect(calls).toBe(3)
+
+  // Blur ends a held Space press so releasing it afterwards never confirms,
+  // while a later fresh press works.
+  await act(async () => {
+    btn.focus()
+    press(btn, ' ')
+    btn.blur()
+    btn.focus()
+    release(btn, ' ')
+  })
+  expect(calls).toBe(3)
+  await act(async () => {
+    assistiveClick(btn)
+  })
+  expect(calls).toBe(4)
+
+  // When action() runs (e.g. via Enter while Space is held on the same settled
+  // revision), the held Space press ends so releasing Space does not act again.
+  await act(async () => {
+    press(btn, ' ')
+    press(btn, 'Enter')
+    release(btn, 'Enter')
+  })
+  expect(calls).toBe(5)
+  await act(async () => {
+    release(btn, ' ')
+  })
+  expect(calls).toBe(5)
+
+  // Releasing Space ends its record on keyup (even before any click runs) so a
+  // stray Space repeat or stray keyup on the same revision is cancelled and
+  // never acts a second time.
+  await act(async () => {
+    expect(key(btn, 'keydown', ' ')).toBe(true)
+    expect(key(btn, 'keyup', ' ')).toBe(true)
+    expect(key(btn, 'keydown', ' ', true)).toBe(false)
+    expect(key(btn, 'keyup', ' ')).toBe(false)
+  })
+  expect(calls).toBe(5)
+
+  // A normal Space press-and-release acts once and leaves no stray Space record.
+  await act(async () => {
+    press(btn, ' ')
+    release(btn, ' ')
+  })
+  expect(calls).toBe(6)
+  await act(async () => {
+    expect(key(btn, 'keydown', ' ', true)).toBe(false)
+    expect(key(btn, 'keyup', ' ')).toBe(false)
+  })
+  expect(calls).toBe(6)
+})
+
+test('label clicks and detail >= 1 clicks without pointerdown are blocked during the wait and act once settled', async () => {
+  let calls = 0
+  function LabeledHarness({ onAllow }: { onAllow: () => void }) {
+    const { allowButtonProps } = useAllowSettle(true, 'label-1')
+    return (
+      <div>
+        <label htmlFor="allow-target">Confirm action</label>
+        <button id="allow-target" type="button" {...allowButtonProps(onAllow)}>
+          Allow
+        </button>
+      </div>
+    )
+  }
+  const view = await render(<LabeledHarness onAllow={() => (calls += 1)} />)
+  const label = view.container.querySelector('label')!
+  const btn = view.container.querySelector('button')!
+
+  // During the wait, neither a label click nor a detail: 1 click acts.
+  await act(async () => {
+    label.dispatchEvent(
+      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
+    )
+    btn.dispatchEvent(
+      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
+    )
+  })
+  expect(calls).toBe(0)
+
+  await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+
+  // Once settled, both a label click and a detail: 1 click without pointerdown act.
+  await act(async () => {
+    label.dispatchEvent(
+      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
+    )
+  })
+  expect(calls).toBe(1)
+  await act(async () => {
+    btn.dispatchEvent(
+      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
+    )
+  })
+  expect(calls).toBe(2)
+})
+
+test('non-primary pointers neither record nor clear a primary press, while normal mouse, touch and pen presses act', async () => {
+  let calls = 0
+  const view = await render(
+    <SettleHarness fingerprint="multi-1" onAllow={() => (calls += 1)} />,
+  )
+  const btn = view.container.querySelector('button')!
+  const pointerDown = (init: {
+    pointerType: 'mouse' | 'touch' | 'pen'
+    isPrimary: boolean
+    button?: number
+  }) => {
+    const ev = new Event('pointerdown', { bubbles: true, cancelable: true })
+    Object.defineProperties(ev, {
+      pointerType: { value: init.pointerType },
+      isPrimary: { value: init.isPrimary },
+      button: { value: init.button ?? 0 },
+    })
+    btn.dispatchEvent(ev)
+  }
+
+  // Primary touch held across the wait is invalidated; a second finger after
+  // settle must NOT overwrite it so releasing the first finger is still blocked.
+  await act(async () => {
+    pointerDown({ pointerType: 'touch', isPrimary: true })
+  })
+  await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    pointerDown({ pointerType: 'touch', isPrimary: false })
+    btn.dispatchEvent(
+      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
+    )
+  })
+  expect(calls).toBe(0)
+
+  // A non-primary button (right-click) after settle also must NOT overwrite an
+  // invalidated primary pointer press.
+  await view.rerender(
+    <SettleHarness fingerprint="multi-btn" onAllow={() => (calls += 1)} />,
+  )
+  await act(async () => {
+    pointerDown({ pointerType: 'mouse', isPrimary: true, button: 0 })
+  })
+  await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    pointerDown({ pointerType: 'mouse', isPrimary: true, button: 2 })
+    btn.dispatchEvent(
+      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
+    )
+  })
+  expect(calls).toBe(0)
+
+  // Normal settled mouse, touch, and pen presses each act once.
+  for (const pointerType of ['mouse', 'touch', 'pen'] as const) {
+    await act(async () => {
+      pointerDown({ pointerType, isPrimary: true, button: 0 })
+      btn.dispatchEvent(
+        new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
+      )
+    })
+  }
+  expect(calls).toBe(3)
+
+  // A non-primary pointer touching down during a wait must not mark a settled
+  // primary press invalid either.
+  await view.rerender(
+    <SettleHarness fingerprint="multi-2" onAllow={() => (calls += 1)} />,
+  )
+  await act(async () => {
+    pointerDown({ pointerType: 'touch', isPrimary: false })
+  })
+  await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    btn.dispatchEvent(
+      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
+    )
+  })
+  expect(calls).toBe(4)
+})
+
+test('pointercancel clears a stale primary press while a held old press released on a wrapping label does not act', async () => {
+  let calls = 0
+  function WrapLabelHarness({
+    fingerprint,
+    onAllow,
+  }: {
+    fingerprint: string
+    onAllow: () => void
+  }) {
+    const { allowButtonProps } = useAllowSettle(true, fingerprint)
+    return (
+      <label data-wrap-label="true">
+        <span>Wrap label text</span>
+        <button type="button" {...allowButtonProps(onAllow)}>
+          Allow
+        </button>
+      </label>
+    )
+  }
+  const view = await render(
+    <WrapLabelHarness fingerprint="wrap-1" onAllow={() => (calls += 1)} />,
+  )
+  const btn = view.container.querySelector('button')!
+  const wrapLabel = view.container.querySelector('[data-wrap-label]')!
+
+  const dispatchPointer = (
+    target: Element,
+    type: 'pointerdown' | 'pointerup' | 'pointercancel',
+    init: { isPrimary: boolean; button?: number },
+  ) => {
+    const ev = new Event(type, { bubbles: true, cancelable: true })
+    Object.defineProperties(ev, {
+      isPrimary: { value: init.isPrimary },
+      button: { value: init.button ?? 0 },
+    })
+    target.dispatchEvent(ev)
+  }
+
+  // 1. Held old press on the button dragged onto a wrapping <label> and
+  //    released: the resulting detail: 1 click on the button must NOT act.
+  await act(async () => {
+    dispatchPointer(btn, 'pointerdown', { isPrimary: true })
+  })
+  await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    dispatchPointer(wrapLabel, 'pointerup', { isPrimary: true, button: 0 })
+    btn.dispatchEvent(
+      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
+    )
+  })
+  expect(calls).toBe(0)
+
+  // 2. Primary press during wait cancelled by pointercancel: FIRST settled
+  //    detail: 1 click without pointerdown acts, while a non-primary
+  //    pointercancel does not clear the held primary press.
+  await view.rerender(
+    <WrapLabelHarness fingerprint="wrap-2" onAllow={() => (calls += 1)} />,
+  )
+  await act(async () => {
+    dispatchPointer(btn, 'pointerdown', { isPrimary: true })
+  })
+  await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    dispatchPointer(btn, 'pointercancel', { isPrimary: false })
+    btn.dispatchEvent(
+      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
+    )
+  })
+  expect(calls).toBe(0)
+
+  await view.rerender(
+    <WrapLabelHarness fingerprint="wrap-3" onAllow={() => (calls += 1)} />,
+  )
+  await act(async () => {
+    dispatchPointer(btn, 'pointerdown', { isPrimary: true })
+  })
+  await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    dispatchPointer(btn, 'pointercancel', { isPrimary: true })
+    btn.dispatchEvent(
+      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
+    )
+  })
+  expect(calls).toBe(1)
 })
 
 test('usePressGuard lets a slow Space press act once on release and a blocked key leaves nothing behind for a later assistive click', async () => {

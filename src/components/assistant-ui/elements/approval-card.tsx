@@ -1,9 +1,10 @@
 'use client'
 
 import { useId, useRef, useState } from 'react'
-import type { ComponentProps, KeyboardEvent, ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { Icon } from '@/components/icons'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { usePressGuard } from '@/components/ui/use-press-guard'
 import { VisibleText } from '@/components/ui/visible-text'
 import { eachGraphemeCluster, visibleText } from '@/lib/theorem/visible-text'
 import { cn } from '@/lib/utils'
@@ -378,56 +379,10 @@ export function ApprovalCard({
 
   // Ignore held keys (`event.repeat`) and any Space pressed down before the
   // current request settled so key hold/release cannot answer across a change.
-  const spaceRevisionRef = useRef<number | null>(null)
-  const ignoreSpaceClickRef = useRef(false)
-
-  const handleAllowKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    const isSpace = event.key === ' ' || event.key === 'Spacebar'
-    if (event.key !== 'Enter' && !isSpace) return
-    if (event.repeat || allowBlocked) {
-      event.preventDefault()
-      if (isSpace && !event.repeat) spaceRevisionRef.current = -1
-      return
-    }
-    ignoreSpaceClickRef.current = false
-    if (isSpace) spaceRevisionRef.current = asked.revision
-  }
-
-  const handleAllowKeyUp = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (event.key !== ' ' && event.key !== 'Spacebar') return
-    const started = spaceRevisionRef.current
-    spaceRevisionRef.current = null
-    if (allowBlocked || (started !== null && started !== asked.revision)) {
-      event.preventDefault()
-      ignoreSpaceClickRef.current = true
-      setTimeout(() => {
-        ignoreSpaceClickRef.current = false
-      }, 0)
-    }
-  }
-
-  const clearSpaceState = () => {
-    spaceRevisionRef.current = null
-    ignoreSpaceClickRef.current = false
-  }
-
-  const handleAllowClick = (action: (() => void) | undefined) => {
-    if (ignoreSpaceClickRef.current) {
-      ignoreSpaceClickRef.current = false
-      return
-    }
-    if (allowBlocked) return
-    action?.()
-  }
-
-  const allowButtonProps = (action: (() => void) | undefined) => ({
-    'aria-disabled': allowBlocked || undefined,
-    onKeyDown: handleAllowKeyDown,
-    onKeyUp: handleAllowKeyUp,
-    onBlur: clearSpaceState,
-    onPointerDown: clearSpaceState,
-    onClick: () => handleAllowClick(action),
-  })
+  const { pressButtonProps: allowButtonProps } = usePressGuard(
+    asked.revision,
+    !allowBlocked,
+  )
 
   const buttonWrap =
     'max-w-full min-h-8 h-auto whitespace-normal break-words py-1.5 text-left'

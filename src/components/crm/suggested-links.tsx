@@ -4,7 +4,9 @@ import { Checkbox } from '@/components/coss/checkbox'
 import type { ObjectType } from '@/components/records/contract'
 import { fieldByKey, recordTitle } from '@/components/records/model'
 import { Button } from '@/components/ui/button'
+import { VisibleText } from '@/components/ui/visible-text'
 import { describeError, isSignedOut, withoutCode } from '@/lib/theorem/client'
+import { visibleText } from '@/lib/theorem/visible-text'
 import { RecordChip } from './cells'
 import { CrmBoundary, useCrmScope } from './context'
 import { useCrmNavigate } from './navigation'
@@ -210,17 +212,17 @@ function SuggestionRow({
     ? fieldByKey(subjectType, suggestion.fieldKey)
     : undefined
   const fieldLabel = field?.label ?? suggestion.fieldKey
+  const subjectName =
+    subject && subjectType
+      ? recordTitle(subjectType, subject)
+      : suggestion.subjectId
   return (
     <li className="flex items-start gap-2.5 border-b border-separator px-3 py-2 last:border-b-0">
       <Checkbox
         className="mt-1"
         checked={checked}
         disabled={disabled}
-        aria-label={`Choose the suggested ${fieldLabel} of ${
-          subject && subjectType
-            ? recordTitle(subjectType, subject)
-            : suggestion.subjectId
-        }`}
+        aria-label={`Choose the suggested ${visibleText(fieldLabel)} of ${visibleText(subjectName)}`}
         onCheckedChange={(next) => onCheck(next)}
       />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -233,9 +235,13 @@ function SuggestionRow({
               onOpen={() => onOpen(subjectType, subject.id)}
             />
           ) : (
-            <span className="text-ink-muted">{suggestion.subjectId}</span>
+            <span className="break-words text-ink-muted">
+              <VisibleText text={suggestion.subjectId} />
+            </span>
           )}
-          <span className="text-ink-muted">{fieldLabel}</span>
+          <span className="text-ink-muted">
+            <VisibleText text={fieldLabel} />
+          </span>
           {field ? (
             <SuggestedLink
               suggestion={suggestion}
@@ -243,14 +249,16 @@ function SuggestionRow({
               target={targetType}
             />
           ) : (
-            <span className="text-ink-muted">
-              {suggestion.suggested.label ?? suggestion.suggested.id}
+            <span className="break-words text-ink-muted">
+              <VisibleText
+                text={suggestion.suggested.label ?? suggestion.suggested.id}
+              />
             </span>
           )}
         </div>
         {suggestion.claimText && (
-          <p className="min-w-0 truncate text-xs leading-5 text-ink-muted">
-            “{suggestion.claimText}”
+          <p className="min-w-0 break-words whitespace-pre-wrap text-xs leading-5 text-ink-muted">
+            “<VisibleText text={suggestion.claimText} />”
           </p>
         )}
       </div>

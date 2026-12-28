@@ -50,6 +50,7 @@ let seen: Seen[]
 let github: GithubConnection | undefined
 let others: Connection[]
 let servers: McpServer[]
+let nextAddedTools: McpServer['tools'] | undefined
 let deliveries: GithubDelivery[]
 let work: WorkSettings
 /** Reads of GET /github through the mounted fake, for re-check assertions. */
@@ -204,7 +205,9 @@ function mount(node: React.ReactNode) {
         id: 'mcp:new',
         label: body.label,
         url: body.url,
+        ...(nextAddedTools ? { tools: nextAddedTools } : {}),
       })
+      nextAddedTools = undefined
       servers = [...servers, added]
       return added
     },
@@ -254,6 +257,7 @@ beforeEach(() => {
   // Connecting GitHub sends the window to GitHub; put it back so relative requests resolve.
   page.setURL(settings)
   seen = []
+  nextAddedTools = undefined
   githubReads = 0
   github = githubFixture()
   others = []
@@ -987,5 +991,115 @@ test('ServerDetail wraps and spells out tool and skill names, switch labels, and
   expect(text()).toContain('Checks server health.')
   expect(
     document.querySelector('[aria-label="Allow Ping server"]'),
+  ).not.toBeNull()
+})
+
+test('McpServers row and ServerDialog spell out hidden characters in labels, addresses, tool names, and descriptions', async () => {
+  servers = [
+    serverFixture({
+      id: 'mcp:row',
+      label: 'Row\u202EServer',
+      url: 'https://row.example.invalid/mcp\u200B',
+      health: { state: 'degraded', detail: 'Slow\u202Eresponse' },
+      tools: [
+        {
+          name: 'run_\u200Bjob',
+          title: 'Run\u202Ejob',
+          description: 'Runs\u00A0a\u200Bremote job',
+          effect: 'write',
+          enabled: true,
+        },
+      ],
+    }),
+  ]
+  await mount(<McpServers />)
+  await waitFor(() => text().includes('Row⟨U+202E⟩Server'))
+  expect(text()).toContain('https://row.example.invalid/mcp⟨U+200B⟩')
+  expect(text()).toContain('Slow⟨U+202E⟩response')
+  expect(
+    document.querySelector(
+      '[aria-label="Row⟨U+202E⟩Server: agent can use it"]',
+    ),
+  ).not.toBeNull()
+  expect(
+    document.querySelector('[aria-label="Row⟨U+202E⟩Server options"]'),
+  ).not.toBeNull()
+
+  // Adding a server whose discovered tools carry hidden characters spells out
+  // server label, tool name, and tool description in the Saved view.
+  nextAddedTools = [
+    {
+      name: 'deploy',
+      title: 'Deploy\u202Ebuild',
+      description: 'Deploys\u200Bto production',
+      effect: 'write',
+      enabled: true,
+    },
+  ]
+  const addBtn = [...document.querySelectorAll('button')].find((b) =>
+    b.textContent.includes('Add server'),
+  )!
+  await press(addBtn)
+  await waitFor(() => text().includes('Add MCP server'))
+  const nameInput = document.querySelector<HTMLInputElement>(
+    'input[placeholder="Docs search"]',
+  )!
+  const urlInput = document.querySelector<HTMLInputElement>(
+    'input[placeholder="https://mcp.example.com/mcp"]',
+  )!
+  const setVal = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value',
+  )!.set!
+  await act(async () => {
+    setVal.call(nameInput, 'Saved\u202EMCP')
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+    setVal.call(urlInput, 'https://saved.example.invalid/mcp')
+    urlInput.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const dialog = document.querySelector('[role="dialog"]')!
+  const submit = [...dialog.querySelectorAll('button')].find(
+    (b) => b.getAttribute('type') === 'submit',
+  )!
+  await press(submit)
+  await waitFor(() => text().includes('Saved⟨U+202E⟩MCP'))
+  expect(text()).toContain('Deploy⟨U+202E⟩build')
+  expect(text()).toContain('Deploys⟨U+200B⟩to production')
+  const doneBtn = [...document.querySelectorAll('[role="dialog"] button')].find(
+    (b) => b.textContent.trim() === 'Done',
+  )!
+  await press(doneBtn)
+  await waitFor(() => !document.querySelector('[role="dialog"]'))
+
+  // Open menu -> Edit to verify ServerEditor spells out server.label and address.
+  await press(
+    document.querySelector('[aria-label="Row⟨U+202E⟩Server options"]')!,
+  )
+  const editItem = await waitFor(() =>
+    [...document.querySelectorAll('[role="menuitem"]')].find(
+      (item) => item.textContent.trim() === 'Edit',
+    ),
+  )
+  await press(editItem)
+  await waitFor(() => text().includes('Edit Row⟨U+202E⟩Server'))
+  expect(document.querySelector('[role="dialog"]')!.textContent).toContain(
+    'https://row.example.invalid/mcp⟨U+200B⟩',
+  )
+})
+
+test('ServerNotice and TokenReplace spell out hidden characters in health detail and token input label', async () => {
+  servers = [
+    serverFixture({
+      id: 'mcp:token',
+      label: 'Vault\u202EAPI',
+      status: 'needs_auth',
+      auth: { type: 'bearer', configured: true },
+      health: { state: 'failing', detail: 'Token\u200Bexpired' },
+    }),
+  ]
+  await mount(<ServerDetail id="mcp:token" onOpenChange={() => {}} />)
+  await waitFor(() => text().includes('Token⟨U+200B⟩expired'))
+  expect(
+    document.querySelector('[aria-label="New token for Vault⟨U+202E⟩API"]'),
   ).not.toBeNull()
 })

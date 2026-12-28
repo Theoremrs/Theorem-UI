@@ -1,6 +1,7 @@
 // SOURCING: bun:test
 import { describe, expect, test } from 'bun:test'
 import {
+  eventNotesPresentation,
   outcomeLine,
   outcomeWords,
   parseProposal,
@@ -75,5 +76,38 @@ describe('a proposed calendar event', () => {
     expect(outcomeLine('canceled', parsed.proposal)).toContain('did not add')
     expect(outcomeLine('done', parsed.proposal)).toBeUndefined()
     expect(outcomeWords('done')).toContain('not told')
+  })
+
+  test('eventNotesPresentation spells out hidden chars, keeps short notes inline, and makes long notes expandable without altering the proposal', () => {
+    const raw = {
+      title: 'Team\u202EMeeting',
+      start: '2026-11-20T19:30',
+      location: 'Room\u200B4',
+      notes: 'Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7 with\u202Ehidden\u200Btext',
+    }
+    const parsed = parseProposal(raw)
+    if (!parsed.ok) throw new Error(parsed.reason)
+    // What goes to the calendar stays the exact proposal, untouched.
+    expect(parsed.proposal.title).toBe(raw.title)
+    expect(parsed.proposal.location).toBe(raw.location)
+    expect(parsed.proposal.notes).toBe(raw.notes)
+
+    const longView = eventNotesPresentation(parsed.proposal.notes!)
+    expect(longView.truncated).toBe(true)
+    expect(longView.totalLines).toBe(7)
+    expect(longView.preview.endsWith('…')).toBe(true)
+    expect(longView.full).toContain('Line 7 with⟨U+202E⟩hidden⟨U+200B⟩text')
+    expect(longView.full).not.toContain('\u202E')
+
+    const shortView = eventNotesPresentation('Bring\u00A0notes')
+    expect(shortView.truncated).toBe(false)
+    expect(shortView.full).toBe('Bring⟨U+00A0⟩notes')
+    expect(shortView.preview).toBe('Bring⟨U+00A0⟩notes')
+
+    // Preview never slices inside a spelled-out ⟨U+...⟩ mark at the 360-char boundary.
+    const boundaryView = eventNotesPresentation(`${'a'.repeat(356)}\u200Btail`)
+    expect(boundaryView.truncated).toBe(true)
+    expect(boundaryView.preview).toBe(`${'a'.repeat(356)}…`)
+    expect(boundaryView.full).toBe(`${'a'.repeat(356)}⟨U+200B⟩tail`)
   })
 })

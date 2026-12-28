@@ -1,6 +1,6 @@
 // SOURCING: bun:test
 import { describe, expect, test } from 'bun:test'
-import { formatHostKeyPrompt, hostKeySettleKey } from './host-key'
+import { formatHostKeyPrompt, hostKeySettleKey, isActiveHostKeyResult, runTrustHostKey } from './host-key'
 
 describe('SSH host-key prompt formatting', () => {
   test('spells out hidden and direction-changing characters in host, keyType, and fingerprint', () => {
@@ -46,5 +46,41 @@ describe('SSH host-key prompt formatting', () => {
     expect(hostKeySettleKey(base)).not.toBe(hostKeySettleKey({ ...base, fingerprint: 'SHA256:Other' }))
     expect(hostKeySettleKey(base)).not.toBe(hostKeySettleKey({ ...base, host: 'other.local' }))
     expect(hostKeySettleKey(base)).not.toBe(hostKeySettleKey({ ...base, kind: 'changed' }))
+    expect(hostKeySettleKey(base, 'comp-a')).not.toBe(hostKeySettleKey(base, 'comp-b'))
+    expect(isActiveHostKeyResult('k1', 'k1')).toBe(true)
+    expect(isActiveHostKeyResult('k1', 'k2')).toBe(false)
+    expect(isActiveHostKeyResult('k1', null)).toBe(false)
+  })
+
+  test('runTrustHostKey captures failures instead of rejecting and succeeds on retry', async () => {
+    let attempts = 0
+    let retried = 0
+    const trust = () => {
+      attempts += 1
+      if (attempts === 1) return Promise.reject(new Error('keychain locked'))
+      return Promise.resolve()
+    }
+
+    const first = await runTrustHostKey(trust, () => {
+      retried += 1
+    })
+    expect(first.ok).toBe(false)
+    if (!first.ok) expect((first.error as Error).message).toBe('keychain locked')
+    expect(retried).toBe(0)
+
+    const second = await runTrustHostKey(trust, () => {
+      retried += 1
+    })
+    expect(second).toEqual({ ok: true })
+    expect(retried).toBe(1)
+
+    const unavailable = await runTrustHostKey(
+      () => undefined,
+      () => {
+        retried += 1
+      },
+    )
+    expect(unavailable.ok).toBe(false)
+    expect(retried).toBe(1)
   })
 })
