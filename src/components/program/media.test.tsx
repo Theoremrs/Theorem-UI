@@ -1022,16 +1022,15 @@ test('GrantForm holds repeats until settled, blocks Space-before-settle and Ente
   })
   await waitFor(() => grantBtn.getAttribute('aria-disabled') !== 'true')
   await act(async () => {
-    grantBtn.dispatchEvent(
+    // Browsers click on Space keyup only when the page didn't cancel it.
+    const clicks = grantBtn.dispatchEvent(
       new KeyboardEvent('keyup', {
         key: ' ',
         bubbles: true,
         cancelable: true,
       }),
     )
-    grantBtn.dispatchEvent(
-      new MouseEvent('click', { bubbles: true, cancelable: true }),
-    )
+    expect(clicks).toBe(false)
   })
   expect(fake.at('POST', '/api/environment/v1/program-grants')).toHaveLength(0)
 
