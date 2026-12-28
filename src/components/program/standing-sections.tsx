@@ -304,7 +304,7 @@ function previewRunValue(raw: string): {
   let out = ''
   let visibleLen = 0
   for (const cluster of eachGraphemeCluster(raw)) {
-    if (cluster === '\n') {
+    if (cluster.includes('\n')) {
       return { previewRaw: out, truncated: true }
     }
     const renderedLen = visibleText(cluster).length
@@ -471,9 +471,10 @@ export function fingerprintRunOptions(
 
 function RunExtraRow({ item }: { item: RunExtraItem }) {
   const [expanded, setExpanded] = useState(false)
+  const rawValue = item.kind === 'value' ? item.value : null
   const preview = useMemo(
-    () => (item.kind === 'value' ? previewRunValue(item.value) : null),
-    [item],
+    () => (rawValue !== null ? previewRunValue(rawValue) : null),
+    [rawValue],
   )
   if (item.kind === 'pin') {
     return (

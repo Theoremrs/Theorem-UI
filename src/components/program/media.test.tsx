@@ -1152,7 +1152,7 @@ test('ApprovalRow lists unshown tweaks and pinned steps for manual runs without 
     ],
   }
   open(multiNodeProg)
-  const longText = `Start\u200B${'A'.repeat(130)}\u202ETAIL_MARKER`
+  const longText = `Start\u200B\r\n${'A'.repeat(130)}\u202ETAIL_MARKER`
   await act(async () => {
     // prompt on `generate` is already shown by EffectQuotes; `count` on
     // `generate` and `upstream` tweaks are NOT shown by EffectQuotes.
@@ -1197,6 +1197,7 @@ test('ApprovalRow lists unshown tweaks and pinned steps for manual runs without 
   // Long value is folded behind a keyboard-reachable toggle button with aria-expanded,
   // and its folded preview renders through VisibleText (styled code marks).
   expect(extrasText).toContain('Start⟨U+200B⟩')
+  expect(extrasText).not.toContain('AAAA')
   expect(extrasText).not.toContain('TAIL_MARKER')
   expect(
     [...extrasList.querySelectorAll('span')].some(
