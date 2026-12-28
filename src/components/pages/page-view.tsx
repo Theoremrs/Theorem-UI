@@ -744,21 +744,21 @@ function PageHeader({
 }) {
   return (
     <header className="flex shrink-0 flex-col gap-1 border-b border-separator px-4 py-2">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {mode ? (
-          <h1 className="min-w-0 flex-1 truncate font-heading text-[18px] font-medium">
+          <h1 className="min-w-0 grow basis-40 truncate font-heading text-[18px] font-medium">
             {MODE_PAGES[mode.mode].title}
           </h1>
         ) : arranging ? (
           <input
             aria-label="Page title"
             maxLength={120}
-            className="min-w-0 flex-1 rounded-md bg-transparent px-1 font-heading text-[18px] font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="min-w-0 grow basis-40 rounded-md bg-transparent px-1 font-heading text-[18px] font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
             value={page.title}
             onChange={(event) => onTitle(event.target.value)}
           />
         ) : (
-          <h1 className="min-w-0 flex-1 truncate font-heading text-[18px] font-medium">
+          <h1 className="min-w-0 grow basis-40 truncate font-heading text-[18px] font-medium">
             {page.title}
           </h1>
         )}

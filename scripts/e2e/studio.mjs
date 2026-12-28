@@ -1098,6 +1098,18 @@ if (part('wide')) {
         }
       })
       check(`S13 at ${width} everything is inside its panel and the page`, seen.out === 0 && !seen.off && seen.sideways <= 0, JSON.stringify(seen))
+      // The Pages header: the title keeps a readable width, and its buttons are whole inside the window.
+      const header = await page.getByRole('heading', { level: 1 }).filter({ hasText: /^Calculator/ }).first().evaluate((title) => {
+        const row = title.closest('header')
+        const buttons = [...row.querySelectorAll('button')].map((one) => ({ name: one.getAttribute('aria-label') || one.textContent.trim(), ...one.getBoundingClientRect().toJSON() }))
+        return {
+          title: title.clientWidth,
+          wanted: Math.min(title.scrollWidth, 160),
+          cut: buttons.filter((one) => one.left < 0 || one.right > window.innerWidth).map((one) => one.name),
+          buttons: buttons.length,
+        }
+      })
+      check(`S13 at ${width} the Pages title is readable and the header's buttons are inside the window`, header.title >= header.wanted && header.cut.length === 0 && header.buttons >= 2, JSON.stringify(header))
       await shot(page, `studio-8-${width}`)
     }
     // Words much longer than their place, in English and with nowhere to break, at the narrowest.
