@@ -3,6 +3,7 @@
 // supports Split curtain wipe (Shadcn Slider), Side by side, and A/B Toggle views, lets
 // the user pick the winning output (`params.selected`), and offers 1-click "Continue from
 // selected" to branch downstream.
+import { VisibleText } from '@/components/ui/visible-text'
 import { compareWires } from '@/lib/patch/wire-order'
 import {
   ArrowRight,
@@ -261,14 +262,14 @@ export function CompareFace({
               variant="secondary"
               className="pointer-events-none absolute bottom-1.5 left-1.5 text-[10px]"
             >
-              {first.label}
+              <VisibleText text={first.label} />
             </Badge>
             <Badge
               size="sm"
               variant="secondary"
               className="pointer-events-none absolute right-1.5 bottom-1.5 text-[10px]"
             >
-              {second.label}
+              <VisibleText text={second.label} />
             </Badge>
           </div>
           <div className="overflow-visible py-2">
@@ -294,7 +295,7 @@ export function CompareFace({
               className="min-h-9 w-full text-xs"
               onClick={() => setToggleIndex((idx) => (idx + 1) % others.length)}
             >
-              Compare with {against.label} ({(toggleIndex % others.length) + 1}{' '}
+              Compare with <VisibleText text={against.label} /> ({(toggleIndex % others.length) + 1}{' '}
               / {others.length})
             </Button>
           )}
@@ -316,7 +317,7 @@ export function CompareFace({
               variant="secondary"
               className="absolute bottom-1.5 left-1.5 text-[10px]"
             >
-              {shownToggle.label}
+              <VisibleText text={shownToggle.label} />
             </Badge>
           </div>
           <Button
@@ -356,7 +357,7 @@ export function CompareFace({
                 </p>
               )}
               <span className="truncate text-[10.5px] font-medium text-ink">
-                {candidate.label}
+                <VisibleText text={candidate.label} />
               </span>
             </div>
           ))}
@@ -378,7 +379,7 @@ export function CompareFace({
               onClick={() => selectWinner(candidate.index)}
             >
               {active && <Check aria-hidden="true" className="size-3" />}
-              {candidate.label}
+              <VisibleText text={candidate.label} />
             </Button>
           )
         })}

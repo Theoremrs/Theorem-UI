@@ -5,6 +5,7 @@
 // any image to Original via `image_order`, exclude/restore individual images via
 // `excluded_images` without disconnecting wires, and switch Combine together vs Edit
 // independently.
+import { VisibleText } from '@/components/ui/visible-text'
 import { compareWires } from '@/lib/patch/wire-order'
 import {
   DndContext,
@@ -484,14 +485,14 @@ function SortableThumbCard({
           className="truncate text-[10.5px] font-medium text-ink"
           title={entry.displayName}
         >
-          {entry.displayName}
+          <VisibleText text={entry.displayName} />
         </span>
         {entry.sourceCaption && (
           <span
             className="truncate text-[9.5px] text-ink-faint"
             title={entry.sourceCaption}
           >
-            {entry.sourceCaption}
+            <VisibleText text={entry.sourceCaption} />
           </span>
         )}
         {entry.isOriginal ? (

@@ -137,6 +137,28 @@ describe('MG-P2-01: interactive CompareFace block', () => {
     ],
   }
 
+  test('W2: a label that hides characters is shown with them spelled out', async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed({
+      ...COMPARE_PATCH,
+      nodes: COMPARE_PATCH.nodes.map((node) =>
+        node.id === 'a' ? { ...node, label: 'Gemini\u202Efinal' } : node,
+      ),
+    })
+    const store = createPatchStore({ send: host.send, pollMs: 0 })
+    stores.push(store)
+    await store.getState().load('p-cmp')
+    const node = store.getState().view!.patch.nodes.find((n) => n.id === 'cmp')!
+    const spec = store.getState().specFor('compare')!
+    const { container } = await render(
+      <PatchStoreContext.Provider value={store}>
+        <CompareFace node={node} spec={spec} zoomTier="working" />
+      </PatchStoreContext.Provider>,
+    )
+    expect(container.textContent).toContain('Gemini⟨U+202E⟩final')
+    expect(container.textContent).not.toContain('\u202E')
+  })
+
   test('candidates are every picture in wire order, whatever port or role the wires carry', async () => {
     const { container } = await mountCompare(BATCH_PATCH, 0)
     const picks = [...container.querySelectorAll('button[aria-pressed]')].map(

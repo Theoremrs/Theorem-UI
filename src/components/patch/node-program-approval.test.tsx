@@ -709,7 +709,7 @@ describe('MG-P0-03: NodeProgramApproval inline canvas execution', () => {
       await waitFor(() =>
         ready(buttonNamed(document.body as unknown as Element, 'Grant 5 runs & start')),
       )
-      await click(buttonNamed(document.body as unknown as Element, 'Grant 5 runs & start')!)
+      await click(buttonNamed(document.body, 'Grant 5 runs & start')!)
       await waitFor(() => grants().length === 1)
     })
 

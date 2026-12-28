@@ -210,6 +210,17 @@ describe('MG-P1-02: ImageRoleEditor', () => {
     expect(container.querySelectorAll('[data-slot="image-role-item"]')).toHaveLength(3)
   })
 
+  test('W2: a block name that hides characters is shown with them spelled out, where the original is chosen', async () => {
+    const { container } = await mountEditor({
+      ...THREE_PHOTO_PATCH,
+      nodes: THREE_PHOTO_PATCH.nodes.map((node) =>
+        node.id === 'n1' ? { ...node, label: 'Chair\u202Efabric' } : node,
+      ),
+    })
+    expect(container.textContent).toContain('Chair⟨U+202E⟩fabric')
+    expect(container.textContent).not.toContain('\u202E')
+  })
+
   test('stacked inputs [A] + [B, C] (2 wires, 3 images): exposes all 3 assets, promotes 2nd stacked photo C, excludes/restores without touching wires or sibling items', async () => {
     const stackedPatch: Patch = {
       id: 'p-stacked',
