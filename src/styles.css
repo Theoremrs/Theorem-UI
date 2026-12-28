@@ -316,6 +316,66 @@
   background: var(--sheet-from);
 }
 
+.dockview-theme-theorem .dv-tabs-and-actions-container {
+  border-bottom: var(--appearance-border, 1px) solid
+    color-mix(in oklab, var(--line-separator) 72%, transparent);
+}
+
+.dockview-theme-theorem .dv-tabs-and-actions-container > .dv-scrollable {
+  min-width: 6rem;
+  flex-shrink: 1;
+}
+
+.dockview-theme-theorem .dv-tab {
+  max-width: 14rem;
+}
+
+.dockview-theme-theorem
+  .dv-tabs-and-actions-container.dv-single-tab
+  > .dv-scrollable {
+  display: flex;
+  overflow: hidden;
+}
+
+.dockview-theme-theorem
+  .dv-tabs-and-actions-container.dv-single-tab
+  .dv-tabs-container,
+.dockview-theme-theorem
+  .dv-tabs-and-actions-container.dv-single-tab
+  .dv-tab {
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.dockview-theme-theorem
+  .dv-tabs-and-actions-container.dv-single-tab
+  .dv-tabs-overflow-dropdown-default {
+  display: none;
+}
+
+.dockview-theme-theorem .dv-tab .dv-default-tab {
+  min-width: 0;
+}
+
+.dockview-theme-theorem .dv-tab .dv-default-tab .dv-default-tab-content {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dockview-theme-theorem .dv-tab .dv-default-tab .dv-default-tab-action {
+  flex-shrink: 0;
+}
+
+.dockview-theme-theorem
+  .dv-tabs-and-actions-container
+  > .dv-right-actions-container {
+  min-width: 0;
+  flex-shrink: 0;
+  align-items: center;
+}
+
 /* A class's tone as Paper paints it: `--notes-tone-*` for a glyph and its
    tinted tile (navigation, Explore), `--notes-fill-*` for a solid mark (the
    graph). Paper has no blue; action is its graph's grey-teal. Dark takes each
@@ -4378,4 +4438,47 @@
 }
 [data-notes-workspace] .theorem-note.note-page.note-engine .ce-block:has(.ce-header) + .ce-block {
   margin-block-start: var(--cdf-section-after-gap);
+}
+
+/* Sidebar row density and tracking, parameterized by user preferences
+   (defaulting to compact density and tight -0.012em tracking). */
+[data-organize-panel],
+[data-slot='agent-sidebar'],
+[data-slot='thread-row-bands'] {
+  --sidebar-row-title-h: 17px;
+  --sidebar-row-meta-h: 15px;
+  --sidebar-row-py: 2px;
+  --sidebar-text-xs-tracking: -0.005em;
+  --sidebar-text-sm-tracking: -0.012em;
+  --text-xs--letter-spacing: var(--sidebar-text-xs-tracking);
+  --text-sm--letter-spacing: var(--sidebar-text-sm-tracking);
+  letter-spacing: var(--sidebar-text-sm-tracking);
+}
+[data-organize-panel][data-sidebar-density='comfortable'],
+[data-slot='agent-sidebar'][data-sidebar-density='comfortable'],
+[data-slot='thread-row-bands'][data-sidebar-density='comfortable'] {
+  --sidebar-row-title-h: 20px;
+  --sidebar-row-meta-h: 17px;
+  --sidebar-row-py: 4px;
+}
+[data-organize-panel][data-sidebar-density='spacious'],
+[data-slot='agent-sidebar'][data-sidebar-density='spacious'],
+[data-slot='thread-row-bands'][data-sidebar-density='spacious'] {
+  --sidebar-row-title-h: 22px;
+  --sidebar-row-meta-h: 18px;
+  --sidebar-row-py: 6px;
+}
+[data-organize-panel][data-sidebar-tracking='normal'],
+[data-slot='agent-sidebar'][data-sidebar-tracking='normal'],
+[data-slot='thread-row-bands'][data-sidebar-tracking='normal'] {
+  --sidebar-text-xs-tracking: 0px;
+  --sidebar-text-sm-tracking: 0px;
+}
+[data-organize-panel]
+  :is(
+    [data-appearance-recipe='ui.label'],
+    [data-appearance-recipe='ui.section'],
+    [data-appearance-recipe='metadata']
+  ) {
+  letter-spacing: var(--sidebar-text-sm-tracking);
 }

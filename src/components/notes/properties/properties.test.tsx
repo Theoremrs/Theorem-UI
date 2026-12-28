@@ -86,6 +86,37 @@ test('NP-PROP-01: each property shows the control its type calls for, and a chan
   }
 })
 
+test('a note asks what types the vault gives its properties once it has one, and not before', async () => {
+  const client = new QueryClient()
+  client.setQueryData(noteKey('doc-1'), note('Body\n'))
+  let reads = 0
+  const restore = installFakeTheorem({
+    'GET /api/files/v1/properties/catalog': () => {
+      reads += 1
+      return { properties: [{ name: 'due', type: 'date', count: 4 }] }
+    },
+  })
+  try {
+    await render(wrap(client, <NoteProperties documentId="doc-1" />))
+    await waitFor(() => button('Add property'))
+    await act(() => new Promise((done) => setTimeout(done, 20)))
+    expect(reads).toBe(0)
+
+    await click(button('Add property'))
+    await setValue(
+      document.querySelector('input[aria-label="Property name"]')!,
+      'due',
+    )
+    await click(button('Add'))
+    const due = () =>
+      document.querySelector<HTMLInputElement>('input[aria-label="due"]')
+    await waitFor(() => (due()?.type === 'date' ? due() : undefined))
+    expect(reads).toBe(1)
+  } finally {
+    restore()
+  }
+})
+
 test('NP-PROP-03: the pane lists names with counts, previews a rename, applies it and undoes it, and retypes', async () => {
   const sent: Record<string, unknown>[] = []
   const restore = installFakeTheorem({

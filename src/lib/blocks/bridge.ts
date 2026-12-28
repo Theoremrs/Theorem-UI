@@ -10,10 +10,19 @@ import type { WorkspaceClient } from '@/lib/workspace/types'
 import type { Capabilities } from './declarations'
 import {
   DB_READS,
+  EXPERIMENT_EXECUTOR_KINDS,
+  HYPOTHESIS_STANCES,
   MAX_CELL_ERROR,
   MAX_CELL_SHOWS,
+  MAX_OBSERVATION_COALESCING_KEY,
+  MAX_OBSERVATION_EVIDENCE,
+  MAX_OBSERVATION_STATE,
+  MAX_OBSERVATION_SUMMARY,
   MAX_OUTLINE,
   MAX_SNAPSHOT,
+  OBSERVATION_DELIVERIES,
+  OBSERVATION_KINDS,
+  OBSERVATION_STRATA,
   call,
   serve,
 } from './sandbox/protocol'
@@ -32,6 +41,7 @@ import type {
   DbRead,
   DossierContext,
   DossierState,
+  EnvironmentObservationDelivery,
   FileFormat,
   FrameError,
   FrameInteractionState,
@@ -43,7 +53,10 @@ import type {
   ReopenedRun,
   Rpc,
   RunRequestResult,
+  SandboxExperimentInput,
+  SandboxExperimentRecord,
   SandboxMethods,
+  SandboxObservation,
   AppSelection,
 } from './sandbox/protocol'
 
@@ -133,6 +146,18 @@ export interface BridgeHost {
   /** `fills`: the page is laid out by its viewport, so the page chooses its height. */
   onResize?: (height: number, fills?: boolean) => void
   onSelection?: (selection: AppSelection) => void
+  /** The frame emitted an environment observation (parameter change, finding, constraint violation). */
+  onObservation?: (
+    observation: SandboxObservation,
+  ) => boolean | void | Promise<boolean | void>
+  /** The frame appended one or more entries to the durable experiment ledger. */
+  onRecordExperiments?: (
+    entries: Array<SandboxExperimentInput>,
+  ) => number | Promise<number>
+  /** The frame queried recorded experiments for this instrument. */
+  onListExperiments?: () =>
+    | Array<SandboxExperimentRecord>
+    | Promise<Array<SandboxExperimentRecord>>
   /** The frame's code threw and nothing caught it. */
   onError?: (error: FrameError) => void
   /** A notebook cell first showed its value or its failure. */
@@ -300,6 +325,67 @@ const params = {
       })
       .optional(),
   }),
+  observation: z.object({
+    kind: z.enum(OBSERVATION_KINDS),
+    summary: z.string().trim().min(1).max(MAX_OBSERVATION_SUMMARY),
+    state: z
+      .record(z.string(), z.json())
+      .refine((state) => JSON.stringify(state).length <= MAX_OBSERVATION_STATE, {
+        message: `An observation's state is at most ${MAX_OBSERVATION_STATE} characters`,
+      })
+      .optional(),
+    coalescingKey: z
+      .string()
+      .trim()
+      .min(1)
+      .max(MAX_OBSERVATION_COALESCING_KEY)
+      .optional(),
+    delivery: z.enum(OBSERVATION_DELIVERIES).optional(),
+    anchorId: z.string().trim().min(1).max(200).optional(),
+    stratum: z.enum(OBSERVATION_STRATA).optional(),
+    evidence: z
+      .object({
+        inputSnapshot: z.record(z.string(), z.json()).optional(),
+        units: z.record(z.string().max(120), z.string().max(64)).optional(),
+        assumptions: z
+          .array(z.string().trim().min(1).max(300))
+          .max(32)
+          .optional(),
+        result: z.json().optional(),
+        hypothesisId: z.string().trim().min(1).max(200).optional(),
+        stance: z.enum(HYPOTHESIS_STANCES).optional(),
+        note: z.string().trim().max(500).optional(),
+        runReference: z.string().trim().min(1).max(200).optional(),
+      })
+      .refine(
+        (evidence) =>
+          JSON.stringify(evidence).length <= MAX_OBSERVATION_EVIDENCE,
+        {
+          message: `An observation's evidence is at most ${MAX_OBSERVATION_EVIDENCE} characters`,
+        },
+      )
+      .optional(),
+  }),
+  experimentsRecord: z.strictObject({
+    entries: z
+      .array(
+        z.strictObject({
+          label: z.string().trim().min(1).max(200).optional(),
+          inputs: z.record(z.string(), z.json()),
+          outputs: z.record(z.string(), z.json()),
+          units: z.record(z.string().max(120), z.string().max(64)).optional(),
+          assumptions: z
+            .array(z.string().trim().min(1).max(300))
+            .max(32)
+            .optional(),
+          constraintViolated: z.string().trim().min(1).max(300).optional(),
+          hypothesisId: z.string().trim().min(1).max(200).optional(),
+          executorKind: z.enum(EXPERIMENT_EXECUTOR_KINDS).optional(),
+        }),
+      )
+      .min(1)
+      .max(200),
+  }),
   ask: z.object({
     text: z.string().trim().min(1).max(MAX_DOSSIER_QUESTION),
     context: z.record(z.string(), z.json()),
@@ -456,6 +542,36 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
   serve<PageMethods, 'frame.selection'>(rpc, 'frame.selection', (raw) => {
     host.onSelection?.(params.selection.parse(raw))
     return null
+  })
+  serve<PageMethods, 'frame.observe'>(rpc, 'frame.observe', async (raw) => {
+    const parsed = params.observation.parse(raw)
+    if (!host.onObservation) return { accepted: false }
+    // Proactive-turn authority fence (Spec §2.2): an untrusted sandbox iframe
+    // MUST NOT self-authorize LLM inference spend via `proactive_turn`.
+    const clampedDelivery: EnvironmentObservationDelivery | undefined =
+      parsed.delivery === 'proactive_turn' ? 'safe_checkpoint' : parsed.delivery
+    const fenced: SandboxObservation = {
+      ...parsed,
+      ...(clampedDelivery !== undefined ? { delivery: clampedDelivery } : {}),
+      fromSandbox: true,
+    }
+    const result = await host.onObservation(fenced)
+    return { accepted: result !== false }
+  })
+  serve<PageMethods, 'experiments.record'>(
+    rpc,
+    'experiments.record',
+    async (raw) => {
+      const { entries } = params.experimentsRecord.parse(raw)
+      if (!host.onRecordExperiments) return { recorded: 0 }
+      const recorded = await host.onRecordExperiments(entries)
+      return { recorded }
+    },
+  )
+  serve<PageMethods, 'experiments.list'>(rpc, 'experiments.list', async () => {
+    if (!host.onListExperiments) return { experiments: [] }
+    const experiments = await host.onListExperiments()
+    return { experiments }
   })
   const { capabilities } = host
   const any = () => true
@@ -878,6 +994,19 @@ export function createAuthoritativeHost(
       if (!gate.isAuthoritative()) return
       host.onSelection?.(selection)
     },
+    onObservation: (observation) => {
+      if (!gate.isAuthoritative()) return false
+      return host.onObservation?.(observation)
+    },
+    ...(host.onRecordExperiments && {
+      onRecordExperiments: (entries) => {
+        requireAuthority('experiments.record')
+        return host.onRecordExperiments!(entries)
+      },
+    }),
+    ...(host.onListExperiments && {
+      onListExperiments: () => host.onListExperiments!(),
+    }),
     onInteractionState: (state) => {
       if (!gate.isAuthoritative()) return
       host.onInteractionState?.(state)

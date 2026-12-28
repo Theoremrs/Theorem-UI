@@ -73,6 +73,7 @@ export type TranscriptPart =
       text: string
       status: string
       reason?: string
+      origin?: unknown
     }
 
 export interface TranscriptAttachment {
@@ -163,6 +164,7 @@ export function transcriptOf(
                 text: input.text,
                 status: input.status,
                 reason: input.reason,
+                ...(input.origin !== undefined ? { origin: input.origin } : {}),
               },
             ]
           : []

@@ -89,7 +89,6 @@ export function PropertyControl({
 export function NoteProperties({ documentId }: { documentId: string }) {
   const client = useQueryClient()
   const note = useNote(documentId)
-  const catalog = useCatalog()
   const retype = useSetCatalogType()
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
@@ -103,10 +102,11 @@ export function NoteProperties({ documentId }: { documentId: string }) {
         : (readProperties(splitFrontmatter(markdown).yaml) ?? {}),
     [markdown],
   )
+  const keys = Object.keys(values)
+  const catalog = useCatalog(keys.length > 0)
   const typeOf = (key: string): PropertyType =>
     catalog.data?.find((p) => p.name === key)?.type ??
     inferType(key, values[key])
-  const keys = Object.keys(values)
   if (!note.data || (!keys.length && !editable)) return null
   const add = () => {
     const key = name.trim()

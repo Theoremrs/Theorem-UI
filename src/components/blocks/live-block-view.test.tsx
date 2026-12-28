@@ -23,6 +23,7 @@ import {
   render,
   waitFor,
 } from '../../../test/blocks/render'
+import { TrustGate } from './trust-gate'
 
 let server: LocalServer
 beforeAll(() => {
@@ -122,6 +123,18 @@ test("an untrusted folder's blocks show their source and the way to trust it", a
   expect(code!.querySelector('iframe')).toBeNull()
   expect(query!.querySelector('table')).toBeNull()
   expect(buttonNamed(code!, 'Run')).toBeUndefined()
+})
+
+test('TrustGate spells out hidden characters in the folder name', async () => {
+  const base = memoryWorkspace({}, { trusted: false })
+  const client = {
+    ...base,
+    workspace: { ...base.workspace, name: 'Untrusted\u202EFolder' },
+  }
+  const { container } = await render(<TrustGate client={client} />)
+  const gate = container.querySelector('[data-slot="trust-gate"]')!
+  expect(gate.textContent).toContain('Untrusted⟨U+202E⟩Folder')
+  expect(gate.textContent).not.toContain('\u202E')
 })
 
 test('editing, renaming, pinning and unpinning a block change its Markdown and nothing else', async () => {

@@ -4,6 +4,7 @@ import {
   modelCatalogIssue,
   formatContext,
   formatPrice,
+  modelStub,
   modelTurnOptions,
   parseModelEntry,
   parseModelList,
@@ -97,6 +98,37 @@ describe('parseModelEntry', () => {
       parseModelEntry({ ref: 'anthropic/claude-opus-4-1', name: 'Claude Opus 4.1', source: 'catalog' })
         ?.source,
     ).toBe('catalog')
+  })
+
+  test('native model ids use the provider family without changing the request ref', () => {
+    const ref = 'anthropic/claude-opus-4-1'
+    expect(parseModelEntry({ ref, name: 'Claude Opus 4.1', source: 'catalog' })).toMatchObject({
+      ref,
+      name: 'Claude Opus 4.1',
+      vendor: 'anthropic',
+    })
+  })
+
+  test('a stub for a native model id reads its provider family as the vendor', () => {
+    const ref = 'anthropic/claude-opus-4-1'
+    expect(modelStub(ref)).toMatchObject({ ref, name: 'claude-opus-4-1', vendor: 'anthropic' })
+    expect(modelStub('')).toMatchObject({ ref: '', vendor: '' })
+  })
+
+  test('refs that are not a native provider and model keep the vendor they always had', () => {
+    // The vendor is the maker named inside an OpenRouter ref; a ref with no
+    // maker to read (no provider, an empty side, or OpenRouter's own models)
+    // keeps reading the model's first segment.
+    const vendors = (ref: string) => [
+      parseModelEntry({ ref, name: 'n' })?.vendor,
+      modelStub(ref).vendor,
+    ]
+    expect(vendors('openrouter/anthropic/claude-sonnet-4.5')).toEqual(['anthropic', 'anthropic'])
+    expect(vendors('provider/vendor/custom')).toEqual(['vendor', 'vendor'])
+    expect(vendors('openrouter/auto')).toEqual(['auto', 'auto'])
+    expect(vendors('gpt-4')).toEqual(['gpt-4', 'gpt-4'])
+    expect(vendors('/gpt-4')).toEqual(['gpt-4', 'gpt-4'])
+    expect(vendors('anthropic/')).toEqual(['', ''])
   })
 
   test('keeps a ref that already names its provider', () => {

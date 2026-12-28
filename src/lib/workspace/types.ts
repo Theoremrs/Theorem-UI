@@ -219,8 +219,15 @@ export interface WorkspaceClient {
   /** Replaces the folder's settings; answers them as stored. */
   setSettings(settings: FolderSettings): Promise<FolderSettings>
   setTrusted(trusted: boolean): Promise<void>
-  /** Returns an unsubscribe function. */
-  subscribe(listener: (event: WorkspaceEvent) => void): () => void
+  /**
+   * Returns an unsubscribe function. The event stream is open while anyone
+   * listens, except a `passive` listener: it hears what others keep the
+   * stream open for, and does not open it or hold it open.
+   */
+  subscribe(
+    listener: (event: WorkspaceEvent) => void,
+    options?: { passive?: boolean },
+  ): () => void
   /** What only the Theorem vault can do. Absent for folders. */
   readonly theorem?: TheoremAbilities
 }

@@ -36,7 +36,7 @@ type Declaration = {
   maximum?: number
   step?: number
   'x-port-shape'?: string
-  'x-control'?: 'code' | 'image_upload' | 'json' | 'media_assets' | 'textarea'
+  'x-control'?: string
   'x-language'?: string
 }
 
@@ -44,7 +44,16 @@ const controlOf = (
   name: string,
   declaration: Declaration,
 ): Parameter['control'] | undefined => {
-  if (declaration['x-control']) return declaration['x-control']
+  const asked = declaration['x-control']
+  if (
+    asked === 'code' ||
+    asked === 'json' ||
+    asked === 'textarea' ||
+    asked === 'media_assets' ||
+    asked === 'image_upload'
+  )
+    return asked
+  // A control this build does not know falls back to what the type says, never to nothing.
   if (declaration.enum) return 'combo'
   if (declaration.type === 'number' || declaration.type === 'integer')
     return 'number'
@@ -118,7 +127,9 @@ export function formatDisplayLabel(raw: string): string {
 }
 
 /** What the node's contract lets a person set, in the order it declares them. */
-export function declaredParameters(node: ProgramNode): Array<Parameter> {
+export function declaredParameters(
+  node: Pick<ProgramNode, 'contract'>,
+): Array<Parameter> {
   return node.contract.capabilities.flatMap((capability) => {
     const schema = capability.input_schema as {
       properties?: Record<string, Declaration>
@@ -144,4 +155,27 @@ export function declaredParameters(node: ProgramNode): Array<Parameter> {
       },
     )
   })
+}
+
+/**
+ * The parameters whose widget steps aside for a port: a wire feeds it and the node holds
+ * no value of its own. Theorem reads the node's own value before the wire's, so a value
+ * that is there is what runs and stays on screen, and an unwired port feeds nothing.
+ */
+export function wiredParameters(
+  node: ProgramNode,
+  wired: (name: string) => boolean,
+): Set<string> {
+  return new Set(
+    declaredParameters(node)
+      .map((parameter) => parameter.name)
+      .filter((name) => {
+        const own = node.parameters?.[name]
+        return (
+          (own === undefined || own === '') &&
+          node.inputs.some((port) => port.id === name) &&
+          wired(name)
+        )
+      }),
+  )
 }

@@ -7,6 +7,7 @@
 import { useEffect, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { createEventInCalendarAsync } from 'expo-calendar/legacy'
+import { visibleText } from '../../../../src/lib/theorem/visible-text'
 import { appendToDraft, currentThread } from '@/lib/drafts'
 import { kv } from '@/lib/local-db'
 import { describeError, mutate, theorem } from '@/lib/theorem'
@@ -16,6 +17,7 @@ import { StatusLabel } from '@/ui/status'
 import { Text } from '@/ui/text'
 import { useTheme } from '@/ui/theme'
 import {
+  eventNotesPresentation,
   outcomeLine,
   outcomeWords,
   parseProposal,
@@ -71,6 +73,7 @@ export function EventProposalCard({
     () => kv.get(outcomeKey(request.requestRef)) as EditorOutcome | undefined,
   )
   const [opening, setOpening] = useState(false)
+  const [expandedForRef, setExpandedForRef] = useState<string | null>(null)
   const [error, setError] = useState<unknown>()
   const [receiptError, setReceiptError] = useState<unknown>()
   const pending = request.state === 'pending' && !!runId
@@ -90,11 +93,15 @@ export function EventProposalCard({
     return (
       <View style={[styles.card, { backgroundColor: palette.raised, borderColor: palette.lineSeparator }]}>
         <StatusLabel tone="error" label="Event not shown" />
-        <Text tone="muted">Theorem proposed a calendar event the phone could not read: {parsed.reason}.</Text>
+        <Text tone="muted">
+          Theorem proposed a calendar event the phone could not read: {visibleText(parsed.reason)}.
+        </Text>
       </View>
     )
 
   const proposal: EventProposal = parsed.proposal
+  const notesView = proposal.notes ? eventNotesPresentation(proposal.notes) : undefined
+  const notesExpanded = !notesView?.truncated || expandedForRef === request.requestRef
   const add = async () => {
     setOpening(true)
     setError(undefined)
@@ -129,13 +136,29 @@ export function EventProposalCard({
       <Text variant="label" tone="muted">
         PROPOSED EVENT
       </Text>
-      <Text variant="strong">{proposal.title}</Text>
+      <Text variant="strong" selectable>
+        {visibleText(proposal.title)}
+      </Text>
       <Text>{whenWords(proposal)}</Text>
-      {proposal.location ? <Text tone="muted">{proposal.location}</Text> : null}
-      {proposal.notes ? (
-        <Text variant="label" tone="muted" numberOfLines={6}>
-          {proposal.notes}
+      {proposal.location ? (
+        <Text tone="muted" selectable>
+          {visibleText(proposal.location)}
         </Text>
+      ) : null}
+      {notesView ? (
+        <View style={styles.notes}>
+          <Text variant="label" tone="muted" selectable>
+            {notesExpanded ? notesView.full : notesView.preview}
+          </Text>
+          {notesView.truncated ? (
+            <Button
+              label={notesExpanded ? 'Show fewer notes' : 'Show full notes'}
+              variant="quiet"
+              accessibilityState={{ expanded: notesExpanded }}
+              onPress={() => setExpandedForRef(notesExpanded ? null : request.requestRef)}
+            />
+          ) : null}
+        </View>
       ) : null}
       {outcome ? (
         <StatusLabel tone={outcome === 'saved' ? 'success' : 'neutral'} label={outcomeWords(outcome)} />
@@ -167,5 +190,9 @@ const styles = StyleSheet.create({
     gap: space.sm,
     borderRadius: radius.card,
     borderWidth: StyleSheet.hairlineWidth,
+  },
+  notes: {
+    gap: space.xs,
+    alignItems: 'flex-start',
   },
 })

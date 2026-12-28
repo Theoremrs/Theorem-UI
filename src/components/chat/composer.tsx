@@ -37,6 +37,7 @@ import { ComposerToolTrigger } from '@/components/chat/composer-tools'
 import { useWritingView } from '@/components/chat/use-writing-view'
 import { isWritingViewChord } from '@/components/chat/writing-view'
 import { ModelPicker } from '@/components/chat/model-picker'
+import { OnlyOnTheorem, RuntimeFolder, RuntimePicker, useRuntimeKeys } from '@/components/chat/runtime-picker'
 import {
   RunInputStatus,
   useBusyComposerInput,
@@ -57,6 +58,7 @@ import {
   useScopedCdfIdentity,
 } from '@/components/ui/cdf-profile-scope'
 import { useOrganizationAgentsDialog } from '@/components/agent/agents-dialog-store'
+import { useRuntimeReadiness } from '@/lib/theorem/agent-runtime'
 import { useConversationRecipient } from '@/lib/theorem/conversation-recipient'
 import { useScopedAppearance } from '@/lib/appearance'
 import { appearancePair } from '@/lib/appearance-policy'
@@ -140,6 +142,8 @@ const ComposerBody: FC<{
   const review = useComposerReview()
   const boundRecipient = useConversationRecipient()
   const recipient = layout === 'sidecar' ? null : boundRecipient
+  const runtimeKeys = useRuntimeKeys()
+  const { readiness: runtimeReady } = useRuntimeReadiness(runtimeKeys.conversation, runtimeKeys.local)
   const openAgents = useOrganizationAgentsDialog((state) => state.setOpen)
   const shellRef = useRef<HTMLDivElement>(null)
   const editorTrackRef = useRef<HTMLDivElement>(null)
@@ -199,6 +203,19 @@ const ComposerBody: FC<{
           if (recipient && !recipient.available) {
             event.preventDefault()
             toastManager.add({ type: 'error', title: 'Choose a recipient before sending' })
+            return
+          }
+          // A runtime this host cannot run is never sent to; the draft stays.
+          if (runtimeReady.state !== 'ready') {
+            event.preventDefault()
+            toastManager.add({
+              type: 'error',
+              title: 'This runtime is not ready',
+              description:
+                runtimeReady.state === 'unavailable'
+                  ? runtimeReady.reason
+                  : 'Theorem is still checking what this host can run.',
+            })
             return
           }
           if (busyInput.onSubmit(event)) return
@@ -623,7 +640,11 @@ export const ComposerTools: FC = () => {
 
 export const ComposerSettings: FC = () => (
   <>
-    <ModelPicker />
+    <RuntimePicker />
+    <RuntimeFolder />
+    <OnlyOnTheorem>
+      <ModelPicker />
+    </OnlyOnTheorem>
     <AuiIf condition={(s) => s.thread.capabilities.dictation}>
       <AuiIf condition={(s) => s.composer.dictation == null}>
         <ComposerPrimitive.Dictate

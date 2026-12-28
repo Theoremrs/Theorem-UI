@@ -115,15 +115,25 @@ let forgetsOnLeave = false
 let bootstrapGeneration = 0
 let authoritativeBootstrap: Theorem.Bootstrap | undefined
 
-type SessionOwner = Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>
+type SessionOwner = Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'> & {
+  /**
+   * The same for one person across sign-ins, which `principalId` is not. An
+   * engine may not send it, and the vendored SDK does not type it yet.
+   */
+  personKey?: string
+}
+
+function sessionOwner(session: Theorem.Bootstrap): SessionOwner | null {
+  const { tenantId, principalId, personKey } =
+    session as Theorem.Bootstrap & SessionOwner
+  return tenantId && principalId ? { tenantId, principalId, personKey } : null
+}
+
 const sessionOwnerListeners = new Set<(owner: SessionOwner | null) => void>()
 
 export function subscribeSessionOwner(listener: (owner: SessionOwner | null) => void): () => void {
   sessionOwnerListeners.add(listener)
-  if (authoritativeBootstrap) {
-    const { tenantId, principalId } = authoritativeBootstrap
-    listener(tenantId && principalId ? { tenantId, principalId } : null)
-  }
+  if (authoritativeBootstrap) listener(sessionOwner(authoritativeBootstrap))
   return () => { sessionOwnerListeners.delete(listener) }
 }
 
@@ -140,6 +150,14 @@ export function cachedCsrfToken(): string | undefined {
   return latestCsrfToken
 }
 
+/** Clears the cached session bootstrap and CSRF token (on page leave or fake-server swap). */
+export function resetSessionBootstrap(): void {
+  bootstrapGeneration++
+  authoritativeBootstrap = undefined
+  bootstrapPromise = undefined
+  latestCsrfToken = undefined
+}
+
 /**
  * A page the browser leaves keeps no session. One it restores from the
  * back/forward cache may be signed in as someone else by then, and a send made
@@ -149,12 +167,7 @@ export function cachedCsrfToken(): string | undefined {
 function forgetSessionOnLeave() {
   if (forgetsOnLeave || typeof window === 'undefined') return
   forgetsOnLeave = true
-  window.addEventListener('pagehide', () => {
-    bootstrapGeneration++
-    authoritativeBootstrap = undefined
-    bootstrapPromise = undefined
-    latestCsrfToken = undefined
-  })
+  window.addEventListener('pagehide', resetSessionBootstrap)
 }
 
 /** Session bootstrap carries the CSRF token. It lives in server memory, so refresh on 403. */
@@ -169,8 +182,7 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
         if (generation === bootstrapGeneration) {
           authoritativeBootstrap = session
           latestCsrfToken = session.csrfToken
-          const { tenantId, principalId } = session
-          publishSessionOwner(tenantId && principalId ? { tenantId, principalId } : null)
+          publishSessionOwner(sessionOwner(session))
         }
         return session
       })
@@ -191,26 +203,35 @@ export type MutationHeaders = {
   'Idempotency-Key': string
 }
 
+export class SessionOwnerChangedError extends Error {}
+
+export class StaleRequestError extends Error {}
+
 export type MutationGuard = {
   owner: Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>
   isCurrent: () => boolean
 }
 
-/** Runs one mutation with fresh CSRF and a stable idempotency key, re-bootstrapping once on 403. */
+/**
+ * Runs one mutation with fresh CSRF and a stable idempotency key, re-bootstrapping once on 403.
+ * A caller that must make a repeat of the same submission idempotent (a dialog that can be
+ * submitted again after a failure) passes the key it keeps for that submission.
+ */
 export async function mutate<T>(
   run: (headers: MutationHeaders) => Promise<T>,
   guard?: MutationGuard,
   verifiedSession?: Theorem.Bootstrap,
+  idempotencyKey?: string,
 ): Promise<T> {
-  const key = crypto.randomUUID()
+  const key = idempotencyKey ?? crypto.randomUUID()
   const checkCurrent = () => {
     if (guard && !guard.isCurrent())
-      throw new Error('The canvas request is no longer current.')
+      throw new StaleRequestError('The canvas request is no longer current.')
   }
   const checkSession = (session: Theorem.Bootstrap) => {
     checkCurrent()
     if ((guard || verifiedSession) && !isCurrentBootstrap(session))
-      throw new Error('The canvas request is no longer current.')
+      throw new StaleRequestError('The canvas request is no longer current.')
   }
   const dispatch = async (session: Theorem.Bootstrap) => {
     checkSession(session)
@@ -218,7 +239,7 @@ export async function mutate<T>(
       !guard.owner.tenantId || !guard.owner.principalId ||
       session.tenantId !== guard.owner.tenantId ||
       session.principalId !== guard.owner.principalId
-    )) throw new Error('The canvas account changed before the request could finish.')
+    )) throw new SessionOwnerChangedError('The canvas account changed before the request could finish.')
     return run({ 'X-CSRF-Token': session.csrfToken, 'Idempotency-Key': key })
   }
   checkCurrent()
@@ -238,7 +259,7 @@ export async function mutate<T>(
     checkSession(latest)
     if (!guard || latest.tenantId !== guard.owner.tenantId ||
         latest.principalId !== guard.owner.principalId) {
-      throw new Error('The canvas request is no longer current.')
+      throw new StaleRequestError('The canvas request is no longer current.')
     }
   }
   return result
@@ -317,6 +338,28 @@ export function hasStatus(error: unknown, ...codes: number[]): boolean {
     codes.includes(error.statusCode)
   )
 }
+// The details a request refused for want of room carries: a refused write, and
+// a read the server has no room to load. A removal answers 429, or 500 on an
+// older server. The match is on the detail alone, so it applies to any request
+// that answers with one.
+const STORAGE_LIMIT_DETAIL =
+  /^(tenant memory quota exceeded:|cannot rehydrate .*: resident \d+ >= quota \d+$)/
+
+/** Whether Theorem refused the request because it is at its storage limit. */
+export function isStorageLimit(error: unknown): boolean {
+  if (!(error instanceof TheoremError)) return false
+  const detail = (error.body as { detail?: unknown } | null | undefined)?.detail
+  return typeof detail === 'string' && STORAGE_LIMIT_DETAIL.test(detail.trim())
+}
+
+/** The server's own identifier for a failed request, to quote when reporting it. */
+export function errorReference(error: unknown): string | undefined {
+  if (!(error instanceof TheoremError)) return undefined
+  const id = (error.body as { correlationId?: unknown } | null | undefined)
+    ?.correlationId
+  return typeof id === 'string' && id.trim() ? id.trim() : undefined
+}
+
 /** This public store error identifies capacity exhaustion, not commit status. */
 function explainStorageCapacity(
   code: unknown,
@@ -341,6 +384,9 @@ function explainStorageCapacity(
   ) {
     return 'The server ran out of storage while processing this request. Retry after server storage capacity is restored. Code: chat_store_error / chunk_store_journal_io.'
   }
+  if (detail && STORAGE_LIMIT_DETAIL.test(detail)) {
+    return "Theorem has reached its storage limit, so it refused this. Deleting notes may not help. Ask whoever runs your Theorem server to raise the limit, then try again. If you run it yourself, the limit is the memory allowed to each account: raise RUSTY_RED_TENANT_MEMORY_QUOTA_BYTES, or the account's own limit in the tenant config if it has one, which wins. Then restart the server."
+  }
   return detail
 }
 
@@ -364,6 +410,10 @@ export function describeError(
       message = reason
         ? `Your message was not sent. ${reason}`
         : 'Your message was not sent.'
+    } else if (body?.code === 'program_run_busy') {
+      // The server's own words name a request header, which means nothing to a person.
+      message =
+        'Theorem is running as many programs as it can, so this one was not started. Run it again in a moment.'
     } else if (body?.code === 'chat_run_start_pending') {
       message = modelCannotStart(body)
         ? 'Your message was saved, but its model could not start. Fix the model or pick another, then send it again.'
@@ -400,7 +450,7 @@ export function describeError(
             : `The ${service} service could not be reached. Check your connection.`
       }
     }
-    const reference = text(body?.correlationId)
+    const reference = errorReference(error)
     return reference ? `${message} Reference: ${reference}` : message
   }
   return error instanceof Error ? error.message : String(error)

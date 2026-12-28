@@ -49,9 +49,12 @@ import type {
   ProgramNode,
   ProgramPort,
 } from '@/lib/program/contracts'
+import { blockedBy } from '@/lib/program/media-contracts'
+import { useOperations } from '@/lib/program/operations'
 import {
   declaredParameters,
   formatDisplayLabel,
+  wiredParameters,
 } from '@/lib/program/parameters'
 import { AFFORDANCE_BLOCK, useProgramDoc } from '@/lib/program/store'
 import { describeError } from '@/lib/theorem/client'
@@ -202,7 +205,7 @@ function portHandle(
   }
 }
 
-/** A port a parameter arrived on can hand it back to the node's widget. */
+/** A wire that supplies a parameter can hand it back to the node's widget. */
 function DemoteButton({
   nodeId,
   name,
@@ -331,6 +334,7 @@ function NodeFrame({
   const Mark = ProgramKindMark[node.kind]
   const family = operatorFamilyBadge(node)
   const state = liveness === 'dormant' ? undefined : LIVENESS[liveness]
+  const blocked = blockedBy(useOperations().get(node.block_id))
   const isExecuting = liveness === 'running' || liveness === 'verifying'
   const farCollapsed = zoomTier === 'far' || collapsed
   // Only when the handles move: React Flow measures a new node itself.
@@ -517,6 +521,15 @@ function NodeFrame({
           No catalog entry for {node.block_id}
         </p>
       )}
+      {blocked && !unknown && (
+        <p
+          role="alert"
+          className="px-3 pb-1 text-[11px] break-words text-destructive"
+          title={blocked.reason}
+        >
+          {blocked.label}: {blocked.reason}
+        </p>
+      )}
       {farCollapsed ? (
         <>
           <ConnectedHandles node={node} connected={connected} />
@@ -561,7 +574,9 @@ export const ProgramNodeView = memo(function ProgramNodeView({
   // Protect active inline editing from zoom LOD transitions (CW-08).
   const zoomTier: ZoomTier = focusedInside ? 'near' : rawZoomTier
   const ports = allPorts(node)
-  const declared = new Set(declaredParameters(node).map((entry) => entry.name))
+  const wired = wiredParameters(node, (name) =>
+    Boolean(connected?.includes(`in:${name}`)),
+  )
   // The rows an edge lands on always show: a handle has to exist to carry it.
   const shown =
     expanded || unknown || ports.length <= COLLAPSE_ABOVE
@@ -603,7 +618,7 @@ export const ProgramNodeView = memo(function ProgramNodeView({
                     nodeId={id}
                     port={port}
                     direction="in"
-                    parameter={declared.has(port.id)}
+                    parameter={wired.has(port.id)}
                     connected={connected?.includes(`in:${port.id}`)}
                   />
                 ))}
@@ -652,7 +667,11 @@ export const ProgramNodeView = memo(function ProgramNodeView({
           <ParameterWidgets
             node={node}
             connected={connected}
-            exclude={['artifact_id', 'artifactId']}
+            exclude={
+              node.block_id === 'theorem.artifact.compose_mixed'
+                ? undefined
+                : ['artifact_id', 'artifactId']
+            }
           />
         )}
       </BaseNodeContent>
@@ -1296,12 +1315,19 @@ export const SchemaNodeView = memo(function SchemaNodeView({
   data,
   selected,
 }: NodeProps<ProgramFlowNode>) {
-  const { node } = data
+  const { node, connected } = data
   const [focusedInside, setFocusedInside] = useState(false)
   const rawZoomTier = useStore(selectZoomTier)
   const zoomTier: ZoomTier = focusedInside ? 'near' : rawZoomTier
   const ports = allPorts(node)
-  const declared = new Set(declaredParameters(node).map((entry) => entry.name))
+  const parameters = declaredParameters(node)
+  const wired = wiredParameters(node, (name) =>
+    Boolean(connected?.includes(`in:${name}`)),
+  )
+  // An upload block takes its image from the person, not from a table of this tenant.
+  const uploads = parameters.some(
+    (entry) => entry.control === 'image_upload' || entry.control === 'media_assets',
+  )
   return (
     <NodeFrame
       id={id}
@@ -1319,22 +1345,24 @@ export const SchemaNodeView = memo(function SchemaNodeView({
         .join()}
     >
       <DatabaseSchemaNodeBody className={PANEL}>
-        {node.kind === 'source' && node.selector.plane === 'tenant_graph' && (
-          <TablePicker node={node} />
-        )}
+        {!uploads &&
+          node.kind === 'source' &&
+          node.selector.plane === 'tenant_graph' && <TablePicker node={node} />}
         {ports.map(({ port, direction }) => (
           <SchemaPortRow
             key={`${direction}:${port.id}`}
             nodeId={id}
             port={port}
             direction={direction}
-            parameter={declared.has(port.id)}
+            parameter={wired.has(port.id)}
           />
         ))}
         {node.kind === 'compound' && <StackRows nodeId={id} />}
       </DatabaseSchemaNodeBody>
       <ChosenAffordance node={node} />
-      {zoomTier === 'near' && <ParameterWidgets node={node} />}
+      {(zoomTier === 'near' || (uploads && zoomTier === 'normal')) && (
+        <ParameterWidgets node={node} connected={connected} />
+      )}
     </NodeFrame>
   )
 })

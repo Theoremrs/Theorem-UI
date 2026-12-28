@@ -62,6 +62,47 @@ test('a module arriving later does not make the catalog pending again', async ()
   expect(seen.slice(ready - 1)).not.toContain(true)
 })
 
+test('one resync reads the mode and its modules again once each', async () => {
+  const fake = fakeWorkspace({
+    'Modes/code.page.json': pageText(newPage('Code mode')),
+    'Modules/first/module.json': newModuleFiles('vault.first', 'First')
+      .manifest,
+  })
+  const reads: string[] = []
+  const client: WorkspaceClient = {
+    ...fake.client,
+    tree: () => {
+      reads.push('tree')
+      return fake.client.tree()
+    },
+    readText: (path) => {
+      reads.push(`read ${path}`)
+      return fake.client.readText(path)
+    },
+  }
+  let ready = false
+  function Probe() {
+    const modules = useInstalledModules(client)
+    const mode = useModePage(client, 'code')
+    const pages = usePages(client)
+    ready = !modules.isPending && !pages.isPending && mode.data !== undefined
+    return null
+  }
+  await render(<Probe />)
+  await waitFor(() => ready)
+  await waitFor(() => reads.length >= 3)
+  const before = reads.length
+
+  await fake.emit({ type: 'resync' })
+  await waitFor(() => reads.length >= before + 3)
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(reads.slice(before).sort()).toEqual([
+    'read Modes/code.page.json',
+    'read Modules/first/module.json',
+    'tree',
+  ])
+})
+
 test("a mode's page is its template until the vault has one, and the template again for a file that does not parse", async () => {
   const fake = fakeWorkspace({})
   let seen: ModePageSource | undefined

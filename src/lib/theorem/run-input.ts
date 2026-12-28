@@ -5,27 +5,42 @@ export type InputReceipt = {
   status: 'queued' | 'delivered' | 'not_delivered'
   reason?: string
   requestKey?: string
+  origin?: unknown
 }
 
 export function inputReceipt(value: unknown): InputReceipt | undefined {
   if (!value || typeof value !== 'object') return
   const part = value as Record<string, unknown>
   if (
-    typeof part.inputId !== 'string' || typeof part.text !== 'string' ||
+    typeof part.inputId !== 'string' ||
+    typeof part.text !== 'string' ||
     !['queued', 'delivered', 'not_delivered'].includes(String(part.status))
-  ) return
+  )
+    return
   return {
     inputId: part.inputId,
     text: part.text,
     status: part.status as InputReceipt['status'],
     ...(typeof part.reason === 'string' ? { reason: part.reason } : {}),
+    ...(part.origin !== undefined && part.origin !== null
+      ? { origin: part.origin }
+      : {}),
   }
 }
 
 /** Command identity belongs to the event envelope, not the user-authored text. */
-export function runInputReceipt(event: { payload: Record<string, unknown>; idempotencyKey?: unknown }): InputReceipt | undefined {
+export function runInputReceipt(event: {
+  payload: Record<string, unknown>
+  idempotencyKey?: unknown
+}): InputReceipt | undefined {
   const part = event.payload.part
-  if (!part || typeof part !== 'object' || !('type' in part) || part.type !== 'user_input') return
+  if (
+    !part ||
+    typeof part !== 'object' ||
+    !('type' in part) ||
+    part.type !== 'user_input'
+  )
+    return
   const receipt = inputReceipt(part)
   if (!receipt) return
   const key = event.idempotencyKey
@@ -107,43 +122,74 @@ export const pendingInputKey = (scope?: string) =>
   scope ? `${PENDING_KEY}${scope}` : PENDING_KEY
 const pendingOf = (host: RunInputHost) => host.pendingKey ?? PENDING_KEY
 const TEMPORARY = 'temporary'
-const recoveredElsewhere = 'This message was kept from a chat that was still being created. Retry sends it with the next response.'
-const unknownDelivery = 'Could not confirm delivery. Retry checks this same message.'
+const recoveredElsewhere =
+  'This message was kept from a chat that was still being created. Retry sends it with the next response.'
+const unknownDelivery =
+  'Could not confirm delivery. Retry checks this same message.'
 const stoppedMessage = 'The response stopped before this message was delivered.'
 
 function restoreItems(saved: string): PendingRunInput[] {
   let parsed: unknown
-  try { parsed = JSON.parse(saved) } catch { return [] }
+  try {
+    parsed = JSON.parse(saved)
+  } catch {
+    return []
+  }
   const rows = Array.isArray(parsed) ? parsed : [parsed]
   return rows.flatMap((row): PendingRunInput[] => {
-    if (!row || typeof row !== 'object' || typeof row.text !== 'string' || !row.text.trim()) return []
+    if (
+      !row ||
+      typeof row !== 'object' ||
+      typeof row.text !== 'string' ||
+      !row.text.trim()
+    )
+      return []
     const id = typeof row.id === 'string' && row.id ? row.id : undefined
-    const runId = typeof row.runId === 'string' && row.runId ? row.runId : undefined
-    const validState = ['waiting', 'queued', 'next', 'failed'].includes(row.state)
-    const missingIdentity = !id || (!runId && row.state !== 'waiting' && row.retryAsTurn !== true)
-    return [{
-      id: id ?? crypto.randomUUID(),
-      text: row.text,
-      ...(typeof row.recipient === 'string' || row.recipient === null ? { recipient: row.recipient } : {}),
-      ...(runId ? { runId } : {}),
-      ...(typeof row.inputId === 'string' ? { inputId: row.inputId } : {}),
-      state: !missingIdentity && validState ? row.state as PendingRunInput['state'] : 'failed',
-      ...(typeof row.error === 'string' ? { error: row.error } : {}),
-      ...(!validState ? { error: unknownDelivery } : {}),
-      ...(missingIdentity ? { error: 'Recovered text has incomplete delivery identity. Check the conversation before retrying.', retryAsTurn: true } : {}),
-      ...(row.retryAsTurn === true ? { retryAsTurn: true } : {}),
-      ...(row.notDelivered === true ? { notDelivered: true } : {}),
-      ...(row.stopped === true ? { stopped: true } : {}),
-      ...(row.handoff === true ? { handoff: true } : {}),
-      visible: false,
-    }]
+    const runId =
+      typeof row.runId === 'string' && row.runId ? row.runId : undefined
+    const validState = ['waiting', 'queued', 'next', 'failed'].includes(
+      row.state,
+    )
+    const missingIdentity =
+      !id || (!runId && row.state !== 'waiting' && row.retryAsTurn !== true)
+    return [
+      {
+        id: id ?? crypto.randomUUID(),
+        text: row.text,
+        ...(typeof row.recipient === 'string' || row.recipient === null
+          ? { recipient: row.recipient }
+          : {}),
+        ...(runId ? { runId } : {}),
+        ...(typeof row.inputId === 'string' ? { inputId: row.inputId } : {}),
+        state:
+          !missingIdentity && validState
+            ? (row.state as PendingRunInput['state'])
+            : 'failed',
+        ...(typeof row.error === 'string' ? { error: row.error } : {}),
+        ...(!validState ? { error: unknownDelivery } : {}),
+        ...(missingIdentity
+          ? {
+              error:
+                'Recovered text has incomplete delivery identity. Check the conversation before retrying.',
+              retryAsTurn: true,
+            }
+          : {}),
+        ...(row.retryAsTurn === true ? { retryAsTurn: true } : {}),
+        ...(row.notDelivered === true ? { notDelivered: true } : {}),
+        ...(row.stopped === true ? { stopped: true } : {}),
+        ...(row.handoff === true ? { handoff: true } : {}),
+        visible: false,
+      },
+    ]
   })
 }
 
 function errorCode(error: unknown) {
   if (!error || typeof error !== 'object' || !('body' in error)) return
   const body = error.body
-  return body && typeof body === 'object' && 'code' in body ? body.code : undefined
+  return body && typeof body === 'object' && 'code' in body
+    ? body.code
+    : undefined
 }
 
 /**
@@ -162,7 +208,8 @@ export function createRunInputQueue(host: RunInputHost) {
   const inFlight = new Set<string>()
   const matchesRecipient = (item: PendingRunInput) =>
     !host.recipient || (item.recipient ?? null) === host.recipient()
-  const recipientChanged = 'Choose the original recipient before retrying this message.'
+  const recipientChanged =
+    'Choose the original recipient before retrying this message.'
   const attemptId = host.attemptId ?? crypto.randomUUID()
   const activeId = () => {
     const threadId = host.snapshot().threadId
@@ -172,22 +219,31 @@ export function createRunInputQueue(host: RunInputHost) {
   const merge = (saved: string | null, current: readonly PendingRunInput[]) => {
     const restored = saved ? restoreItems(saved) : []
     return [
-      ...restored.filter((item) => !current.some((existing) => existing.id === item.id)),
+      ...restored.filter(
+        (item) => !current.some((existing) => existing.id === item.id),
+      ),
       ...current,
     ]
   }
 
-  const readPending = (): { attemptId?: string; items: PendingRunInput[] } | undefined => {
+  const readPending = ():
+    { attemptId?: string; items: PendingRunInput[] } | undefined => {
     const raw = host.storage?.getItem(pendingOf(host))
     if (!raw) return
     let parsed: unknown
-    try { parsed = JSON.parse(raw) } catch { return }
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      return
+    }
     // A record with no attempt belongs to a chat we can no longer identify.
     if (Array.isArray(parsed)) return { items: restoreItems(raw) }
     if (!parsed || typeof parsed !== 'object' || !('items' in parsed)) return
     const record = parsed as { attemptId?: unknown; items?: unknown }
     return {
-      ...(typeof record.attemptId === 'string' ? { attemptId: record.attemptId } : {}),
+      ...(typeof record.attemptId === 'string'
+        ? { attemptId: record.attemptId }
+        : {}),
       items: restoreItems(JSON.stringify(record.items ?? [])),
     }
   }
@@ -208,12 +264,18 @@ export function createRunInputQueue(host: RunInputHost) {
       // A retried message stays here until send recovery or durable history has it.
       const pending = next.filter((item) => item.handoff || !threadId)
       const durable = threadId ? next.filter((item) => !item.handoff) : []
-      const ownedPending = restoredFor === TEMPORARY || items.some((item) => item.handoff)
+      const ownedPending =
+        restoredFor === TEMPORARY || items.some((item) => item.handoff)
       const waiting = pendingOf(host)
-      if (pending.length) host.storage.setItem(waiting, JSON.stringify({ attemptId, items: pending }))
+      if (pending.length)
+        host.storage.setItem(
+          waiting,
+          JSON.stringify({ attemptId, items: pending }),
+        )
       else if (ownedPending) host.storage.removeItem(waiting)
       if (threadId && (durable.length || items.some((item) => !item.handoff))) {
-        if (durable.length) host.storage.setItem(storageKey(threadId), JSON.stringify(durable))
+        if (durable.length)
+          host.storage.setItem(storageKey(threadId), JSON.stringify(durable))
         else host.storage.removeItem(storageKey(threadId))
       }
     }
@@ -222,7 +284,9 @@ export function createRunInputQueue(host: RunInputHost) {
     if (!disposed) host.changed(items)
   }
   const update = (id: string, patch: Partial<PendingRunInput>) =>
-    publish(items.map((item) => item.id === id ? { ...item, ...patch } : item))
+    publish(
+      items.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+    )
   /** Local user text this queue has seen for a handoff, so a rollback can offer retry. */
   const sawLocalText = new Set<string>()
   const releaseHandoff = (durableTexts: readonly string[] = []) => {
@@ -239,7 +303,11 @@ export function createRunInputQueue(host: RunInputHost) {
         return []
       }
       if (local.includes(item.text)) sawLocalText.add(item.id)
-      else if (sawLocalText.has(item.id) && !snapshot.isRunning && !snapshot.isLoading) {
+      else if (
+        sawLocalText.has(item.id) &&
+        !snapshot.isRunning &&
+        !snapshot.isLoading
+      ) {
         changed = true
         return [keptForRetry(item)]
       }
@@ -259,9 +327,14 @@ export function createRunInputQueue(host: RunInputHost) {
         if (items.length) publish(items)
         return
       }
-      const restored = pending.attemptId === attemptId ? pending.items : pending.items.map(keptForRetry)
+      const restored =
+        pending.attemptId === attemptId
+          ? pending.items
+          : pending.items.map(keptForRetry)
       publish([
-        ...restored.filter((item) => !items.some((existing) => existing.id === item.id)),
+        ...restored.filter(
+          (item) => !items.some((existing) => existing.id === item.id),
+        ),
         ...items,
       ])
       return
@@ -278,9 +351,14 @@ export function createRunInputQueue(host: RunInputHost) {
   const reconcile = (receipts: readonly InputReceipt[], visible = false) => {
     let changed = false
     const next = items.flatMap((item): PendingRunInput[] => {
-      const receipt = receipts.find((part) => part.inputId === item.inputId || part.requestKey === item.id)
+      const receipt = receipts.find(
+        (part) => part.inputId === item.inputId || part.requestKey === item.id,
+      )
       if (!receipt) {
-        if (visible && item.visible) { changed = true; return [{ ...item, visible: false }] }
+        if (visible && item.visible) {
+          changed = true
+          return [{ ...item, visible: false }]
+        }
         return [item]
       }
       if (receipt.status === 'delivered') {
@@ -288,25 +366,49 @@ export function createRunInputQueue(host: RunInputHost) {
         return []
       }
       if (receipt.status === 'not_delivered') {
-        const retryRequested = item.state === 'next' && item.retryAsTurn && !item.stopped
-        const cancelled = !retryRequested && (receipt.reason === 'run_cancelled' || item.stopped)
+        const retryRequested =
+          item.state === 'next' && item.retryAsTurn && !item.stopped
+        const cancelled =
+          !retryRequested &&
+          (receipt.reason === 'run_cancelled' || item.stopped)
         // A person's Stop must not immediately launch another response.
-        if (item.notDelivered && item.inputId === receipt.inputId &&
-          item.state === (cancelled ? 'failed' : 'next') && (!visible || item.visible)) return [item]
+        if (
+          item.notDelivered &&
+          item.inputId === receipt.inputId &&
+          item.state === (cancelled ? 'failed' : 'next') &&
+          (!visible || item.visible)
+        )
+          return [item]
         changed = true
-        return [{
-          ...item,
-          inputId: receipt.inputId,
-          state: cancelled ? 'failed' : 'next',
-          retryAsTurn: cancelled || retryRequested,
-          error: cancelled ? stoppedMessage : undefined,
-          visible: visible || item.visible,
-          notDelivered: true,
-        }]
+        return [
+          {
+            ...item,
+            inputId: receipt.inputId,
+            state: cancelled ? 'failed' : 'next',
+            retryAsTurn: cancelled || retryRequested,
+            error: cancelled ? stoppedMessage : undefined,
+            visible: visible || item.visible,
+            notDelivered: true,
+          },
+        ]
       }
-      if ((visible && !item.visible) || item.inputId !== receipt.inputId || (item.state === 'next' && !item.notDelivered)) {
+      if (
+        (visible && !item.visible) ||
+        item.inputId !== receipt.inputId ||
+        (item.state === 'next' && !item.notDelivered)
+      ) {
         changed = true
-        return [{ ...item, inputId: receipt.inputId, visible: visible || item.visible, state: item.state === 'next' && !item.notDelivered ? 'queued' : item.state }]
+        return [
+          {
+            ...item,
+            inputId: receipt.inputId,
+            visible: visible || item.visible,
+            state:
+              item.state === 'next' && !item.notDelivered
+                ? 'queued'
+                : item.state,
+          },
+        ]
       }
       return [item]
     })
@@ -326,11 +428,17 @@ export function createRunInputQueue(host: RunInputHost) {
       reconcile(host.snapshot().inputs, true)
     } catch (error) {
       if (disposed) return
-      update(item.id, errorCode(error) === 'run_input_closed'
-        ? items.find((current) => current.id === item.id)?.stopped
-          ? { state: 'failed', error: stoppedMessage, retryAsTurn: true }
-          : { state: 'next', error: undefined }
-        : { state: 'failed', error: `${host.describeError(error)} ${unknownDelivery}` })
+      update(
+        item.id,
+        errorCode(error) === 'run_input_closed'
+          ? items.find((current) => current.id === item.id)?.stopped
+            ? { state: 'failed', error: stoppedMessage, retryAsTurn: true }
+            : { state: 'next', error: undefined }
+          : {
+              state: 'failed',
+              error: `${host.describeError(error)} ${unknownDelivery}`,
+            },
+      )
     } finally {
       inFlight.delete(item.id)
       observe()
@@ -349,7 +457,8 @@ export function createRunInputQueue(host: RunInputHost) {
       if (snapshot.active) {
         if (snapshot.runId) {
           for (const item of items) {
-            if (item.state === 'waiting' && matchesRecipient(item)) void send(item, snapshot.runId)
+            if (item.state === 'waiting' && matchesRecipient(item))
+              void send(item, snapshot.runId)
           }
         }
         return
@@ -357,24 +466,47 @@ export function createRunInputQueue(host: RunInputHost) {
       if (host.snapshot().isRunning || host.snapshot().isLoading) return
       // A response can finish between accepting input and draining it. Consult
       // its durable receipts; absence of a delivered event is not a refusal.
-      const runs = new Set(items.filter((item) => item.runId && (item.state === 'queued' || item.state === 'next')).map((item) => item.runId!))
+      const runs = new Set(
+        items
+          .filter(
+            (item) =>
+              item.runId && (item.state === 'queued' || item.state === 'next'),
+          )
+          .map((item) => item.runId!),
+      )
       for (const runId of runs) {
         const receipts = await host.receipts(runId)
         if (disposed) return
         reconcile(receipts)
       }
-      if (disposed || host.snapshot().isRunning || host.snapshot().isLoading) return
-      const ready = items.filter((item) => item.state === 'next' || item.state === 'waiting')
+      if (disposed || host.snapshot().isRunning || host.snapshot().isLoading)
+        return
+      const ready = items.filter(
+        (item) => item.state === 'next' || item.state === 'waiting',
+      )
       const next = ready.filter(matchesRecipient)
-      const held = new Set(ready.filter((item) => !matchesRecipient(item)).map((item) => item.id))
+      const held = new Set(
+        ready.filter((item) => !matchesRecipient(item)).map((item) => item.id),
+      )
       if (!ready.length) return
       const ids = new Set(next.map((item) => item.id))
       // append owns normal history, context, send recovery and model settings.
       // Remove only after it accepts the local message into that same runtime.
       if (next.length) host.append(next.map((item) => item.text).join('\n\n'))
-      publish(items.filter((item) => !ids.has(item.id)).map((item) =>
-        held.has(item.id) ? { ...item, state: 'failed', retryAsTurn: true, error: recipientChanged } : item,
-      ))
+      publish(
+        items
+          .filter((item) => !ids.has(item.id))
+          .map((item) =>
+            held.has(item.id)
+              ? {
+                  ...item,
+                  state: 'failed',
+                  retryAsTurn: true,
+                  error: recipientChanged,
+                }
+              : item,
+          ),
+      )
     } catch {
       // A failed read cannot establish that it is safe to start a new turn.
     } finally {
@@ -389,21 +521,35 @@ export function createRunInputQueue(host: RunInputHost) {
     const snapshot = host.snapshot()
     reconcile(snapshot.inputs, true)
     for (const item of items) {
-      if (item.state === 'waiting' && snapshot.runId && matchesRecipient(item)) void send(item, snapshot.runId)
+      if (item.state === 'waiting' && snapshot.runId && matchesRecipient(item))
+        void send(item, snapshot.runId)
     }
-    if (items.some((item) => item.state === 'next' || item.state === 'queued' || item.state === 'waiting'))
+    if (
+      items.some(
+        (item) =>
+          item.state === 'next' ||
+          item.state === 'queued' ||
+          item.state === 'waiting',
+      )
+    )
       void refresh()
   }
 
   function stop() {
     if (disposed || items.every((item) => item.stopped)) return
-    publish(items.map((item) => ({
-      ...item,
-      stopped: true,
-      ...(item.state === 'waiting' || item.state === 'next'
-        ? { state: 'failed' as const, error: stoppedMessage, retryAsTurn: true }
-        : {}),
-    })))
+    publish(
+      items.map((item) => ({
+        ...item,
+        stopped: true,
+        ...(item.state === 'waiting' || item.state === 'next'
+          ? {
+              state: 'failed' as const,
+              error: stoppedMessage,
+              retryAsTurn: true,
+            }
+          : {}),
+      })),
+    )
   }
 
   return {
@@ -419,7 +565,8 @@ export function createRunInputQueue(host: RunInputHost) {
     submit(text: string, id?: string) {
       if (disposed || !text.trim()) return false
       restore()
-      const held = id === undefined ? undefined : items.find((item) => item.id === id)
+      const held =
+        id === undefined ? undefined : items.find((item) => item.id === id)
       if (held) {
         // One id names one message: a repeat of the same words neither queues a second row nor
         // sends again; other words under that id are a different message this id cannot carry.
@@ -428,10 +575,15 @@ export function createRunInputQueue(host: RunInputHost) {
         return true
       }
       const recipient = host.recipient?.()
-      publish([...items, {
-        id: id ?? crypto.randomUUID(), text, state: 'waiting',
-        ...(recipient !== undefined ? { recipient } : {}),
-      }])
+      publish([
+        ...items,
+        {
+          id: id ?? crypto.randomUUID(),
+          text,
+          state: 'waiting',
+          ...(recipient !== undefined ? { recipient } : {}),
+        },
+      ])
       observe()
       return true
     },
@@ -445,12 +597,23 @@ export function createRunInputQueue(host: RunInputHost) {
         }
         const snapshot = host.snapshot()
         // A fresh chat has no thread for refresh to settle. append starts one.
-        if (!snapshot.threadId && !durableId && !snapshot.isRunning && !snapshot.isLoading) {
+        if (
+          !snapshot.threadId &&
+          !durableId &&
+          !snapshot.isRunning &&
+          !snapshot.isLoading
+        ) {
           host.append(item.text)
           if (disposed) return
           // initialize() is still in flight, and send recovery cannot write
           // until that thread exists. Keep this record until one of those does.
-          update(id, { handoff: true, state: 'queued', visible: true, error: undefined, retryAsTurn: true })
+          update(id, {
+            handoff: true,
+            state: 'queued',
+            visible: true,
+            error: undefined,
+            retryAsTurn: true,
+          })
           releaseHandoff()
           return
         }
@@ -465,7 +628,9 @@ export function createRunInputQueue(host: RunInputHost) {
       if (disposed) return
       publish(items.filter((item) => item.id !== id))
     },
-    dispose() { disposed = true },
+    dispose() {
+      disposed = true
+    },
   }
 }
 

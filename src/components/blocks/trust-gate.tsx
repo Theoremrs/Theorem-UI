@@ -4,6 +4,7 @@
 import { ShieldAlert, ShieldCheck } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
+import { VisibleText } from '@/components/ui/visible-text'
 import { useFolderTrust } from '@/lib/blocks/trust'
 import type { WorkspaceClient } from '@/lib/workspace/types'
 import { BlockMessage } from './block-status'
@@ -25,9 +26,10 @@ export function TrustGate({
           className="mt-0.5 size-4 shrink-0 text-ink-muted"
           aria-hidden
         />
-        <p className="text-ink-muted">
+        <p className="min-w-0 break-words text-ink-muted">
           <span className="font-medium text-ink">
-            {client.workspace.name} is not trusted, so its blocks do not run.
+            <VisibleText text={client.workspace.name} /> is not trusted, so its
+            blocks do not run.
           </span>{' '}
           Blocks are code. Trust a folder you made, or one from someone you
           trust.

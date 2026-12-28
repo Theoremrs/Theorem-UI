@@ -3,6 +3,7 @@
 // Feeds the live operator palette from the exact same server read model
 // used by agent progressive discovery and optional GraphQL queries.
 import type { CatalogEntry, JsonValue, ProgramPort } from './contracts'
+import type { OperationAvailability, OperationDescriptor, OperationEffect } from './media-contracts'
 
 export type CapabilityNodeRole =
   | 'executable_operation'
@@ -33,10 +34,12 @@ export type CapabilityGraphNode = {
   summary: string
   owner: string
   executable: boolean
-  availability: CapabilityAvailabilityKind
+  availability: CapabilityAvailabilityKind | OperationAvailability
   authorized: boolean
   requiredScopes: string[]
-  effectClass: string
+  effect?: OperationEffect
+  /** Older capability graphs used a class name instead of the operation effect. */
+  effectClass?: string
   nodeKind?: string | null
   inputs: CapabilityGraphPort[]
   outputs: CapabilityGraphPort[]
@@ -83,7 +86,7 @@ export async function fetchCapabilityGraphPalette(): Promise<CapabilityGraphPale
  */
 export function capabilityNodeToCatalogEntry(
   node: CapabilityGraphNode,
-): CatalogEntry | undefined {
+): OperationDescriptor | undefined {
   if (
     !node.executable ||
     node.role === 'authoring_aid' ||
@@ -103,6 +106,8 @@ export function capabilityNodeToCatalogEntry(
           : 'rule')) as CatalogEntry['node_kind']
   return {
     id: node.id,
+    effect: node.effect,
+    availability: typeof node.availability === 'object' ? node.availability : undefined,
     group: node.family,
     class_name: node.title,
     source: { library: node.owner, version: '1.0.0' },
@@ -124,9 +129,11 @@ export function capabilityNodeToCatalogEntry(
           description: node.summary,
           input_schema: (node.parameterSchema ?? { type: 'object' }) as JsonValue,
           has_side_effects:
-            node.effectClass !== 'read' &&
-            node.effectClass !== 'none' &&
-            node.effectClass !== 'reversible',
+            node.effect !== undefined
+              ? node.effect !== 'none' && node.effect !== 'local'
+              : node.effectClass !== 'read' &&
+                node.effectClass !== 'none' &&
+                node.effectClass !== 'reversible',
         },
       ],
     },

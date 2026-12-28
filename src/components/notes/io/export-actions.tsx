@@ -29,28 +29,33 @@ export async function noteFilesPath(documentId: string, title: string) {
 /** Export as Markdown for one note, a selection (paths) or everything. */
 export function ExportMarkdownButton({
   scope,
+  scopeError,
   label = 'Export as Markdown',
   filename,
 }: {
-  scope: ExportScope
+  /** What to export; off until it is known. */
+  scope: ExportScope | undefined
+  /** Why it could not be worked out. */
+  scopeError?: Error | null
   label?: string
   filename?: string
 }) {
   const exporting = useMarkdownExport()
+  const error = exporting.error ?? scopeError
   return (
     <>
       <Button
         variant="ghost"
         size="xs"
-        disabled={exporting.isPending}
-        onClick={() => exporting.mutate({ scope, filename })}
+        disabled={!scope || exporting.isPending}
+        onClick={() => scope && exporting.mutate({ scope, filename })}
       >
         <Download aria-hidden="true" />
         {label}
       </Button>
-      {exporting.error && (
+      {error && (
         <span role="alert" className="truncate text-xs text-error-ink">
-          {describeError(exporting.error, 'document')}
+          {describeError(error, 'document')}
         </span>
       )}
     </>

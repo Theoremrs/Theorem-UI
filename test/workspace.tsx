@@ -34,6 +34,8 @@ export interface FakeWorkspace {
   emit: (event: WorkspaceEvent) => void
   /** Every write the client was asked to make, in order. */
   writes: Array<{ path: string; expectedHash: string | null | undefined }>
+  /** How many times the whole workspace was listed. */
+  treeReads: () => number
 }
 
 export const DEFAULT_FOLDER_SETTINGS: FolderSettings = {
@@ -121,6 +123,8 @@ export function fakeWorkspace(
       new WorkspaceRequestError(409, 'already_exists', `${p} already exists`),
     )
 
+  let treeReads = 0
+
   const client: WorkspaceClient = {
     workspace: {
       id: 'ws_test',
@@ -129,8 +133,13 @@ export function fakeWorkspace(
       trusted: false,
       policy: 'LocalOnly',
     },
-    tree: () =>
-      Promise.resolve([...directories(), ...[...store.keys()].map(entry)]),
+    tree: () => {
+      treeReads++
+      return Promise.resolve([
+        ...directories(),
+        ...[...store.keys()].map(entry),
+      ])
+    },
     read,
     readText: async (p) => {
       const { bytes, hash } = await read(p)
@@ -224,6 +233,7 @@ export function fakeWorkspace(
     },
     emit: (event) => act(() => emit(event)),
     writes,
+    treeReads: () => treeReads,
   }
 }
 

@@ -2,10 +2,14 @@
 // Theorem's valid_next & capability graph, in a Base UI Popover (placement, collision,
 // dismissal). Unified authoring browser covering all 4 pillars of a Spaces canvas:
 // Objects (Records & data), Documents (Editable blocks), Programs (Computation),
-// and Artifacts (Live outputs & apps), plus non-executing Reference items.
+// and Artifacts (Live outputs & apps), plus non-executing Reference items. The one
+// satisfaction function is the server's: this list shows what it answers, and nothing
+// is filtered here beyond the search. What can run is listed first, and what never
+// will after all the rest; among equals the server's order, or cmdk's match score,
+// stands.
 import { Popover } from '@base-ui/react/popover'
 import { useQuery } from '@tanstack/react-query'
-import { Command } from 'cmdk'
+import { Command, defaultFilter } from 'cmdk'
 import { useReactFlow } from '@xyflow/react'
 import {
   Cpu,
@@ -27,12 +31,14 @@ import { Icon } from '@/components/icons'
 import type { BlockRequest } from '@/components/notes/kinds/pickers'
 import { Button } from '@/components/ui/button'
 import type { CatalogEntry } from '@/lib/program/contracts'
+import { blockedBy, runRank } from '@/lib/program/media-contracts'
+import type { OperationDescriptor } from '@/lib/program/media-contracts'
 import { loadCatalog, programKeys, validNext } from '@/lib/program/api'
 import {
   capabilityNodeToCatalogEntry,
   fetchCapabilityGraphPalette,
-  type CapabilityGraphNode,
 } from '@/lib/program/capability-graph'
+import type { CapabilityGraphNode } from '@/lib/program/capability-graph'
 import { insertNode, useProgramDoc, wireEnds } from '@/lib/program/store'
 import type { Placement } from '@/lib/program/store'
 import { formatDisplayLabel } from '@/lib/program/parameters'
@@ -162,7 +168,7 @@ export function Palette() {
   const scoped = Boolean(boundary.from || boundary.to)
   const entries = useQuery({
     enabled: Boolean(anchor),
-    queryKey: placementsKey(boundary),
+    queryKey: scoped ? placementsKey(boundary) : programKeys.catalog(),
     queryFn: (): Promise<Array<CatalogEntry>> =>
       scoped ? placementsOn(boundary) : loadCatalog(),
   })
@@ -197,8 +203,16 @@ export function Palette() {
       return filtered.length > 0 ? filtered : base
     }
     if (!capabilityGraph.data) {
-      return base.filter((entry) => entry.id.startsWith('theorem.'))
+      // An entry the server states the availability of is its own answer, runnable or not.
+      return base.filter(
+        (entry) =>
+          entry.id.startsWith('theorem.') ||
+          (entry as OperationDescriptor).availability !== undefined,
+      )
     }
+    // A quick capability response may arrive before the richer catalog. Never
+    // save a synthesized contract while the authoritative one is still loading.
+    if (entries.isPending) return []
     const byId = new Map<string, CatalogEntry>()
     for (const capNode of capabilityGraph.data.nodes) {
       if (!capNode.executable) continue
@@ -229,6 +243,36 @@ export function Palette() {
     close()
     void flow.fitView({ nodes: [{ id: nodeId }], duration: 300, maxZoom: 1 })
   }
+  // What can run is listed first, then what needs something first, and what never will
+  // last, under headings of their own. Among equals the server's order stands.
+  const ranked = [...mergedEntries].sort((a, b) => runRank(a) - runRank(b))
+  const wordsOf = (entry: CatalogEntry) => {
+    const rawDesc = entry.contract?.description
+    return {
+      title: entry.class_name ?? formatDisplayLabel(entry.id),
+      description: rawDesc
+        ?.replace(/\s*\(never raw base64[^)]*\)/gi, '')
+        .replace(/\s*via\s+[a-z0-9_:]+/gi, '')
+        .replace(/\s*\(requires both image input and image output\)/gi, '')
+        .trim(),
+    }
+  }
+  const valueOf = (entry: CatalogEntry) => {
+    const { title, description } = wordsOf(entry)
+    // cmdk trims an item's value, and the rank is looked up by the value it is given back.
+    return `${title} ${entry.id} ${entry.group} ${description ?? ''}`.trim()
+  }
+  const ranks = new Map(ranked.map((entry) => [valueOf(entry), runRank(entry)]))
+  const sections = [
+    ranked.filter((entry) => runRank(entry) < 2),
+    ranked.filter((entry) => runRank(entry) === 2),
+  ].flatMap((tier, index) =>
+    byOutcomeSection(tier).map(([group, members]) => ({
+      key: `${group}:${index}`,
+      group,
+      members,
+    })),
+  )
 
   const placeMarkdownBlock = (
     text: string,
@@ -253,18 +297,13 @@ export function Palette() {
 
   const item = (entry: CatalogEntry) => {
     const isGpu = entry.id.toLowerCase().includes('.spatial.')
-    const title = entry.class_name ?? formatDisplayLabel(entry.id)
-    const rawDesc = entry.contract?.description
-    const description = rawDesc
-      ?.replace(/\s*\(never raw base64[^)]*\)/gi, '')
-      .replace(/\s*via\s+[a-z0-9_:]+/gi, '')
-      .replace(/\s*\(requires both image input and image output\)/gi, '')
-      .trim()
+    const { title, description } = wordsOf(entry)
+    const blocked = blockedBy(entry)
     const portCount = entry.input_ports.length + entry.output_ports.length
     return (
       <Command.Item
         key={entry.id}
-        value={`${title} ${entry.id} ${entry.group} ${description ?? ''}`}
+        value={valueOf(entry)}
         className="flex cursor-default flex-col gap-0.5 rounded-md px-2.5 py-2 text-sm data-[selected=true]:bg-hover"
         onSelect={() => {
           close()
@@ -289,6 +328,14 @@ export function Palette() {
           <span className="min-w-0 flex-1 truncate font-medium text-ink">
             {title}
           </span>
+          {blocked && (
+            <span
+              className="shrink-0 text-[11px] text-destructive"
+              title={blocked.reason}
+            >
+              {blocked.label}
+            </span>
+          )}
           {isGpu && (
             <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-cyan-500/12 px-1.5 py-0.5 text-[10px] font-medium text-cyan-400">
               <Cpu aria-hidden="true" className="size-2.5" />
@@ -358,7 +405,15 @@ export function Palette() {
                 ))}
               </div>
             )}
-            <Command label="Add to canvas" loop>
+            <Command
+              label="Add to canvas"
+              loop
+              // A score is at most 1, so each rank stands wholly above the next.
+              filter={(value, query, keywords) => {
+                const score = defaultFilter(value, query, keywords)
+                return score && score + 2 - (ranks.get(value) ?? 0)
+              }}
+            >
               <Command.Input
                 autoFocus
                 placeholder={
@@ -398,12 +453,13 @@ export function Palette() {
                   </p>
                 ) : null}
 
-                {/* Programs & Media operators FIRST so Image, Transform, Generate & Edit are 1 click away */}
-                {scoped
-                  ? mergedEntries.map(item)
-                  : byOutcomeSection(mergedEntries).map(([group, members]) => (
+                {/* Programs & Media operators FIRST so Image, Transform, Generate & Edit are 1 click away;
+                    searching ranks across sections, so the best match comes first. */}
+                {scoped || search
+                  ? ranked.map(item)
+                  : sections.map(({ key, group, members }) => (
                       <Command.Group
-                        key={group}
+                        key={key}
                         heading={group}
                         className={GROUP_HEADING_CLASS}
                       >
@@ -634,7 +690,9 @@ export function Palette() {
                           {capNode.title}
                         </span>
                         <span className="shrink-0 rounded bg-artifact px-1.5 py-0.5 font-sans text-[10px] font-medium text-ink-faint">
-                          {capNode.availability === 'authorable_only'
+                          {(typeof capNode.availability === 'string'
+                            ? capNode.availability
+                            : capNode.availability.state) === 'authorable_only'
                             ? 'No adapter'
                             : 'Reference only'}
                         </span>

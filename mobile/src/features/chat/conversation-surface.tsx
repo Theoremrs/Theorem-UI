@@ -57,7 +57,7 @@ export type SurfaceNote = {
   text: string
   /** Technical text behind a Details disclosure; the line itself stays readable. */
   details?: string
-  action?: { label: string; onPress: () => void }
+  action?: { label: string; onPress: () => void; disabled?: boolean; accessibilityHint?: string }
 }
 
 /** A message waiting for the run to end: visible, and the person's to change until it goes. */
@@ -97,11 +97,7 @@ export function RecipientChip({ recipient }: { recipient: Recipient }) {
   const label = [recipient.name, recipient.detail].filter(Boolean).join(', ')
   if (!recipient.onPress)
     return (
-      <View
-        accessible
-        accessibilityLabel={`To ${label}`}
-        style={styles.chip}
-      >
+      <View accessible accessibilityLabel={`To ${label}`} style={styles.chip}>
         {content}
       </View>
     )
@@ -138,7 +134,7 @@ export function NoteStrip({ note, floating }: { note: SurfaceNote; floating?: bo
       accessibilityRole={note.tone === 'error' ? 'alert' : undefined}
     >
       <View style={styles.noteLine}>
-        <Text variant="label" tone={note.tone} style={styles.noteText}>
+        <Text variant="label" tone={note.tone} selectable style={styles.noteText}>
           {note.text}
         </Text>
         {note.details ? (
@@ -155,7 +151,13 @@ export function NoteStrip({ note, floating }: { note: SurfaceNote; floating?: bo
           </Pressable>
         ) : null}
         {note.action ? (
-          <Button label={note.action.label} onPress={note.action.onPress} style={styles.noteAction} />
+          <Button
+            label={note.action.label}
+            disabled={note.action.disabled}
+            accessibilityHint={note.action.accessibilityHint}
+            onPress={note.action.onPress}
+            style={styles.noteAction}
+          />
         ) : null}
       </View>
       {open && note.details ? (
@@ -294,7 +296,10 @@ export function ConversationSurface({
                 <ThreadPrimitive.MessagesFlatList
                   ref={list}
                   style={styles.fill}
-                  contentContainerStyle={[styles.list, { paddingBottom: composerHeight + notesHeight + space.sm }]}
+                  contentContainerStyle={[
+                    styles.list,
+                    { paddingBottom: composerHeight + notesHeight + space.sm },
+                  ]}
                   keyboardDismissMode="interactive"
                   keyboardShouldPersistTaps="handled"
                   onScroll={onScroll}
@@ -428,24 +433,17 @@ function PresenceLine({ signals }: { signals: Omit<TheoSignals, 'composing'> }) 
   ) : null
 }
 
-function SendButton({
-  name,
-  blocked,
-  onQueue,
-}: {
-  name: string
-  blocked?: boolean
-  onQueue?: () => void
-}) {
+function SendButton({ name, blocked, onQueue }: { name: string; blocked?: boolean; onQueue?: () => void }) {
   const { palette } = useTheme()
   const running = useAuiState((s) => s.thread.isRunning)
   const queueDisabled = useAuiState((s) => s.thread.isDisabled || !s.composer.canSend)
   // Normal Send mirrors the primitive's actual gating. Theorem's outbox
   // is a separate owner, so it gets an explicit action while a run is live.
-  const sendDisabled = useAuiState((s) =>
-    s.thread.isDisabled ||
-    !s.composer.canSend ||
-    (s.thread.isRunning && !s.thread.capabilities.queue && s.thread.voice === undefined),
+  const sendDisabled = useAuiState(
+    (s) =>
+      s.thread.isDisabled ||
+      !s.composer.canSend ||
+      (s.thread.isRunning && !s.thread.capabilities.queue && s.thread.voice === undefined),
   )
   const queueing = running && onQueue !== undefined
   const inactive = !!blocked || (queueing ? queueDisabled : sendDisabled)

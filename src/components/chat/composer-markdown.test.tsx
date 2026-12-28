@@ -7,6 +7,8 @@ import {
   useExternalStoreRuntime,
 } from '@assistant-ui/react'
 import type { AppendMessage, ThreadMessageLike } from '@assistant-ui/react'
+import { Schema } from '@milkdown/kit/prose/model'
+import { composerSerializer } from './composer-markdown'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { ComposerEditor } from './composer-editor'
 import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
@@ -42,7 +44,11 @@ function Harness({ text, sent }: { text: string; sent: AppendMessage[] }) {
 }
 
 /** Edit the rendered document, then inspect the payload accepted by the runtime. */
-async function appendAndSend(markdown: string, append: string) {
+async function appendAndSend(
+  markdown: string,
+  append: string,
+  ...edits: string[]
+) {
   const sent: AppendMessage[] = []
   const { container } = await render(<Harness text={markdown} sent={sent} />)
   const editor = await waitFor(() =>
@@ -51,13 +57,14 @@ async function appendAndSend(markdown: string, append: string) {
     ),
   )
   await waitFor(() => editor.textContent !== '')
-  await act(async () => {
-    editor.querySelector('p')!.append(append)
-    editor.dispatchEvent(
-      new InputEvent('input', { bubbles: true, inputType: 'insertText' }),
-    )
-    await Bun.sleep(10)
-  })
+  for (const edit of [append, ...edits])
+    await act(async () => {
+      Array.from(editor.querySelectorAll('p')).at(-1)!.append(edit)
+      editor.dispatchEvent(
+        new InputEvent('input', { bubbles: true, inputType: 'insertText' }),
+      )
+      await Bun.sleep(10)
+    })
   const send = container.querySelector<HTMLButtonElement>(
     'button[aria-label="Send message"]',
   )!
@@ -129,4 +136,72 @@ test('literal link syntax next to a tool directive stays literal', async () => {
     type: 'text',
     value: 'Use :tool[recall](https://example.com) literally.',
   })
+})
+
+test('successive edits in the last paragraph send the full draft with literal punctuation', async () => {
+  const payload = await appendAndSend(
+    '**First** paragraph\n\nA / path\n\nLast',
+    ' and ',
+    '[literal]',
+    ' :tool[recall]',
+  )
+  const tree = fromMarkdown(payload)
+  expect(tree.children).toHaveLength(3)
+  expect(tree.children[0]).toMatchObject({
+    type: 'paragraph',
+    children: [{ type: 'strong' }, { type: 'text', value: ' paragraph' }],
+  })
+  expect(tree.children[1]).toMatchObject({
+    type: 'paragraph',
+    children: [{ value: 'A / path' }],
+  })
+  expect(tree.children[2]).toMatchObject({
+    type: 'paragraph',
+    children: [{ type: 'text', value: 'Last and [literal] :tool[recall]' }],
+  })
+})
+
+test('serialization reuses only an unchanged paragraph prefix, including for caret probes', () => {
+  const schema = new Schema({
+    nodes: {
+      doc: { content: 'paragraph+' },
+      paragraph: { content: 'text*' },
+      text: { inline: true },
+    },
+    marks: { strong: {} },
+  })
+  const paragraph = (text: string, strong = false) =>
+    schema.node(
+      'paragraph',
+      null,
+      text ? schema.text(text, strong ? [schema.mark('strong')] : []) : [],
+    )
+  const original = paragraph('original')
+  const draft = (first = original, last = paragraph('last')) =>
+    schema.node('doc', null, [first, last])
+  const writes: number[] = []
+  const serialize = composerSerializer((doc) => {
+    writes.push(doc.childCount)
+    const blocks: string[] = []
+    doc.forEach((node) => blocks.push(node.textContent))
+    return blocks.join('\n\n') + '\n'
+  })
+  expect(serialize(draft())).toBe('original\n\nlast\n')
+  writes.length = 0
+  expect(serialize(draft(original, paragraph('last!')))).toBe(
+    'original\n\nlast!\n',
+  )
+  expect(serialize(draft(original, paragraph('last!\uE000')))).toBe(
+    'original\n\nlast!\uE000\n',
+  )
+  expect(writes).toEqual([1, 1])
+  expect(serialize(draft(paragraph('changed')))).toBe('changed\n\nlast\n')
+  expect(writes.at(-1)).toBe(2)
+  for (const last of [paragraph('marked', true), paragraph('')]) {
+    serialize(draft(original, last))
+    expect(writes.at(-1)).toBe(2)
+  }
+  const custom = composerSerializer((doc) => doc.textContent + '\n')
+  expect(custom(draft())).toBe('originallast\n')
+  expect(custom(draft(original, paragraph('new')))).toBe('originalnew\n')
 })

@@ -186,7 +186,7 @@ function alignSelectedNodes(nodeIds: Array<string>, kind: AlignKind) {
   doc.placeMany(updates)
 }
 
-export function SelectionBar() {
+export function SelectionBar({ belowHeader = false }: { belowHeader?: boolean }) {
   const selection = useProgramDoc((doc) => doc.selection)
   const program = useProgramDoc((doc) => doc.program)
   const group = useProgramDoc((doc) => doc.group)
@@ -223,6 +223,7 @@ export function SelectionBar() {
       position="top-center"
       data-slot="selection-toolbox"
       className="mt-1"
+      style={belowHeader ? { marginTop: '3.5rem' } : undefined}
     >
       <div
         role="toolbar"

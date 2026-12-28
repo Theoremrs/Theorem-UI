@@ -14,6 +14,14 @@ import {
 } from './theorem-parts'
 
 describe('a call that runs a command', () => {
+  test('does not freeze on many blank lines of output', () => {
+    const stdout = `${'\n'.repeat(128_000)}x`
+    const began = performance.now()
+    expect(printedAnything({ stdout, stderr: '' })).toBe(true)
+    expect(copiedText({ command: 'ls', stdout, stderr: '' })).toEndWith('x')
+    expect(performance.now() - began).toBeLessThan(5000)
+  }, 20_000)
+
   test('keeps the command, what it printed and how it ended', () => {
     expect(
       readCommand(
@@ -313,5 +321,13 @@ describe('the copy', () => {
     expect(copiedText({ command: 'true', stdout: '\n', stderr: '' })).toBe(
       'true',
     )
+  })
+
+  test('trims trailing LF and CRLF even after a joiner', () => {
+    expect(
+      copiedText({ command: 'ls', stdout: 'a\u200D\r\n', stderr: 'b\u200D\n' }),
+    ).toBe('$ ls\na\u200D\nb\u200D')
+    expect(printedAnything({ stdout: 'a\u200D\r\n', stderr: '' })).toBe(true)
+    expect(printedAnything({ stdout: '\r\n', stderr: '\n' })).toBe(false)
   })
 })

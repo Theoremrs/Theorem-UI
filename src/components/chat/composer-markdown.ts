@@ -3,6 +3,9 @@
 // uses assistant-ui's :tool[name] directive protocol inside that document, the
 // + menu's Skills its :skill[title]{name=id}, and the @ list its
 // :record[title]{name=id} and :document[title]{name=id}.
+import { Fragment } from '@milkdown/kit/prose/model'
+import type { Node } from '@milkdown/kit/prose/model'
+import type { Serializer } from '@milkdown/kit/transformer'
 import type { Text } from 'mdast'
 import { defaultHandlers } from 'mdast-util-to-markdown'
 import type { Handle } from 'mdast-util-to-markdown'
@@ -36,4 +39,44 @@ export const serializeComposerText: Handle = (
       // An @ pick is `:record[title]{name=id}` or `:document[title]{name=id}`.
       .replace(/:(record|document)\\\[([^\]\n]{1,1024})\]/gu, ':$1[$2]')
   )
+}
+
+/**
+ * Milkdown writes adjacent paragraphs with a blank line between them. While
+ * typing in a final plain paragraph, reuse the exact prefix we already wrote.
+ * ProseMirror preserves node identity for untouched blocks. The same cache
+ * serves the temporary cursor-marker document used by / and @ positioning.
+ * Never guess at formatting boundaries: verify the split against a full write
+ * and fall back for marks, empty paragraphs, structural changes and lists.
+ */
+export function composerSerializer(write: Serializer): Serializer {
+  let cached: { doc: Node; prefix: string } | undefined
+  return (doc) => {
+    const last = doc.lastChild
+    const count = doc.childCount
+    if (
+      count < 2 ||
+      last?.type.name !== 'paragraph' ||
+      doc.child(count - 2).type !== last.type ||
+      last.childCount !== 1 ||
+      !last.firstChild?.isText ||
+      last.firstChild.marks.length
+    ) {
+      cached = undefined
+      return write(doc)
+    }
+
+    const tail = write(doc.copy(Fragment.from(last)))
+    if (cached && cached.doc.childCount === count) {
+      let i = 0
+      while (i < count - 1 && doc.child(i) === cached.doc.child(i)) i++
+      if (i === count - 1) return cached.prefix + tail
+    }
+
+    const full = write(doc)
+    cached = full.endsWith('\n\n' + tail)
+      ? { doc, prefix: full.slice(0, -tail.length) }
+      : undefined
+    return full
+  }
 }

@@ -9,9 +9,12 @@ import {
 } from 'bun:test'
 import { act } from 'react'
 import { cleanup, waitFor } from '../../../test/blocks/render'
+import { fakeWorkspace } from '../../../test/workspace'
+import { NotesVaultContext } from '@/lib/theorem/notes-index/paths'
 import { createFixtureServer, fixtureFetch } from '@/components/crm/fixture'
 import { mountAt } from '@/components/crm/test-harness'
 import { useSelection } from '@/components/objects/views/selection'
+import type { WorkspaceEntry } from '@/lib/workspace/types'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import { NotesPanel } from './notes-panel'
 
@@ -316,6 +319,117 @@ test('NP-IO-03: Export in the selection bar downloads the marked notes as Markdo
   expect(downloads).toEqual(['notes.zip'])
 })
 
+/** A vault holding the three notes under Work/, whose listing waits on `gate`. */
+function notesVault(gate: () => Promise<void> = async () => {}) {
+  const vault = fakeWorkspace({
+    'Work/Note 1.md': '1',
+    'Work/Note 2.md': '2',
+    'Work/Note 3.md': '3',
+  })
+  const { tree } = vault.client
+  vault.client.tree = async () => {
+    const entries = await tree()
+    await gate()
+    // Theorem names the document behind an entry; the fake's ids do not.
+    return entries.map((entry) => {
+      const n = /Note (\d)\.md$/.exec(entry.path)?.[1]
+      return n ? { ...entry, id: `doc:${n}`, theorem: theoremFacts(n) } : entry
+    })
+  }
+  return vault
+}
+const theoremFacts = (n: string): WorkspaceEntry['theorem'] => ({
+  backing: 'document',
+  documentId: `doc:${n}`,
+  agent: false,
+  readOnly: false,
+  placed: true,
+})
+
+const mountSidebar = (vault: ReturnType<typeof notesVault>) =>
+  mountAt('/', () => (
+    <NotesVaultContext.Provider value={vault.client}>
+      <NotesPanel />
+    </NotesVaultContext.Provider>
+  ))
+const noteRow = (n: number) =>
+  waitFor(() =>
+    document.querySelector<HTMLElement>(
+      `[data-notes-nav] [data-note-id="doc:${n}"] button`,
+    ),
+  )
+const exportButton = () =>
+  [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      '[role="toolbar"][aria-label="Selection"] button',
+    ),
+  ].find((b) => b.textContent === 'Export')
+/** Clicks Export once it can be clicked, and answers the paths it asked for. */
+const exportMarked = async () => {
+  const button = await waitFor(() => {
+    const found = exportButton()
+    return found && !found.disabled && found
+  })
+  await act(async () => button.click())
+  await waitFor(() => exported.length > 0)
+  return exported.at(-1)!.getAll('paths')
+}
+
+test('the sidebar lists no vault until a note is marked, then exports under its Files path', async () => {
+  const vault = notesVault()
+  await mountSidebar(vault)
+  const row = await noteRow(3)
+  expect(vault.treeReads()).toBe(0)
+
+  await shiftClick(row)
+  expect(await exportMarked()).toEqual(['Work/Note 3.md'])
+  expect(vault.treeReads()).toBe(1)
+})
+
+test('Export waits for the vault listing instead of guessing where a note is filed', async () => {
+  let list = () => {}
+  const listed = new Promise<void>((resolve) => (list = resolve))
+  const vault = notesVault(() => listed)
+  await mountSidebar(vault)
+  await shiftClick(await noteRow(3))
+  const button = await waitFor(exportButton)
+  await act(async () => button.click())
+  expect(button.disabled).toBe(true)
+  expect(exported).toEqual([])
+
+  list()
+  expect(await exportMarked()).toEqual(['Work/Note 3.md'])
+})
+
+test('a listing that fails says so and leaves Export off', async () => {
+  const vault = notesVault(() => Promise.reject(new Error('no listing')))
+  await mountSidebar(vault)
+  await shiftClick(await noteRow(3))
+  await waitFor(() =>
+    document.querySelector(
+      '[role="toolbar"][aria-label="Selection"] [role="alert"]',
+    ),
+  )
+  expect(exportButton()?.disabled).toBe(true)
+})
+
+test('a note moved while nothing was marked exports from where it went', async () => {
+  const vault = notesVault()
+  // Notes keeps the event stream open for its lists (useNotesEvents).
+  const stop = vault.client.subscribe(() => {})
+  await mountSidebar(vault)
+  await shiftClick(await noteRow(3))
+  expect(await exportMarked()).toEqual(['Work/Note 3.md'])
+
+  await act(async () => useSelection.getState().clear())
+  await waitFor(() => !exportButton())
+  await act(() => vault.client.rename('Work/Note 3.md', 'Archive/Note 3.md'))
+  await shiftClick(await noteRow(3))
+  expect(await exportMarked()).toEqual(['Archive/Note 3.md'])
+  expect(vault.treeReads()).toBe(1)
+  stop()
+})
+
 test('NP-IO-03: New, Export as Markdown downloads every note', async () => {
   await mountAt('/', () => <NotesPanel />)
   const trigger = await waitFor(() =>
@@ -333,3 +447,61 @@ test('NP-IO-03: New, Export as Markdown downloads every note', async () => {
   expect(exported[0]!.getAll('paths')).toEqual([])
   expect(downloads).toEqual(['notes.zip'])
 })
+
+test.each([
+  [
+    429,
+    'tenant memory quota exceeded: projected 10 > quota 9',
+    'Theorem reported that it has reached its storage limit, but the Trash was emptied. Reference: trash-1',
+  ],
+  [
+    503,
+    'the document store is busy',
+    'The request failed, but the Trash was emptied. Reference: trash-1',
+  ],
+])(
+  'a refused Empty Trash that removed every note still says why (%i)',
+  async (status, detail, expected) => {
+    let emptied = false
+    serve({
+      'GET /api/documents/v2/documents': (_, request) => ({
+        documents:
+          new URL(request.url).searchParams.get('retired') === 'only' &&
+          !emptied
+            ? [{ ...summary(1), retired: true }]
+            : [],
+      }),
+      'POST /api/documents/v2/trash/emptying': () => {
+        emptied = true
+        return Response.json(
+          {
+            code: 'projection_mismatch',
+            detail,
+            correlationId: 'trash-1',
+          },
+          { status },
+        )
+      },
+    })
+    await mountAt('/', () => <NotesPanel />)
+    const press = async (text: string) => {
+      const button = await waitFor(() =>
+        [...document.querySelectorAll('button')]
+          .filter((b) => b.textContent === text)
+          .at(-1),
+      )
+      await act(async () => button.click())
+    }
+    await press('Trash')
+    await press('Empty Trash')
+    await waitFor(() => document.querySelector('[role="alertdialog"]'))
+    // The dialog's own button, which follows the list's.
+    await press('Empty Trash')
+    await waitFor(() =>
+      document
+        .querySelector('nav[aria-label="Trash"]')
+        ?.textContent.includes('The Trash is empty.'),
+    )
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(expected)
+  },
+)

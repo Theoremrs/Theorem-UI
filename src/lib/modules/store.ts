@@ -24,6 +24,7 @@ import type { VaultAbsence } from '@/lib/workspace/theorem-client'
 import { WorkspaceConflictError } from '@/lib/workspace/types'
 import type { WorkspaceClient, WorkspaceEntry } from '@/lib/workspace/types'
 import {
+  eachEventOnce,
   useWorkspaceTree,
   useWorkspaces,
   workspaceClient,
@@ -141,6 +142,13 @@ const revisionKey = (workspaceId: string, path: string, revision?: string) =>
 type ModeRead = { page?: PageDocument; hash: string; problem?: string }
 
 /**
+ * Resyncs already answered. Several module hooks can mount at once, so the
+ * first to see a resync invalidates this workspace's module queries and the
+ * rest leave it: extra invalidations cancel and restart the same reads.
+ */
+const moduleResyncTook = eachEventOnce()
+
+/**
  * Reads a file's query again when the file changes in the vault, by its own
  * events: a change or a new file refetches. A rename reads what is now at
  * the path it went to, and leaves what was read at the path it left stale,
@@ -156,8 +164,14 @@ function useRefetchOnChange(
   useEffect(
     () =>
       client.subscribe((event) => {
-        if (event.type === 'resync')
-          void queryClient.invalidateQueries({ queryKey: ['modules'] })
+        if (event.type === 'resync') {
+          if (!moduleResyncTook(event)) return
+          // Module keys are ['modules', kind, workspace id, ...].
+          void queryClient.invalidateQueries({
+            predicate: ({ queryKey }) =>
+              queryKey[0] === 'modules' && queryKey[2] === client.workspace.id,
+          })
+        }
         // A file made where one was before is read again, not taken from
         // what was read of the one before it.
         else if (

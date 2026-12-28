@@ -31,7 +31,7 @@ export function selectionForSource(
     : undefined
 }
 
-/** Whether a selection names anything: text, a row, a field, an entity, a notebook cell or a place in the source. */
+/** Whether a selection names anything: text, a row, a field, an entity, a notebook cell, a place in source, chosen ids, or view state. */
 const says = (selection: AppSelection) =>
   Boolean(
     selection.text ||
@@ -39,7 +39,9 @@ const says = (selection: AppSelection) =>
     selection.field ||
     selection.entityId ||
     selection.cellId ||
-    selection.source,
+    selection.source ||
+    selection.ids?.length ||
+    (selection.state && Object.keys(selection.state).length > 0),
   )
 
 /**
@@ -61,7 +63,8 @@ function revisionReference(
     selection?.text.slice(0, 60) ||
     (selection?.cellId && `cell ${selection.cellId}`) ||
     // `Table.tsx:21:13` is named by its file and line.
-    selection?.source?.replace(/:\d+$/, '')
+    selection?.source?.replace(/:\d+$/, '') ||
+    (selection?.ids?.length ? `${selection.ids.length} selected` : undefined)
   return {
     label: named ? `${label}: ${named}` : label,
     location: {

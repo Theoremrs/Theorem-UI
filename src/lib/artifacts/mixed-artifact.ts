@@ -6,15 +6,15 @@
 // under `mixedArtifactKeys.detail(artifactId)` with zero parallel UI-only stores.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
+import { mixedKey } from '@/lib/program/media-api'
+import type { ProgramRunPart } from '@/lib/program/media-contracts'
 import type {
   ArtifactFeedbackItem,
   DurableMediaSlot,
   MixedEditableArtifactModel,
 } from '@/components/artifacts/mixed-artifact-surface'
-import {
-  createTrackerClient,
-  type MixedArtifactWire,
-} from '@/lib/tracker/api'
+import type { MixedArtifactWire } from '@/lib/tracker/api'
+import { createTrackerClient } from '@/lib/tracker/api'
 import { embedFence } from '@/lib/theorem/embeds'
 import { noteHolding } from '@/lib/theorem/note-kinds'
 import { createNote, primeNote } from '@/lib/theorem/notes'
@@ -30,7 +30,7 @@ export const DEFAULT_IMAGE_MODEL_ID = 'google/gemini-2.5-flash-image'
 
 export const mixedArtifactKeys = {
   all: ['mixed-artifact'] as const,
-  detail: (artifactId: string) => ['mixed-artifact', artifactId] as const,
+  detail: mixedKey,
 }
 
 function titleCaseSlot(slotId: string): string {
@@ -55,7 +55,7 @@ export function wireToMixedArtifactModel(
     }
   }
 
-  const mediaSlots: DurableMediaSlot[] = Object.values(wire.mediaSlots ?? {}).map(
+  const mediaSlots: DurableMediaSlot[] = Object.values(wire.mediaSlots).map(
     (slot) => ({
       slotId: slot.slotId,
       label: titleCaseSlot(slot.slotId),
@@ -72,7 +72,7 @@ export function wireToMixedArtifactModel(
   )
 
   const parameters: Record<string, string | number> = {}
-  for (const [key, value] of Object.entries(wire.parameters ?? {})) {
+  for (const [key, value] of Object.entries(wire.parameters)) {
     if (typeof value === 'string' || typeof value === 'number') {
       parameters[key] = value
     } else if (typeof value === 'boolean') {
@@ -80,17 +80,19 @@ export function wireToMixedArtifactModel(
     }
   }
 
-  const feedback: ArtifactFeedbackItem[] = (wire.feedback ?? []).map((item) => ({
-    feedbackId: item.feedbackId,
-    artifactRevision: item.artifactRevision,
-    slotId: item.slotId ?? undefined,
-    source: item.source,
-    status: item.status,
-    summary: item.summary,
-    issues: item.issues,
-    authorPrincipal: item.authorPrincipal,
-    addressedByRevision: item.addressedByRevision ?? undefined,
-  }))
+  const feedback: ArtifactFeedbackItem[] = (wire.feedback ?? []).map(
+    (item) => ({
+      feedbackId: item.feedbackId,
+      artifactRevision: item.artifactRevision,
+      slotId: item.slotId ?? undefined,
+      source: item.source,
+      status: item.status,
+      summary: item.summary,
+      issues: item.issues,
+      authorPrincipal: item.authorPrincipal,
+      addressedByRevision: item.addressedByRevision ?? undefined,
+    }),
+  )
 
   return {
     artifactId: wire.artifactId,
@@ -101,6 +103,14 @@ export function wireToMixedArtifactModel(
     mediaSlots,
     feedback,
   }
+}
+
+export type SlotRun = {
+  part: ProgramRunPart
+  artifactId: string
+  slotId: string
+  expectedRevision: number
+  action: 'generate' | 'edit'
 }
 
 export function useMixedArtifact(
@@ -126,7 +136,9 @@ export function useMixedArtifact(
   // If a newer SSE/history revision arrives in props while mounted, advance the shared cache.
   const currentWire = useMemo(() => {
     if (query.data && initialWire) {
-      return initialWire.revision > query.data.revision ? initialWire : query.data
+      return initialWire.revision > query.data.revision
+        ? initialWire
+        : query.data
     }
     return query.data ?? initialWire
   }, [initialWire, query.data])
@@ -140,7 +152,8 @@ export function useMixedArtifact(
 
   const saveSourceMutation = useMutation({
     mutationFn: async (nextSource: string) => {
-      const base = queryClient.getQueryData<MixedArtifactWire>(queryKey) ?? currentWire
+      const base =
+        queryClient.getQueryData<MixedArtifactWire>(queryKey) ?? currentWire
       const response = await client.saveMixedArtifact({
         artifactId,
         title: base?.title,
@@ -161,7 +174,8 @@ export function useMixedArtifact(
       key: string
       value: string | number
     }) => {
-      const base = queryClient.getQueryData<MixedArtifactWire>(queryKey) ?? currentWire
+      const base =
+        queryClient.getQueryData<MixedArtifactWire>(queryKey) ?? currentWire
       const response = await client.saveMixedArtifact({
         artifactId,
         parameters: { [key]: value },
@@ -174,44 +188,31 @@ export function useMixedArtifact(
     onSuccess: commit,
   })
 
-  const regenerateSlotMutation = useMutation({
+  const imageMutation = useMutation({
     mutationFn: async ({
       slotId,
       prompt,
-      modelId = DEFAULT_IMAGE_MODEL_ID,
+      action,
     }: {
       slotId: string
       prompt: string
-      modelId?: string
-    }) => {
-      const generated = await client.generateImage({ modelId, prompt })
-      const updated = await client.replaceArtifactMediaSlot(artifactId, slotId, {
-        assetId: generated.asset.assetId,
-        generationId: generated.asset.generationId,
-        prompt,
-      })
-      return updated.artifact
+      action: SlotRun['action']
+    }): Promise<SlotRun> => {
+      // Capture the revision and source the person saw before the run started.
+      if (!currentWire)
+        throw new Error('Open the artifact before requesting an image.')
+      const { revision, mediaSlots } = currentWire
+      const request = { modelId: DEFAULT_IMAGE_MODEL_ID, prompt }
+      const part =
+        action === 'generate'
+          ? await client.generateImage(request)
+          : await client.editArtifactMediaSlot(artifactId, slotId, {
+              ...request,
+              sourceAssetId: mediaSlots[slotId]?.assetId,
+            })
+      return { part, artifactId, slotId, expectedRevision: revision, action }
     },
-    onSuccess: commit,
-  })
-
-  const editSlotMutation = useMutation({
-    mutationFn: async ({
-      slotId,
-      prompt,
-      modelId = DEFAULT_IMAGE_MODEL_ID,
-    }: {
-      slotId: string
-      prompt: string
-      modelId?: string
-    }) => {
-      const updated = await client.editArtifactMediaSlot(artifactId, slotId, {
-        modelId,
-        prompt,
-      })
-      return updated.artifact
-    },
-    onSuccess: commit,
+    retry: false,
   })
 
   const feedbackMutation = useMutation({
@@ -249,8 +250,7 @@ export function useMixedArtifact(
   const mutationError =
     saveSourceMutation.error ??
     saveParamMutation.error ??
-    regenerateSlotMutation.error ??
-    editSlotMutation.error ??
+    imageMutation.error ??
     feedbackMutation.error ??
     uploadSlotMutation.error
 
@@ -262,8 +262,7 @@ export function useMixedArtifact(
     isSaving:
       saveSourceMutation.isPending ||
       saveParamMutation.isPending ||
-      regenerateSlotMutation.isPending ||
-      editSlotMutation.isPending ||
+      imageMutation.isPending ||
       feedbackMutation.isPending ||
       uploadSlotMutation.isPending,
     updateProceduralSource: (nextSource: string) =>
@@ -271,9 +270,9 @@ export function useMixedArtifact(
     updateParameter: (key: string, value: string | number) =>
       saveParamMutation.mutateAsync({ key, value }),
     regenerateSlot: (slotId: string, prompt: string) =>
-      regenerateSlotMutation.mutateAsync({ slotId, prompt }),
+      imageMutation.mutateAsync({ slotId, prompt, action: 'generate' }),
     editSlot: (slotId: string, prompt: string) =>
-      editSlotMutation.mutateAsync({ slotId, prompt }),
+      imageMutation.mutateAsync({ slotId, prompt, action: 'edit' }),
     uploadSlotImage: (slotId: string, file: File) =>
       uploadSlotMutation.mutateAsync({ slotId, file }),
     submitFeedback: (payload: { summary: string; slotId?: string }) =>

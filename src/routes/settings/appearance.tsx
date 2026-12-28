@@ -55,6 +55,7 @@ import type {
 } from '@/lib/appearance'
 import { LATIN_PROSE_V1_PARAGRAPHS } from '@/lib/appearance-corpus.mjs'
 import { PaletteColors } from '@/components/settings/palette-colors'
+import { SidebarCustomizeControls } from '@/components/organize/customize-sidebar'
 import { SidebarRowLayoutDialog } from '@/components/settings/sidebar-row-layout-dialog'
 import { TerminalAppearanceSettings } from '@/components/settings/terminal-appearance-settings'
 import { AppearanceEditorControls } from '@/components/appearance/appearance-editor-controls'
@@ -334,12 +335,12 @@ export function AppearanceSettings() {
       <PaletteColors />
       <SettingsSection
         title="Sidebar"
-        description="Arrange the details shown on thread rows in the navigation panel."
+        description="Customize sections, grouping, sorting, row details, density, and typography. Changes sync across your sessions."
       >
         <SettingsBox>
           <SettingsRow
             title="Sidebar thread rows"
-            description="Choose what each thread row shows across its top, middle, and bottom bands, and whether empty bands fold."
+            description="Arrange what each thread row shows across its leading, top, middle, bottom, and trailing lanes, plus row height and thresholds."
           >
             <Button
               type="button"
@@ -352,6 +353,12 @@ export function AppearanceSettings() {
               Customize
             </Button>
           </SettingsRow>
+          <div className="border-separator/60 border-t px-4 py-3">
+            <SidebarCustomizeControls
+              disabled={previewing}
+              onArrangeRows={() => setCustomizingSidebarRows(true)}
+            />
+          </div>
         </SettingsBox>
       </SettingsSection>
       <SidebarRowLayoutDialog

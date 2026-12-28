@@ -73,35 +73,36 @@ describe('native tracker & media HTTP client', () => {
     expect(calls.every((c) => !c.url.includes('/mcp'))).toBe(true)
   })
 
-  it('calls native /api/media/v1/generate and /api/media/v1/edit endpoints', async () => {
-    const urls: string[] = []
+  it('returns a saved run for image generation and editing before any asset exists', async () => {
+    const paths: string[] = []
     const client = createTrackerClient({
       fetchImpl: (async (input: RequestInfo | URL) => {
-        urls.push(String(input))
-        return new Response(
-          JSON.stringify({
-            asset: {
-              assetId: 'asset:sha256:abc',
-              digest: 'abc',
-              mediaType: 'image/png',
-              byteLength: 128,
-              generationId: 'gen-1',
-              modelId: 'openai/gpt-image-1',
-              prompt: 'sunset harbor',
-              contentUrl: '/api/media/v1/assets/asset%3Asha256%3Aabc',
-            },
-          }),
-          { status: 201, headers: { 'content-type': 'application/json' } },
-        )
+        paths.push(String(input))
+        return Response.json({ type: 'program_run', partId: 'part-1', programId: 'program-1',
+          nodeId: 'node-1', state: 'awaiting_approval', proposalId: 'proposal-1',
+        }, { status: 202 })
       }) as typeof fetch,
     })
+    const payload = { modelId: 'openai/gpt-image-1', prompt: 'sunset harbor' }
+    const asked = await client.generateImage(payload)
+    expect(asked.state).toBe('awaiting_approval')
+    expect(asked.proposalId).toBe('proposal-1')
+    expect(asked.runId).toBeNull()
+    const edit = await client.editImage({ ...payload, sourceAssetId: 'asset:1' })
+    expect(edit.nodeId).toBe('node-1')
+    expect(paths).toEqual(['/api/media/v1/generate', '/api/media/v1/edit'])
+  })
 
-    const res = await client.generateImage({
-      modelId: 'openai/gpt-image-1',
-      prompt: 'sunset harbor',
+  it('refuses an incomplete graph response without retrying', async () => {
+    let calls = 0
+    const client = createTrackerClient({
+      fetchImpl: (async (_input: RequestInfo | URL) => {
+        calls += 1
+        return Response.json({ type: 'program_run', state: 'started' }, { status: 202 })
+      }) as typeof fetch,
     })
-    expect(res.asset.assetId).toBe('asset:sha256:abc')
-    expect(urls).toEqual(['/api/media/v1/generate'])
+    await expect(client.generateImage({ modelId: 'm', prompt: 'p' })).rejects.toThrow('program run')
+    expect(calls).toBe(1)
   })
 
   it('calls native mixed artifact feedback and slot-edit endpoints', async () => {
@@ -110,6 +111,10 @@ describe('native tracker & media HTTP client', () => {
       fetchImpl: (async (input: RequestInfo | URL) => {
         const url = String(input)
         urls.push(url)
+        if (url.endsWith('/edit')) {
+          return Response.json({ type: 'program_run', partId: 'edit-1', programId: 'pg',
+            nodeId: 'g', state: 'started', runId: 'run-1' }, { status: 202 })
+        }
         return new Response(
           JSON.stringify({
             artifact: {
@@ -133,17 +138,6 @@ describe('native tracker & media HTTP client', () => {
               authorPrincipal: 'user:Travis-Gilbert',
               createdAtMs: 1,
             },
-            asset: {
-              assetId: 'asset:sha256:def',
-              digest: 'def',
-              mediaType: 'image/png',
-              byteLength: 256,
-              generationId: 'gen-2',
-              modelId: 'google/gemini-2.5-flash-image',
-              prompt: 'Add amber lantern',
-              originAssetId: 'asset:sha256:abc',
-              contentUrl: '/api/media/v1/assets/asset%3Asha256%3Adef',
-            },
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         )
@@ -162,7 +156,7 @@ describe('native tracker & media HTTP client', () => {
       prompt: 'Add amber lantern',
       addressedFeedbackIds: ['fb:1'],
     })
-    expect(edited.asset.originAssetId).toBe('asset:sha256:abc')
+    expect(edited.runId).toBe('run-1')
     expect(urls).toEqual([
       '/api/artifacts/v1/mixed/poster-1/feedback',
       '/api/artifacts/v1/mixed/poster-1/slots/hero/edit',

@@ -1,0 +1,20 @@
+/* react-image-crop's own stylesheet, with its fixed white, grey and blue replaced by the
+   workspace theme's tokens. The marching-ants gradient is hard-coded there, so the
+   selection is drawn as a plain dashed edge instead. */
+.ReactCrop {
+  --rc-border-color: var(--ink);
+  --rc-focus-color: var(--focus);
+  --rc-drag-handle-bg-colour: var(--surface-raised);
+}
+
+.ReactCrop .ReactCrop__crop-selection {
+  background-image: none;
+  animation: none;
+  border: 1px dashed var(--ink);
+}
+
+/* The dimmed surround: the overlay rect only, not the rects inside its mask. */
+.ReactCrop .ReactCrop__crop-mask > rect {
+  fill: var(--surface-artifact);
+  fill-opacity: 0.65;
+}

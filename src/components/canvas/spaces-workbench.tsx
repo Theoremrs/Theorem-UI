@@ -2,9 +2,11 @@
 // A canvas (`?patch=`) opens on the creative engine (`PatchSurface`), and Spaces with
 // nothing chosen opens its start screen (`PatchHome`). Session graphs (`?view=`,
 // `?sessions=`) and legacy saved spatial boards (`?canvas=`) keep their own surfaces.
-// Saved programs (?program=) use the read-only graph viewer.
+// A media graph (?mediaGraph=<saved program id>, or `new` for the starter chooser) opens in
+// the editor; an existing ?program= link keeps the read-only graph viewer.
 import { useSearch } from '@tanstack/react-router'
 import { useEffect } from 'react'
+import { MediaEditor } from '@/components/program/media-editor'
 import { SavedProgram } from '@/components/program/saved-program'
 import { useShell } from '@/components/shell/shell-state'
 import { PatchHome, PatchSurface } from '@/components/patch/patch-surface'
@@ -31,6 +33,12 @@ export function SpacesWorkbench() {
     <SessionGraphSurface key={`view:${search.view}`} viewId={search.view} />
   ) : scope ? (
     <SessionGraphSurface key={scopeParam(scope)} scope={scope} />
+  ) : search.mediaGraph ? (
+    <MediaEditor
+      key={search.mediaGraph}
+      graphId={search.mediaGraph}
+      projectId={search.space}
+    />
   ) : search.program ? (
     <SavedProgram nodeId={search.program} />
   ) : search.canvas ? (

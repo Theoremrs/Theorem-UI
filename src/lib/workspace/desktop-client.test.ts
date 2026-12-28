@@ -259,4 +259,32 @@ describe('desktop workspace client events', () => {
     client.subscribe(() => {})
     expect(FakeEventSource.opened).toHaveLength(2)
   })
+
+  test('a passive listener hears the stream without opening it or holding it open', () => {
+    FakeEventSource.opened = []
+    const client = createDesktopWorkspaceClient(summary, {
+      fetch: routesFetch,
+      eventSource: (url) => new FakeEventSource(url) as unknown as EventSource,
+    })
+    const heard: Array<WorkspaceEvent> = []
+    const stopHearing = client.subscribe((event) => heard.push(event), {
+      passive: true,
+    })
+    expect(FakeEventSource.opened).toHaveLength(0)
+
+    const stop = client.subscribe(() => {})
+    const stream = FakeEventSource.opened[0]!
+    stream.send({ type: 'indexed' })
+    expect(heard).toEqual([{ type: 'indexed' }])
+    stop()
+    expect(stream.closed).toBe(true)
+
+    // It is still there for the next stream, until it stops.
+    client.subscribe(() => {})
+    FakeEventSource.opened[1]!.onopen?.()
+    expect(heard).toEqual([{ type: 'indexed' }, { type: 'resync' }])
+    stopHearing()
+    FakeEventSource.opened[1]!.send({ type: 'indexed' })
+    expect(heard).toHaveLength(2)
+  })
 })

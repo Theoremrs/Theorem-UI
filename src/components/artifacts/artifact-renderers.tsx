@@ -32,6 +32,7 @@ import { useArtifactMessageId, useThreadArtifacts } from './artifact-model'
 import type { TheoremArtifact } from './artifact-model'
 import { AppPreview } from './app-revision-frame'
 import { DocumentCard } from './document-card'
+import { MixedArtifactPanel, MixedArtifactReply } from './mixed-artifact'
 import { AppRevision } from './app-history'
 import { NotebookArtifact, NotebookRuntime } from './notebook-artifact'
 import { OpenUIArtifact } from './openui/renderer'
@@ -359,6 +360,8 @@ mountRenderers(
     'theorem-scene': SceneArtifact,
     'theorem-mixed-artifact': LiveMixedArtifactRenderer,
     'theorem-output': OutputArtifact,
+    'theorem-mixed.reply': MixedArtifactReply,
+    'theorem-mixed': MixedArtifactPanel,
   },
   {
     // A notebook carries its own line of status, Ask and Open, so the reply
@@ -371,7 +374,7 @@ mountRenderers(
       'theorem-marimo',
       'theorem-mixed-artifact',
     ],
-    cards: ['theorem-document.reply'],
+    cards: ['theorem-document.reply', 'theorem-mixed.reply'],
     fills: ['theorem-scene'],
   },
 )

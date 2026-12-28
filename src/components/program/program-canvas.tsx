@@ -19,6 +19,7 @@ import { Map as MapIcon, X } from 'lucide-react'
 import { SharedCanvasHost } from '@/components/canvas-host/shared-canvas-host'
 import '@xyflow/react/dist/style.css'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
+import type { ReactNode } from 'react'
 import { useTheme } from 'next-themes'
 import type {
   Connection,
@@ -132,8 +133,10 @@ function isEditableFocusTarget(target: EventTarget | null): boolean {
 
 function Flow({
   extras,
+  children,
 }: {
   extras: Record<string, Partial<ProgramNodeData>>
+  children?: ReactNode
 }) {
   const { resolvedTheme } = useTheme()
   const program = useProgramDoc((doc) => doc.program)!
@@ -984,7 +987,8 @@ function Flow({
           onAction={openCenteredPalette}
         />
       )}
-      <SelectionBar />
+      {children}
+      <SelectionBar belowHeader={Boolean(children)} />
       <ProposalReview />
       <Palette />
       <ConnectionToasts />
@@ -995,10 +999,13 @@ function Flow({
 
 export function ProgramCanvas({
   extras,
+  children,
 }: {
   extras: Record<string, Partial<ProgramNodeData>>
+  /** The editor's own toolbar, laid over the canvas in its top panel. */
+  children?: ReactNode
 }) {
   // OpenProgram already owns the single <SharedCanvasProvider>; do NOT wrap a
   // second provider here or WorkbenchDock / SelectionBar read an empty store.
-  return <Flow extras={extras} />
+  return <Flow extras={extras}>{children}</Flow>
 }

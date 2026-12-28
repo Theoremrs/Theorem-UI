@@ -474,18 +474,34 @@ function FreeCanvasesSection({
   )
 }
 
+/** Media graphs open in the editor (?mediaGraph=); a ?program= link still opens read-only. */
 function SavedProgramsGroup() {
   const search = useSearch({ strict: false })
   const graphs = useQuery({
     queryKey: programKeys.list(),
     queryFn: listPrograms,
   })
-  if (!graphs.error && !graphs.data?.length) return null
   return (
     <SidebarGroup className="p-0 pt-2">
       <SidebarGroupLabel data-appearance-recipe="ui.section" className="px-2">
         Saved graphs
       </SidebarGroupLabel>
+      <SidebarGroupAction
+        aria-label="New media graph"
+        title="New media graph"
+        className="top-3 right-1"
+        render={
+          <Link
+            to="/spaces"
+            search={{
+              mediaGraph: 'new',
+              ...(search.space ? { space: search.space } : {}),
+            }}
+          />
+        }
+      >
+        <Icon.Add className="size-3.5" />
+      </SidebarGroupAction>
       <SidebarGroupContent>
         <ToolError error={graphs.error} />
         <SidebarMenu>
@@ -493,13 +509,25 @@ function SavedProgramsGroup() {
             <SidebarMenuItem key={graph.node_id}>
               <SidebarMenuButton
                 className="data-[active=true]:bg-selected"
-                isActive={search.program === graph.node_id}
+                isActive={
+                  search.mediaGraph === graph.node_id ||
+                  search.program === graph.node_id
+                }
                 render={
                   <Link to="/spaces" search={{ program: graph.node_id }} />
                 }
               >
                 <span className="truncate">{graph.name}</span>
               </SidebarMenuButton>
+              <SidebarMenuAction
+                aria-label={`Edit ${graph.name}`}
+                title="Edit graph"
+                render={
+                  <Link to="/spaces" search={{ mediaGraph: graph.node_id }} />
+                }
+              >
+                <Icon.Edit className="size-3.5" />
+              </SidebarMenuAction>
             </SidebarMenuItem>
           ))}
         </SidebarMenu>

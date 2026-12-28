@@ -5,7 +5,12 @@
 // record state: the field does not hold it until the person confirms it, and
 // a rejected guess is recorded so it does not come back. Nothing here
 // notifies or counts; the guess waits where the field is shown.
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { isSignedOut, mutate } from '@/lib/theorem/client'
 import { GraphQLRequestError, graphql as post } from '@/lib/theorem/graphql'
@@ -164,21 +169,24 @@ export function useFieldSuggestions(
   )
 }
 
+const decideKey = ['crm', 'decide-suggestion'] as const
+
+type Decide = { suggestion: RelationSuggestion; decision: Decision }
+
 /**
  * Confirm or reject suggested links. Each leaves the list at once; one the
- * server did not take comes back with its reason. A confirmed link is the
- * record's own value after the write, so its record is read again.
+ * server did not take comes back unless the server closed it, and
+ * `useRefusedDecisions` says why. A confirmed link is the record's own value
+ * after the write, so its record is read again.
  */
 export function useDecideSuggestion() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: ({
-      suggestion,
-      decision,
-    }: {
-      suggestion: RelationSuggestion
-      decision: Decision
-    }) => decideSuggestion(suggestion.requestId, decision),
+    mutationKey: decideKey,
+    // A refusal is shown until the person dismisses it.
+    gcTime: Infinity,
+    mutationFn: ({ suggestion, decision }: Decide) =>
+      decideSuggestion(suggestion.requestId, decision),
     onMutate: async ({ suggestion }) => {
       await client.cancelQueries({ queryKey: suggestionsKey })
       const before = client.getQueryData<RelationSuggestion[]>(suggestionsKey)
@@ -202,4 +210,39 @@ export function useDecideSuggestion() {
       void client.invalidateQueries({ queryKey: suggestionsKey })
     },
   })
+}
+
+export type RefusedDecision = Decide & { error: unknown }
+
+/**
+ * Each suggestion's latest decision, where the server did not take it. The
+ * chip that asked leaves the screen while it is decided, and for good if the
+ * server closed the suggestion, so the reason is read from the decisions
+ * themselves.
+ */
+export function useRefusedDecisions(): RefusedDecision[] {
+  const attempts = useMutationState({
+    filters: { mutationKey: decideKey },
+    select: (mutation) => ({
+      ...(mutation.state.variables as Decide),
+      status: mutation.state.status,
+      error: mutation.state.error,
+    }),
+  })
+  // Attempts come oldest first, so a later one replaces an earlier one.
+  const latest = new Map(attempts.map((a) => [a.suggestion.requestId, a]))
+  return [...latest.values()].filter((a) => a.status === 'error')
+}
+
+/** Put away what was said about one suggestion's refused decision. */
+export function useDismissRefusedDecision() {
+  const client = useQueryClient()
+  return (requestId: string) => {
+    const cache = client.getMutationCache()
+    for (const attempt of cache.findAll({ mutationKey: decideKey }))
+      if (
+        (attempt.state.variables as Decide).suggestion.requestId === requestId
+      )
+        cache.remove(attempt)
+  }
 }

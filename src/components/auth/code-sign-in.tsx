@@ -109,7 +109,8 @@ export function CodeSignIn({ returnTo = '/' }: { returnTo?: string }) {
           <div role="alert" className="mt-6 text-sm leading-6">
             <p className="font-medium">This code expired</p>
             <p className="mt-1 text-ink-muted">
-              Codes last a few minutes. Get a new one and approve it sooner.
+              Codes last a few minutes, and end if this browser signs in another
+              way. Get a new one to try again.
             </p>
             {restart}
           </div>

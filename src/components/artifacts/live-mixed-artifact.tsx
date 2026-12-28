@@ -13,6 +13,8 @@ import {
 } from '@/lib/artifacts/mixed-artifact'
 import type { MixedArtifactWire } from '@/lib/tracker/api'
 import { describeError } from '@/lib/theorem/client'
+import type { SlotRun } from '@/lib/artifacts/mixed-artifact'
+import { SlotRunCard } from './slot-run-card'
 import { useArtifactView } from './artifact-view'
 import { MixedArtifactSurface } from './mixed-artifact-surface'
 
@@ -35,6 +37,12 @@ export function LiveMixedArtifact({
   const [placedNotice, setPlacedNotice] = useState<string | null>(null)
   const [placeError, setPlaceError] = useState<string | null>(null)
   const [placing, setPlacing] = useState(false)
+  const [runs, setRuns] = useState<SlotRun[]>([])
+  const showRun = (run: SlotRun) =>
+    setRuns((previous) => [
+      ...previous.filter((item) => item.part.partId !== run.part.partId),
+      run,
+    ])
 
   const {
     model,
@@ -147,15 +155,27 @@ export function LiveMixedArtifact({
         </p>
       )}
 
+      {runs
+        .filter((run) => run.artifactId === artifactId)
+        .map((run) => (
+          <SlotRunCard
+            key={run.part.partId}
+            run={run}
+            onDismiss={() =>
+              setRuns((items) => items.filter((item) => item !== run))
+            }
+          />
+        ))}
+
       <MixedArtifactSurface
         artifact={model}
         onUpdateProceduralSource={(next) => void updateProceduralSource(next)}
         onUpdateParameter={(key, value) => void updateParameter(key, value)}
         onRegenerateSlot={async (slotId, prompt) => {
-          await regenerateSlot(slotId, prompt)
+          showRun(await regenerateSlot(slotId, prompt))
         }}
         onEditSlot={async (slotId, prompt) => {
-          await editSlot(slotId, prompt)
+          showRun(await editSlot(slotId, prompt))
         }}
         onUploadSlotImage={async (slotId, file) => {
           await uploadSlotImage(slotId, file)

@@ -203,9 +203,10 @@ export function createTheoremWorkspaceClient(
 
   // One event loop per client, running while anyone listens.
   const listeners = new Set<(event: WorkspaceEvent) => void>()
+  const passive = new Set<(event: WorkspaceEvent) => void>()
   let stop: AbortController | null = null
   const dispatch = (event: WorkspaceEvent) => {
-    for (const listener of listeners) listener(event)
+    for (const listener of [...passive, ...listeners]) listener(event)
   }
 
   async function follow(signal: AbortSignal) {
@@ -393,7 +394,11 @@ export function createTheoremWorkspaceClient(
       )
       current = { ...current, trusted: saved.trusted }
     },
-    subscribe(listener) {
+    subscribe(listener, { passive: overhear } = {}) {
+      if (overhear) {
+        passive.add(listener)
+        return () => void passive.delete(listener)
+      }
       listeners.add(listener)
       if (!stop) {
         stop = new AbortController()
