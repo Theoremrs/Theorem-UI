@@ -12,7 +12,7 @@ import type {
 } from '@/lib/blocks/sandbox/protocol'
 import { BLOCK_SANDBOX } from '@/lib/blocks/executor'
 import * as hosted from '@/lib/blocks/hosted-app'
-import { afterEach, expect, spyOn, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import {
   AssistantRuntimeProvider,
   useExternalStoreRuntime,
@@ -21,7 +21,6 @@ import type { AppendMessage, ThreadMessageLike } from '@assistant-ui/react'
 import type { TheoremContextReference } from '@theoremharness/sdk'
 import { AppDocument } from '@/lib/theorem/apps'
 import { useReciprocalControl } from '@/lib/blocks/reciprocal-control'
-import type { FrameConnection } from '@/lib/blocks/executor'
 import { useComposerReferences } from '@/components/chat/composer-references'
 import { DOSSIER_METADATA } from '@/lib/theorem/app-dossier'
 import { useXanaduDock } from '@/lib/theorem/xanadu-dock'
@@ -690,7 +689,7 @@ test('DocumentAppView renders reciprocal control receipt with one-click Undo and
   )
   const tracked = trackRunningApp('app-reciprocal', 'Thermal model', {
     connected: Promise.resolve(hostRpc),
-  } as unknown as FrameConnection)
+  })
 
   const openedDiscussions: string[] = []
   useXanaduDock.setState({
@@ -790,4 +789,105 @@ test('DocumentAppView renders reciprocal control receipt with one-click Undo and
     ch.port2.close()
     happyPage?.setURL(prevHref || 'about:blank')
   }
+})
+
+describe('undoing a reciprocal control change reaches the view that made it (S17)', () => {
+  // One frame of the App: its end of the bridge, and what it was told to restore.
+  function openFrame(documentId: string) {
+    const channel = new MessageChannel()
+    const host = rpcOver(channel.port1)
+    const frame = rpcOver(channel.port2)
+    const restored: Array<FrameHandoffSnapshot> = []
+    serve<SandboxMethods, 'frame.adopt_state'>(frame, 'frame.adopt_state', ({ snapshot }) => {
+      restored.push(snapshot)
+      return { adopted: true }
+    })
+    const view = trackRunningApp(documentId, 'Thermal model', {
+      connected: Promise.resolve(host),
+    })
+    return {
+      view,
+      restored,
+      close: () => {
+        view.untrack()
+        channel.port1.close()
+        channel.port2.close()
+      },
+    }
+  }
+  const receiptFor = (documentId: string, viewId: string | undefined) => ({
+    id: `recip_${Math.random()}`,
+    documentId,
+    ...(viewId && { viewId }),
+    actorKind: 'agent' as const,
+    actorLabel: 'Theo',
+    action: 'controls.set',
+    summary: 'Set Wall thickness to 260',
+    controlName: 'wallThicknessMm',
+    priorControlValue: 180,
+    priorSnapshot: { schema: 'thermal/1', stateGeneration: 2, payload: { wallThicknessMm: 180 } },
+    createdAtMs: Date.now(),
+  })
+  const undo = async (container: HTMLElement, documentId: string, viewId: string | undefined) => {
+    await act(async () => {
+      useReciprocalControl.getState().recordReceipt(receiptFor(documentId, viewId))
+    })
+    const button = await waitFor(() =>
+      container.querySelector<HTMLButtonElement>('[data-action="undo-reciprocal-control"]'),
+    )
+    await click(button)
+    await waitFor(() => container.querySelector('[data-slot="reciprocal-control-receipt"]') === null)
+  }
+  const mount = async (documentId: string) => {
+    useReciprocalControl.getState().reset()
+    const store = await appDocumentFixture()
+    const app = new AppDocument(documentId, store.api, store.change)
+    return render(<DocumentAppView app={app} />)
+  }
+
+  test('with two frames of one App open, only the one that made the change is restored', async () => {
+    const first = openFrame('app-undo-two')
+    const second = openFrame('app-undo-two')
+    try {
+      const { container } = await mount('app-undo-two')
+      await undo(container, 'app-undo-two', second.view.viewId)
+      expect(second.restored.map((one) => one.payload)).toEqual([{ wallThicknessMm: 180 }])
+      expect(first.restored).toEqual([])
+    } finally {
+      first.close()
+      second.close()
+      useReciprocalControl.getState().reset()
+    }
+  })
+
+  test('when the view is gone, nothing is written to another frame and the receipt is cleared', async () => {
+    const gone = openFrame('app-undo-gone')
+    const left = openFrame('app-undo-gone')
+    const goneId = gone.view.viewId
+    gone.close()
+    try {
+      const { container } = await mount('app-undo-gone')
+      await undo(container, 'app-undo-gone', goneId)
+      expect(left.restored).toEqual([])
+      expect(gone.restored).toEqual([])
+    } finally {
+      left.close()
+      useReciprocalControl.getState().reset()
+    }
+  })
+
+  test('a receipt with no view, beside two open frames, is ambiguous and writes to neither', async () => {
+    const first = openFrame('app-undo-none')
+    const second = openFrame('app-undo-none')
+    try {
+      const { container } = await mount('app-undo-none')
+      await undo(container, 'app-undo-none', undefined)
+      expect(first.restored).toEqual([])
+      expect(second.restored).toEqual([])
+    } finally {
+      first.close()
+      second.close()
+      useReciprocalControl.getState().reset()
+    }
+  })
 })
