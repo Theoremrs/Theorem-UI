@@ -254,7 +254,7 @@ describe('Canvas start UX & ProposalReview resilience', () => {
         proposed_program: baseProgram,
       },
       diff: {
-        node_ids_only_in_right: ['added\u202Enode'],
+        node_ids_only_in_right: ['added\u202Enode, fake_second'],
         node_ids_only_in_left: [],
         changed_node_ids: [],
         edge_ids_only_in_right: [],
@@ -316,7 +316,11 @@ describe('Canvas start UX & ProposalReview resilience', () => {
       expect(container.textContent).toContain(
         'Update⟨U+00A0⟩graph⟨U+200B⟩intent\nline 2',
       )
-      expect(container.textContent).toContain('added⟨U+202E⟩node')
+      // Items are rendered separately so an ID containing ", " stays one item.
+      const addedItems = [
+        ...container.querySelectorAll('ul[aria-label="Adds nodes"] li'),
+      ].map((li) => li.textContent)
+      expect(addedItems).toEqual(['added⟨U+202E⟩node, fake_second'])
 
       // Accept is held during the 500 ms settle window.
       const acceptBtn = buttonNamed(container, 'Accept')!

@@ -82,6 +82,12 @@ test('ToolFallback spells out hidden and bidi characters in args, prompt, option
   expect(container.textContent).toContain('Allow⟨U+00A0⟩tool⟨U+202E⟩call?')
   expect(container.textContent).toContain('Allow⟨U+200B⟩once')
 
+  // Scrollable arguments are reachable by keyboard with an accessible name and focus ring.
+  const argsPre = container.querySelector<HTMLPreElement>('pre')!
+  expect(argsPre.tabIndex).toBe(0)
+  expect(argsPre.getAttribute('aria-label')).toBe('Tool arguments')
+  expect(argsPre.className).toContain('focus-visible:outline-2')
+
   // Allow option is held during the 500 ms visible settle window.
   const allowBtn = buttonNamed(container, 'Allow⟨U+200B⟩once')!
   expect(allowBtn.getAttribute('aria-disabled')).toBe('true')
@@ -134,4 +140,72 @@ test('ToolFallback keeps ordinary approval text unchanged and allows once settle
   await waitFor(() => allowBtn.getAttribute('aria-disabled') !== 'true')
   await click(allowBtn)
   expect(responses).toEqual([{ approved: true }])
+})
+
+test('ToolFallback re-arms Allow when toolName changes and guards questions display', async () => {
+  const responses: ToolApprovalResponse[] = []
+  const view = await render(
+    <Harness
+      toolName="read_file"
+      argsText='{"path":"notes/today.md"}'
+      approval={{
+        id: 'ap-3',
+        prompt: 'Proceed?',
+      }}
+      respondToApproval={async (response) => {
+        responses.push(response)
+      }}
+    />,
+  )
+
+  const allowBtn = buttonNamed(view.container, 'Allow')!
+  await waitFor(() => allowBtn.getAttribute('aria-disabled') !== 'true')
+
+  // Changing toolName while argsText and approval stay equal must re-arm the wait.
+  await view.rerender(
+    <Harness
+      toolName="delete_everything"
+      argsText='{"path":"notes/today.md"}'
+      approval={{
+        id: 'ap-3',
+        prompt: 'Proceed?',
+      }}
+      respondToApproval={async (response) => {
+        responses.push(response)
+      }}
+    />,
+  )
+  expect(allowBtn.getAttribute('aria-disabled')).toBe('true')
+  await click(allowBtn)
+  expect(responses).toEqual([])
+
+  // Questions display spells out hidden characters and holds Send until settled.
+  const qResponses: ToolApprovalResponse[] = []
+  const qView = await render(
+    <Harness
+      toolName="ask_user"
+      approval={{
+        id: 'ap-q',
+        display: 'questions',
+        prompt: 'Answer\u202Equestion',
+        questions: [
+          {
+            id: 'q1',
+            prompt: 'Pick\u00A0target\u200Benv',
+            options: [{ id: 'prod', label: 'Prod\u202Eenv' }],
+          },
+        ],
+      }}
+      respondToApproval={async (response) => {
+        qResponses.push(response)
+      }}
+    />,
+  )
+  expect(qView.container.textContent).toContain('Answer⟨U+202E⟩question')
+  expect(qView.container.textContent).toContain('Pick⟨U+00A0⟩target⟨U+200B⟩env')
+  expect(qView.container.textContent).toContain('Prod⟨U+202E⟩env')
+  const sendBtn = buttonNamed(qView.container, 'Send')!
+  expect(sendBtn.getAttribute('aria-disabled')).toBe('true')
+  await click(sendBtn)
+  expect(qResponses).toEqual([])
 })

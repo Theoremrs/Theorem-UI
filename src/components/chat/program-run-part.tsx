@@ -164,10 +164,13 @@ export function ProgramRunCard({
     awaiting && Boolean(saved.data) && Boolean(part.proposalId) && !changed
   const settleFingerprint = JSON.stringify([
     part.partId,
+    part.proposalId ?? null,
     part.programId,
     part.name,
     part.effects,
-    saved.data && !changed ? saved.data.program.nodes : null,
+    saved.data && !changed
+      ? [saved.data.program.nodes, saved.data.layout?.pins ?? null]
+      : null,
   ])
   const { allowButtonProps } = useAllowSettle(approveReady, settleFingerprint)
   return (

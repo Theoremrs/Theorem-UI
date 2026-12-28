@@ -262,7 +262,11 @@ function ToolFallbackArgs({
       className={cn('aui-tool-fallback-args', className)}
       {...props}
     >
-      <pre className="aui-tool-fallback-args-value bg-muted/50 text-foreground/90 max-h-[min(48dvh,24rem)] overflow-y-auto rounded-md p-2.5 text-xs break-words whitespace-pre-wrap">
+      <pre
+        tabIndex={0}
+        aria-label="Tool arguments"
+        className="aui-tool-fallback-args-value bg-muted/50 text-foreground/90 max-h-[min(48dvh,24rem)] overflow-y-auto rounded-md p-2.5 text-xs break-words whitespace-pre-wrap focus-visible:outline-2 focus-visible:outline-focus"
+      >
         <VisibleText text={argsText} />
       </pre>
     </div>
@@ -715,6 +719,7 @@ type ToolFallbackApprovalProps = React.ComponentPropsWithoutRef<'div'> &
       'addResult' | 'resume' | 'respondToApproval' | 'status'
     >
   > & {
+    toolName?: string | undefined
     argsText?: string | undefined
     interrupt?: ToolCallMessagePart['interrupt']
     approval?: ToolCallMessagePart['approval']
@@ -739,6 +744,7 @@ function ToolFallbackApprovalImpl({
   className,
   forwardedRef,
   carryFocusRef,
+  toolName,
   argsText,
   addResult,
   resume,
@@ -818,6 +824,7 @@ function ToolFallbackApprovalImpl({
     offersInterruptAction(status, approval, interrupt) &&
     canAnswer
   const settleFingerprint = JSON.stringify([
+    toolName ?? '',
     argsText ?? '',
     approval?.id ?? '',
     approval?.prompt ?? '',
@@ -1299,6 +1306,7 @@ const ToolFallbackImpl = ({
         />
         {shouldRenderApproval && (
           <ToolFallbackApproval
+            toolName={toolName}
             argsText={argsText}
             addResult={addResult}
             resume={resume}

@@ -5,7 +5,9 @@ import type { ReactNode } from 'react'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { TextDiff } from '@/components/ui/text-diff'
+import type { useAllowSettle } from '@/components/ui/use-allow-settle'
 import { VisibleText } from '@/components/ui/visible-text'
+import { visibleText } from '@/lib/theorem/visible-text'
 
 export function Panel({
   id,
@@ -95,7 +97,13 @@ export function Compare({
               {showDiff ? 'Hide line changes' : 'Show line changes'}
             </Button>
           </div>
-          {showDiff && <TextDiff before={before} after={after} name={name} />}
+          {showDiff && (
+            <TextDiff
+              before={visibleText(before)}
+              after={visibleText(after)}
+              name={name}
+            />
+          )}
         </>
       )}
     </div>
@@ -135,28 +143,27 @@ export function ConfirmAction({
   confirmLabel,
   explanation,
   disabled,
+  allowButtonProps,
   onConfirm,
 }: {
   label: string
   confirmLabel: string
   explanation: ReactNode
   disabled?: boolean
+  allowButtonProps?: ReturnType<typeof useAllowSettle>['allowButtonProps']
   onConfirm: () => void
 }) {
   const [asking, setAsking] = useState(false)
   const explains = useId()
   const confirm = useRef<HTMLButtonElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
-  const returning = useRef(false)
+  const prevAsking = useRef(false)
   useEffect(() => {
     if (asking) confirm.current?.focus()
-    else if (returning.current) trigger.current?.focus()
-    returning.current = false
+    else if (prevAsking.current) trigger.current?.focus()
+    prevAsking.current = asking
   }, [asking])
-  const close = () => {
-    returning.current = true
-    setAsking(false)
-  }
+  const close = () => setAsking(false)
   if (!asking)
     return (
       <Button
@@ -187,12 +194,19 @@ export function ConfirmAction({
         <Button
           ref={confirm}
           size="sm"
-          disabled={disabled}
           aria-describedby={explains}
-          onClick={() => {
-            close()
-            onConfirm()
-          }}
+          {...(allowButtonProps
+            ? allowButtonProps(() => {
+                close()
+                onConfirm()
+              }, disabled)
+            : {
+                disabled,
+                onClick: () => {
+                  close()
+                  onConfirm()
+                },
+              })}
         >
           {confirmLabel}
         </Button>

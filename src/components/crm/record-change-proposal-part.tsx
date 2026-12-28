@@ -79,12 +79,14 @@ export function RecordChangeProposalView({
   const pending = proposal.status === 'pending_approval'
   const settleFingerprint = JSON.stringify([
     proposal.proposalId,
+    proposal.recordId,
     proposal.baseRevision,
     proposal.objectType,
     proposal.task ?? null,
     proposal.draft ?? null,
     proposal.fields,
     proposal.reason,
+    proposal.evidence,
     proposal.sources,
   ])
   const { allowButtonProps } = useAllowSettle(pending, settleFingerprint)
@@ -230,11 +232,13 @@ export function RecordChangeProposalView({
                 recordId={parsed.recordId}
                 className="font-normal"
               >
-                {`${evidenceType?.label_singular ?? parsed.objectType}${
-                  parsed.revision === undefined
-                    ? ''
-                    : ` · revision ${parsed.revision}`
-                }`}
+                {visibleText(
+                  `${evidenceType?.label_singular ?? parsed.objectType}${
+                    parsed.revision === undefined
+                      ? ''
+                      : ` · revision ${parsed.revision}`
+                  }`,
+                )}
               </RecordLink>
             )
           })}

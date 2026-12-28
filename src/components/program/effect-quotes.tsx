@@ -89,10 +89,22 @@ export function EffectQuotes({
               </p>
             )}
             {nonPromptInputs.length > 0 && (
-              <p className="break-all">
-                Sends{' '}
-                <VisibleText text={nonPromptInputs.map(inputOf).join(', ')} />
-              </p>
+              <div className="flex flex-wrap items-baseline gap-1">
+                <span>Sends</span>
+                <ul
+                  aria-label="Inputs sent"
+                  className="inline-flex flex-wrap gap-1"
+                >
+                  {nonPromptInputs.map((input, index) => (
+                    <li
+                      key={`${input.role}:${input.assetId ?? input.fromNode ?? index}`}
+                      className="rounded border border-separator px-1.5 py-0.5 break-all text-ink"
+                    >
+                      <VisibleText text={inputOf(input)} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
           </li>
         )

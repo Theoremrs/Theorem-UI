@@ -581,11 +581,11 @@ function ReviewFile({
   // Nothing is applied unless every change it would apply could be shown.
   const complete = !changes || !!review?.answer.preview?.length
   const busy = reviewed.isPending || approved.isPending
-  const canApplyDirectly = Boolean(
-    review && !approved.data && !held && changes && complete,
+  const canApply = Boolean(
+    review && !approved.data && complete && (changes || held),
   )
   const { allowButtonProps } = useAllowSettle(
-    canApplyDirectly,
+    canApply,
     review?.answer.digest ?? '',
   )
   const forgetApply = () => {
@@ -757,6 +757,7 @@ function ReviewFile({
                   : 'No note changes. Theorem keeps the conflicting text for you to compare.'
               }
               disabled={approved.isPending}
+              allowButtonProps={allowButtonProps}
               onConfirm={() => approved.mutate(review)}
             />
           )}

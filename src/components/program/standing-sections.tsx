@@ -57,7 +57,7 @@ function Fact({ label, value }: { label: string; value: string | undefined }) {
   if (!value) return null
   return (
     <div className="flex justify-between gap-3">
-      <dt>{label}</dt>
+      <dt className="shrink-0">{label}</dt>
       <dd className="min-w-0 break-words text-ink">
         <VisibleText text={value} />
       </dd>
@@ -312,6 +312,7 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
     proposal.disclosures,
     proposal.risk_tier,
     proposal.reversibility,
+    proposal.expires_at_ms,
     program && !edited ? [program.nodes, tweaks] : null,
   ])
   const { blocked, allowButtonProps } = useAllowSettle(true, settleFingerprint)
@@ -356,7 +357,11 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
           </Button>
         </div>
         {withinGrants && (
-          <GrantForm proposal={proposal} settleBlocked={blocked} />
+          <GrantForm
+            proposal={proposal}
+            settleBlocked={blocked}
+            allowButtonProps={allowButtonProps}
+          />
         )}
       </FramePanel>
     </li>
@@ -439,9 +444,11 @@ function Count({
 function GrantForm({
   proposal,
   settleBlocked,
+  allowButtonProps,
 }: {
   proposal: AgencyProposalRow
   settleBlocked: boolean
+  allowButtonProps: ReturnType<typeof useAllowSettle>['allowButtonProps']
 }) {
   const approval = useProgramDoc((doc) => doc.program!.approval)
   const client = useQueryClient()
@@ -472,12 +479,22 @@ function GrantForm({
     onSettled: () =>
       client.invalidateQueries({ queryKey: programKeys.grants() }),
   })
+  const invalid = !(
+    Number(runs) > 0 &&
+    Number(days) > 0 &&
+    dollarsLimit !== null
+  )
   return (
     <form
       className="flex flex-col gap-2 border-t border-separator pt-2"
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && (event.repeat || settleBlocked)) {
+          event.preventDefault()
+        }
+      }}
       onSubmit={(event) => {
         event.preventDefault()
-        if (settleBlocked) return
+        if (settleBlocked || issue.isPending || invalid) return
         issue.mutate()
       }}
     >
@@ -503,16 +520,7 @@ function GrantForm({
         type="submit"
         size="xs"
         variant="outline"
-        aria-disabled={
-          settleBlocked ||
-          issue.isPending ||
-          !(Number(runs) > 0 && Number(days) > 0 && dollarsLimit !== null) ||
-          undefined
-        }
-        disabled={
-          issue.isPending ||
-          !(Number(runs) > 0 && Number(days) > 0 && dollarsLimit !== null)
-        }
+        {...allowButtonProps(() => {}, issue.isPending || invalid)}
       >
         Allow repeats without asking
       </Button>

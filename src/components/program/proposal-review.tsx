@@ -25,11 +25,44 @@ import { ToolError } from './section'
 function Change({ label, items }: { label: string; items: Array<string> }) {
   if (items.length === 0) return null
   return (
-    <li>
-      <span className="text-ink">{label}</span>{' '}
-      <span className="break-all">
-        <VisibleText text={items.join(', ')} />
-      </span>
+    <li className="flex flex-wrap items-baseline gap-1">
+      <span className="shrink-0 text-ink">{label}</span>
+      <ul aria-label={label} className="inline-flex flex-wrap gap-1">
+        {items.map((item, index) => (
+          <li
+            key={`${item}:${index}`}
+            className="rounded border border-separator px-1.5 py-0.5 break-all"
+          >
+            <VisibleText text={item} />
+          </li>
+        ))}
+      </ul>
+    </li>
+  )
+}
+
+function ChangedNodes({
+  items,
+}: {
+  items: Array<{ id: string; fields: Array<string> }>
+}) {
+  if (items.length === 0) return null
+  return (
+    <li className="flex flex-wrap items-baseline gap-1">
+      <span className="shrink-0 text-ink">Changes</span>
+      <ul aria-label="Changes" className="inline-flex flex-wrap gap-1">
+        {items.map(({ id, fields }, index) => (
+          <li
+            key={`${id}:${index}`}
+            className="rounded border border-separator px-1.5 py-0.5 break-all"
+          >
+            <VisibleText text={id} />
+            {fields.length > 0 && (
+              <span className="text-ink-faint"> ({fields.join(', ')})</span>
+            )}
+          </li>
+        ))}
+      </ul>
     </li>
   )
 }
@@ -43,13 +76,13 @@ function Diff({ pending }: { pending: PendingProposal }) {
     const before = program.nodes.find((node) => node.id === id)
     const after = proposed.nodes.find((node) => node.id === id)
     const fields = before && after ? changedFields(before, after) : []
-    return `${id} (${fields.join(', ')})`
+    return { id, fields }
   })
   return (
     <ul className="flex flex-col gap-1 text-xs text-ink-muted">
       <Change label="Adds nodes" items={diff.node_ids_only_in_right} />
       <Change label="Removes nodes" items={diff.node_ids_only_in_left} />
-      <Change label="Changes" items={changes} />
+      <ChangedNodes items={changes} />
       <Change label="Adds edges" items={diff.edge_ids_only_in_right} />
       <Change label="Removes edges" items={diff.edge_ids_only_in_left} />
       {diff.metadata_changed && <li className="text-ink">Changes metadata</li>}
@@ -160,8 +193,8 @@ export function ProposalReview() {
         className="flex w-80 items-start gap-2 rounded-lg border border-separator bg-raised p-2 text-xs text-ink-muted"
       >
         <p className="min-w-0 flex-1 break-words">
-          Compiled by {receipt.compiler_id} as {receipt.program_id}, receipt{' '}
-          {receipt.receipt_id}
+          Compiled by <VisibleText text={receipt.compiler_id} /> as{' '}
+          {receipt.program_id}, receipt {receipt.receipt_id}
         </p>
         <Button size="xs" variant="ghost" onClick={() => setReceipt(undefined)}>
           Dismiss

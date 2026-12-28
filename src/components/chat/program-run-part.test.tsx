@@ -682,6 +682,10 @@ test('program run approval shows long names without truncation, spells out hidde
           ...part.effects[0]!,
           endpointHost: 'open\u200Brouter.ai',
           modelId: 'model\u202Eid',
+          inputs: [
+            { role: 'image, extra', assetId: 'asset\u202E1' },
+            { role: 'mask', fromNode: 'node\u200B2' },
+          ],
         },
       ],
     }),
@@ -695,6 +699,14 @@ test('program run approval shows long names without truncation, spells out hidde
   expect(nameNode.textContent).toContain('end')
   expect(container.textContent).toContain('open⟨U+200B⟩router.ai')
   expect(container.textContent).toContain('model⟨U+202E⟩id')
+  // Non-prompt inputs render as separate items so ", " inside a role stays one item.
+  const sentItems = [
+    ...container.querySelectorAll('ul[aria-label="Inputs sent"] li'),
+  ].map((li) => li.textContent)
+  expect(sentItems).toEqual([
+    'image, extra from asset⟨U+202E⟩1',
+    'mask from node⟨U+200B⟩2',
+  ])
 
   // Held during the 500 ms visible settle window right after the graph loads.
   const approve = buttonNamed(container, 'Approve and run')!

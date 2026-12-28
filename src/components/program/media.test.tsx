@@ -20,6 +20,7 @@ import {
   waitFor,
 } from '../../../test/blocks/render'
 import { SidebarProvider } from '@/components/coss/sidebar'
+import { programKeys } from '@/lib/program/api'
 import type { ProgramDefinition, ProgramNode } from '@/lib/program/contracts'
 import { outputsOfReceipt } from '@/lib/program/outputs'
 import { reattachProgramRun } from '@/lib/program/run'
@@ -948,10 +949,107 @@ test('ApprovalSection spells out hidden characters in what changed and disclosur
   // Approve and run is held during the 500 ms settle window.
   const approveBtn = buttonNamed(container, 'Approve and run')!
   expect(approveBtn.getAttribute('aria-disabled')).toBe('true')
+  expect(container.querySelector('dt')?.className).toContain('shrink-0')
   await click(approveBtn)
   expect(fake.at('POST', APPROVALS)).toEqual([])
 
   // Decline works immediately without waiting for settle.
   await click(buttonNamed(container, 'Decline')!)
   await waitFor(() => dismissed)
+})
+
+test('GrantForm holds repeats until settled, blocks Space-before-settle and Enter in inputs during wait, and re-arms when expires_at_ms changes', async () => {
+  let currentProposal = {
+    ...proposal,
+    expires_at_ms: Date.now() + 60_000,
+    effects: [{ ...proposal.effects[0]!, maxCostMicroUsd: 40_000 }],
+  }
+  fake = installMediaFake({
+    tools: {
+      agency_proposals: () => ({ proposals: [currentProposal] }),
+    },
+    routes: {
+      'POST /api/environment/v1/program-grants': () => ({ grant_id: 'g-new' }),
+      'GET /api/environment/v1/program-grants': () => ({ grants: [] }),
+    },
+  })
+  open({
+    ...program('authorization_commit', 'external'),
+    approval: { mode: 'preapproved_within_grants', grant_ids: [] },
+  })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const { container } = await render(
+    <QueryClientProvider client={client}>
+      <SidebarProvider>
+        <ApprovalSection />
+      </SidebarProvider>
+    </QueryClientProvider>,
+  )
+  const grantBtn = await waitFor(() =>
+    buttonNamed(container, 'Allow repeats without asking'),
+  )
+  const form = grantBtn.closest('form')!
+  const numberInput = form.querySelector('input')!
+
+  // Blocked initially: clicking or pressing Enter in a number input does nothing.
+  expect(grantBtn.getAttribute('aria-disabled')).toBe('true')
+  await click(grantBtn)
+  let enterPrevented = false
+  await act(async () => {
+    const ev = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+    })
+    numberInput.dispatchEvent(ev)
+    enterPrevented = ev.defaultPrevented
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
+  expect(enterPrevented).toBe(true)
+  expect(fake.at('POST', '/api/environment/v1/program-grants')).toHaveLength(0)
+
+  // Space pressed down before settle and released after settle stays blocked.
+  await act(async () => {
+    grantBtn.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: ' ',
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  })
+  await waitFor(() => grantBtn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    grantBtn.dispatchEvent(
+      new KeyboardEvent('keyup', {
+        key: ' ',
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+    grantBtn.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true }),
+    )
+  })
+  expect(fake.at('POST', '/api/environment/v1/program-grants')).toHaveLength(0)
+
+  // Changing expires_at_ms re-arms the settle wait.
+  currentProposal = { ...currentProposal, expires_at_ms: Date.now() + 120_000 }
+  await act(async () => {
+    await client.invalidateQueries({
+      queryKey: programKeys.approvals('content-1'),
+    })
+  })
+  await waitFor(() => grantBtn.getAttribute('aria-disabled') === 'true')
+  await waitFor(() => grantBtn.getAttribute('aria-disabled') !== 'true')
+
+  // Submitting after settle issues the grant once.
+  await act(async () => {
+    form.requestSubmit()
+  })
+  await waitFor(
+    () => fake!.at('POST', '/api/environment/v1/program-grants').length === 1,
+  )
 })
