@@ -730,3 +730,55 @@ for (const [mode, first, second, provider] of [
     expect(stateAt(content, 1)).toBe(first || second ? 'settled' : 'unsaved')
   })
 }
+
+test('two older same-title drafts each settle from their own direct save', () => {
+  const draft = (i: number) =>
+    data({
+      title: 'Map',
+      partId: 'p' + i,
+      step: 1,
+      callIndex: i,
+      streaming: false,
+      callId: undefined,
+      status: undefined,
+    })
+  const made = (i: number) =>
+    call({ toolCallId: 'w' + i, result: { saved: true } })
+  const content = [
+    draft(0),
+    draft(1),
+    made(0),
+    artifact('doc0', 'Map'),
+    made(1),
+    artifact('doc1', 'Map'),
+  ]
+  expect([stateAt(content, 0), stateAt(content, 1)]).toEqual([
+    'settled',
+    'settled',
+  ])
+  expect(stateAt(content.slice(0, 5), 1)).toBe('unsaved')
+})
+
+test('a script with one identified draft leaves both ambiguous drafts interrupted', () => {
+  const drafts = [0, 1, 2].map((i) =>
+    data({
+      title: 'Map',
+      partId: 'p' + i,
+      step: 1,
+      callIndex: i,
+      streaming: false,
+      callId: i === 2 ? 'cc' : undefined,
+      status: i === 2 ? 'complete' : 'incomplete',
+    }),
+  )
+  const content = [
+    ...drafts,
+    script({ providerCallId: 'cc', result: {} }),
+    artifact('doc', 'Map'),
+  ]
+  expect([0, 1, 2].map((i) => stateAt(content, i))).toEqual([
+    'interrupted',
+    'interrupted',
+    'settled',
+  ])
+})

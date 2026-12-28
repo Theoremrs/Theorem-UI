@@ -172,34 +172,31 @@ export class FrameConnection {
     // messages on this FIFO port. A removed frame cannot reply, so also
     // end after a quiet interval, measured from activity, not disposal.
     const marker = 'closing-frame'
-    const probe = setTimeout(() => {
+    queueMicrotask(() => {
       port.postMessage({
         jsonrpc: '2.0',
         method: 'frame.state_generation',
         params: {},
         id: marker,
       })
-    }, 50)
-    let quiet: ReturnType<typeof setTimeout>
+    })
+    const idleMs = 10_000
     const finish = () => {
-      clearTimeout(probe)
       clearTimeout(quiet)
       port.onmessage = null
       this.writes.stopDrain()
       void this.writes.finished().then(() => setTimeout(() => port.close(), 0))
     }
-    const restart = () => {
-      clearTimeout(quiet)
-      quiet = setTimeout(finish, 50)
-    }
-    // Start counting after the current synchronous teardown has returned.
-    quiet = setTimeout(restart, 0)
+    // Port deliveries can wait behind long main-thread tasks between
+    // batches. This timer only reclaims an abandoned port.
+    let quiet = setTimeout(finish, idleMs)
     port.onmessage = (event: MessageEvent) => {
       const data = event.data as { method?: unknown; id?: unknown } | null
       if (data?.id === marker && data.method === undefined) return finish()
       if (data?.method === 'state.set' || data?.method === 'state.delete')
         receive.call(port, event)
-      restart()
+      clearTimeout(quiet)
+      quiet = setTimeout(finish, idleMs)
     }
   }
 

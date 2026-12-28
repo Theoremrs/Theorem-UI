@@ -352,6 +352,8 @@ function revised(
     )
       return false
     if (progress.title === artifact.title) {
+      // Older drafts have no call id. Their direct calls are paired in order.
+      if (own && call === own) return true
       const competing = others.filter(
         (one) => one.step === progress.step && one.title === artifact.title,
       )
