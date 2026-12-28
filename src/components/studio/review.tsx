@@ -143,7 +143,7 @@ export function ReviewBar({
                 aria-checked={on}
                 data-checked={on ? '' : undefined}
                 tabIndex={id === shown ? 0 : -1}
-                className="pointer-coarse:min-h-11"
+                className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                 onClick={() => {
                   setTaken(new Set())
                   setShown(id)
@@ -169,10 +169,10 @@ export function ReviewBar({
       )}
 
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="ghost" onClick={session.discard}>
+        <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" onClick={session.discard}>
           Discard
         </Button>
-        <Button size="sm" disabled={conflicts.length > 0 || (!mixing && !candidate)} onClick={use}>
+        <Button size="sm" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" disabled={conflicts.length > 0 || (!mixing && !candidate)} onClick={use}>
           {mixing ? 'Use this mix' : 'Use this'}
         </Button>
       </div>

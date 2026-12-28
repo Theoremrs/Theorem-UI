@@ -58,7 +58,7 @@ export function InterfacePanel() {
     return (
       <div role="alert" className="flex flex-col items-start gap-2 p-4 text-sm text-ink">
         <p>The interface could not be opened. {describeError(revokedError)}</p>
-        <Button size="sm" variant="outline" onClick={clearRevoked}>
+        <Button size="sm" variant="outline" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" onClick={clearRevoked}>
           Try again
         </Button>
       </div>
@@ -94,7 +94,7 @@ function LoadedInterfacePanel({ record }: { record: string }) {
     return (
       <div role="alert" className="flex flex-col items-start gap-2 p-4 text-sm text-ink">
         <p>The interface could not be opened. {describeError(opened.error)}</p>
-        <Button size="sm" variant="outline" onClick={() => void opened.refetch()}>
+        <Button size="sm" variant="outline" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" onClick={() => void opened.refetch()}>
           Try again
         </Button>
       </div>
@@ -137,7 +137,7 @@ function OpenInterface({ record, id, base, held }: { record: string; id: string;
           : 'This graph has no value that can be set for one run. The panel will run it and show its results.'}
         {more > 0 && ` It starts with ${first.length} of the ${first.length + more} things this graph has. The others can be added in Design.`}
       </p>
-      <Button onClick={make} disabled={!content || !offered?.length}>
+      <Button className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" onClick={make} disabled={!content || !offered?.length}>
         Make interface
       </Button>
       {others.map((draft) => (
@@ -145,6 +145,7 @@ function OpenInterface({ record, id, base, held }: { record: string; id: string;
           key={draft.owner}
           variant="outline"
           size="sm"
+          className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           onClick={() => {
             const next = createSession(id, { held: draft.held, base: draft.base }, studioInterfaces.current)
             next.apply((one) => ({ ...one }))
@@ -311,7 +312,7 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
               key={one}
               aria-pressed={mode === one}
               data-pressed={mode === one ? '' : undefined}
-              className="pointer-coarse:min-h-11"
+              className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
               onClick={() => {
                 setMode(one)
                 setPointing(false)
@@ -325,6 +326,7 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
           ref={pointButton}
           size="sm"
           variant={pointing ? 'secondary' : 'ghost'}
+          className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           aria-pressed={pointing}
           onClick={() => {
             setSaid(undefined)
@@ -334,13 +336,13 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
           Point
         </Button>
         <span className="flex-1" />
-        <Button size="sm" variant="ghost" disabled={!state.past.length} onClick={session.undo}>
+        <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" disabled={!state.past.length} onClick={session.undo}>
           Undo
         </Button>
-        <Button size="sm" variant="ghost" disabled={!state.future.length} onClick={session.redo}>
+        <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" disabled={!state.future.length} onClick={session.redo}>
           Redo
         </Button>
-        <Button size="sm" disabled={!state.dirty || state.saving} onClick={() => void save()}>
+        <Button size="sm" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" disabled={!state.dirty || state.saving} onClick={() => void save()}>
           {state.saving ? 'Saving…' : 'Save'}
         </Button>
       </div>
@@ -404,7 +406,7 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
           <Button
             size="sm"
             variant="outline"
-            className="self-start"
+            className="self-start pointer-coarse:min-h-11 pointer-coarse:min-w-11"
             onClick={() => session.apply((one) => ({ ...one, program: { record, content } }))}
           >
             Use the changed graph
@@ -422,6 +424,7 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
               <Button
                 size="sm"
                 variant="outline"
+                className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                 onClick={() =>
                   void session
                     .rebase()
@@ -437,7 +440,7 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
               >
                 Put my changes on top
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => void session.reload().catch((error: unknown) => setSaid(describeError(error)))}>
+              <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" onClick={() => void session.reload().catch((error: unknown) => setSaid(describeError(error)))}>
                 Open what is saved
               </Button>
             </div>
@@ -449,6 +452,7 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
             <Button
               size="sm"
               variant="ghost"
+              className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
               onClick={() => {
                 const left = session.restore()
                 setSaid(left.length ? `Restored, except ${left.join(', ')}, which you changed since.` : 'Restored.')
@@ -487,7 +491,7 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
       {design && !review && (
         <>
           {canvasOn && !drawing && (
-            <Button size="sm" variant="outline" className="mx-3 mb-3 self-start" onClick={() => setDrawing(true)}>
+            <Button size="sm" variant="outline" className="mx-3 mb-3 self-start pointer-coarse:min-h-11 pointer-coarse:min-w-11" onClick={() => setDrawing(true)}>
               Open canvas
             </Button>
           )}

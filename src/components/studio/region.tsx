@@ -193,7 +193,7 @@ function ValueControl({ control, id, labelId, label, value, problem, disabled, s
           <Slider
             aria-label={labelId ? undefined : label}
             aria-labelledby={labelId}
-            className="min-w-16 flex-1 pointer-coarse:py-3"
+            className="min-w-16 flex-1 pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center"
             value={[number ?? limits.min!]}
             min={limits.min}
             max={limits.max}
@@ -213,10 +213,22 @@ function ValueControl({ control, id, labelId, label, value, problem, disabled, s
           disabled={disabled}
           onValueChange={set}
         >
-          <NumberFieldGroup style={ranged ? { width: numberWidth([number, limits.min, limits.max]) } : undefined}>
-            <NumberFieldDecrement aria-label={`Lower ${label}`} />
-            <NumberFieldInput {...named} className="tabular-nums" />
-            <NumberFieldIncrement aria-label={`Raise ${label}`} />
+          <NumberFieldGroup
+            className="pointer-coarse:min-w-36"
+            style={ranged ? { width: numberWidth([number, limits.min, limits.max]) } : undefined}
+          >
+            <NumberFieldDecrement
+              aria-label={`Lower ${label}`}
+              className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+            />
+            <NumberFieldInput
+              {...named}
+              className="tabular-nums pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+            />
+            <NumberFieldIncrement
+              aria-label={`Raise ${label}`}
+              className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+            />
           </NumberFieldGroup>
         </NumberField>
         {control.unit && <span className="shrink-0 text-xs text-ink-muted">{control.unit}</span>}
@@ -244,7 +256,7 @@ function ValueControl({ control, id, labelId, label, value, problem, disabled, s
             onValueChange={(next) => set(at.map((one, n) => (n === i ? next : one)))}
           >
             <NumberFieldGroup>
-              <NumberFieldInput aria-label={`${label} ${axis}`} aria-invalid={problem ? true : undefined} className="tabular-nums" />
+              <NumberFieldInput aria-label={`${label} ${axis}`} aria-invalid={problem ? true : undefined} className="tabular-nums pointer-coarse:min-h-11 pointer-coarse:min-w-11" />
             </NumberFieldGroup>
           </NumberField>
         ))}
@@ -258,7 +270,7 @@ function ValueControl({ control, id, labelId, label, value, problem, disabled, s
         disabled={disabled}
         onValueChange={(next) => next !== null && set(next)}
       >
-        <SelectTrigger id={id} size="sm" className="w-full" {...named}>
+        <SelectTrigger id={id} size="sm" className="w-full pointer-coarse:min-h-11" {...named}>
           <SelectValue />
         </SelectTrigger>
         <SelectPopup>
@@ -274,6 +286,7 @@ function ValueControl({ control, id, labelId, label, value, problem, disabled, s
     <Input
       id={id}
       size="sm"
+      className="[&_[data-slot=input]]:pointer-coarse:min-h-11"
       {...named}
       value={typeof value === 'string' ? value : ''}
       disabled={disabled}
@@ -588,6 +601,7 @@ export function StudioRegion({
             {approvalStale ? (
               <Button
                 size="xs"
+                className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                 disabled={
                   arranging ||
                   held !== undefined ||
@@ -602,6 +616,7 @@ export function StudioRegion({
             ) : (
               <Button
                 size="xs"
+                className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                 disabled={
                   arranging ||
                   held !== undefined ||
@@ -618,6 +633,7 @@ export function StudioRegion({
             <Button
               size="xs"
               variant="outline"
+              className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
               disabled={state.approval.approving}
               onClick={() => void runner.decline()}
             >
@@ -645,6 +661,7 @@ export function StudioRegion({
             <Button
               size="sm"
               variant="outline"
+              className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
               disabled={arranging || held !== undefined}
               onClick={() => {
                 // This goes as the run starts.

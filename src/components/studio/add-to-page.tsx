@@ -145,7 +145,7 @@ function Pages({ client, id, digest, title }: { client: WorkspaceClient; id: str
           onChange={setMode}
         />
       )}
-      <Button size="sm" variant="outline" className="self-start" disabled={place.isPending} onClick={() => place.mutate()}>
+      <Button size="sm" variant="outline" className="self-start pointer-coarse:min-h-11 pointer-coarse:min-w-11" disabled={place.isPending} onClick={() => place.mutate()}>
         {place.isPending ? 'Adding…' : 'Add to page'}
       </Button>
       {place.isError && (
@@ -161,6 +161,7 @@ function Pages({ client, id, digest, title }: { client: WorkspaceClient; id: str
           <Button
             size="sm"
             variant="ghost"
+            className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
             onClick={() => void router?.navigate({ to: '/pages/$pageId', params: { pageId: place.data.id } })}
           >
             Open page

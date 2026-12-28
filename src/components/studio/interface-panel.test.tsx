@@ -126,4 +126,19 @@ test('Use/Design switcher uses SegmentedControl buttons and toggles mode state',
   expect(designButton.getAttribute('aria-pressed')).toBe('false')
   expect(designButton.hasAttribute('data-pressed')).toBe(false)
   expect(mounted.container.querySelector('ul[aria-label="Layers"]')).toBeNull()
+
+  // Coarse-pointer target sizes (44x44) on toolbar and StudioRegion number-field controls.
+  for (const label of ['Use', 'Design', 'Point', 'Undo', 'Redo', 'Save']) {
+    const control = buttonNamed(mounted.container, label)!
+    expect(control.className).toContain('pointer-coarse:min-h-11')
+    expect(control.className).toContain('pointer-coarse:min-w-11')
+  }
+  const region = mounted.container.querySelector('[data-slot="studio-region"]')!
+  const slider = region.querySelector('[data-slot="slider"]')!
+  expect(slider.className).toContain('pointer-coarse:min-h-11')
+  for (const slot of ['number-field-decrement', 'number-field-input', 'number-field-increment']) {
+    const el = region.querySelector(`[data-slot="${slot}"]`)!
+    expect(el.className).toContain('pointer-coarse:min-h-11')
+    expect(el.className).toContain('pointer-coarse:min-w-11')
+  }
 })

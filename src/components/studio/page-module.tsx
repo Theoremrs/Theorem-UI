@@ -75,7 +75,7 @@ function NamedInterface({ id, digest, view }: { id: string; digest: string; view
     return (
       <div role="alert" className="flex flex-col items-start gap-2 p-4 text-sm text-ink">
         <p>This interface could not be opened. {describeError(revokedError)}</p>
-        <Button size="sm" variant="outline" onClick={clearRevoked}>
+        <Button size="sm" variant="outline" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" onClick={clearRevoked}>
           Try again
         </Button>
       </div>
@@ -91,7 +91,7 @@ function LoadedNamedInterface({ id, digest, view }: { id: string; digest: string
     return (
       <div role="alert" className="flex flex-col items-start gap-2 p-4 text-sm text-ink">
         <p>This interface could not be opened. {describeError(stored.error)}</p>
-        <Button size="sm" variant="outline" onClick={() => void stored.refetch()}>
+        <Button size="sm" variant="outline" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" onClick={() => void stored.refetch()}>
           Try again
         </Button>
       </div>
@@ -283,7 +283,7 @@ function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInter
         {!arranging && canEdit && (
           <>
             {!seeing && (
-              <Button size="sm" variant={pointing ? 'secondary' : 'ghost'} aria-pressed={pointing} onClick={() => setPointing((on) => !on)}>
+              <Button size="sm" variant={pointing ? 'secondary' : 'ghost'} className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" aria-pressed={pointing} onClick={() => setPointing((on) => !on)}>
                 Point
               </Button>
             )}
@@ -291,6 +291,7 @@ function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInter
               <Button
                 size="sm"
                 variant="ghost"
+                className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                 onClick={() => void router?.navigate({ to: '/spaces', search: { mediaGraph: program.record } as never })}
               >
                 Show source
@@ -301,7 +302,7 @@ function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInter
                 <span role="status" className="px-1 text-ink-muted">
                   Linked
                 </span>
-                <Button size="sm" variant="ghost" onClick={fork}>
+                <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" onClick={fork}>
                   Fork copy
                 </Button>
               </>
@@ -313,6 +314,7 @@ function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInter
                     key={item.id}
                     size="sm"
                     variant="ghost"
+                    className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                     disabled={promoting !== undefined}
                     onClick={() => void promote(item.id, item.label, item.value)}
                   >
@@ -326,10 +328,10 @@ function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInter
         {newer && write && !pointing && (
           <div role="group" aria-label="Versions of this interface" className="flex flex-wrap items-center gap-1">
             <span role="status">{seeing ? 'This is the newer version. Nothing runs in it until you use it.' : 'A newer version is saved.'}</span>
-            <Button size="sm" variant="ghost" aria-pressed={seeing !== undefined} onClick={() => setSeen(seeing ? undefined : newer.digest)}>
+            <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" aria-pressed={seeing !== undefined} onClick={() => setSeen(seeing ? undefined : newer.digest)}>
               {seeing ? 'Back to this page’s' : 'See it here'}
             </Button>
-            <Button size="sm" variant="outline" onClick={() => write({ revision: newer.digest })}>
+            <Button size="sm" variant="outline" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" onClick={() => write({ revision: newer.digest })}>
               Use it on this page
             </Button>
           </div>
