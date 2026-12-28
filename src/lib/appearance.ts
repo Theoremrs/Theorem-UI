@@ -1815,10 +1815,11 @@ function writePersistedEnvelopeOnce(payload: PersistedAppearancePayload): {
   ok: boolean
   errorMessage?: string
 } {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return { ok: true }
-  }
+  if (typeof window === 'undefined') return { ok: true }
   try {
+    // Reading `localStorage` itself throws where storage is blocked, so it is
+    // inside the attempt: a blocked store is a refused save, not a thrown one.
+    if (!window.localStorage) return { ok: true }
     window.localStorage.setItem(
       APPEARANCE_STORAGE_KEY,
       JSON.stringify({
@@ -2781,6 +2782,9 @@ function createAppearanceStore() {
           candidateProfiles: state.committedCustomProfiles,
           fromPreview: null,
           forceOverwriteConflicts: true,
+          // A loaded document that could not be saved is refused, as the caller is
+          // told, so it is not also staged as an unsaved preview.
+          keepScopedPreviewOnFailure: true,
         })
         return ok
           ? { ok: true as const }
