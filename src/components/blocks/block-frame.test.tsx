@@ -506,8 +506,100 @@ for (const mode of [
   })
 }
 
-for (const change of ['generation', 'gesture'])
-  test(`a completed ${change} during place restore survives promotion`, async () => {
+for (const ending of ['timer', 'cancel', 'dispose', 'supersede', 'error']) {
+  test(`a completed tap allows one new verification before ${ending}`, async () => {
+    const promoted: Array<string> = []
+    const failed: Array<string> = []
+    const controller = new StandbySwapController<string>({
+      isVisible: () => true,
+      isHidden: () => false,
+      onPromote: ({ src }) => promoted.push(src),
+      onStandbyFailed: ({ reason }) => failed.push(reason),
+    })
+    const spec = (src: string) => ({ src, handle: src, dispose: () => {} })
+    const first = controller.beginCandidate(spec('old'), {
+      initialActive: true,
+    })!
+    const concurrent = {
+      ok: false as const,
+      concurrent: true as const,
+      reason: 'timer moved',
+    }
+    const held = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    let checks = 0
+    const signals: Array<boolean | undefined> = []
+    const next = controller.beginCandidate({
+      ...spec('new'),
+      verifyReady: async (signal) => {
+        checks++
+        signals.push(signal?.hydrated)
+        if (checks === 1) {
+          controller.setIframeInteraction(first.slotId, {
+            kind: 'pointer',
+            active: true,
+          })
+          controller.setIframeInteraction(first.slotId, {
+            kind: 'pointer',
+            active: false,
+          })
+          return concurrent
+        }
+        if (checks > 2) return { ok: false, reason: 'extra verification' }
+        started.resolve()
+        await held.promise
+        return ending === 'timer' ? concurrent : { ok: true }
+      },
+    })!
+    try {
+      controller.markConnected(next.slotId)
+      controller.markReadySignal(next.slotId, { hydrated: true })
+      await Promise.resolve()
+      expect(checks).toBe(1)
+      await started.promise
+      controller.markLayoutReady(next.slotId)
+      // A press outside the App and events from the restoring standby cannot
+      // supply another edit to justify retrying an autonomous change.
+      controller.setUserInteracting(true)
+      controller.setUserInteracting(false)
+      controller.setIframeInteraction(next.slotId, {
+        kind: 'editing',
+        active: true,
+      })
+      controller.setIframeInteraction(next.slotId, {
+        kind: 'editing',
+        active: false,
+      })
+      expect(controller.currentInteractionEpoch).toBe(1)
+      expect(signals).toEqual([true, true])
+      if (ending === 'cancel') controller.cancel()
+      if (ending === 'dispose') controller.dispose()
+      if (ending === 'supersede') controller.beginCandidate(spec('latest'))
+      if (ending === 'error')
+        controller.reportError(next.slotId, { message: 'crash' })
+      held.resolve()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(checks).toBe(2)
+      expect(promoted).toEqual([])
+      expect(controller.standby?.src).toBe(
+        ending === 'supersede' ? 'latest' : undefined,
+      )
+      expect(failed).toEqual(
+        ending === 'timer'
+          ? ['timer moved']
+          : ending === 'error'
+            ? ['Standby candidate threw during startup: crash']
+            : [],
+      )
+    } finally {
+      held.resolve()
+      controller.dispose()
+    }
+  })
+}
+
+for (const change of ['generation', 'gesture', 'two taps'])
+  test(`the new revision keeps the last state after ${change} during place restore`, async () => {
     const bridge = host()
     const app = (rev: number) => (
       <BlockFrame
@@ -520,6 +612,7 @@ for (const change of ['generation', 'gesture'])
     )
     const { container, rerender } = await render(app(1))
     const old = await resized(container, { height: 300 })
+    const edits = change === 'two taps' ? 2 : 1
     let gen = 1
     let adopted = 0
     try {
@@ -533,14 +626,14 @@ for (const change of ['generation', 'gesture'])
         'frame.export_state',
         () => ({
           hasExporter: true,
-          stateGeneration: change === 'generation' ? gen : 1,
+          stateGeneration: change === 'gesture' ? 1 : gen,
           state: { schema: 'canvas', payload: { pos: gen } },
         }),
       )
       serve<SandboxMethods, 'frame.state_generation'>(
         old.rpc,
         'frame.state_generation',
-        () => ({ stateGeneration: change === 'generation' ? gen : 1 }),
+        () => ({ stateGeneration: change === 'gesture' ? 1 : gen }),
       )
       await rerender(app(2))
       const next = await connectAppFrame(
@@ -560,15 +653,15 @@ for (const change of ['generation', 'gesture'])
           next.rpc,
           'frame.restore_place',
           async () => {
-            if (gen === 1) {
-              if (change === 'gesture')
+            if (gen <= edits) {
+              if (change !== 'generation')
                 await call<PageMethods, 'frame.interaction_state'>(
                   old.rpc,
                   'frame.interaction_state',
                   { kind: 'pointer', active: true },
                 )
               gen++
-              if (change === 'gesture')
+              if (change !== 'generation')
                 await call<PageMethods, 'frame.interaction_state'>(
                   old.rpc,
                   'frame.interaction_state',
@@ -591,7 +684,7 @@ for (const change of ['generation', 'gesture'])
             ?.getAttribute('src')
             ?.endsWith('v2.html'),
         )
-        expect(gen).toBe(2)
+        expect(gen).toBe(edits + 1)
         expect(adopted).toBe(gen)
       } finally {
         next.close()

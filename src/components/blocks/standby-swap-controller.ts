@@ -368,7 +368,6 @@ export class StandbySwapController<THandle> {
    */
   setUserInteracting(interacting: boolean): void {
     if (this.parentInteracting === interacting) return
-    if (interacting) this.interactionEpoch++
     this.parentInteracting = interacting
     this.syncStallTimer()
     this.emitStatus()
@@ -560,6 +559,7 @@ export class StandbySwapController<THandle> {
         slot.verified = true
       } else {
         slot.verifying = true
+        const epoch = this.interactionEpoch
         const currentActive = this.activeSlot
           ? {
               id: this.activeSlot.id,
@@ -597,9 +597,17 @@ export class StandbySwapController<THandle> {
             if (slot.errors.length > 0) return
             // The person kept editing the active frame while its state was
             // handed over: take the state again once they stop.
-            if (!outcome.ok && outcome.concurrent && this.isUserInteracting) {
-              this.emitStatus()
-              return
+            if (!outcome.ok && outcome.concurrent) {
+              if (this.isUserInteracting) {
+                this.emitStatus()
+                return
+              }
+              // A tap can start and end within each attempt. Only a new
+              // gesture in the active frame earns another verification.
+              if (epoch !== this.interactionEpoch) {
+                queueMicrotask(() => this.maybeAdvance(slot))
+                return
+              }
             }
             if (!outcome.ok) {
               this.abortStandby(outcome.reason)
