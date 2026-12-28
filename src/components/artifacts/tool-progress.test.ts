@@ -782,3 +782,81 @@ test('a script with one identified draft leaves both ambiguous drafts interrupte
     'settled',
   ])
 })
+
+for (const [mode, first, second] of [
+  ['both ids', 'first', 'second'],
+  ['only the first id', 'first', undefined],
+  ['only the second id', undefined, 'second'],
+  ['neither id', undefined, undefined],
+] as const) {
+  test(`interrupted draft before a completed direct write with ${mode}`, () => {
+    const content = [
+      data({
+        partId: 'a',
+        title: 'Map',
+        callId: first,
+        status: 'incomplete',
+        streaming: false,
+      }),
+      data({
+        partId: 'b',
+        title: 'Map',
+        callIndex: 1,
+        callId: second,
+        status: 'complete',
+        streaming: false,
+      }),
+      call({ toolCallId: 'second', result: { saved: true } }),
+      appOf('doc2', 'Map'),
+    ]
+    expect([stateAt(content, 0), stateAt(content, 1)]).toEqual([
+      'interrupted',
+      'settled',
+    ])
+  })
+}
+
+test('a streaming legacy draft leaves the direct call for the finished draft', () => {
+  const content = [
+    old({ title: 'Map' }),
+    old({ ...received, partId: 'p2', callIndex: 1, title: 'Map' }),
+    call({ toolCallId: 'second', result: { saved: true } }),
+    appOf('doc2', 'Map'),
+  ]
+  expect([stateAt(content, 0), stateAt(content, 1)]).toEqual([
+    'interrupted',
+    'settled',
+  ])
+})
+
+test('an explicitly named direct call is reserved before pairing completed drafts', () => {
+  const drafts = [
+    old({ ...received, title: 'Map' }),
+    data({
+      partId: 'p2',
+      step: 0,
+      callId: 'named',
+      callIndex: 1,
+      title: 'Map',
+      status: 'complete',
+    }),
+  ]
+  const content = [
+    ...drafts,
+    call({
+      toolCallId: 'engine',
+      providerCallId: 'named',
+      result: { saved: true },
+    }),
+    appOf('doc2', 'Map'),
+  ]
+  expect([stateAt(content, 0), stateAt(content, 1)]).toEqual([
+    'unsaved',
+    'settled',
+  ])
+  const later = [
+    ...content,
+    call({ toolCallId: 'other', result: {}, isError: true }),
+  ]
+  expect([stateAt(later, 0), stateAt(later, 1)]).toEqual(['refused', 'settled'])
+})

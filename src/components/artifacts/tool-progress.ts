@@ -240,9 +240,8 @@ export function useStaleCalls(
 }
 
 /**
- * The tool call a progress part reports: by id when it names one. Otherwise
- * calls of its tool answer that tool's parts in order, and a call with no part
- * of its own is a part used again.
+ * Named drafts claim their calls first. The remaining calls answer finished
+ * unnamed drafts of the same tool in order. An extra call can reuse a part.
  */
 function callOf(
   content: ReadonlyArray<ContentPart>,
@@ -261,16 +260,25 @@ function callOf(
         part.toolName === progress.toolName &&
         callIdentity(part) === progress.callId,
     )
+  const reserved = new Set<string>()
   const waiting: number[] = []
   let answered = -1
   let found: ContentPart | undefined
   for (const [at, part] of content.entries()) {
-    if (progressOf(part)?.toolName === progress.toolName) waiting.push(at)
-    else if (part.type === 'tool-call' && part.toolName === progress.toolName) {
+    const draft = progressOf(part)
+    if (draft?.toolName === progress.toolName) {
+      if (draft.callId) reserved.add(draft.callId)
+      // Old history marks finished arguments with streaming: false alone.
+      else if (!draft.streaming && draft.status !== 'incomplete')
+        waiting.push(at)
+    } else if (
+      part.type === 'tool-call' &&
+      part.toolName === progress.toolName
+    ) {
+      const id = callIdentity(part)
+      if (id && reserved.has(id)) continue
       answered = waiting.shift() ?? answered
       if (answered !== index) continue
-      // Still being written: no call that has ended can be this one.
-      if (progress.streaming && part.result !== undefined) continue
       if (part.toolCallId && stale?.has(part.toolCallId)) continue
       found = part
     }
