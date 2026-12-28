@@ -73,6 +73,8 @@ export interface StandbyCandidateSpec<THandle> {
   revision?: number
   handle: THandle
   dispose: () => void
+  /** Discard this frame and open the same revision in an isolated instance. */
+  reopen?: () => void
   /** Initial readiness policy (e.g. detected statically for 3D/procedural scenes). */
   readinessPolicy?: FrameReadinessPolicy
   /**
@@ -105,6 +107,7 @@ interface SlotRecord<THandle> {
   stallStartedAt?: number
   stalled: boolean
   forced: boolean
+  reopen?: () => void
   verifyReady?: StandbyCandidateSpec<THandle>['verifyReady']
 }
 
@@ -262,6 +265,7 @@ export class StandbySwapController<THandle> {
       stallRemainingMs: this.callbacks.stallAfterMs ?? STANDBY_STALL_MS,
       stalled: false,
       forced: false,
+      reopen: spec.reopen,
       verifyReady: spec.verifyReady,
     }
 
@@ -350,13 +354,18 @@ export class StandbySwapController<THandle> {
     const slot = this.standbySlot
     if (this.disposed || this.cancelled || !slot) return
     if (slot.generation !== generation || slot.forced) return
+    if (slot.reopen) {
+      this.dropStandby()
+      slot.reopen()
+      return
+    }
+    // A running adopter cannot be revoked in its own document.
+    if (slot.verifying) return
+    slot.stalled = true
     slot.forced = true
     clearTimeout(slot.stallTimer)
     slot.stallTimer = undefined
     slot.stallStartedAt = undefined
-    // A handoff already under way is left behind: it may never finish.
-    slot.verified = false
-    slot.verifying = false
     this.emitStatus()
     this.maybeAdvance(slot)
   }
