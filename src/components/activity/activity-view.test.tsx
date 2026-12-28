@@ -99,6 +99,14 @@ const region = (container: HTMLElement) =>
   container.querySelector<HTMLElement>('[aria-label="Agent activity"]')
 const row = (container: HTMLElement, key: string) =>
   container.querySelector<HTMLButtonElement>(`[data-activity-row="${key}"]`)
+const control = (container: HTMLElement, label: string) =>
+  container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)
+/** The drawer opened straight onto this work: no list stands between them (CP-02, DR-02). */
+function opensOnto(container: HTMLElement, key: string) {
+  expect(useActivityView.getState().selected).toBe(key)
+  expect(region(container)?.querySelector('[data-activity-row]')).toBeNull()
+  expect(control(container, 'Find work')?.getAttribute('aria-pressed')).toBe('false')
+}
 
 beforeEach(() => {
   originalUrl = window.location.href
@@ -230,7 +238,8 @@ test('the drawer shows the workspace only after its owner reveals the selected s
   try {
     const { container } = await mount([], (_, visible) => shown.push(visible))
     act(() => useActivityView.getState().openView({ select: 'terminal:w/b' }))
-    await waitFor(() => row(container, 'terminal:w/b'))
+    await waitFor(() => requested.length > 0)
+    opensOnto(container, 'terminal:w/b')
     expect(requested).toEqual(['w/b'])
     expect(shown).not.toContain(true)
     await act(async () => complete(true))
@@ -258,7 +267,8 @@ test('a selected terminal keeps its revealed pane when the owner stops listing i
     await waitFor(() => visible.at(-1))
     await act(async () => useActivityView.getState().sync([], 'p', new Set(['terminal'])))
 
-    expect(row(container, 'terminal:p/shell-a')?.getAttribute('aria-pressed')).toBe('true')
+    opensOnto(container, 'terminal:p/shell-a')
+    expect(region(container)?.textContent).toContain('Shell')
     expect(visible.at(-1)).toBe(true)
     expect(reveal).toHaveBeenCalledTimes(1)
   } finally {
@@ -405,7 +415,7 @@ test('compact Open work and double-click reveal the same running thread in the d
   await act(async () => open.click())
   expect(router.state.location.pathname).toBe('/')
   expect(region(container)).not.toBeNull()
-  expect(row(container, 'thread:a')?.getAttribute('aria-pressed')).toBe('true')
+  opensOnto(container, 'thread:a')
 
   await act(async () => useActivityView.getState().close())
   const again = await disclosure()
@@ -415,8 +425,37 @@ test('compact Open work and double-click reveal the same running thread in the d
     entry.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })),
   )
   expect(router.state.location.pathname).toBe('/')
-  expect(row(container, 'thread:a')?.getAttribute('aria-pressed')).toBe('true')
+  opensOnto(container, 'thread:a')
   expect(calls.filter((call) => call.method !== 'GET')).toEqual([])
+})
+
+test('the work finder shows when asked for and closes with Done, keeping the selection', async () => {
+  const { container } = await mount([thread('a'), thread('b')])
+  act(() => useActivityView.getState().openView({ origin: null }))
+  // With nothing selected the finder is the drawer, and cannot be hidden.
+  const b = await waitFor(() => row(container, 'thread:b'))
+  expect(control(container, 'Hide work finder')?.disabled).toBe(true)
+  expect(control(container, 'This project')?.getAttribute('aria-pressed')).toBe('true')
+  await act(async () => b.click())
+  // Choosing keeps the finder open until Done.
+  expect(row(container, 'thread:b')?.getAttribute('aria-pressed')).toBe('true')
+  await act(async () => control(container, 'Close work finder')!.click())
+  opensOnto(container, 'thread:b')
+  expect(control(container, 'This project')).toBeNull()
+  expect(control(container, 'What this view cannot see')).toBeNull()
+  await act(async () => control(container, 'Find work')!.click())
+  expect(row(container, 'thread:b')?.getAttribute('aria-pressed')).toBe('true')
+  expect(control(container, 'Hide work finder')?.getAttribute('aria-pressed')).toBe('true')
+})
+
+test('the full workspace reserves no room for the composer; the drawer does', async () => {
+  const { container } = await mount([thread('a')])
+  act(() => useActivityView.getState().openView({ select: 'thread:a' }))
+  await waitFor(() => region(container))
+  expect(region(container)?.style.bottom).toMatch(/px$/)
+  await act(async () => control(container, 'Expand to full workspace')!.click())
+  expect(region(container)?.dataset.activityPlacement).toBe('full')
+  expect(region(container)?.style.bottom).toBe('var(--sheet-inset)')
 })
 
 test('closing after Show all returns focus to the preview’s Show all', async () => {
@@ -553,8 +592,7 @@ test('the compact preview counts work; its header opens the drawer on that run',
     b.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
   })
   await waitFor(() => region(container))
-  expect(useActivityView.getState().selected).toBe('thread:b')
-  expect(row(container, 'thread:b')?.getAttribute('aria-pressed')).toBe('true')
+  opensOnto(container, 'thread:b')
   expect(router.state.location.pathname).toBe('/')
 })
 

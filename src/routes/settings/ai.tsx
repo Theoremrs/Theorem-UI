@@ -62,6 +62,7 @@ function ModelsSections() {
   const starred = usePickedModels((s) => s.starred)
   const toggleStar = usePickedModels((s) => s.toggleStar)
   const selected = usePickedModels((s) => s.selected)
+  const select = usePickedModels((s) => s.select)
 
   return (
     <>
@@ -89,7 +90,7 @@ function ModelsSections() {
         ) : isPending ? (
           <p className="px-1 text-sm text-ink-muted">Loading models...</p>
         ) : (
-          <ModelsTable models={catalog} starred={starred} onToggleStar={toggleStar} selected={selected} />
+          <ModelsTable models={catalog} starred={starred} onToggleStar={toggleStar} selected={selected} onSelect={select} />
         )}
       </SettingsSection>
     </>

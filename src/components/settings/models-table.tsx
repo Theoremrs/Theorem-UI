@@ -366,6 +366,7 @@ export function ModelsTable({
   starred,
   onToggleStar,
   selected,
+  onSelect,
 }: {
   models: readonly ModelOption[]
   /** Model refs. */
@@ -373,6 +374,7 @@ export function ModelsTable({
   onToggleStar: (ref: string) => void
   /** The picked model ref, marked "In use". */
   selected: string | undefined
+  onSelect?: (ref: string | undefined) => void
 }): React.JSX.Element {
   const [columnFilters, setColumnFilters] = React.useState<
     Array<ExtendedColumnFilter>
@@ -583,6 +585,7 @@ export function ModelsTable({
         model={inspectedModel}
         starred={inspectedModel?.starred ?? false}
         inUse={inspectedModel?.inUse ?? false}
+        onSelect={onSelect}
         onClose={() => setInspected(undefined)}
         returnFocusTo={detailsTrigger}
       />

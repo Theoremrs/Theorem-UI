@@ -216,7 +216,10 @@ export function SearchDialog() {
       open={query !== null}
       onOpenChange={(open) => !open && setQuery(null)}
     >
-      <DialogContent className="gap-3 p-3 sm:max-w-xl">
+      <DialogContent
+        data-cdf-surface="search"
+        className="gap-3 p-3 sm:max-w-xl"
+      >
         <DialogTitle className="px-1 text-sm font-medium">Search</DialogTitle>
         {query !== null && <SearchBody query={query} />}
       </DialogContent>

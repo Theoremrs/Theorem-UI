@@ -1,0 +1,570 @@
+/* The canvas drawn as a TouchDesigner network (and, for its typed sockets and the
+   settings rows inside a node, as ComfyUI). What is taken from there:
+
+   - a flat neutral ground ruled with a line grid, minor and major (the ruling itself
+     is a CAD viewport's, after CADrs: see the ground below);
+   - nodes as tiles whose connectors wear the colour of what they carry (pictures
+     violet, sound green, text pink, shapes blue), with small flags on them. A tile
+     has one border and a moderate corner; a transformer writes its kind and its
+     name inside it, and what a person put on the canvas has its name underneath;
+   - connectors as tabs centred on the left and right edges, joined by thin curved
+     wires that move while the node they feed is working;
+   - a box around what is selected, in TouchDesigner's green, and its orange for
+     what is happening now.
+
+   Everything is scoped to `.patch-network`. The app's own colour tokens are
+   re-pointed inside that scope, so the controls a node already uses pick the look
+   up without each one being restyled. Both colour modes are given: a network is
+   dark, and a person who chose the light mode still gets one they can read.
+
+   The ground's own colours (--td-ground and its two rulings) are in styles.css, with
+   the shell's rules for a sheet that is this ground: the sheet takes them before this
+   file has loaded. */
+
+.patch-network {
+  --td-tile: #ececef;
+  --td-well: #fbfbfc;
+  --td-line: #a9abb3;
+  --td-ink: #1b1c1f;
+  --td-ink-muted: #51545b;
+  --td-ink-faint: #767982;
+  --td-select: #4c7a00;
+  --td-accent: #b46300;
+  --td-value: #1a5b93;
+  --td-wire: #6d7078;
+  --td-fam-l: 0.52;
+  --td-fam-c: 0.15;
+
+  --td-fam-text: oklch(var(--td-fam-l) var(--td-fam-c) 350);
+  --td-fam-picture: oklch(var(--td-fam-l) var(--td-fam-c) 295);
+  --td-fam-sound: oklch(var(--td-fam-l) var(--td-fam-c) 150);
+  --td-fam-shape: oklch(var(--td-fam-l) var(--td-fam-c) 245);
+  --td-fam-data: oklch(var(--td-fam-l) var(--td-fam-c) 80);
+  --td-fam-any: oklch(var(--td-fam-l) 0.012 260);
+  --fam: var(--td-fam-any);
+
+  /* The app's tokens, as this surface reads them: the palette's own names, which
+     hand-written rules read, and the names utilities read, which are resolved at the
+     root and so have to be given again here. */
+  --focus: var(--td-select);
+  --line-focus: var(--td-select);
+  --line-separator: var(--td-line);
+  --line-control: var(--td-line);
+  --surface-raised: var(--td-tile);
+  --surface-hover: color-mix(in oklab, var(--td-ink) 9%, var(--td-tile));
+  --surface-selected: color-mix(in oklab, var(--td-select) 24%, var(--td-tile));
+  --ink: var(--td-ink);
+  --ink-muted: var(--td-ink-muted);
+  --ink-faint: var(--td-ink-faint);
+  --color-raised: var(--td-tile);
+  --color-sheet: var(--td-well);
+  --color-artifact: var(--td-well);
+  --color-separator: var(--td-line);
+  --color-control: var(--td-line);
+  --color-ink: var(--td-ink);
+  --color-ink-muted: var(--td-ink-muted);
+  --color-ink-faint: var(--td-ink-faint);
+  --color-focus: var(--td-select);
+  --color-primary: var(--td-accent);
+  --color-hover: color-mix(in oklab, var(--td-ink) 9%, var(--td-tile));
+  --color-selected: color-mix(in oklab, var(--td-select) 24%, var(--td-tile));
+  /* A tile's corner, and the corner of a control on it. A control is never rounder
+     than the tile it sits on. */
+  --td-radius: 8px;
+  --td-radius-control: 6px;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --radius-xl: 8px;
+}
+
+/* Chrome laid over the canvas, such as its view menu, wears the app's colours rather
+   than the network's. The palette's tokens are read at the root, before the scope
+   above re-points them, and handed back to what is marked .td-chrome. */
+:root {
+  --shell-surface-raised: var(--surface-raised);
+  --shell-surface-hover: var(--surface-hover);
+  --shell-surface-selected: var(--surface-selected);
+  --shell-line-separator: var(--line-separator);
+  --shell-ink: var(--ink);
+  --shell-ink-muted: var(--ink-muted);
+  --shell-focus: var(--focus);
+}
+.patch-network .td-chrome {
+  --surface-raised: var(--shell-surface-raised);
+  --surface-hover: var(--shell-surface-hover);
+  --surface-selected: var(--shell-surface-selected);
+  --line-separator: var(--shell-line-separator);
+  --ink: var(--shell-ink);
+  --ink-muted: var(--shell-ink-muted);
+  --focus: var(--shell-focus);
+  --line-focus: var(--shell-focus);
+  --color-raised: var(--shell-surface-raised);
+  --color-hover: var(--shell-surface-hover);
+  --color-selected: var(--shell-surface-selected);
+  --color-separator: var(--shell-line-separator);
+  --color-ink: var(--shell-ink);
+  --color-ink-muted: var(--shell-ink-muted);
+  --color-focus: var(--shell-focus);
+}
+
+.dark .patch-network {
+  --td-tile: #2a2c32;
+  --td-well: #16171b;
+  --td-line: #474a53;
+  --td-ink: #d9dbdf;
+  --td-ink-muted: #9da0a8;
+  --td-ink-faint: #6f727b;
+  --td-select: #a6d22c;
+  --td-accent: #e89b35;
+  --td-value: #8ec1ea;
+  --td-wire: #8d9099;
+  --td-fam-l: 0.74;
+  --td-fam-c: 0.12;
+}
+
+.patch-network [data-family='text'] {
+  --fam: var(--td-fam-text);
+}
+.patch-network [data-family='picture'] {
+  --fam: var(--td-fam-picture);
+}
+.patch-network [data-family='sound'] {
+  --fam: var(--td-fam-sound);
+}
+.patch-network [data-family='shape'] {
+  --fam: var(--td-fam-shape);
+}
+.patch-network [data-family='data'] {
+  --fam: var(--td-fam-data);
+}
+.patch-network [data-family='any'] {
+  --fam: var(--td-fam-any);
+}
+
+/* The ruled ground (ground-grid.tsx), a CAD viewport's: a hairline on every step, a
+   heavier one on every tenth, and the two axes through the canvas's origin in their
+   colours. In the shell it is one layer under the whole sheet, so the canvas over it
+   is clear; on its own it fills the canvas and paints the ground itself. The heavy
+   ruling is listed first so it lies over the fine one. */
+.ground-grid {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, var(--td-grid-major) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--td-grid-major) 1px, transparent 1px),
+    linear-gradient(to right, var(--td-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--td-grid) 1px, transparent 1px);
+  background-size:
+    var(--ground-major) var(--ground-major),
+    var(--ground-major) var(--ground-major),
+    var(--ground-minor) var(--ground-minor),
+    var(--ground-minor) var(--ground-minor);
+  background-position: var(--ground-x) var(--ground-y);
+}
+.ground-grid::before,
+.ground-grid::after {
+  position: absolute;
+  content: '';
+}
+/* X runs across where the canvas's y is 0; Y runs down where its x is 0. */
+.ground-grid::before {
+  inset-inline: 0;
+  top: var(--ground-y);
+  height: 1px;
+  background: var(--td-axis-x);
+}
+.ground-grid::after {
+  inset-block: 0;
+  left: var(--ground-x);
+  width: 1px;
+  background: var(--td-axis-y);
+}
+.ground-grid:not([data-shared]) {
+  z-index: -1;
+  background-color: var(--td-ground);
+}
+/* Whatever stands on the ground with no tile around it (model-layer.tsx). */
+.ground-models {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.ground-models:not([data-shared]) {
+  z-index: -1;
+}
+
+/* A tilted canvas (lib/patch/world). The WebGL ruling (world-grid.tsx) draws the lines,
+   so the CSS ruling keeps only the ground's colour. React Flow's renderer box, which
+   holds the pane, the tiles, their connectors and the wires, is drawn through the
+   world camera as one plane; the panels and controls beside it stay on the screen. The
+   models' surface lies over the tiles and under the panels. */
+.ground-grid[data-tilted] {
+  background-image: none;
+}
+.ground-grid[data-tilted]::before,
+.ground-grid[data-tilted]::after {
+  display: none;
+}
+.patch-network[data-world='tilted'] .react-flow__renderer {
+  transform: var(--world-matrix);
+  transform-origin: 0 0;
+}
+.ground-models[data-tilted] {
+  z-index: 4;
+}
+
+.patch-network .react-flow {
+  --xy-background-color: transparent;
+  --xy-edge-stroke: var(--td-wire);
+  --xy-edge-stroke-selected: var(--td-select);
+  --xy-connectionline-stroke: var(--td-select);
+  --xy-selection-background-color: color-mix(
+    in srgb,
+    var(--td-select) 8%,
+    transparent
+  );
+  --xy-selection-border: 1px solid var(--td-select);
+  --xy-controls-button-background-color: var(--td-tile);
+  --xy-controls-button-background-color-hover: var(--color-hover);
+  --xy-controls-button-color: var(--td-ink-muted);
+  --xy-controls-button-color-hover: var(--td-ink);
+  --xy-controls-button-border-color: var(--td-line);
+  --xy-controls-box-shadow: none;
+}
+.patch-network .react-flow__controls {
+  overflow: hidden;
+  border: 1px solid var(--td-line);
+  border-radius: var(--td-radius-control);
+}
+
+/* ---- A tile -------------------------------------------------------------- */
+
+/* One border, at rest and selected: nothing is drawn over or under it. */
+.patch-network .td-tile {
+  position: relative;
+  border: 1px solid var(--td-line);
+  border-radius: var(--td-radius);
+  background: var(--td-tile);
+  color: var(--td-ink);
+}
+/* A transformer is as wide as its name needs, between a preferred width and a
+   limit. Its settings take the width the body sets and never widen it. */
+.patch-network .td-tile[data-face='transformer'] {
+  width: max-content;
+  min-width: 256px;
+  max-width: 352px;
+}
+.patch-network .td-tile[data-face='transformer'] > .td-part {
+  contain: inline-size;
+}
+/* What a transformer made is shown as an output is: on the darkest ground there is. */
+.patch-network .td-tile.td-view {
+  background: var(--td-well);
+}
+/* TouchDesigner boxes what is selected rather than recolouring it. */
+.patch-network .td-tile[data-selected] {
+  outline: 1.5px solid var(--td-select);
+  outline-offset: 3px;
+}
+/* A transformer that is skipped is still there, and says so: its flag is lit, its tile is
+   drawn back and the word is beside its name. */
+.patch-network .td-tile[data-off] {
+  border-style: dashed;
+}
+.patch-network .td-tile[data-off] .td-title,
+.patch-network .td-tile[data-off] .td-part {
+  opacity: 0.45;
+}
+
+/* A 3D model has no tile: it stands on the ground (model-stand.tsx). Its square is
+   drawn only when that helps: faintly under the pointer, and boxed when selected, as a
+   CAD view boxes what is picked. */
+.patch-network .td-bare {
+  position: relative;
+  color: var(--td-ink);
+}
+.patch-network .td-stand {
+  position: relative;
+  aspect-ratio: 1;
+}
+.patch-network .td-bare:hover .td-stand {
+  outline: 1px dashed color-mix(in oklab, var(--td-ink-faint) 70%, transparent);
+  outline-offset: -1px;
+}
+.patch-network .td-bare[data-selected] .td-stand {
+  outline: 1.5px solid var(--td-select);
+  outline-offset: 3px;
+}
+.patch-network .td-stand-note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  color: var(--td-ink-faint);
+  font: 500 10.5px / 14px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+/* Settings opened under a model are a tile of their own. */
+.patch-network .td-bare > .td-part {
+  border: 1px solid var(--td-line);
+  border-radius: var(--td-radius);
+  background: var(--td-tile);
+}
+
+/* A transformer's body: one block of text (what it is, and under that which one),
+   its flags, then Run. The text is centred in the body's height; the padding keeps
+   Run clear of the socket on the edge beside it. */
+.patch-network .td-body {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 64px;
+  padding-inline: 16px;
+}
+/* The light keeps a gutter of its own, so the title and the name under it start on
+   one edge. */
+.patch-network .td-text {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
+  align-items: center;
+  row-gap: 3px;
+}
+.patch-network .td-text > [data-mark] {
+  grid-area: 1 / 1;
+  margin-inline-end: 7px;
+}
+.patch-network .td-text > .td-title,
+.patch-network .td-text > .td-under {
+  grid-column: 2;
+}
+/* Whatever a tile holds under its body is ruled off from it. */
+.patch-network .td-part {
+  border-top: 1px solid var(--td-line);
+}
+.patch-network .td-title {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.patch-network .td-flags {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+}
+
+/* A flag: a small square on the tile that is either on or off. */
+.patch-network .td-flag {
+  display: flex;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
+  color: var(--td-ink-faint);
+}
+.patch-network .td-flag:hover {
+  background: var(--color-hover);
+  color: var(--td-ink);
+}
+.patch-network .td-flag:focus-visible,
+.patch-network .td-run:focus-visible {
+  outline: 1.5px solid var(--td-select);
+  outline-offset: 1px;
+}
+.patch-network .td-flag[aria-pressed='true'],
+.patch-network .td-flag[aria-expanded='true'] {
+  background: var(--td-accent);
+  color: var(--td-well);
+}
+/* A flag that is off stays out of the way until the pointer is on the tile. */
+.patch-network
+  .td-flag.td-quiet:not([aria-pressed='true']):not([aria-expanded='true']) {
+  display: none;
+}
+.patch-network .group\/node:hover .td-flag.td-quiet,
+.patch-network .td-flag.td-quiet:focus-visible {
+  display: flex;
+}
+/* In a transformer's body a quiet flag keeps its place, so the body does not change
+   width under the pointer; it is only not drawn. Where nothing hovers it is drawn. */
+.patch-network
+  .td-body
+  .td-flag.td-quiet:not([aria-pressed='true']):not([aria-expanded='true']) {
+  display: flex;
+  opacity: 0;
+}
+.patch-network .group\/node:hover .td-body .td-flag.td-quiet,
+.patch-network .td-body .td-flag.td-quiet:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .patch-network .td-body .td-flag.td-quiet {
+    opacity: 1 !important;
+  }
+}
+
+/* Run is a secondary control: an outline at rest, the accent while it works. */
+.patch-network .td-run {
+  display: inline-flex;
+  height: 32px;
+  min-width: 48px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 12px;
+  border: 1px solid var(--td-line);
+  border-radius: var(--td-radius-control);
+  background: transparent;
+  color: var(--td-ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  /* The label's own box is its capitals, so it sits at the true centre. */
+  text-box: trim-both cap alphabetic;
+}
+.patch-network .td-run:hover {
+  border-color: var(--td-accent);
+  color: var(--td-accent);
+}
+.patch-network .td-run[data-running] {
+  border-color: var(--td-accent);
+  background: var(--td-accent);
+  color: var(--td-well);
+}
+
+/* A node's name, and beside it what the node is doing when that is not simply
+   "done". Under the tile for what a person put on the canvas; in the body's text
+   for a transformer. */
+.patch-network .td-under {
+  position: absolute;
+  top: 100%;
+  inset-inline: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 4px;
+  font: 500 10.5px / 14px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.patch-network .td-under[data-inside] {
+  position: static;
+  margin-top: 0;
+}
+.patch-network .td-name {
+  min-width: 0;
+  overflow: hidden;
+  color: color-mix(in oklab, var(--fam) 70%, var(--td-ink));
+  text-align: start;
+  text-overflow: ellipsis;
+  cursor: text;
+}
+.patch-network .td-name:focus-visible {
+  outline: 1.5px solid var(--td-select);
+  outline-offset: 1px;
+}
+.patch-network .td-name-field {
+  min-width: 0;
+  flex: 1;
+  padding-inline: 3px;
+  border: 1px solid var(--td-select);
+  border-radius: var(--radius-sm);
+  background: var(--td-well);
+  color: var(--td-ink);
+  font: inherit;
+  outline: none;
+}
+.patch-network .td-state {
+  flex-shrink: 0;
+  color: var(--td-ink-faint);
+}
+.patch-network .td-state[data-mark='running'],
+.patch-network .td-state[data-mark='skipped'] {
+  color: var(--td-accent);
+}
+.patch-network .td-state[data-mark='failed'] {
+  color: var(--color-destructive, #d9534f);
+}
+
+/* The light beside a title. Square, as an indicator on a panel is. */
+.patch-network .td-light {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+}
+
+/* ---- Connectors and wires ------------------------------------------------ */
+
+.patch-network .react-flow__handle.td-socket {
+  width: 7px;
+  height: 12px;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--td-ground);
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--fam) 80%, var(--td-ink-muted));
+}
+/* The tab is small; what takes the pointer is a full target around it. */
+.patch-network .react-flow__handle.td-socket::after {
+  position: absolute;
+  inset: -7px -9.5px;
+  content: '';
+}
+.patch-network .react-flow__handle.td-socket:hover,
+.patch-network .react-flow__handle.td-socket.connectingto,
+.patch-network .react-flow__handle.td-socket.valid {
+  background: var(--td-select);
+}
+
+@keyframes td-wire-flow {
+  to {
+    stroke-dashoffset: -22;
+  }
+}
+/* A wire into a node that is working carries something, and is drawn carrying it. */
+.patch-network .td-wire-live {
+  stroke-dasharray: 7 4;
+  animation: td-wire-flow 0.7s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .patch-network .td-wire-live {
+    animation: none;
+  }
+}
+
+/* ---- Settings rows -------------------------------------------------------- */
+
+/* A value a person types is read as a value: figures that line up, in the blue a
+   TouchDesigner readout is. */
+.patch-network .td-value {
+  color: var(--td-value);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+
+/* ---- The list of nodes to add -------------------------------------------- */
+
+.patch-network .td-swatch {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 2px;
+  background: var(--fam);
+}

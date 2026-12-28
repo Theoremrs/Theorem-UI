@@ -6,11 +6,31 @@ import {
 } from '@/components/coss/toast'
 import type { EdgeVerdict } from '@/lib/program/api'
 
+function humanShapeLabel(shape: string | undefined): string {
+  if (!shape) return 'This output'
+  const cleaned = shape
+    .replace(/^theorem\./i, '')
+    .replace(/\.v\d+$/i, '')
+    .replace(/[._-]+/g, ' ')
+    .trim()
+  if (!cleaned) return shape
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1)
+}
+
 /** Names the column and both shapes when Theorem did. */
 export function describeMismatch(verdict: EdgeVerdict) {
-  const { mismatch } = verdict
-  if (!mismatch) return 'Theorem refused this connection.'
-  const shapes = `${mismatch.producer_shape} cannot feed ${mismatch.consumer_shape}`
+  const mismatch = verdict.mismatch as
+    | (EdgeVerdict['mismatch'] & {
+        shape_mismatch?: { producer?: string; consumer?: string }
+      })
+    | undefined
+  if (!mismatch) return 'These ports are not compatible.'
+  const producer = mismatch.producer_shape ?? mismatch.shape_mismatch?.producer
+  const consumer = mismatch.consumer_shape ?? mismatch.shape_mismatch?.consumer
+  const shapes =
+    producer || consumer
+      ? `${humanShapeLabel(producer)} cannot connect to ${humanShapeLabel(consumer)}`
+      : 'These ports are not compatible'
   const detail = [mismatch.producer_detail, mismatch.consumer_detail]
     .filter((part, index, all) => part && all.indexOf(part) === index)
     .join('; ')

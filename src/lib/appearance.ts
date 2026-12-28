@@ -36,6 +36,7 @@ import {
   importCdfProfilePayload,
   resetProfileOverride,
   resolveCdfProfile,
+  withCoarseDensityReceipt,
 } from './cdf/profiles'
 import type {
   CdfEnvironmentCapabilities,
@@ -723,15 +724,19 @@ const DEFAULT_ROLE_RADII_PX: Readonly<Record<CornerRoleKey, number>> = {
 const flatMaterials = Object.fromEntries(
   SURFACE_ROLES.map((role) => [role, 'flat']),
 ) as Record<SurfaceRole, Material>
-
+// The side panel and the composer are one liquid glass in every preset, the
+// glass chosen to sit over the node canvas and the 3D ground (owner, 2026-12-12).
 const presetDefaults = {
-  calm: { materials: flatMaterials, life: false },
+  calm: {
+    materials: { ...flatMaterials, navigation: 'liquid', composer: 'liquid' },
+    life: false,
+  },
   expressive: {
     materials: {
       ...flatMaterials,
       canvas: 'paper',
-      navigation: 'glass',
-      composer: 'glass',
+      navigation: 'liquid',
+      composer: 'liquid',
       'user-message': 'paper',
     },
     life: true,
@@ -919,21 +924,31 @@ function patchToCdfValues(
   }
 }
 
+export type ResolveAppearanceOptions = {
+  environment?: CdfEnvironmentCapabilities
+  coarsePointer?: boolean
+  safeMode?: boolean
+  workspaceId?: string
+  surfaceFamily?: string
+  surfaceFamilyLabel?: string
+  instanceId?: string
+  profileIdOverride?: string
+  workspaceOverrides?: CdfProfileValues
+  instanceOverrides?: CdfProfileValues
+}
+
 export function resolveAppearance(
   { preset, overrides }: AppearanceSelection,
   customProfiles?: Readonly<Record<string, CdfProfileRecord>>,
-  options?: {
-    environment?: CdfEnvironmentCapabilities
-    safeMode?: boolean
-    workspaceId?: string
-    surfaceFamily?: string
-    surfaceFamilyLabel?: string
-    instanceId?: string
-    profileIdOverride?: string
-    workspaceOverrides?: CdfProfileValues
-    instanceOverrides?: CdfProfileValues
-  },
+  optionsOrCoarse?: ResolveAppearanceOptions | boolean,
 ) {
+  const options: ResolveAppearanceOptions | undefined =
+    typeof optionsOrCoarse === 'boolean'
+      ? { coarsePointer: optionsOrCoarse }
+      : optionsOrCoarse
+  const coarsePointer = Boolean(
+    options?.coarsePointer ?? options?.environment?.coarsePointer,
+  )
   const safeMode = Boolean(options?.safeMode)
   const defaults = presetDefaults[preset]
 
@@ -970,9 +985,13 @@ export function resolveAppearance(
     : (options?.profileIdOverride ?? effective.cdfProfileId ?? defaultProfileId)
   const registry = safeMode
     ? BUILTIN_CDF_PROFILES
-    : { ...BUILTIN_CDF_PROFILES, ...customProfiles }
-  const activeProfileId =
-    requestedProfileId in registry ? requestedProfileId : defaultProfileId
+    : { ...customProfiles, ...BUILTIN_CDF_PROFILES }
+  const activeProfileId = Object.hasOwn(registry, requestedProfileId)
+    ? requestedProfileId
+    : defaultProfileId
+  const selected =
+    !safeMode &&
+    (options?.profileIdOverride ?? effective.cdfProfileId) === activeProfileId
 
   const resolvedPalette =
     safeMode && effective.palette === 'custom'
@@ -987,33 +1006,50 @@ export function resolveAppearance(
   const customLightField = effective.backgroundField?.light
   const customDarkField = effective.backgroundField?.dark
 
-  const cdfProfile: ResolvedCdfProfile = resolveCdfProfile({
-    profileId: activeProfileId,
-    registry,
-    environment: options?.environment,
-    workspaceOverrides: options?.workspaceOverrides,
-    instanceOverrides: options?.instanceOverrides,
-    personalPreferences: patchToCdfValues({
-      ...globalPatch,
-      palette:
-        safeMode && globalPatch.palette === 'custom'
-          ? 'github-sharp'
-          : (globalPatch.palette ?? 'github-sharp'),
-      density: globalPatch.density ?? 'comfortable',
-      motion: globalPatch.motionPolicy?.mode ?? globalPatch.motion ?? 'system',
+  const cdfProfile: ResolvedCdfProfile = withCoarseDensityReceipt(
+    resolveCdfProfile({
+      profileId: activeProfileId,
+      registry,
+      environment: options?.environment
+        ? { ...options.environment, coarsePointer: false }
+        : undefined,
+      workspaceOverrides: options?.workspaceOverrides,
+      instanceOverrides: options?.instanceOverrides,
+      personalPreferences: patchToCdfValues({
+        ...globalPatch,
+        palette:
+          safeMode && globalPatch.palette === 'custom'
+            ? 'github-sharp'
+            : selected
+              ? globalPatch.palette
+              : (globalPatch.palette ?? 'github-sharp'),
+        density: selected
+          ? globalPatch.density
+          : (globalPatch.density ?? 'comfortable'),
+        motion: selected
+          ? (globalPatch.motionPolicy?.mode ?? globalPatch.motion)
+          : (globalPatch.motionPolicy?.mode ?? globalPatch.motion ?? 'system'),
+      }),
+      personalWorkspacePreferences: patchToCdfValues(wsScope),
+      personalSurfaceFamilyPreferences: patchToCdfValues(familyScope),
+      personalSurfaceFamilyLabel: options?.surfaceFamilyLabel,
+      personalInstancePreferences: patchToCdfValues(instScope),
     }),
-    personalWorkspacePreferences: patchToCdfValues(wsScope),
-    personalSurfaceFamilyPreferences: patchToCdfValues(familyScope),
-    personalSurfaceFamilyLabel: options?.surfaceFamilyLabel,
-    personalInstancePreferences: patchToCdfValues(instScope),
-  })
+    coarsePointer,
+  )
 
-  const rawMaterials: Record<SurfaceRole, Material> = {
-    ...defaults.materials,
-    ...effective.materials,
-    'assistant-reading': 'flat' as const,
-    chart: effective.materials?.chart ?? ('glass' as const),
-  }
+  const rawMaterials: Record<SurfaceRole, Material> = selected
+    ? {
+        ...cdfProfile.materials,
+        ...effective.materials,
+        'assistant-reading': 'flat' as const,
+      }
+    : {
+        ...defaults.materials,
+        ...effective.materials,
+        'assistant-reading': 'flat' as const,
+        chart: effective.materials?.chart ?? ('glass' as const),
+      }
 
   // Reflect environment-adapted materials when forced-colors or reduced-transparency intervened.
   const effectiveMaterials: Record<SurfaceRole, Material> = { ...rawMaterials }
@@ -1169,7 +1205,7 @@ export function resolveAppearance(
 
   return {
     preset,
-    palette: resolvedPalette,
+    palette: selected && !effective.palette ? cdfProfile.palette : resolvedPalette,
     customPalette,
     font: effective.font,
     density: cdfProfile.density,
@@ -1213,9 +1249,7 @@ export function resolveAppearance(
     life: defaults.life,
     cdfProfileId: cdfProfile.profileId,
     cdfProfileRevision: cdfProfile.profileRevision,
-    cdfProfileSelected:
-      (options?.profileIdOverride ?? effective.cdfProfileId) ===
-      activeProfileId,
+    cdfProfileSelected: selected,
     cdfProfile,
     scopeContext: {
       workspaceId: options?.workspaceId,
@@ -1298,12 +1332,18 @@ function completeCustomPalette(palette: {
 
 export type ResolvedAppearance = ReturnType<typeof resolveAppearance>
 
-function storedState(storage: Pick<Storage, 'getItem'>, key: string): unknown {
+function readStorageEnvelope(storage: Pick<Storage, 'getItem'>, key: string) {
   try {
-    return JSON.parse(storage.getItem(key) ?? 'null')?.state
+    return JSON.parse(storage.getItem(key) ?? 'null') as {
+      state?: unknown
+    } | null
   } catch {
     return undefined
   }
+}
+
+function storedState(storage: Pick<Storage, 'getItem'>, key: string): unknown {
+  return readStorageEnvelope(storage, key)?.state
 }
 
 export function migrateLegacyAppearance(
@@ -1396,6 +1436,51 @@ function isUrlSafeModeRequested(): boolean {
   } catch {
     return false
   }
+}
+
+export function readSavedAppearance(storage?: Pick<Storage, 'getItem'>) {
+  const customProfiles: Record<string, CdfProfileRecord> = {}
+  const profileImports: ProfileImportReceipt[] = []
+  let selection = DEFAULT_APPEARANCE
+  try {
+    if (!storage) return { selection, customProfiles, profileImports }
+    const envelope = z
+      .object({
+        version: z.literal(APPEARANCE_VERSION),
+        state: z.unknown(),
+      })
+      .safeParse(readStorageEnvelope(storage, APPEARANCE_STORAGE_KEY))
+    const stored = envelope.data?.state
+    const saved = z.object(appearanceSelectionSchema.shape).safeParse(stored)
+    selection = saved.success ? saved.data : migrateLegacyAppearance(storage)
+    const imports = z
+      .object({
+        profileImports: z.array(
+          z.object({
+            originalPayloadJson: z.string(),
+            importedAtIso: z.iso.datetime(),
+          }),
+        ),
+      })
+      .safeParse(stored)
+    if (imports.success) {
+      for (const entry of imports.data.profileImports) {
+        const { profile, receipt } = importCdfProfilePayload(
+          entry.originalPayloadJson,
+          {
+            ...customProfiles,
+            ...BUILTIN_CDF_PROFILES,
+          },
+        )
+        if (!profile) continue
+        customProfiles[profile.id] = profile
+        profileImports.push({ ...receipt, importedAtIso: entry.importedAtIso })
+      }
+    }
+  } catch {
+    // Storage can be unavailable during SSR or blocked by browser policy.
+  }
+  return { selection, customProfiles, profileImports }
 }
 
 function flattenLeafKeys(
@@ -1549,6 +1634,7 @@ export function listPersonalChanges(
 }
 
 export interface AppearanceState extends AppearanceSelection {
+  coarsePointer: boolean
   appearance: ResolvedAppearance
   /** Active mounted workspace identity (e.g. `project:<id>`), passed into root `resolveAppearance`. */
   activeWorkspaceId: string
@@ -1556,11 +1642,14 @@ export interface AppearanceState extends AppearanceSelection {
   committedSelection: AppearanceSelection
   committedCustomProfiles: Record<string, CdfProfileRecord>
   customProfiles: Record<string, CdfProfileRecord>
+  profileImports: ProfileImportReceipt[]
   activeRevisionId: string
   revisionHistory: AppearanceRevisionRecord[]
   lastKnownGood: AppearanceRevisionRecord | null
-  /** Volatile preview transaction — NEVER persisted to localStorage (C13-04, V08). */
+  /** Volatile live preview transaction — NEVER persisted to localStorage (C13-04, V08). */
   previewTransaction: PreviewTransaction | null
+  /** Scoped Settings preview draft — leaves root `appearance` untouched until committed. */
+  previewSelection: AppearanceSelection | null
   /** Legacy compatibility field (`non-null` while previewing). */
   previewBackup: AppearanceSelection | null
   lastImportReceipt: ProfileImportReceipt | null
@@ -1573,6 +1662,7 @@ export interface AppearanceState extends AppearanceSelection {
    */
   committedThemeMode: AppearanceMode | null
   storageError: string | null
+  saveError: string | null
   safeMode: boolean
   agentProposals: AgentAppearanceProposal[]
   environment: CdfEnvironmentCapabilities
@@ -1583,7 +1673,7 @@ export interface AppearanceState extends AppearanceSelection {
   setOverrides: (
     overrides: AppearanceOverrides,
     scope?: AppearanceScopeTarget,
-  ) => void
+  ) => boolean
   setTypographyParent: (
     parent: 'main' | 'human' | 'code',
     family: string,
@@ -1601,7 +1691,9 @@ export interface AppearanceState extends AppearanceSelection {
   ) => void
   resetOverrides: () => void
   factoryReset: () => void
-  loadSelection: (selection: AppearanceSelection) => void
+  loadSelection: (
+    selection: AppearanceSelection,
+  ) => { ok: true } | { ok: false; reason: string }
   rehydrateFromStorage: () => void
 
   beginPreview: (selection?: AppearanceSelection) => void
@@ -1652,6 +1744,7 @@ type PersistedAppearancePayload = {
   preset: AppearancePreset
   overrides: AppearanceOverrides
   customProfiles: Record<string, CdfProfileRecord>
+  profileImports: ProfileImportReceipt[]
   activeRevisionId: string
   revisionHistory: AppearanceRevisionRecord[]
   lastKnownGood: AppearanceRevisionRecord | null
@@ -1660,6 +1753,7 @@ type PersistedAppearancePayload = {
 function readPersistedEnvelope(): {
   selection: AppearanceSelection
   customProfiles: Record<string, CdfProfileRecord>
+  profileImports: ProfileImportReceipt[]
   activeRevisionId?: string
   revisionHistory?: AppearanceRevisionRecord[]
   lastKnownGood?: AppearanceRevisionRecord | null
@@ -1690,9 +1784,12 @@ function readPersistedEnvelope(): {
       !Array.isArray(raw.customProfiles)
         ? (raw.customProfiles as Record<string, CdfProfileRecord>)
         : {}
+    const restored = readSavedAppearance(window.localStorage)
+    const mergedProfiles = { ...restored.customProfiles, ...savedProfiles }
     return {
       selection: parsedSel.data,
-      customProfiles: savedProfiles,
+      customProfiles: mergedProfiles,
+      profileImports: restored.profileImports,
       activeRevisionId:
         typeof raw.activeRevisionId === 'string'
           ? raw.activeRevisionId
@@ -1729,6 +1826,7 @@ function writePersistedEnvelopeOnce(payload: PersistedAppearancePayload): {
           preset: payload.preset,
           overrides: payload.overrides,
           customProfiles: payload.customProfiles,
+          profileImports: payload.profileImports,
           activeRevisionId: payload.activeRevisionId,
           revisionHistory: payload.revisionHistory.slice(-MAX_REVISION_HISTORY),
           lastKnownGood: payload.lastKnownGood,
@@ -1761,6 +1859,7 @@ function initialHydratedState() {
     return {
       selection: persisted.selection,
       customProfiles: persisted.customProfiles,
+      profileImports: persisted.profileImports,
       activeRevisionId: revId,
       revisionHistory:
         persisted.revisionHistory && persisted.revisionHistory.length > 0
@@ -1787,6 +1886,7 @@ function initialHydratedState() {
   return {
     selection: legacy,
     customProfiles: {} as Record<string, CdfProfileRecord>,
+    profileImports: [] as ProfileImportReceipt[],
     activeRevisionId: revId,
     revisionHistory: [rec],
     lastKnownGood: rec,
@@ -1972,6 +2072,7 @@ function computeEffectiveView(params: {
   committedCustomProfiles: Record<string, CdfProfileRecord>
   previewTransaction: PreviewTransaction | null
   environment: CdfEnvironmentCapabilities
+  coarsePointer?: boolean
   safeMode: boolean
   activeWorkspaceId: string
 }) {
@@ -1980,6 +2081,7 @@ function computeEffectiveView(params: {
     committedCustomProfiles,
     previewTransaction,
     environment,
+    coarsePointer,
     safeMode,
     activeWorkspaceId,
   } = params
@@ -2005,6 +2107,7 @@ function computeEffectiveView(params: {
     previewBackup: previewTransaction ? committedSelection : null,
     appearance: resolveAppearance(activeSelection, activeProfiles, {
       environment,
+      coarsePointer: coarsePointer ?? Boolean(environment.coarsePointer),
       safeMode,
       workspaceId: activeWorkspaceId,
     }),
@@ -2035,7 +2138,9 @@ function createAppearanceStore() {
       baseSelection: AppearanceSelection
       candidateSelection: AppearanceSelection
       candidateProfiles: Record<string, CdfProfileRecord>
+      candidateProfileImports?: ProfileImportReceipt[]
       fromPreview: PreviewTransaction | null
+      keepScopedPreviewOnFailure?: boolean
       forceOverwriteConflicts?: boolean
       extraState?: Partial<AppearanceState>
       preservePreResetHistory?: AppearanceRevisionRecord
@@ -2043,6 +2148,26 @@ function createAppearanceStore() {
       const state = get()
       let finalSelection = params.candidateSelection
       let finalProfiles = params.candidateProfiles
+      const finalImports = params.candidateProfileImports ?? state.profileImports
+
+      const candidateResolved = resolveAppearance(
+        finalSelection,
+        finalProfiles,
+        {
+          environment: state.environment,
+          coarsePointer: state.coarsePointer,
+          safeMode: state.safeMode,
+          workspaceId: state.activeWorkspaceId,
+        },
+      )
+      if (
+        candidateResolved.palette === 'custom' &&
+        !candidateResolved.customPalette
+      ) {
+        const msg = 'This profile requires a validated custom palette.'
+        set({ storageError: msg, saveError: msg })
+        return false
+      }
 
       const remote = readPersistedEnvelope()
       if (
@@ -2168,12 +2293,22 @@ function createAppearanceStore() {
         preset: finalSelection.preset,
         overrides: finalSelection.overrides,
         customProfiles: finalProfiles,
+        profileImports: finalImports,
         activeRevisionId: revId,
         revisionHistory: nextHistory,
         lastKnownGood: nextLkg,
       })
 
       if (!writeRes.ok) {
+        const errorMsg =
+          writeRes.errorMessage ?? 'Appearance changes could not be saved.'
+        if (params.keepScopedPreviewOnFailure) {
+          set({
+            storageError: errorMsg,
+            saveError: errorMsg,
+          })
+          return false
+        }
         // Write failed: ZERO retries, retain prior valid `activeRevisionId` and `committedSelection`,
         // stage unsaved candidate into volatile preview so user's visual change is not lost in RAM!
         const fallbackTx: PreviewTransaction =
@@ -2200,15 +2335,15 @@ function createAppearanceStore() {
             compareWithSaved: false,
           }
         set({
-          storageError:
-            writeRes.errorMessage ??
-            'Storage quota exceeded; active revision kept in memory.',
+          storageError: errorMsg,
+          saveError: errorMsg,
           ...params.extraState,
           ...computeEffectiveView({
             committedSelection: state.committedSelection,
             committedCustomProfiles: state.committedCustomProfiles,
             previewTransaction: fallbackTx,
             environment: state.environment,
+            coarsePointer: state.coarsePointer,
             safeMode:
               typeof params.extraState?.safeMode === 'boolean'
                 ? params.extraState.safeMode
@@ -2228,7 +2363,10 @@ function createAppearanceStore() {
         activeRevisionId: revId,
         revisionHistory: nextHistory,
         lastKnownGood: nextLkg,
+        profileImports: finalImports,
+        previewSelection: null,
         storageError: null,
+        saveError: null,
         conflictNotice: null,
         ...params.extraState,
         ...computeEffectiveView({
@@ -2236,6 +2374,7 @@ function createAppearanceStore() {
           committedCustomProfiles: finalProfiles,
           previewTransaction: null,
           environment: state.environment,
+          coarsePointer: state.coarsePointer,
           safeMode: nextSafeMode,
           activeWorkspaceId: state.activeWorkspaceId,
         }),
@@ -2270,8 +2409,14 @@ function createAppearanceStore() {
         selection: AppearanceSelection
         profiles?: Record<string, CdfProfileRecord>
       },
-    ) => {
+    ): boolean => {
       const state = get()
+      if (state.previewSelection) {
+        const res = produce(state.previewSelection, state.customProfiles)
+        if (refuseInvalidSelection(res.selection)) return false
+        set({ previewSelection: res.selection })
+        return true
+      }
       if (state.previewTransaction) {
         // STRICT VOLATILE PREVIEW: zero localStorage writes!
         const tx = state.previewTransaction
@@ -2280,7 +2425,7 @@ function createAppearanceStore() {
           overrides: tx.currentSnapshot.overrides,
         }
         const res = produce(curSel, tx.currentSnapshot.customProfiles)
-        if (refuseInvalidSelection(res.selection)) return
+        if (refuseInvalidSelection(res.selection)) return false
         const nextSnap: PreviewSnapshot = {
           ...tx.currentSnapshot,
           preset: res.selection.preset,
@@ -2300,19 +2445,20 @@ function createAppearanceStore() {
             committedCustomProfiles: state.committedCustomProfiles,
             previewTransaction: nextTx,
             environment: state.environment,
+            coarsePointer: state.coarsePointer,
             safeMode: state.safeMode,
             activeWorkspaceId: state.activeWorkspaceId,
           }),
         )
-        return
+        return true
       }
 
       const res = produce(
         state.committedSelection,
         state.committedCustomProfiles,
       )
-      if (refuseInvalidSelection(res.selection)) return
-      commitDurableSelection({
+      if (refuseInvalidSelection(res.selection)) return false
+      return commitDurableSelection({
         label,
         baseRevisionId: state.activeRevisionId,
         baseSelection: state.committedSelection,
@@ -2323,23 +2469,28 @@ function createAppearanceStore() {
     }
 
     return {
+      coarsePointer: Boolean(initialEnv.coarsePointer),
       activeWorkspaceId: DEFAULT_WORKSPACE_ID,
       ...computeEffectiveView({
         committedSelection: initialBoot.selection,
         committedCustomProfiles: initialBoot.customProfiles,
         previewTransaction: null,
         environment: initialEnv,
+        coarsePointer: Boolean(initialEnv.coarsePointer),
         safeMode: initialSafe,
         activeWorkspaceId: DEFAULT_WORKSPACE_ID,
       }),
+      profileImports: initialBoot.profileImports,
+      previewSelection: null,
       activeRevisionId: initialBoot.activeRevisionId,
       revisionHistory: initialBoot.revisionHistory,
       lastKnownGood: initialBoot.lastKnownGood,
-      lastImportReceipt: null,
+      lastImportReceipt: initialBoot.profileImports.at(-1) ?? null,
       conflictNotice: null,
       rejectedEdit: null,
       committedThemeMode: null,
       storageError: null,
+      saveError: null,
       safeMode: initialSafe,
       agentProposals: [],
       environment: initialEnv,
@@ -2556,6 +2707,15 @@ function createAppearanceStore() {
 
       resetOverrides: () => {
         const state = get()
+        if (state.previewSelection) {
+          set({
+            previewSelection: {
+              preset: state.previewSelection.preset,
+              overrides: {},
+            },
+          })
+          return
+        }
         const nextSel: AppearanceSelection = {
           preset: state.committedSelection.preset,
           overrides: {},
@@ -2591,15 +2751,29 @@ function createAppearanceStore() {
       },
 
       loadSelection: (selection) => {
-        const parsed = appearanceSelectionSchema.parse(selection)
         const state = get()
+        if (state.previewSelection) {
+          return {
+            ok: false as const,
+            reason: 'Finish or cancel the appearance preview first.',
+          }
+        }
+        const parsed = appearanceSelectionSchema.parse(selection)
         if (state.previewTransaction) {
-          mutateSelection('Loaded appearance document', () => ({
+          const ok = mutateSelection('Loaded appearance document', () => ({
             selection: parsed,
           }))
-          return
+          return ok
+            ? { ok: true as const }
+            : {
+                ok: false as const,
+                reason:
+                  get().rejectedEdit ??
+                  get().saveError ??
+                  'Appearance changes could not be saved.',
+              }
         }
-        commitDurableSelection({
+        const ok = commitDurableSelection({
           label: 'Loaded appearance document',
           baseRevisionId: state.activeRevisionId,
           baseSelection: state.committedSelection,
@@ -2608,13 +2782,25 @@ function createAppearanceStore() {
           fromPreview: null,
           forceOverwriteConflicts: true,
         })
+        return ok
+          ? { ok: true as const }
+          : {
+              ok: false as const,
+              reason:
+                get().saveError ?? 'Appearance changes could not be saved.',
+            }
       },
 
       beginPreview: (selection) =>
         set((state) => {
-          const targetSel = selection
-            ? appearanceSelectionSchema.parse(selection)
-            : structuredClone(state.committedSelection)
+          if (selection) {
+            return {
+              previewSelection: appearanceSelectionSchema.parse(selection),
+              saveError: null,
+              storageError: null,
+            }
+          }
+          const targetSel = structuredClone(state.committedSelection)
           if (state.previewTransaction) {
             const tx = state.previewTransaction
             const nextSnap: PreviewSnapshot = {
@@ -2634,6 +2820,7 @@ function createAppearanceStore() {
               committedCustomProfiles: state.committedCustomProfiles,
               previewTransaction: nextTx,
               environment: state.environment,
+              coarsePointer: state.coarsePointer,
               safeMode: state.safeMode,
               activeWorkspaceId: state.activeWorkspaceId,
             })
@@ -2654,17 +2841,15 @@ function createAppearanceStore() {
             customProfiles: structuredClone(baseProfiles),
           }
           const curSnap: PreviewSnapshot = {
-            preset: selection ? targetSel.preset : baseCommitted.preset,
-            overrides: structuredClone(
-              selection ? targetSel.overrides : baseCommitted.overrides,
-            ),
+            preset: baseCommitted.preset,
+            overrides: structuredClone(baseCommitted.overrides),
             customProfiles: structuredClone(baseProfiles),
           }
           const tx: PreviewTransaction = {
             baseRevisionId: baseRevId,
             initialSnapshot: baseSnap,
             currentSnapshot: curSnap,
-            undoStack: selection ? [baseSnap] : [],
+            undoStack: [],
             redoStack: [],
             compareWithSaved: false,
           }
@@ -2675,6 +2860,7 @@ function createAppearanceStore() {
               committedCustomProfiles: baseProfiles,
               previewTransaction: tx,
               environment: state.environment,
+              coarsePointer: state.coarsePointer,
               safeMode: state.safeMode,
               activeWorkspaceId: state.activeWorkspaceId,
             }),
@@ -2743,6 +2929,18 @@ function createAppearanceStore() {
 
       commitPreview: (options) => {
         const state = get()
+        if (state.previewSelection) {
+          return commitDurableSelection({
+            label: 'Saved appearance preview',
+            baseRevisionId: state.activeRevisionId,
+            baseSelection: state.committedSelection,
+            candidateSelection: state.previewSelection,
+            candidateProfiles: state.committedCustomProfiles,
+            fromPreview: null,
+            keepScopedPreviewOnFailure: true,
+            forceOverwriteConflicts: options?.forceOverwriteConflicts,
+          })
+        }
         const tx = state.previewTransaction
         if (!tx) return true
 
@@ -2772,7 +2970,16 @@ function createAppearanceStore() {
 
       cancelPreview: () =>
         set((state) => {
-          if (!state.previewTransaction) return {}
+          if (state.previewSelection && !state.previewTransaction) {
+            return {
+              previewSelection: null,
+              saveError: null,
+              storageError: null,
+            }
+          }
+          if (!state.previewTransaction) {
+            return { saveError: null, storageError: null }
+          }
           const remote = readPersistedEnvelope()
           const latestCommitted = remote
             ? remote.selection
@@ -2783,12 +2990,16 @@ function createAppearanceStore() {
           const latestRevId = remote?.activeRevisionId ?? state.activeRevisionId
           return {
             activeRevisionId: latestRevId,
+            previewSelection: null,
+            saveError: null,
+            storageError: null,
             conflictNotice: null,
             ...computeEffectiveView({
               committedSelection: latestCommitted,
               committedCustomProfiles: latestProfiles,
               previewTransaction: null,
               environment: state.environment,
+              coarsePointer: state.coarsePointer,
               safeMode: state.safeMode,
               activeWorkspaceId: state.activeWorkspaceId,
             }),
@@ -2907,8 +3118,8 @@ function createAppearanceStore() {
       importCdfProfile: (rawJson, options) => {
         const state = get()
         const activeRegistry = {
-          ...BUILTIN_CDF_PROFILES,
           ...state.customProfiles,
+          ...BUILTIN_CDF_PROFILES,
         }
         const { receipt, profile } = importCdfProfilePayload(
           rawJson,
@@ -2916,6 +3127,14 @@ function createAppearanceStore() {
           options,
         )
         if (!receipt.accepted || !profile) {
+          set({ lastImportReceipt: receipt })
+          return receipt
+        }
+
+        if (state.previewSelection) {
+          receipt.accepted = false
+          receipt.rejectedReason =
+            'Finish or cancel the preview before importing a profile.'
           set({ lastImportReceipt: receipt })
           return receipt
         }
@@ -2947,6 +3166,7 @@ function createAppearanceStore() {
                 currentSnapshot: nextSnap,
               },
               environment: state.environment,
+              coarsePointer: state.coarsePointer,
               safeMode: state.safeMode,
               activeWorkspaceId: state.activeWorkspaceId,
             }),
@@ -2966,15 +3186,22 @@ function createAppearanceStore() {
           preset: state.committedSelection.preset,
           overrides: nextOverrides,
         }
-        commitDurableSelection({
+        const saved = commitDurableSelection({
           label: `Imported profile ${profile.label}`,
           baseRevisionId: state.activeRevisionId,
           baseSelection: state.committedSelection,
           candidateSelection: nextSel,
           candidateProfiles: nextProfiles,
+          candidateProfileImports: [...state.profileImports, receipt],
           fromPreview: null,
+          keepScopedPreviewOnFailure: true,
           extraState: { lastImportReceipt: receipt },
         })
+        if (!saved) {
+          receipt.accepted = false
+          receipt.rejectedReason = get().saveError ?? undefined
+          set({ lastImportReceipt: receipt })
+        }
         return receipt
       },
 
@@ -3274,6 +3501,33 @@ export const useAppearance: UseAppearanceStore = Object.assign(
   },
 )
 
+/** Settings controls share one draft while the rest of the product reads committed appearance. */
+export function useAppearanceSettings() {
+  const state = useAppearance()
+  if (!state.previewSelection) return state
+  return {
+    ...state,
+    ...state.previewSelection,
+    appearance: resolveAppearance(state.previewSelection, state.customProfiles, {
+      environment: state.environment,
+      coarsePointer: state.coarsePointer,
+      safeMode: state.safeMode,
+      workspaceId: state.activeWorkspaceId,
+    }),
+  }
+}
+
+/** Preserve shipped role outlines until a profile supplies a different corner character. */
+export function cdfCornerCharacter(
+  profile: ResolvedCdfProfile,
+  selected: boolean,
+) {
+  const source = profile.origins.cornerCharacter?.sourceProfileId
+  return selected && source && !Object.hasOwn(BUILTIN_CDF_PROFILES, source)
+    ? profile.cornerCharacter
+    : 'compat'
+}
+
 /**
  * React context populated by `<CdfProfileScope>` so nested surfaces (`Composer`,
  * `FloatingCard`, `UserMessage`, `AssistantMessage`, portaled menus/popovers)
@@ -3347,11 +3601,14 @@ export function textRecipeProperties(
     const resolvedRecipe = useProfileRecipes
       ? cdfProfile?.typeRecipes[name]
       : undefined
-    const family = resolvedRecipe
-      ? resolvedRecipe.familyStack.join(', ')
-      : recipe.family === 'human'
-        ? 'var(--font-human)'
-        : `var(--appearance-font-${recipe.family}, var(--font-${recipe.family === 'text' ? 'sans' : 'mono'}))`
+    const family =
+      font && recipe.family !== 'human'
+        ? `var(--appearance-font-${recipe.family}, var(--font-${recipe.family === 'text' ? 'sans' : 'mono'}))`
+        : resolvedRecipe
+          ? resolvedRecipe.familyStack.join(', ')
+          : recipe.family === 'human'
+            ? 'var(--font-human)'
+            : `var(--appearance-font-${recipe.family}, var(--font-${recipe.family === 'text' ? 'sans' : 'mono'}))`
     const scale = resolvedRecipe ? resolvedRecipe.scaleOwner : recipe.scale
     const baseLineHeight = resolvedRecipe
       ? resolvedRecipe.lineHeightRatio
@@ -3553,7 +3810,6 @@ export function appearanceScopeProperties(
     '--editorcn-control-radius': `${roles.control.radiusPx}px`,
     '--editorcn-control-size': 'var(--appearance-control-min)',
   }
-
   // Per-role optical material tuning variables (consumed per-role in appearance.css + WebGL)
   for (const role of [
     'composer',
@@ -3586,7 +3842,6 @@ export function appearanceScopeProperties(
     lookProperties(resolveLook(appearance.terminal)),
     textRecipeProperties(font, appearance.cdfProfile),
   )
-
   for (const token of new Set(Object.values(COLOR_ROLES))) {
     for (const mode of ['light', 'dark'] as const) {
       const name = `--custom-${mode}-${token}`
@@ -3650,6 +3905,10 @@ function applyAppearance(appearance: ResolvedAppearance) {
     root.setAttribute(attr, val)
   }
 
+  root.dataset.cdfCorner = cdfCornerCharacter(
+    appearance.cdfProfile,
+    appearance.cdfProfileSelected,
+  )
   // Compact diagnostic summary attribute (avoid dumping multi-megabyte ASTs on every tick).
   root.dataset.appearanceState = JSON.stringify({
     preset: appearance.preset,
@@ -3661,6 +3920,11 @@ function applyAppearance(appearance: ResolvedAppearance) {
     scales: appearance.scales,
     cdfProfileId: appearance.cdfProfileId,
     cdfProfileRevision: appearance.cdfProfileRevision,
+    cdfProfile: {
+      profileId: appearance.cdfProfile.profileId,
+      profileRevision: appearance.cdfProfile.profileRevision,
+      origins: appearance.cdfProfile.origins,
+    },
     corners: appearance.corners,
     typographyParents:
       appearance.cdfProfile.typographyHierarchy.parentFamilies,
@@ -3710,7 +3974,46 @@ function applyCustomCss(css: string) {
     document.addEventListener('DOMContentLoaded', place, { once: true })
 }
 
+/** Observe the same primary-pointer query used by appearance.css. */
+export function observeAppearancePointer(
+  media: Pick<MediaQueryList, 'matches'> &
+    Partial<Pick<MediaQueryList, 'addEventListener' | 'removeEventListener' | 'addListener' | 'removeListener'>>,
+) {
+  const update = () => {
+    const state = useAppearance.getState()
+    if (media.matches === state.coarsePointer) return
+    useAppearance.setState({
+      coarsePointer: media.matches,
+      appearance: resolveAppearance(
+        { preset: state.preset, overrides: state.overrides },
+        state.customProfiles,
+        {
+          environment: state.environment,
+          coarsePointer: media.matches,
+          safeMode: state.safeMode,
+          workspaceId: state.activeWorkspaceId,
+        },
+      ),
+    })
+  }
+  update()
+  const { addEventListener, removeEventListener, addListener, removeListener } = media
+  if (typeof addEventListener === 'function' && typeof removeEventListener === 'function') {
+    addEventListener.call(media, 'change', update)
+    return () => removeEventListener.call(media, 'change', update)
+  }
+  if (typeof addListener === 'function' && typeof removeListener === 'function') {
+    addListener.call(media, update)
+    return () => removeListener.call(media, update)
+  }
+  return () => {}
+}
+
 if (typeof window !== 'undefined') {
+  const host: Partial<Pick<Window, 'matchMedia'>> = window
+  if (typeof host.matchMedia === 'function') {
+    observeAppearancePointer(host.matchMedia('(pointer: coarse)'))
+  }
   applyAppearance(useAppearance.getState().appearance)
   useAppearance.subscribe(({ appearance }, { appearance: before }) => {
     if (appearance === before) return

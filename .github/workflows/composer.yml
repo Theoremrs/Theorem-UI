@@ -61,6 +61,10 @@ on:
       - 'tests/design-oracles/**'
       - 'scripts/e2e/**'
       - 'terminal/**'
+      - 'spatial/**'
+      - 'src/lib/patch/**'
+      - 'src/components/patch/**'
+      - 'src/lib/spatial-xanadu/**'
   workflow_dispatch:
 
 permissions:
@@ -74,8 +78,8 @@ jobs:
   composer:
     name: Composer contract
     runs-on: ubuntu-latest
-    # Allow bounded headroom for cold Rust setup and the full browser gate.
-    timeout-minutes: 35
+    # Allow bounded headroom for the cold spatial WASM build and full browser checks.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -88,7 +92,7 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Build pinned output frame imports and declarations
         run: bun run build:output-frame
-      # Keep these versions in sync with terminal/rust-toolchain.toml and Cargo.toml.
+      # Keep these versions in sync with terminal/ and spatial/ rust-toolchain.toml and Cargo.toml.
       - name: Install the terminal Rust toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
@@ -98,6 +102,8 @@ jobs:
         run: cargo install wasm-bindgen-cli --version 0.2.127 --locked
       - name: Generate terminal bindings and types
         run: bun run build:terminal
+      - name: Build the spatial kernel's WebAssembly
+        run: bun run build:spatial
       - name: Check types
         run: bun run typecheck
       - name: Check composer, response evidence, and delivery behavior

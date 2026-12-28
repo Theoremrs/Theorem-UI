@@ -16,6 +16,7 @@ import {
   useScopedAppearance,
 } from '@/lib/appearance'
 import type { ResolvedAppearance } from '@/lib/appearance'
+import { withCoarseDensityReceipt } from '@/lib/cdf/profiles'
 import type { CdfProfileValues, ResolvedCdfProfile } from '@/lib/cdf/profiles'
 
 type CdfScope = {
@@ -56,6 +57,11 @@ export function useScopedCdfIdentity(): {
   }
 }
 
+/**
+ * The scope's variables for a portaled overlay, which renders outside the scope's DOM
+ * subtree and would otherwise read the document root's values. Undefined outside a scope,
+ * so overlays there keep inheriting the root (CDF12-R30).
+ */
 export function useCdfPortalScopeStyle(): CSSProperties | undefined {
   return useContext(CdfProfileScopeContext)?.style
 }
@@ -81,6 +87,12 @@ export function mergeCdfPortalStyle<State = unknown>(
 
 const NO_SCOPE = { dataAttributes: {}, scopeStyle: undefined } as const
 
+/**
+ * The scope's profile identity, revision, density and custom properties for a portaled
+ * popup (`Dialog`, `Popover`, `Select`, `Menu`, `Tooltip`, `Combobox`, `Autocomplete`,
+ * `CommandPalette`, `Sheet`, `Drawer`, `Toast`). Outside a scope it is one constant empty
+ * result and reads no store: the popup inherits the document root like everything else.
+ */
 export function useCdfPortalAttributes(): {
   dataAttributes: Record<string, string>
   scopeStyle: CSSProperties | undefined
@@ -126,6 +138,8 @@ export function CdfProfileScope({
   surfaceFamilyLabel,
   instanceId,
   profileId,
+  enabled = true,
+  appearance: explicitAppearance,
   workspaceOverrides,
   instanceOverrides,
   resolved: explicitResolved,
@@ -138,6 +152,8 @@ export function CdfProfileScope({
   surfaceFamilyLabel?: string
   instanceId?: string
   profileId?: string
+  enabled?: boolean
+  appearance?: ResolvedAppearance
   workspaceOverrides?: CdfProfileValues
   instanceOverrides?: CdfProfileValues
   resolved?: ResolvedCdfProfile
@@ -150,6 +166,7 @@ export function CdfProfileScope({
   const overrides = useAppearance((s) => s.overrides)
   const customProfiles = useAppearance((s) => s.customProfiles)
   const environment = useAppearance((s) => s.environment)
+  const coarsePointer = useAppearance((s) => s.coarsePointer)
   const safeMode = useAppearance((s) => s.safeMode)
   const activeWorkspaceId = useAppearance((s) => s.activeWorkspaceId)
   const rootAppearance = useAppearance((s) => s.appearance)
@@ -161,6 +178,15 @@ export function CdfProfileScope({
   const effInstanceId = instanceId ?? parent?.instanceId
 
   const resolvedAppearance = useMemo<ResolvedAppearance | null>(() => {
+    if (explicitAppearance) {
+      const cdfProfile = withCoarseDensityReceipt(
+        explicitAppearance.cdfProfile,
+        coarsePointer,
+      )
+      return cdfProfile === explicitAppearance.cdfProfile
+        ? explicitAppearance
+        : { ...explicitAppearance, cdfProfile }
+    }
     if (explicitResolved) return null
     if (
       !profileId &&
@@ -172,8 +198,9 @@ export function CdfProfileScope({
     ) {
       return rootAppearance
     }
-    return resolveAppearance({ preset, overrides }, customProfiles, {
+    const next = resolveAppearance({ preset, overrides }, customProfiles, {
       environment,
+      coarsePointer,
       safeMode,
       workspaceId: effWorkspaceId,
       surfaceFamily: effSurfaceFamily,
@@ -183,7 +210,9 @@ export function CdfProfileScope({
       workspaceOverrides,
       instanceOverrides,
     })
+    return next
   }, [
+    explicitAppearance,
     explicitResolved,
     profileId,
     workspaceOverrides,
@@ -198,13 +227,17 @@ export function CdfProfileScope({
     overrides,
     customProfiles,
     environment,
+    coarsePointer,
     safeMode,
   ])
 
-  const profile =
-    explicitResolved ??
-    resolvedAppearance?.cdfProfile ??
-    rootAppearance.cdfProfile
+  const profile = useMemo(() => {
+    if (explicitResolved) {
+      return withCoarseDensityReceipt(explicitResolved, coarsePointer)
+    }
+    return resolvedAppearance?.cdfProfile ?? rootAppearance.cdfProfile
+  }, [explicitResolved, coarsePointer, resolvedAppearance, rootAppearance])
+
   const font = resolvedAppearance?.font ?? rootAppearance.font
 
   const scope = useMemo<CdfScope>(() => {
@@ -243,18 +276,18 @@ export function CdfProfileScope({
     effInstanceId,
   ])
 
-  const wrapperStyle = useMemo<CSSProperties>(
-    () => (asContents ? { display: 'contents', ...scope.style } : scope.style),
-    [asContents, scope.style],
-  )
+  const wrapperStyle = useMemo<CSSProperties | undefined>(() => {
+    if (!enabled) return asContents ? { display: 'contents' } : undefined
+    return asContents ? { display: 'contents', ...scope.style } : scope.style
+  }, [enabled, asContents, scope.style])
 
   return (
-    <CdfProfileScopeContext.Provider value={scope}>
+    <CdfProfileScopeContext.Provider value={enabled ? scope : parent}>
       <ScopedAppearanceContext.Provider
-        value={resolvedAppearance ?? rootAppearance}
+        value={enabled ? (resolvedAppearance ?? rootAppearance) : rootAppearance}
       >
         <div
-          {...scope.dataAttributes}
+          {...(enabled ? scope.dataAttributes : {})}
           style={wrapperStyle}
           className={className}
         >

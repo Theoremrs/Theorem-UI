@@ -22,6 +22,8 @@ type CanvasView = {
   setProject: (projectId: string) => void
   /** Goes into a canvas, or back to it when it is already on the way. */
   enter: (crumb: CanvasCrumb) => void
+  /** Switches directly to an independent saved canvas (C-10 multi-canvas). */
+  switchTo: (crumb: CanvasCrumb) => void
   /** Goes back up the trail; -1 is the project's own canvas. */
   backTo: (index: number) => void
   renameCrumb: (spaceId: string, title: string) => void
@@ -72,6 +74,8 @@ export const useCanvasView = create<CanvasView>()((set, get) => ({
         editing: undefined,
       }
     }),
+  switchTo: (crumb) =>
+    set({ trail: [crumb], editing: undefined }),
   backTo: (index) =>
     set((s) => ({ trail: s.trail.slice(0, index + 1), editing: undefined })),
   renameCrumb: (spaceId, title) =>

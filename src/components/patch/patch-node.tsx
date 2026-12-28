@@ -1,0 +1,764 @@
+// SOURCING: @xyflow/react (NodeProps, Handle, NodeResizeControl, useConnection),
+// lucide-react icons, and the patch store. The look is TouchDesigner's network
+// (network.css): a square tile in the colour of what it carries, connectors as tabs on
+// its edges, flags on it and its name under it. Every node is one container and wears
+// one of two faces, chosen from its operator's spec (lib/patch/role): an input holds
+// what a person put in; a transformer does work and has Run. An input holding one 3D model
+// is the exception to the tile: the model stands on the ground itself (model-stand). What a transformer made is drawn beside
+// it as its own tile (result-node.tsx). Nothing here knows an operator id.
+import {
+  Handle,
+  NodeResizeControl,
+  Position,
+  useConnection,
+  useUpdateNodeInternals,
+} from '@xyflow/react'
+import type { NodeProps, Node as FlowNode } from '@xyflow/react'
+import { Eye, Plus, Power, SlidersHorizontal } from 'lucide-react'
+import { memo, useEffect, useMemo, useState } from 'react'
+import {
+  BODY_HANDLE,
+  inHandle,
+  outHandle,
+  paramHandle,
+  targetHandleOf,
+} from '@/lib/patch/connect'
+import { itemsOf, kindLabel } from '@/lib/patch/kinds'
+import { drawableModel } from '@/lib/patch/models'
+import { readPart } from '@/lib/patch/part'
+import {
+  familyOfItems,
+  familyOfKinds,
+  familyOfNode,
+  nodeName,
+} from '@/lib/patch/look'
+import type { Family } from '@/lib/patch/look'
+import { uiOf, uiWith } from '@/lib/patch/place'
+import { MADE_BELOW, resultItems, resultPutAway } from '@/lib/patch/result'
+import { essentialFields, heldField } from '@/lib/patch/role'
+import { humanize, paramFields, shownValue } from '@/lib/patch/schema'
+import { usePatch, usePatchStore } from '@/lib/patch/store'
+import type {
+  Effect,
+  JsonValue,
+  Node,
+  OperatorSpec,
+  PortSpec,
+} from '@/lib/patch/types'
+import { cn } from '@/lib/utils'
+import { useCanvasActions } from './canvas-actions'
+import { InputSurface } from './input-surface'
+import { ModelStand } from './model-stand'
+import { PartStand } from './part-stand'
+import { MARK_LABEL, doesWork, nodeLook, runLabel } from './node-state'
+import type { Mark } from './node-state'
+import { ParamControl } from './param-widgets'
+
+export type PatchFlowNode = FlowNode<{ nodeId: string; label: string }, 'patch'>
+
+/** A connector: a tab on the tile's edge, in the colour of what it takes or gives. */
+export const SOCKET = 'td-socket transition-opacity'
+
+const EFFECT_HINT: Record<Effect, string | undefined> = {
+  pure: undefined,
+  reads: 'looks things up',
+  generates: 'makes something new',
+  acts: 'changes things',
+}
+
+const MARK_DOT: Record<Mark, string> = {
+  running: 'bg-primary animate-pulse',
+  done: 'bg-emerald-500/85',
+  stale: 'border border-ink-faint bg-transparent',
+  waiting: 'bg-amber-500/85',
+  failed: 'bg-destructive',
+  empty: 'hidden',
+}
+
+export function StateMark({ mark }: { mark: Mark }) {
+  if (mark === 'empty') return null
+  return (
+    <span
+      data-mark={mark}
+      title={MARK_LABEL[mark]}
+      className="inline-flex shrink-0 items-center"
+    >
+      <span
+        aria-hidden="true"
+        className={cn('td-light', MARK_DOT[mark])}
+      />
+      <span className="sr-only">{MARK_LABEL[mark]}</span>
+    </span>
+  )
+}
+
+/** The small "what next" button on a node's edge: add a transformer fed by this node. */
+export function AddAfter({ nodeId }: { nodeId: string }) {
+  const actions = useCanvasActions()
+  if (!actions) return null
+  return (
+    <button
+      type="button"
+      aria-label="Do something with this"
+      title="Do something with this"
+      onClick={() => actions.addAfter(nodeId)}
+      className="nodrag absolute -end-3 -bottom-3 z-10 hidden size-6 items-center justify-center rounded-md border border-separator bg-raised text-ink-muted group-hover/node:flex hover:border-focus hover:text-ink focus-visible:flex"
+    >
+      <Plus aria-hidden="true" className="size-3" />
+    </button>
+  )
+}
+
+// Sockets stand centred on a node's edge, each a full pointer target from the next.
+const SOCKET_STEP = 24
+/** A transformer's body: two lines of text with room around them. */
+const BODY_MIN = 64
+/** How tall a transformer's body is: taller when a side has more sockets than fit. */
+const bodyHeight = (ins: number, outs: number) =>
+  Math.max(BODY_MIN, Math.max(ins, outs) * SOCKET_STEP + 16)
+
+/**
+ * A node's sockets along one edge. Their names stay out of the way: they show while a
+ * wire is being drawn, when the node is opened, or under the pointer.
+ */
+export function EdgeSockets({
+  side,
+  ports,
+  idFor,
+  named,
+  quiet,
+  band,
+}: {
+  side: 'in' | 'out'
+  ports: ReadonlyArray<PortSpec>
+  idFor: (port: string) => string
+  /** Show the names now. */
+  named: boolean
+  /** Hide a socket that has nothing to say until the pointer is over the node. */
+  quiet?: (port: PortSpec) => boolean
+  /**
+   * The height of the part of the edge the sockets centre on (a transformer's body).
+   * Without it they centre on the whole edge.
+   */
+  band?: number
+}) {
+  return (
+    <>
+      {ports.map((port, index) => (
+        <div
+          key={port.name}
+          data-family={familyOfKinds(port.kinds)}
+          className={cn(
+            'absolute h-0 w-0',
+            side === 'in' ? 'start-0' : 'end-0',
+          )}
+          style={{
+            top: `calc(${band === undefined ? '50%' : `${band / 2}px`} + ${
+              (index - (ports.length - 1) / 2) * SOCKET_STEP
+            }px)`,
+          }}
+        >
+          <Handle
+            type={side === 'in' ? 'target' : 'source'}
+            id={idFor(port.name)}
+            position={side === 'in' ? Position.Left : Position.Right}
+            title={port.description || port.title || humanize(port.name)}
+            className={cn(
+              SOCKET,
+              quiet?.(port) && 'opacity-0 group-hover/node:opacity-100',
+            )}
+          />
+          <span
+            data-slot="socket-name"
+            className={cn(
+              'pointer-events-none absolute top-0 -translate-y-1/2 rounded-sm bg-raised/95 px-1 text-[10.5px] leading-4 tabular-nums whitespace-nowrap text-ink-muted transition-opacity',
+              side === 'in' ? 'end-2.5' : 'start-2.5',
+              named ? 'opacity-100' : 'opacity-0 group-hover/node:opacity-100',
+            )}
+          >
+            {port.title || humanize(port.name)}
+            {side === 'in' && port.kinds.length > 0 && (
+              <span className="text-ink-faint">
+                {' '}
+                {[...new Set(port.kinds.map(kindLabel))].join(', ')}
+              </span>
+            )}
+          </span>
+        </div>
+      ))}
+    </>
+  )
+}
+
+/**
+ * The name under a tile, as TouchDesigner writes it, and beside it what the node is
+ * doing when that is worth saying. Double-click the name (or press Enter on it) to give
+ * the node a name of your own; clear it to go back to the one it was given.
+ */
+export function NameUnder({
+  node,
+  title,
+  mark,
+  inside = false,
+}: {
+  node: Node
+  /** The kind's title, which the given name is made from. */
+  title: string
+  mark?: Mark
+  /** Written in the node's own text, under its title, instead of under the tile. */
+  inside?: boolean
+}) {
+  const store = usePatchStore()
+  const patch = usePatch((state) => state.view?.patch)
+  const [renaming, setRenaming] = useState(false)
+  if (!patch) return null
+  const name = nodeName(patch, node, title)
+  const commit = (typed: string) => {
+    setRenaming(false)
+    const label = typed.trim()
+    if (label === (node.label ?? '')) return
+    store
+      .getState()
+      .edit([{ edit: 'set_label', node_id: node.id, label: label || null }])
+  }
+  // A skipped transformer does nothing, so that is the thing to say about it.
+  const saying = node.disabled
+    ? 'skipped'
+    : mark && mark !== 'done' && mark !== 'empty'
+      ? MARK_LABEL[mark].toLowerCase()
+      : undefined
+  return (
+    <div
+      data-slot="node-name"
+      data-inside={inside || undefined}
+      className="td-under"
+    >
+      {renaming ? (
+        <input
+          autoFocus
+          aria-label="Name"
+          defaultValue={node.label ?? ''}
+          placeholder={name}
+          className="td-name-field nodrag nopan"
+          onFocus={(event) => event.currentTarget.select()}
+          onBlur={(event) => commit(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            // The canvas has its own keys; while a name is typed they are the field's.
+            event.stopPropagation()
+            // Enter that confirms a composed character is not the end of the name.
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return
+            if (event.key === 'Enter') event.currentTarget.blur()
+            else if (event.key === 'Escape') {
+              event.currentTarget.value = node.label ?? ''
+              event.currentTarget.blur()
+            }
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          title="Double-click to rename"
+          className="td-name nodrag"
+          onDoubleClick={(event) => {
+            event.stopPropagation()
+            setRenaming(true)
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' && event.key !== 'F2') return
+            event.preventDefault()
+            event.stopPropagation()
+            setRenaming(true)
+          }}
+        >
+          {name}
+        </button>
+      )}
+      {saying && (
+        <span
+          className="td-state"
+          data-mark={node.disabled ? 'skipped' : mark}
+          aria-hidden="true"
+        >
+          {saying}
+        </span>
+      )}
+    </div>
+  )
+}
+
+/** The flag that skips a transformer: what reaches it goes straight on to what it feeds. */
+function SkipFlag({ node }: { node: Node }) {
+  const store = usePatchStore()
+  const off = node.disabled === true
+  return (
+    <button
+      type="button"
+      aria-label="Skip this transformer"
+      aria-pressed={off}
+      title={
+        off
+          ? 'Skipped: what reaches this transformer goes straight on. Click to use it again.'
+          : 'Skip this transformer'
+      }
+      onClick={() =>
+        store
+          .getState()
+          .edit([{ edit: 'set_disabled', node_id: node.id, disabled: !off }])
+      }
+      className="td-flag td-quiet nodrag"
+    >
+      <Power aria-hidden="true" className="size-3.5" />
+    </button>
+  )
+}
+
+/** Keep wires anchored when a node's sockets move without the node changing size. */
+function useSocketsMoved(nodeId: string, signature: string) {
+  const update = useUpdateNodeInternals()
+  useEffect(() => {
+    update(nodeId)
+  }, [update, nodeId, signature])
+}
+
+function InputFace({
+  node,
+  spec,
+  held,
+  selected,
+}: {
+  node: Node
+  spec: OperatorSpec
+  held: string
+  selected: boolean
+}) {
+  const store = usePatchStore()
+  const actions = useCanvasActions()
+  const open = uiOf(node).open === true
+  // An input is its content. Anything else it can be told is behind the settings mark.
+  const others = useMemo(
+    () => paramFields(spec).filter((field) => field.name !== held),
+    [spec, held],
+  )
+  const setParam = (name: string, value: JsonValue) =>
+    store
+      .getState()
+      .edit([{ edit: 'set_param', node_id: node.id, name, value }])
+  const items = itemsOf(node.params?.[held])
+  // Nothing in it yet means someone is about to type.
+  const family: Family = items.length > 0 ? familyOfItems(items) : 'text'
+  // One 3D model, and nothing else: it stands on the ground with no tile around it.
+  const only = items.length === 1 ? items[0] : undefined
+  // A part (a script that makes a solid) stands the same way, its parameters under it.
+  const part = only ? readPart(only) : undefined
+  const model = only && !part ? drawableModel(only) : undefined
+  const bare = Boolean(model || part)
+  return (
+    <div
+      data-slot="patch-node"
+      data-node-id={node.id}
+      data-face="input"
+      data-bare={bare ? '' : undefined}
+      data-family={family}
+      data-selected={selected || undefined}
+      className={cn(
+        bare ? 'td-bare' : 'td-tile',
+        'group/node w-full min-w-48',
+        // Another input held over this one: letting go adds it here.
+        'in-[.patch-combine-target]:border-focus in-[.patch-combine-target]:ring-2 in-[.patch-combine-target]:ring-focus/40',
+      )}
+    >
+      {/* An input takes nothing from a wire; this only keeps an old wire into it drawn. */}
+      <Handle
+        type="target"
+        id={BODY_HANDLE}
+        position={Position.Left}
+        isConnectable={false}
+        className={cn(SOCKET, '!top-4 pointer-events-none opacity-0')}
+      />
+      <NodeResizeControl
+        position="right"
+        minWidth={192}
+        maxWidth={960}
+        className="!w-2 !border-0 !bg-transparent"
+        onResizeEnd={(_, size) =>
+          store.getState().edit([
+            {
+              edit: 'set_ui',
+              node_id: node.id,
+              ui: uiWith(node, { w: Math.round(size.width) }),
+            },
+          ])
+        }
+      />
+      {only && part ? (
+        <PartStand
+          node={node}
+          item={only}
+          part={part}
+          items={items}
+          selected={selected}
+          onChange={(next) => setParam(held, next)}
+        />
+      ) : only && model ? (
+        <ModelStand
+          node={node}
+          item={only}
+          model={model}
+          items={items}
+          onChange={(next) => setParam(held, next)}
+        />
+      ) : (
+        <InputSurface
+          nodeId={node.id}
+          items={items}
+          onChange={(next) => setParam(held, next)}
+          onAddAfter={actions ? () => actions.addAfter(node.id) : undefined}
+          onLeave={actions ? () => actions.select(node.id) : undefined}
+          onDiscard={() =>
+            store.getState().edit([{ edit: 'remove_node', node_id: node.id }])
+          }
+        />
+      )}
+      {others.length > 0 && (
+        <SettingsMark
+          node={node}
+          open={open}
+          className={cn(
+            'td-quiet absolute top-1.5',
+            bare ? 'start-1' : 'end-1',
+          )}
+        />
+      )}
+      {open && others.length > 0 && (
+        <div className="td-part flex flex-col gap-2 px-3 py-2.5">
+          {others.map((field) => (
+            <ParamControl
+              key={field.name}
+              field={field}
+              value={shownValue(field, node.params)}
+              onChange={(value) => setParam(field.name, value)}
+            />
+          ))}
+        </div>
+      )}
+      <EdgeSockets
+        side="out"
+        ports={spec.outputs.slice(0, 1)}
+        idFor={outHandle}
+        named={false}
+      />
+      <AddAfter nodeId={node.id} />
+      <NameUnder node={node} title={spec.title} />
+    </div>
+  )
+}
+
+function SettingsMark({
+  node,
+  open,
+  className,
+}: {
+  node: Node
+  open: boolean
+  className?: string
+}) {
+  const store = usePatchStore()
+  return (
+    <button
+      type="button"
+      aria-label="Settings"
+      aria-expanded={open}
+      title={open ? 'Hide settings' : 'Show settings'}
+      onClick={() =>
+        // How a node is shown is not something to undo.
+        store.getState().edit(
+          [
+            {
+              edit: 'set_ui',
+              node_id: node.id,
+              ui: uiWith(node, { open: open ? null : true }),
+            },
+          ],
+          { record: false },
+        )
+      }
+      className={cn('td-flag nodrag', className)}
+    >
+      <SlidersHorizontal aria-hidden="true" className="size-3.5" />
+    </button>
+  )
+}
+
+function StepFace({
+  node,
+  spec,
+  selected,
+}: {
+  node: Node
+  spec: OperatorSpec | undefined
+  selected: boolean
+}) {
+  const nodeId = node.id
+  const store = usePatchStore()
+  const patch = usePatch((state) => state.view?.patch)
+  const status = usePatch((state) => state.view?.status[nodeId])
+  const lastRun = usePatch((state) => state.lastRun[nodeId])
+  const running = usePatch((state) => nodeId in state.running)
+  const diagnostics = usePatch((state) => state.view?.diagnostics)
+  const wiring = useConnection((connection) => connection.inProgress)
+  const actions = useCanvasActions()
+  const open = uiOf(node).open === true
+
+  const fields = useMemo(() => paramFields(spec), [spec])
+  const essential = useMemo(() => essentialFields(spec, fields), [spec, fields])
+  const wiredInto = useMemo(() => {
+    const handles = new Set<string>()
+    for (const wire of patch?.wires ?? [])
+      if (wire.to.node === nodeId) handles.add(targetHandleOf(wire, spec))
+    return handles
+  }, [patch?.wires, nodeId, spec])
+  // Closed, a transformer shows what it needs to be used; a setting driven by a wire stays
+  // in view so the wire has somewhere to land.
+  const shown = open
+    ? fields
+    : fields.filter(
+        (field) =>
+          essential.includes(field) || wiredInto.has(paramHandle(field.name)),
+      )
+  useSocketsMoved(nodeId, `${open}:${shown.map((field) => field.name).join()}`)
+
+  if (!patch) return null
+  // The title says what kind of transformer this is; the name under it says which one.
+  const title = spec?.title || node.op
+  const titleOf = (id: string) => {
+    const other = patch.nodes.find((candidate) => candidate.id === id)
+    if (!other) return id
+    return other.label || store.getState().specFor(other.op)?.title || other.op
+  }
+  const look = spec
+    ? nodeLook({ nodeId, patch, status, lastRun, running, titleOf })
+    : {
+        mark: 'failed' as const,
+        message: 'This transformer is not available here',
+        outputs: undefined,
+      }
+  const action = runLabel(spec, status)
+  const works = doesWork(spec, patch, nodeId)
+  const about = [spec?.summary, spec ? EFFECT_HINT[spec.effect] : undefined]
+    .filter(Boolean)
+    .join(' · ')
+  const notes = (diagnostics ?? []).filter(
+    (found) =>
+      found.node_id === nodeId &&
+      !found.wire_id &&
+      (found.level === 'warning' || found.level === 'problem') &&
+      found.code !== 'unknown_operator',
+  )
+  const conversions = lastRun?.conversions ?? []
+  const inputs = spec?.inputs ?? []
+  const outputs = spec?.outputs ?? []
+  const family = familyOfNode(spec, look.outputs)
+  const body = bodyHeight(inputs.length, outputs.length)
+
+  const setParam = (name: string, value: JsonValue) =>
+    store.getState().edit([{ edit: 'set_param', node_id: nodeId, name, value }])
+
+  return (
+    <div
+      data-slot="patch-node"
+      data-node-id={nodeId}
+      data-face="transformer"
+      data-family={family}
+      data-selected={selected || undefined}
+      data-off={node.disabled || undefined}
+      className="td-tile group/node"
+    >
+      {/* Anything dropped on the node as a whole lands here; the node sorts it out. */}
+      <Handle
+        type="target"
+        id={BODY_HANDLE}
+        position={Position.Left}
+        title="Drop anything on this transformer"
+        style={{ top: body / 2 }}
+        className={cn(
+          SOCKET,
+          !wiredInto.has(BODY_HANDLE) && 'pointer-events-none opacity-0',
+        )}
+      />
+      {/* The body: what this is and which one, then its flags, then Run, set in from
+          the edge so it is not mistaken for the socket there. */}
+      <div className="td-body" style={{ minHeight: body }}>
+        <div className="td-text">
+          <StateMark mark={look.mark} />
+          <span className="td-title" title={about || undefined}>
+            {title}
+          </span>
+          <NameUnder node={node} title={title} mark={look.mark} inside />
+        </div>
+        <div className="td-flags">
+          {actions && works && resultPutAway(node) && resultItems(status) && (
+            // Only while the card is away: the way to get it back.
+            <button
+              type="button"
+              aria-label="Show what this made"
+              title="Show what this made"
+              onClick={() => actions.showResult(nodeId)}
+              className="td-flag nodrag"
+            >
+              <Eye aria-hidden="true" className="size-3.5" />
+            </button>
+          )}
+          {spec && <SkipFlag node={node} />}
+          {fields.length > 0 && (
+            <SettingsMark node={node} open={open} className="td-quiet" />
+          )}
+        </div>
+        {works &&
+          (running ? (
+            <button
+              type="button"
+              onClick={() => void store.getState().cancel(nodeId)}
+              data-running=""
+              className="td-run nodrag"
+            >
+              Stop
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void store.getState().run(nodeId, action.force)}
+              className="td-run nodrag"
+            >
+              {action.label}
+            </button>
+          ))}
+      </div>
+      {/* A result card under this transformer hangs from here. */}
+      <Handle
+        type="source"
+        id={MADE_BELOW}
+        position={Position.Bottom}
+        isConnectable={false}
+        className={cn(SOCKET, '!left-6 pointer-events-none opacity-0')}
+      />
+
+      {!spec && (
+        // A transformer that is not available still keeps its wires drawn.
+        <Handle
+          type="source"
+          id={outHandle('out')}
+          position={Position.Right}
+          className={cn(SOCKET, 'opacity-0')}
+        />
+      )}
+
+      {open && about && (
+        <p className="td-part px-4 py-2 text-[11px] leading-snug text-ink-faint">
+          {about}
+        </p>
+      )}
+
+      {shown.length > 0 && (
+        <div className="td-part flex flex-col gap-2 py-2.5">
+          {shown.map((field) => {
+            const driven = wiredInto.has(paramHandle(field.name))
+            return (
+              <div key={field.name} className="relative px-4">
+                <Handle
+                  type="target"
+                  id={paramHandle(field.name)}
+                  position={Position.Left}
+                  title={`Set ${field.label} from a wire`}
+                  className={cn(
+                    SOCKET,
+                    '!top-2.5',
+                    !driven &&
+                      !wiring &&
+                      (open
+                        ? 'opacity-0 group-hover/node:opacity-100'
+                        : 'pointer-events-none opacity-0'),
+                  )}
+                />
+                {driven ? (
+                  <span className="flex items-center justify-between text-[11px] text-ink-muted">
+                    <span>{field.label}</span>
+                    <span className="td-value">from a wire</span>
+                  </span>
+                ) : (
+                  <ParamControl
+                    field={field}
+                    value={shownValue(field, node.params)}
+                    bare={!open}
+                    onChange={(value) => setParam(field.name, value)}
+                  />
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {(look.message || notes.length > 0 || conversions.length > 0) && (
+        <div className="td-part flex flex-col gap-0.5 px-4 py-2 text-[11px] leading-snug">
+          {look.message && (
+            <p
+              role={look.mark === 'failed' ? 'alert' : undefined}
+              className={
+                look.mark === 'failed' ? 'text-destructive' : 'text-ink-muted'
+              }
+            >
+              {look.message}
+            </p>
+          )}
+          {notes.map((found, index) => (
+            <p key={index} className="text-ink-faint">
+              {found.message}
+            </p>
+          ))}
+          {conversions.map((conversion, index) => (
+            <p key={`c${index}`} className="text-ink-faint">
+              Turned {kindLabel(conversion.from)} into{' '}
+              {kindLabel(conversion.to)}
+            </p>
+          ))}
+        </div>
+      )}
+
+      <EdgeSockets
+        side="in"
+        ports={inputs}
+        idFor={inHandle}
+        named={wiring || open}
+        quiet={(port) =>
+          !wiring && !port.required && !wiredInto.has(inHandle(port.name))
+        }
+        band={body}
+      />
+      <EdgeSockets
+        side="out"
+        ports={outputs}
+        idFor={outHandle}
+        named={open && outputs.length > 1}
+        band={body}
+      />
+      {outputs.length > 0 && <AddAfter nodeId={nodeId} />}
+    </div>
+  )
+}
+
+function PatchNodeView({ data, selected }: NodeProps<PatchFlowNode>) {
+  const { nodeId } = data
+  const node = usePatch((state) =>
+    state.view?.patch.nodes.find((candidate) => candidate.id === nodeId),
+  )
+  const spec = usePatch((state) => (node ? state.specFor(node.op) : undefined))
+  if (!node) return null
+  const held = heldField(spec)
+  return spec && held ? (
+    <InputFace node={node} spec={spec} held={held} selected={selected} />
+  ) : (
+    <StepFace node={node} spec={spec} selected={selected} />
+  )
+}
+
+export const PatchNode = memo(PatchNodeView)

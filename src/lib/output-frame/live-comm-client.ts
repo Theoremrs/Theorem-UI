@@ -2,7 +2,7 @@
 // (TR-NC-012). Connects Theorem's host page to the tenant- and grant-isolated
 // `/api/artifacts/v1/notebooks/:notebook_id/sessions/:session_id` routes with
 // CSRF + Idempotency-Key + leaseEpoch fencing, 50ms JSON patch debounce,
-// immediate binary buffer flush, 500ms self-echo suppression, SHA-256 verified
+// immediate binary buffer flush, SHA-256 verified
 // ArtifactStore blob resolution, and authenticated EventSource SSE push.
 // Zero network access or credentials ever enter the opaque-origin output iframe.
 import { digestBytes } from '../blocks/artifact-runtime'
@@ -22,7 +22,6 @@ import type {
 
 export const NOTEBOOK_RUNTIME_ROUTE = '/api/artifacts/v1/notebooks'
 export const DEFAULT_COMM_DEBOUNCE_MS = 50
-export const DEFAULT_ECHO_GRACE_MS = 500
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = ''
@@ -42,19 +41,6 @@ function base64ToBytes(b64: string): Uint8Array {
   return out
 }
 
-function scalarEqual(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true
-  if (
-    a !== null &&
-    b !== null &&
-    typeof a === 'object' &&
-    typeof b === 'object'
-  ) {
-    return JSON.stringify(a) === JSON.stringify(b)
-  }
-  return false
-}
-
 export interface LiveKernelCommBinding {
   notebookId: string
   sessionId: string
@@ -69,7 +55,6 @@ export type FetchLike = (
 
 export interface LiveKernelCommClientOptions extends LiveKernelCommBinding {
   debounceMs?: number
-  echoGraceMs?: number
   fetchFn?: FetchLike
   mutateFn?: typeof mutate
   readBlobBytes?: (digest: string) => Promise<Uint8Array>
@@ -80,6 +65,7 @@ export interface LiveKernelCommClientOptions extends LiveKernelCommBinding {
     bufferPaths: Array<Array<string | number>>,
   ) => void
   onRemoteCustom: (content: unknown, buffers: Array<ArrayBuffer>) => void
+  onWriteRefused?: () => void
   onStatusChange?: (status: LiveCommStatus) => void
 }
 
@@ -123,9 +109,20 @@ async function resolveWireBuffers(
   return resolved
 }
 
+export class NotebookCommCallbackError extends Error {
+  readonly code = 'notebook_comm_callback_failed'
+  readonly status = 422
+
+  constructor(detail: string) {
+    super(`Kernel comm failed (422 notebook_comm_callback_failed): ${detail}`)
+    this.name = 'NotebookCommCallbackError'
+  }
+}
+
 async function parseErrorDetail(response: Response): Promise<{
   code: string
   detail: string
+  body?: Record<string, unknown>
 }> {
   try {
     const body = (await response.json()) as Record<string, unknown>
@@ -137,7 +134,7 @@ async function parseErrorDetail(response: Response): Promise<{
         : typeof body.message === 'string'
           ? body.message
           : `Request refused with HTTP ${response.status}.`
-    return { code, detail }
+    return { code, detail, body }
   } catch {
     return {
       code: `http_${response.status}`,
@@ -150,7 +147,6 @@ export function createLiveKernelCommClient(
   options: LiveKernelCommClientOptions,
 ): LiveKernelCommClient {
   const debounceMs = options.debounceMs ?? DEFAULT_COMM_DEBOUNCE_MS
-  const echoGraceMs = options.echoGraceMs ?? DEFAULT_ECHO_GRACE_MS
   const fetchFn =
     options.fetchFn ?? ((input, init) => window.fetch(input, init))
   const mutateFn = options.mutateFn ?? mutate
@@ -158,16 +154,82 @@ export function createLiveKernelCommClient(
     options.readBlobBytes ??
     (async (digest: string) => artifactStore().blob(digest as Digest))
 
-  const commUrl = `${NOTEBOOK_RUNTIME_ROUTE}/${encodeURIComponent(options.notebookId)}/sessions/${encodeURIComponent(options.sessionId)}/comms/${encodeURIComponent(options.commId)}`
-  const eventsUrl = `${NOTEBOOK_RUNTIME_ROUTE}/${encodeURIComponent(options.notebookId)}/sessions/${encodeURIComponent(options.sessionId)}/events`
+  const sessionUrl = `${NOTEBOOK_RUNTIME_ROUTE}/${encodeURIComponent(options.notebookId)}/sessions/${encodeURIComponent(options.sessionId)}`
+  const commUrl = `${sessionUrl}/comms/${encodeURIComponent(options.commId)}`
+  const eventsUrl = `${sessionUrl}/events`
 
-  let currentStatus: LiveCommStatus = { state: 'connected' }
+  let currentStatus: LiveCommStatus = { state: 'connecting' }
   const lifecycle = { disposed: false }
   const isDisposed = () => lifecycle.disposed
   let pendingPatch: Record<string, unknown> = {}
   let debounceTimer: ReturnType<typeof setTimeout> | null = null
   let sse: EventSource | null = null
-  const recentWrites = new Map<string, { value: unknown; expiresAt: number }>()
+  let generation = 0
+  let snapshotRead: AbortController | undefined
+  let attachTimer: ReturnType<typeof setTimeout> | undefined
+  let updates = 0
+  let waitingCustom: Array<
+    Extract<NotebookSessionSseEvent, { type: 'comm_custom' }>
+  > = []
+  type Callback = NonNullable<NotebookCommMutationResponse['customMessages']>[number]
+  // Keep sequenced envelopes across stream generations until their delivery
+  // commits or authority is lost. HTTP-only copies need snapshot recovery.
+  const callbacks = new Map<number, Callback & { observed: boolean }>()
+  const writes = new Set<Promise<void>>()
+  let cursor: number | undefined
+  let terminal = false
+  let verifiedCommClosed = false
+  let pendingWriteRefusal = false
+  const reportWriteRefusal = () => {
+    if (!pendingWriteRefusal) return
+    pendingWriteRefusal = false
+    options.onWriteRefused?.()
+  }
+  let pendingTerminalSeq: number | undefined
+  const sequence = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+  const retain = (message: Callback, observed = false) => {
+    const seq = message.callbackSeq
+    if (!sequence(seq) || seq === 0) throw new Error('Invalid notebook callback sequence.')
+    if (cursor !== undefined && seq <= cursor) return
+    if (!callbacks.has(seq) && callbacks.size >= 256)
+      throw new Error('Notebook callback delivery queue is full.')
+    const existing = callbacks.get(seq)
+    if (!existing || (observed && !existing.observed))
+      callbacks.set(seq, { ...message, observed })
+  }
+  const deliverCallback = async (message: Callback, current: () => boolean) => {
+    const seq = message.callbackSeq
+    if (cursor !== undefined) {
+      if (!sequence(seq) || seq === 0) throw new Error('Invalid notebook callback sequence.')
+      if (seq <= cursor) return
+      if (seq !== cursor + 1) throw new Error('Notebook callback gap cannot be recovered.')
+    }
+    const buffers = await resolveWireBuffers(message.buffers, readBlob)
+    if (!current()) return
+    options.onRemoteCustom(message.content, buffers)
+    if (cursor !== undefined && seq !== undefined) {
+      cursor = seq
+      callbacks.delete(seq)
+    }
+  }
+  let delivery = Promise.resolve()
+  let queuedDelivery = 0
+  const invalidate = () => {
+    generation++
+    snapshotRead?.abort()
+    waitingCustom = []
+    delivery = Promise.resolve()
+    queuedDelivery = 0
+    if (debounceTimer !== null) clearTimeout(debounceTimer)
+    debounceTimer = null
+    pendingPatch = {}
+  }
+
+  const clearAttachTimeout = () => {
+    clearTimeout(attachTimer)
+    attachTimer = undefined
+  }
 
   const setStatus = (next: LiveCommStatus) => {
     if (isDisposed()) return
@@ -178,94 +240,40 @@ export function createLiveKernelCommClient(
       return
     }
     currentStatus = next
+    if (next.state === 'connected') clearAttachTimeout()
+    if (
+      next.state === 'error' ||
+      next.state === 'closed' ||
+      next.state === 'superseded'
+    ) {
+      invalidate()
+      callbacks.clear()
+      clearAttachTimeout()
+      sse?.close()
+      sse = null
+    }
     options.onStatusChange?.(next)
-  }
-
-  const recordOutgoingKeys = (
-    patch: Record<string, unknown>,
-    hasBinaryForKey: Set<string>,
-  ) => {
-    const expiresAt = Date.now() + echoGraceMs
-    for (const [k, v] of Object.entries(patch)) {
-      if (!hasBinaryForKey.has(k)) {
-        recentWrites.set(k, { value: v, expiresAt })
-      }
-    }
-  }
-
-  const filterEchoedDelta = (
-    delta: Record<string, unknown>,
-    bufferPaths: ReadonlyArray<ReadonlyArray<string | number>>,
-  ): Record<string, unknown> => {
-    const now = Date.now()
-    const binaryTopKeys = new Set(
-      bufferPaths
-        .map((p) => (p[0] !== undefined ? String(p[0]) : ''))
-        .filter(Boolean),
-    )
-    const filtered: Record<string, unknown> = {}
-    for (const [key, val] of Object.entries(delta)) {
-      if (binaryTopKeys.has(key)) {
-        filtered[key] = val
-        continue
-      }
-      const recent = recentWrites.get(key)
-      if (recent) {
-        if (recent.expiresAt < now) {
-          recentWrites.delete(key)
-        } else if (scalarEqual(recent.value, val)) {
-          continue
-        }
-      }
-      filtered[key] = val
-    }
-    return filtered
-  }
-
-  const applyServerResponse = async (
-    payload: NotebookCommMutationResponse,
-  ): Promise<void> => {
-    if (isDisposed()) return
-    if (payload.closed || payload.comm?.closed) {
-      setStatus({ state: 'closed', reason: 'Kernel comm closed.' })
-      return
-    }
-    if (payload.stateDelta) {
-      const bPaths = payload.bufferPaths ?? []
-      const filtered = filterEchoedDelta(payload.stateDelta, bPaths)
-      const resolvedBuffers = await resolveWireBuffers(
-        payload.buffers,
-        readBlob,
-      )
-      if (isDisposed()) return
-      if (Object.keys(filtered).length > 0 || resolvedBuffers.length > 0) {
-        options.onRemoteUpdate(filtered, resolvedBuffers, bPaths)
-      }
-    }
-    if (payload.customMessages) {
-      for (const msg of payload.customMessages) {
-        const bufs = await resolveWireBuffers(msg.buffers, readBlob)
-        if (isDisposed()) return
-        options.onRemoteCustom(msg.content, bufs)
-      }
-    }
   }
 
   const postComm = async (
     body: Record<string, unknown>,
-  ): Promise<NotebookCommMutationResponse> => {
-    if (isDisposed()) {
-      throw new Error('Live kernel comm client is disposed.')
+    version: number,
+  ): Promise<void> => {
+    const assertWritable = () => {
+      if (
+        isDisposed() ||
+        generation !== version ||
+        currentStatus.state !== 'connected' || terminal
+      ) {
+        throw new Error(
+          `Live kernel comm is ${currentStatus.state}: ${currentStatus.reason ?? 'unavailable'}`,
+        )
+      }
     }
-    if (
-      currentStatus.state === 'closed' ||
-      currentStatus.state === 'superseded'
-    ) {
-      throw new Error(
-        `Live kernel comm is ${currentStatus.state}: ${currentStatus.reason ?? 'unavailable'}`,
-      )
-    }
-    return mutateFn(async (headers) => {
+    assertWritable()
+    if (writes.size >= 256) throw new Error('Too many pending notebook writes.')
+    const write = mutateFn(async (headers) => {
+      assertWritable()
       const response = await fetchFn(commUrl, {
         method: 'POST',
         credentials: 'same-origin',
@@ -279,7 +287,36 @@ export function createLiveKernelCommClient(
         }),
       })
       if (!response.ok) {
-        const { code, detail } = await parseErrorDetail(response)
+        const { code, detail, body: refusal } = await parseErrorDetail(response)
+        if (response.status === 422 && code === 'notebook_comm_callback_failed') {
+          const attachedOrDraining = currentStatus.state === 'connected' ||
+            currentStatus.state === 'connecting'
+          if (!isDisposed() && (attachedOrDraining || verifiedCommClosed)) {
+            pendingWriteRefusal = true
+            // The same lease may reconnect while a dispatched request finishes.
+            // Until its snapshot verifies authority, retain data without delivering it.
+            if (attachedOrDraining && cursor !== undefined && refusal?.closed === true &&
+                sequence(refusal.lastCallbackSeq) && Array.isArray(refusal.customMessages)) {
+              const batch = refusal.customMessages as Array<Callback | null>
+              const last = refusal.lastCallbackSeq
+              if (batch.every((message, index): message is Callback =>
+                message?.callbackSeq === last - batch.length + index + 1 &&
+                message.callbackSeq > 0 && Array.isArray(message.buffers),
+              )) {
+                terminal = true
+                pendingTerminalSeq = last
+                try {
+                  for (const message of batch) retain(message)
+                } catch {
+                  setStatus({ state: 'error', reason: 'Notebook callback delivery queue is full.' })
+                }
+              }
+            }
+            if (currentStatus.state === 'connected' || verifiedCommClosed) reportWriteRefusal()
+          }
+          throw new NotebookCommCallbackError(detail)
+        }
+        assertWritable()
         if (response.status === 409) {
           setStatus({
             state: 'superseded',
@@ -292,16 +329,40 @@ export function createLiveKernelCommClient(
             state: 'closed',
             reason: `${code}: ${detail}`,
           })
-          throw new Error(`Kernel comm closed (${response.status} ${code}): ${detail}`)
+          throw new Error(
+            `Kernel comm closed (${response.status} ${code}): ${detail}`,
+          )
         }
         setStatus({
           state: 'error',
           reason: `${code}: ${detail}`,
         })
-        throw new Error(`Kernel comm failed (${response.status} ${code}): ${detail}`)
+        throw new Error(
+          `Kernel comm failed (${response.status} ${code}): ${detail}`,
+        )
       }
-      return (await response.json()) as NotebookCommMutationResponse
+      const result = (await response.json()) as NotebookCommMutationResponse
+      if (cursor === undefined) {
+        assertWritable()
+        if (result.closed || result.comm?.closed)
+          setStatus({ state: 'closed', reason: 'Kernel comm closed.' })
+        return
+      }
+      if (isDisposed() || currentStatus.state === 'superseded' ||
+          currentStatus.state === 'error' || currentStatus.state === 'closed') return
+      for (const message of result.customMessages ?? []) retain(message)
+      if (result.closed || result.comm?.closed) {
+        if (!sequence(result.lastCallbackSeq))
+          throw new Error('Missing terminal notebook callback sequence.')
+        terminal = true
+      }
     })
+    writes.add(write)
+    try {
+      await write
+    } finally {
+      writes.delete(write)
+    }
   }
 
   const sendUpdateNow = async (
@@ -309,23 +370,20 @@ export function createLiveKernelCommClient(
     buffers: ReadonlyArray<ArrayBuffer>,
     bufferPaths: ReadonlyArray<ReadonlyArray<string | number>>,
   ): Promise<void> => {
-    const binaryTop = new Set(
-      bufferPaths
-        .map((p) => (p[0] !== undefined ? String(p[0]) : ''))
-        .filter(Boolean),
-    )
-    recordOutgoingKeys(patch, binaryTop)
+    const version = generation
     const wireBuffers = buffers.map((ab) => ({
       base64: bytesToBase64(new Uint8Array(ab)),
       mediaType: 'application/octet-stream',
     }))
-    const answer = await postComm({
-      action: 'update',
-      stateDelta: patch,
-      bufferPaths: bufferPaths.map((p) => [...p]),
-      buffers: wireBuffers,
-    })
-    await applyServerResponse(answer)
+    await postComm(
+      {
+        action: 'update',
+        stateDelta: patch,
+        bufferPaths: bufferPaths.map((p) => [...p]),
+        buffers: wireBuffers,
+      },
+      version,
+    )
   }
 
   const flushPending = async (): Promise<void> => {
@@ -342,7 +400,7 @@ export function createLiveKernelCommClient(
 
   return {
     queueStateUpdate(patch, buffers, bufferPaths) {
-      if (isDisposed()) return
+      if (isDisposed() || currentStatus.state !== 'connected') return
       if (buffers.length > 0) {
         const merged = { ...pendingPatch, ...patch }
         pendingPatch = {}
@@ -363,17 +421,20 @@ export function createLiveKernelCommClient(
     },
     flushStateUpdates: flushPending,
     async sendCustom(content, buffers) {
+      const version = generation
       await flushPending()
       const wireBuffers = buffers.map((ab) => ({
         base64: bytesToBase64(new Uint8Array(ab)),
         mediaType: 'application/octet-stream',
       }))
-      const answer = await postComm({
-        action: 'custom',
-        content,
-        buffers: wireBuffers,
-      })
-      await applyServerResponse(answer)
+      await postComm(
+        {
+          action: 'custom',
+          content,
+          buffers: wireBuffers,
+        },
+        version,
+      )
     },
     async closeComm() {
       if (debounceTimer !== null) {
@@ -381,73 +442,291 @@ export function createLiveKernelCommClient(
         debounceTimer = null
       }
       pendingPatch = {}
-      const answer = await postComm({ action: 'close' })
-      await applyServerResponse(answer)
+      const version = generation
+      await postComm({ action: 'close' }, version)
     },
     connectEvents() {
-      if (isDisposed() || sse || typeof EventSource === 'undefined') return
+      if (isDisposed() || sse || currentStatus.state !== 'connecting') return
+      if (!options.eventSourceFactory && typeof EventSource === 'undefined') {
+        setStatus({
+          state: 'error',
+          reason: 'Notebook session events are unavailable.',
+        })
+        return
+      }
       const makeSource =
         options.eventSourceFactory ??
         ((url: string) => new EventSource(url, { withCredentials: true }))
       const source = makeSource(eventsUrl)
       sse = source
+      const attached = () => !isDisposed() && sse === source
+      const armAttachTimeout = () => {
+        if (attachTimer !== undefined) return
+        attachTimer = setTimeout(() => {
+          setStatus({
+            state: 'error',
+            reason: 'Notebook session attachment timed out.',
+          })
+        }, 30_000)
+      }
+      armAttachTimeout()
+
+      const deliver = (
+        event: Extract<
+          NotebookSessionSseEvent,
+          { type: 'comm_update' }
+        > | (Callback & { type: 'comm_custom' }),
+      ) => {
+        const version = generation
+        const current = () =>
+          attached() &&
+          version === generation &&
+          currentStatus.state === 'connected'
+        if (queuedDelivery >= 256) {
+          setStatus({ state: 'error', reason: 'Notebook event delivery queue is full.' })
+          return
+        }
+        queuedDelivery++
+        delivery = delivery
+          .then(async () => {
+            if (!current()) return
+            if (event.type === 'comm_custom') {
+              await deliverCallback(event, current)
+            } else {
+              const buffers = await resolveWireBuffers(event.buffers, readBlob)
+              if (!current()) return
+              if (Object.keys(event.stateDelta).length || buffers.length)
+                options.onRemoteUpdate(event.stateDelta, buffers, event.bufferPaths)
+            }
+          })
+          .catch((error: unknown) => {
+            if (current()) setStatus({ state: 'error', reason: String(error) })
+          })
+          .finally(() => {
+            if (version === generation) queuedDelivery--
+          })
+      }
+
+      const hydrate = async () => {
+        if (!attached()) return
+        snapshotRead?.abort()
+        const controller = new AbortController()
+        snapshotRead = controller
+        setStatus({ state: 'connecting' })
+        armAttachTimeout()
+        const current = () => attached() && !controller.signal.aborted
+        try {
+          // SSE has no snapshot cursor. An update overlapping a read can
+          // already be in that snapshot, so retry instead of replaying it.
+          for (let attempt = 0; attempt < 8 && current(); attempt++) {
+            const before = updates
+            const response = await fetchFn(sessionUrl, {
+              credentials: 'same-origin',
+              cache: 'no-store',
+              signal: controller.signal,
+            })
+            if (!current()) return
+            if (!response.ok) {
+              setStatus({
+                state:
+                  response.status === 404 || response.status === 410
+                    ? 'closed'
+                    : 'error',
+                reason: `Notebook session inspection failed (${response.status}).`,
+              })
+              return
+            }
+            const snapshot = (await response.json()) as
+              | (Partial<Omit<NotebookSessionSnapshot, 'schema' | 'comms'>> & {
+                  schema?: string
+                  comms?: Record<
+                    string,
+                    Partial<NotebookCommSnapshot> | undefined
+                  >
+                })
+              | null
+            if (!current()) return
+            if (
+              snapshot?.schema !== 'theorem.notebook-runtime-session/1' ||
+              snapshot.notebookId !== options.notebookId ||
+              snapshot.sessionId !== options.sessionId
+            ) {
+              throw new Error(
+                'Notebook session identity did not match the live binding.',
+              )
+            }
+            if (
+              snapshot.status === 'superseded' ||
+              snapshot.leaseEpoch !== options.leaseEpoch
+            ) {
+              setStatus({
+                state: 'superseded',
+                reason: 'Notebook kernel lease changed.',
+              })
+              return
+            }
+            const comm = snapshot.comms?.[options.commId]
+            // An in-flight read can still report an open comm after a close marker.
+            if (pendingTerminalSeq !== undefined && comm?.closed === false) continue
+            const snapshotCursor = comm?.commId === options.commId &&
+              sequence(comm.lastCallbackSeq) ? comm.lastCallbackSeq : undefined
+            const initializeCursor = () => {
+              if (cursor !== undefined || snapshotCursor === undefined) return
+              const first = Math.min(...callbacks.keys())
+              cursor = sequence(first) && first > 0
+                ? Math.min(snapshotCursor, first - 1)
+                : snapshotCursor
+            }
+            if (cursor !== undefined) {
+              if (snapshotCursor === undefined)
+                throw new Error('Notebook callback cursor unavailable.')
+              // Recover only gaps confirmed by the authorized snapshot.
+              while (cursor < snapshotCursor) {
+                if (!callbacks.has(cursor + 1) && writes.size > 0) {
+                  await Promise.allSettled(writes)
+                  if (!current()) return
+                }
+                const message = callbacks.get(cursor + 1)
+                if (!message) throw new Error('Notebook callback gap cannot be recovered.')
+                await deliverCallback(message, current)
+                if (!current()) return
+              }
+            }
+            if (
+              snapshot.status !== 'running' ||
+              comm?.commId !== options.commId ||
+              comm.closed !== false
+            ) {
+              initializeCursor()
+              if (cursor !== undefined && comm?.commId === options.commId &&
+                  sequence(comm.lastCallbackSeq)) {
+                const high = comm.lastCallbackSeq
+                if (pendingTerminalSeq !== undefined && pendingTerminalSeq !== high)
+                  throw new Error('Notebook terminal callback cursor did not match the snapshot.')
+                const delivered = cursor
+                const buffered = [...callbacks.entries()]
+                  .filter(([seq]) => seq > delivered)
+                  .sort(([left], [right]) => left - right)
+                if (waitingCustom.length > 0 || delivered + buffered.length !== high ||
+                    buffered.some(([seq], index) => seq !== delivered + index + 1))
+                  throw new Error('Notebook terminal callback gap cannot be recovered.')
+                for (const [, event] of buffered) {
+                  await deliverCallback(event, current)
+                  if (!current()) return
+                }
+              }
+              if (comm?.commId === options.commId && comm.closed === true) {
+                verifiedCommClosed = true
+                reportWriteRefusal()
+              }
+              setStatus({
+                state: 'closed',
+                reason: 'Notebook session or widget comm is closed or missing.',
+              })
+              return
+            }
+            if (
+              !comm.state ||
+              typeof comm.state !== 'object' ||
+              Array.isArray(comm.state) ||
+              !Array.isArray(comm.buffers) ||
+              !Array.isArray(comm.bufferPaths) ||
+              comm.buffers.length !== comm.bufferPaths.length
+            ) {
+              throw new Error(
+                'Notebook comm snapshot state or buffers are invalid.',
+              )
+            }
+            const buffers = await resolveWireBuffers(comm.buffers, readBlob)
+            if (!current()) return
+            if (before !== updates || pendingTerminalSeq !== undefined) continue
+            initializeCursor()
+            if (cursor === undefined && callbacks.size > 0)
+              throw new Error('Notebook callback cursor unavailable.')
+            options.onRemoteUpdate(comm.state, buffers, comm.bufferPaths)
+            setStatus({ state: 'connected' })
+            reportWriteRefusal()
+            for (const event of waitingCustom.splice(0)) deliver(event)
+            for (const [, message] of [...callbacks.entries()].sort(([left], [right]) => left - right))
+              if (message.observed) deliver({ ...message, type: 'comm_custom' })
+            return
+          }
+          if (current())
+            setStatus({
+              state: 'error',
+              reason: 'Notebook state kept changing during attachment.',
+            })
+        } catch (error) {
+          if (current()) setStatus({ state: 'error', reason: String(error) })
+        }
+      }
 
       const onEvent = (raw: MessageEvent) => {
-        if (isDisposed()) return
+        if (!attached()) return
+        let event: NotebookSessionSseEvent | null
         try {
-          const parsed = JSON.parse(String(raw.data)) as NotebookSessionSseEvent
-          if (parsed.type === 'session_superseded') {
-            setStatus({
-              state: 'superseded',
-              reason: `Kernel lease epoch ${options.leaseEpoch} superseded by epoch ${parsed.supersededByEpoch}.`,
-            })
-            source.close()
-          } else if (parsed.type === 'session_closed') {
-            setStatus({ state: 'closed', reason: 'Notebook kernel session closed.' })
-            source.close()
-          } else if (
-            parsed.type === 'comm_close' &&
-            parsed.commId === options.commId
-          ) {
-            setStatus({ state: 'closed', reason: 'Widget comm closed by kernel.' })
-          } else if (
-            parsed.type === 'comm_update' &&
-            parsed.commId === options.commId
-          ) {
-            const filtered = filterEchoedDelta(
-              parsed.stateDelta,
-              parsed.bufferPaths,
-            )
-            void resolveWireBuffers(parsed.buffers, readBlob).then(
-              (resolved) => {
-                if (isDisposed()) return
-                if (Object.keys(filtered).length > 0 || resolved.length > 0) {
-                  options.onRemoteUpdate(filtered, resolved, parsed.bufferPaths)
-                }
-              },
-              (err) => {
-                setStatus({
-                  state: 'error',
-                  reason:
-                    err instanceof Error ? err.message : 'Comm buffer error.',
-                })
-              },
-            )
-          } else if (
-            parsed.type === 'comm_custom' &&
-            parsed.commId === options.commId
-          ) {
-            void resolveWireBuffers(parsed.buffers, readBlob).then(
-              (resolved) => {
-                if (!isDisposed()) {
-                  options.onRemoteCustom(parsed.content, resolved)
-                }
-              },
-              () => {},
-            )
-          }
+          event = JSON.parse(String(raw.data)) as NotebookSessionSseEvent | null
         } catch {
-          // Ignore malformed keepalive frames
+          return
+        }
+        if (
+          event?.sessionId !== options.sessionId ||
+          event.leaseEpoch !== options.leaseEpoch
+        )
+          return
+        if (event.type === 'session_superseded') {
+          setStatus({
+            state: 'superseded',
+            reason: 'Notebook kernel lease changed.',
+          })
+        } else if (event.type === 'comm_close' && event.commId === options.commId &&
+                   (cursor !== undefined || sequence(event.lastCallbackSeq))) {
+          terminal = true
+          if (currentStatus.state === 'connecting') {
+            if (sequence(event.lastCallbackSeq)) pendingTerminalSeq = event.lastCallbackSeq
+            updates++
+            return
+          }
+          const version = generation
+          delivery = delivery.then(() => {
+            if (!attached() || generation !== version) return
+            if (!sequence(event.lastCallbackSeq) || event.lastCallbackSeq !== cursor) {
+              setStatus({ state: 'error', reason: 'Notebook terminal callback gap cannot be recovered.' })
+              return
+            }
+            verifiedCommClosed = true
+            setStatus({ state: 'closed', reason: 'Notebook session or widget comm closed.' })
+          })
+        } else if (
+          event.type === 'session_closed' ||
+          (event.type === 'comm_close' && event.commId === options.commId)
+        ) {
+          if (event.type === 'comm_close') verifiedCommClosed = true
+          setStatus({
+            state: 'closed',
+            reason: 'Notebook session or widget comm closed.',
+          })
+        } else if (
+          (event.type === 'comm_update' || event.type === 'comm_custom') &&
+          event.commId === options.commId
+        ) {
+          if (event.type === 'comm_custom' && (cursor !== undefined || event.callbackSeq !== undefined)) {
+            try {
+              retain(event, true)
+            } catch (error) {
+              setStatus({ state: 'error', reason: String(error) })
+              return
+            }
+          }
+          if (event.type === 'comm_custom' && event.callbackSeq !== undefined &&
+              currentStatus.state !== 'connected') return
+          if (waitingCustom.length >= 256) {
+            setStatus({ state: 'error', reason: 'Notebook callback delivery queue is full.' })
+            return
+          }
+          if (currentStatus.state === 'connected') deliver(event)
+          else if (event.type === 'comm_update') updates++
+          else waitingCustom.push(event)
         }
       }
 
@@ -460,23 +739,35 @@ export function createLiveKernelCommClient(
       ]) {
         source.addEventListener(name, onEvent)
       }
+      source.addEventListener('open', () => void hydrate())
+      source.addEventListener('resync', () => {
+        if (!attached()) return
+        invalidate()
+        void hydrate()
+      })
       source.addEventListener('error', () => {
-        if (source.readyState === 2 && currentStatus.state === 'connected') {
+        if (!attached()) return
+        invalidate()
+        if (source.readyState === 2) {
           setStatus({
             state: 'closed',
             reason: 'Notebook session event stream closed.',
           })
+        } else {
+          setStatus({
+            state: 'connecting',
+            reason: 'Reconnecting to the notebook session.',
+          })
+          armAttachTimeout()
         }
       })
     },
     status: () => currentStatus,
     dispose() {
       lifecycle.disposed = true
-      if (debounceTimer !== null) {
-        clearTimeout(debounceTimer)
-        debounceTimer = null
-      }
-      pendingPatch = {}
+      callbacks.clear()
+      invalidate()
+      clearAttachTimeout()
       sse?.close()
       sse = null
     },

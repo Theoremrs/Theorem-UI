@@ -1,4 +1,4 @@
-// SOURCING: hand-roll over the core's own projection (terminal/crates/workbench-core/src/geometry.rs, `layout_geometry` on the wasm handle) and requestAnimationFrame. The dock is the one owner of layout; this only follows the frame it drew, so the seams, splitter handles and presence layer drawn over the grid stay on the cells the core laid out. Nothing here decides where a pane goes.
+// SOURCING: hand-roll over the core's own projection (terminal/crates/workbench-core/src/geometry.rs, `layout_geometry` on the wasm handle) and requestAnimationFrame. The dock is the one owner of layout; this only follows the frame it drew, so the presence layer drawn over the grid stays on the cells the core laid out. Nothing here decides where a pane goes.
 import { useEffect, useState } from 'react'
 import type { WorkbenchHandle } from '@/terminal-wasm/theorem_terminal'
 
@@ -34,7 +34,7 @@ export type SplitterGeometry = {
   path: string
   /** `columns`: side-by-side panes (a vertical seam). `rows`: stacked panes. */
   axis: 'columns' | 'rows'
-  /** The gutter; zero thick where the page draws the seam. */
+  /** The gutter: the one cell of rule the core draws between the panes. */
   rect: Cells
   /** The whole split, so a handle spans the seam's full length. */
   area: Cells

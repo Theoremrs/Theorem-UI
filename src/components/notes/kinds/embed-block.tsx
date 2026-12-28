@@ -7,6 +7,7 @@ import { fillsPanel } from '@/components/artifacts/artifact-registry'
 import { ArtifactView } from '@/components/artifacts/artifact-renderers'
 import { useArtifactView } from '@/components/artifacts/artifact-view'
 import { useDocumentArtifact } from '@/components/artifacts/saved-artifact'
+import { LiveMixedArtifact } from '@/components/artifacts/live-mixed-artifact'
 import { SpacePreview } from '@/components/canvas/space-preview'
 import { useCanvasView } from '@/components/canvas/canvas-view'
 import { parseDelimited } from '@/components/handlers/data/delimited'
@@ -333,6 +334,23 @@ export function EmbedBlock({
       return <ThreadBlock embed={embed} fill={fill} />
     case 'artifact':
       return <ArtifactBlock embed={embed} fill={fill} />
+    case 'mixed_artifact':
+      return (
+        <div
+          {...controls}
+          data-mixed-artifact-embed={embed.id}
+          className={cn(
+            'theorem-block-media w-full min-w-0 overflow-auto rounded-lg border border-separator bg-raised p-3',
+            fill && 'h-full',
+          )}
+        >
+          <LiveMixedArtifact
+            artifactId={embed.id}
+            title={embed.title}
+            threadId={embed.threadId}
+          />
+        </div>
+      )
     case 'space':
       return <SpaceBlock embed={embed} fill={fill} />
     default: {

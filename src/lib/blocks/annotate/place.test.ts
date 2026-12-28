@@ -111,6 +111,12 @@ describe('subjects and connectors', () => {
     expect(leaderEnds(subject, below, 4)).toEqual({ from: [300, 224], to: [300, 300] })
   })
 
+  test('a note crowded over its subject gets no leader through it', () => {
+    const over = { x: 250, y: 200, width: 100, height: 60 }
+    const { from, to } = leaderEnds(subject, over, 4)
+    expect(from).toEqual(to)
+  })
+
   test('brackets have open corners, never a closed box', () => {
     const path = subjectPath('bracket', subject, 0)
     expect(path.match(/M/g)?.length).toBe(4)

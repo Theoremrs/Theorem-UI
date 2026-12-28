@@ -3,11 +3,13 @@
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import type { FrameConnection } from './executor'
 import {
+  computePresentationSafeArea,
   followPresentation,
   frameVisible,
   hostExclusions,
   inlineFillHeight,
 } from './presentation'
+import { applyPresentation } from './sandbox/presentation'
 import { rpcOver, serve } from './sandbox/protocol'
 import type { Presentation, SandboxMethods } from './sandbox/protocol'
 import { observeSizes } from '../../../test/layout'
@@ -378,6 +380,12 @@ test('an overlay that grows over the frame tells it again, with nothing scrolled
     expect(sent.at(-1)?.exclusions).toEqual([
       { x: 100, y: 520, width: 800, height: 156 },
     ])
+    expect(sent.at(-1)?.safeArea).toEqual({
+      top: 0,
+      right: 0,
+      bottom: 180,
+      left: 0,
+    })
   } finally {
     presenting.stop()
     rect.mockRestore()
@@ -385,4 +393,42 @@ test('an overlay that grows over the frame tells it again, with nothing scrolled
     frame.remove()
     composer.remove()
   }
+})
+
+test('N-07 / AC-26: computePresentationSafeArea and applyPresentation derive safeArea, clearBounds, and CSS custom properties across floating sidebar, Show conversation, and composer', () => {
+  const derived = computePresentationSafeArea(1390, 894, [
+    // Floating glass sidebar over left 260px of full-bleed stage
+    { x: 0, y: 0, width: 260, height: 894 },
+    // "Show conversation" host pill shifted clear of sidebar
+    { x: 268, y: 8, width: 148, height: 34 },
+    // Floating glass composer centered in right column
+    { x: 510, y: 760, width: 630, height: 118 },
+  ])
+  expect(derived.safeArea).toEqual({
+    top: 42,
+    right: 0,
+    bottom: 134,
+    left: 260,
+  })
+  expect(derived.clearBounds).toEqual({
+    x: 260,
+    y: 42,
+    width: 1130,
+    height: 718,
+  })
+
+  applyPresentation({
+    mode: 'expanded',
+    width: 1390,
+    height: 894,
+    safeArea: derived.safeArea,
+    clearBounds: derived.clearBounds,
+  })
+  const rootStyle = document.documentElement.style
+  expect(rootStyle.getPropertyValue('--theorem-safe-area-left')).toBe('260px')
+  expect(rootStyle.getPropertyValue('--theorem-safe-area-top')).toBe('42px')
+  expect(rootStyle.getPropertyValue('--theorem-safe-area-bottom')).toBe('134px')
+  expect(rootStyle.getPropertyValue('--theorem-safe-area-right')).toBe('0px')
+  expect(rootStyle.getPropertyValue('--theorem-clear-x')).toBe('260px')
+  expect(rootStyle.getPropertyValue('--theorem-clear-width')).toBe('1130px')
 })

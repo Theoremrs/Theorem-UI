@@ -35,9 +35,11 @@ import {
   LOCK_FILE,
   LOCK_SCHEMA,
   UNIT_NAMES,
+  canonical,
   computeIdentity,
   defaultRoot,
   sdkVersion,
+  verifyBuildTools,
 } from './identity.mjs'
 import {
   ReleaseError,
@@ -56,7 +58,7 @@ import {
 const MAPPING_SCHEMA = 'theorem-ui.cad-input-release/1'
 const decode = (bytes) => JSON.parse(new TextDecoder().decode(bytes))
 
-async function createOrMatch(store, key, bytes, meta) {
+export async function createOrMatch(store, key, bytes, meta) {
   const outcome = await store.putIfAbsent(key, bytes, meta)
   if (outcome === 'created') return 'created'
   const existing = await store.get(key)
@@ -68,14 +70,51 @@ async function createOrMatch(store, key, bytes, meta) {
   return 'exists'
 }
 
+export function releaseMapping(unit, entry) {
+  return new TextEncoder().encode(
+    `${JSON.stringify(
+      {
+        schema: MAPPING_SCHEMA,
+        inputSchema: INPUT_SCHEMA,
+        unit,
+        inputId: entry.inputId,
+        releaseId: entry.releaseId,
+        manifestSha256: entry.manifestSha256,
+      },
+      null,
+      2,
+    )}\n`,
+  )
+}
+
+export async function verifyQualificationApproval(root, unit, approvedId) {
+  if (!UNIT_NAMES.includes(unit) || !/^[0-9a-f]{64}$/.test(approvedId ?? ''))
+    throw new ReleaseError('qualification_approval', 'a reviewed unit and qualification ID are required')
+  const recipePath = join(defaultRoot, 'scripts/cad/approved-recipe.json')
+  const recipe = JSON.parse(await readFile(recipePath, 'utf8'))
+  for (const [file, digest] of Object.entries(recipe)) {
+    const bytes = await readFile(join(root, file)).catch(() => null)
+    if (!bytes || sha256Hex(bytes) !== digest)
+      throw new ReleaseError('recipe_unapproved', `${file} differs from the trusted recipe`)
+  }
+  const result = await computeIdentity(root)
+  if (result.identity[unit].qualificationId !== approvedId)
+    throw new ReleaseError('qualification_approval', `${unit} sources differ from the reviewed qualification ID`)
+  return result
+}
+
 export async function publish({
   root = defaultRoot,
   unit,
   packageDir,
   commit,
   repository,
+  runId,
+  runAttempt,
+  approvedQualificationId,
   env = process.env,
   fetchImpl,
+  stagingStore,
   log = () => {},
 }) {
   if (!UNIT_NAMES.includes(unit))
@@ -85,7 +124,9 @@ export async function publish({
       'provenance',
       '--commit must be the reviewed 40-hex commit',
     )
-  const { units, identity } = await computeIdentity(root)
+  const { units, identity } = runId || approvedQualificationId !== undefined
+    ? await verifyQualificationApproval(root, unit, approvedQualificationId)
+    : await computeIdentity(root)
   const declaredUnit = units.units[unit]
 
   // 1. The candidate, as data.
@@ -108,6 +149,8 @@ export async function publish({
       'candidate_stale',
       `${unit} was built from input ${manifest.inputId}; the reviewed sources are ${identity[unit].inputId}`,
     )
+  if (canonical(manifest.upstream) !== canonical(identity[unit].input.upstream ?? null))
+    throw new ReleaseError('upstream_mismatch', `${unit} candidate pins a different upstream`)
   if (manifest.qualificationId !== identity[unit].qualificationId)
     throw new ReleaseError(
       'qualification_mismatch',
@@ -124,7 +167,16 @@ export async function publish({
       `${unit} was built in ${manifest.provenance?.repository}`,
     )
 
-  const store = r2Store(r2Settings(env, 'publish'), fetchImpl)
+  if (runId && (
+    manifest.provenance?.run?.id !== runId ||
+    manifest.provenance.run.attempt !== runAttempt ||
+    manifest.provenance.run.workflow !== 'CAD WebAssembly'
+  ))
+    throw new ReleaseError('provenance', `${unit} package names another workflow run or attempt`)
+
+  if (runId) verifyBuildTools(units, unit, manifest.provenance?.builder, identity[unit].input)
+
+  const store = stagingStore ?? r2Store(r2Settings(env, 'publish'), fetchImpl)
   const expected = lockEntry(manifest, manifestBytes)
 
   // 2. One release per input.
@@ -172,20 +224,7 @@ export async function publish({
   await readVerifiedRelease(store, unit, declaredUnit, expected)
 
   // 7. The input now resolves to this release.
-  const mapping = new TextEncoder().encode(
-    `${JSON.stringify(
-      {
-        schema: MAPPING_SCHEMA,
-        inputSchema: INPUT_SCHEMA,
-        unit,
-        inputId: manifest.inputId,
-        releaseId: manifest.releaseId,
-        manifestSha256: expected.manifestSha256,
-      },
-      null,
-      2,
-    )}\n`,
-  )
+  const mapping = releaseMapping(unit, expected)
   const outcome = await store.putIfAbsent(mappingKey, mapping, {
     type: 'application/json',
     sha256: sha256Hex(mapping),
@@ -225,6 +264,9 @@ function parse(argv) {
     packageDir: packageDir && resolve(packageDir),
     commit: option('--commit'),
     repository: option('--repository'),
+    runId: option('--run-id'),
+    runAttempt: option('--run-attempt'),
+    approvedQualificationId: option('--approved-qualification-id'),
     root: resolve(option('--root') ?? defaultRoot),
     writeLock: rest.includes('--write-lock'),
   }

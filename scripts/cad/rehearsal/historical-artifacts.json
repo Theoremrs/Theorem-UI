@@ -1,0 +1,19 @@
+{
+  "repository": "Theoremrs/Theorem-UI",
+  "run": "49640921015",
+  "attempt": "1",
+  "commit": "424d4059fc98c46b982c4fcf6b10ff4ab9b48f71",
+  "lockSha256": "cf89558457bc50ef5fd9c4a355c477e447707b2d431a4f276e0ecd9f839caa8d",
+  "artifacts": {
+    "spatial": {
+      "id": "16925774489",
+      "name": "cad-spatial",
+      "sha256": "c6932cdf36b087781ea61ef2b458e02be739374cf0f38b7020c9ef3e2bd79fda"
+    },
+    "studio": {
+      "id": "16930545589",
+      "name": "cad-studio",
+      "sha256": "93fbd45e63c3878337861984ad3557a65b3b455b8adc4a15a1459a201ce5e9d9"
+    }
+  }
+}

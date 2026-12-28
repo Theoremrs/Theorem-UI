@@ -18,13 +18,16 @@ export function NewProjectDialog({
   open,
   onOpenChange,
   onCreated,
+  kind = 'project',
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   onCreated: (projectId: string) => void
+  kind?: 'project' | 'space'
 }) {
   const create = useCreateProject()
   const [title, setTitle] = useState('')
+  const isSpace = kind === 'space'
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -45,16 +48,18 @@ export function NewProjectDialog({
         <form onSubmit={submit} className="flex flex-col gap-4">
           <DialogHeader>
             <DialogTitle className="font-heading text-lg font-semibold">
-              New project
+              {isSpace ? 'New space' : 'New project'}
             </DialogTitle>
             <DialogDescription>
-              Projects keep related chats together.
+              {isSpace
+                ? 'Spaces organize related canvases together.'
+                : 'Projects keep related chats together.'}
             </DialogDescription>
           </DialogHeader>
           <Input
             autoFocus
-            aria-label="Project name"
-            placeholder="Project name"
+            aria-label={isSpace ? 'Space name' : 'Project name'}
+            placeholder={isSpace ? 'Space name' : 'Project name'}
             value={title}
             onChange={(event) => setTitle(event.target.value)}
           />

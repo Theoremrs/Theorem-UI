@@ -715,6 +715,23 @@ detail the 48px source did not. The rail's layers are still PNG alpha.
 A failed tool call and one waiting on the user keep the Noun close mark; no
 replacement came with these downloads.
 
+Four more came as owner attachments on 2026-12-10, each a zip named
+"streamline-ultimate-colors--48x48-PNG(19..22).zip" holding one 48 x 48 PNG,
+for the sidebar's foot and its context header. Each was copied byte for byte
+and renamed the same way, and is split and traced by the same generator.
+
+| Registry name | Draws                                                    | File                                                       | Streamline name | SHA-256                                                            |
+| ------------- | -------------------------------------------------------- | ---------------------------------------------------------- | --------------- | ------------------------------------------------------------------ |
+| Library       | The Librarian, behind its button at the sidebar's foot   | `streamline/control/source/streamline-book-library-1.png`  | Book Library 1  | `ae5624e2dd0e4371220899fc55edb494bbabca9207ee410e82569fd8e2fc7b57` |
+| SettingsWheel | Settings, at the sidebar's foot                          | `streamline/control/source/streamline-cog-3.png`           | Cog 3           | `7f31c9f163449df4902039dd4117cc45492d860270a0ad899385d79de1fb4f51` |
+| FolderSearch  | The files, behind their button at the sidebar's foot     | `streamline/control/source/streamline-folder-search.png`   | Folder Search   | `5b561272e71068d9600550bc29f8a10662b2c6416996fff703d984f68726399b` |
+| Network       | An open canvas, in the sidebar's context header          | `streamline/control/source/streamline-hierarchy-3.png`     | Hierarchy 3     | `aebda1d05ae7a54576a918a25992e411e2d8a0be587fa0472b2a7fd1b112d276` |
+
+The owner named the first three for their places. Hierarchy 3 came without one;
+it draws a canvas because it shows nodes joined by wires. The rail's Files
+control (Hierarchy Files 1) and the terminal's rail button were retired the same
+day: both now sit at the sidebar's foot.
+
 ## Row and drop-down icons (Streamline Ultimate, colored style)
 
 The Theo workbench draws a folder for every drop-down (closed or open) and a

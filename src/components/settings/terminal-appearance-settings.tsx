@@ -9,7 +9,7 @@ import {
   SettingsBox,
   SettingsSection,
 } from '@/components/settings/settings-frame'
-import { useAppearance } from '@/lib/appearance'
+import { useAppearanceSettings } from '@/lib/appearance'
 import { isEmptyOverride } from '@/lib/workbench/terminal-appearance'
 
 const NONE: [] = []
@@ -17,8 +17,8 @@ const NONE: [] = []
 /** How every terminal looks before a workspace or a pane says otherwise. */
 export function TerminalAppearanceSettings() {
   const roles = useTerminalTheme((state) => state.roles)
-  const value = useAppearance((state) => state.overrides.terminal) ?? {}
-  const setOverrides = useAppearance((state) => state.setOverrides)
+  const { overrides, setOverrides } = useAppearanceSettings()
+  const value = overrides.terminal ?? {}
   const editor = useTerminalTheme((state) => state.editor)
   const page = useMemo(() => ({ roles, editor }), [roles, editor])
   const write = (next: typeof value) =>

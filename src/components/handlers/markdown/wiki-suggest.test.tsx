@@ -1,7 +1,7 @@
 // SOURCING: bun:test over the `[[` suggestions of the Markdown handler's
 // editor, typed through ProseMirror's handleTextInput and keydown as a browser
 // sends them, rendered into happy-dom against the in-memory workspace.
-import { afterEach, describe, expect, mock, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import type { Crepe } from '@milkdown/crepe'
 import { editorViewCtx } from '@milkdown/kit/core'
 import { TextSelection } from '@milkdown/kit/prose/state'
@@ -17,10 +17,6 @@ import {
   waitFor,
 } from '../../../../test/workspace'
 
-// The icon set imports SVGs through a Vite plugin bun does not run.
-void mock.module('@/components/icons', () => ({
-  Icon: new Proxy({}, { get: () => () => null }),
-}))
 const { MarkdownPanel } = await import('./markdown-handler')
 const { parseQuery } = await import('./wiki-suggest')
 

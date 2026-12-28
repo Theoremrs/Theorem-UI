@@ -1,13 +1,13 @@
 // SOURCING: the app's own appearance store and its zod schema (`@/lib/appearance`: Zustand, Zod). The selection is validated by `appearanceSelectionSchema` and applied through the store's public `loadSelection`; no second schema or parser exists here.
 import { appearanceSelectionSchema } from '@/lib/appearance'
-import type { AppearanceSelection } from '@/lib/appearance'
+import type { AppearanceSelection, useAppearance } from '@/lib/appearance'
 import type { Of, OwnerPort } from '../port'
 import { refusal } from '../port'
 
 /** What this owner needs of the appearance store: `useAppearance` satisfies it. */
 export interface AppearanceStore {
   getState: () => AppearanceSelection & {
-    loadSelection: (selection: AppearanceSelection) => void
+    loadSelection: ReturnType<typeof useAppearance.getState>['loadSelection']
   }
   subscribe: (listener: () => void) => () => void
 }
@@ -70,8 +70,12 @@ export function createAppearancePort(
           refusal('invalid_appearance', problem(selection.error)),
         )
       }
-      store.getState().loadSelection(selection.data)
-      return Promise.resolve({ outcome: 'accepted' })
+      const result = store.getState().loadSelection(selection.data)
+      return Promise.resolve(
+        result.ok
+          ? { outcome: 'accepted' }
+          : refusal('appearance_not_saved', result.reason),
+      )
     },
   }
 }

@@ -1,6 +1,5 @@
 //! `layout_geometry`: where the panes are, in cells, for the page layers drawn
-//! over the grid. The immersive workspace's seams and splitter handles, and the
-//! presence layer's anchors, read this; none of them decide layout. The dock
+//! over the grid. The presence layer's anchors read this; none of them decide layout. The dock
 //! remains the one owner (`Dock::solve`), so this is a projection of the frame
 //! the view last drew, never a second solve with other inputs.
 
@@ -18,7 +17,7 @@ pub struct LayoutGeometry {
     pub area: Cells,
     /// `tiled`, `principal` or `maximized`.
     pub presentation: &'static str,
-    /// Whether the immersive chrome is on (the page draws the seams).
+    /// Whether the immersive chrome is on (panes split by rules, each strip with its controls).
     pub immersive: bool,
     /// The columns between side-by-side panes.
     pub gutter_cols: u16,

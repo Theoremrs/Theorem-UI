@@ -8,6 +8,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { AppearanceSelect } from './appearance-select'
 import {
   CDF13_PUBLIC_CONTROLS,
   inspectFontCapability,
@@ -508,18 +509,16 @@ export function PropertyInspectPanel({
             {control.label}
           </h3>
         </div>
-        <select
-          aria-label="Choose property to inspect"
+        <AppearanceSelect
+          ariaLabel="Choose property to inspect"
           value={control.id}
-          onChange={(e) => choose(e.currentTarget.value)}
-          className="max-w-56 rounded-md border border-control bg-background px-2 py-1 text-xs text-ink"
-        >
-          {CDF13_PUBLIC_CONTROLS.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.group}: {item.label}
-            </option>
-          ))}
-        </select>
+          onValueChange={choose}
+          options={CDF13_PUBLIC_CONTROLS.map((item) => ({
+            value: item.id,
+            label: `${item.group}: ${item.label}`,
+          }))}
+          className="max-w-56"
+        />
       </div>
 
       <p data-appearance-recipe="metadata" className="text-ink-muted">

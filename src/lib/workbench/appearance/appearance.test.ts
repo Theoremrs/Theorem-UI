@@ -104,3 +104,41 @@ describe('applying a saved arrangement’s theme', () => {
     expect(useAppearance.getState().preset).toBe('calm')
   })
 })
+
+test('Workbench refuses preview conflicts and failed persistence, then commits the saved selection', async () => {
+  const port = createAppearancePort(useAppearance)
+  const saved = { preset: 'expressive', overrides: { density: 'compact' } }
+  const draft = { preset: 'calm', overrides: { density: 'touch' } } as const
+  useAppearance.getState().beginPreview(draft)
+  try {
+    expect(
+      (await port.perform(effect(JSON.stringify(saved)), 'r')).outcome,
+    ).toBe('refused')
+    expect(useAppearance.getState().previewSelection).toEqual(draft)
+    expect(useAppearance.getState().preset).toBe('calm')
+  } finally {
+    useAppearance.getState().cancelPreview()
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(window, 'localStorage')
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    get() {
+      throw new DOMException('Storage unavailable', 'SecurityError')
+    },
+  })
+  try {
+    expect(
+      (await port.perform(effect(JSON.stringify(saved)), 'r')).outcome,
+    ).toBe('refused')
+    expect(useAppearance.getState().preset).toBe('calm')
+  } finally {
+    if (descriptor) Object.defineProperty(window, 'localStorage', descriptor)
+    else Reflect.deleteProperty(window, 'localStorage')
+  }
+  expect((await port.perform(effect(JSON.stringify(saved)), 'r')).outcome).toBe(
+    'accepted',
+  )
+  expect(
+    JSON.parse(localStorage.getItem('theorem-ui:appearance')!).state,
+  ).toMatchObject(saved)
+})

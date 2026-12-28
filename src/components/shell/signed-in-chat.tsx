@@ -1,4 +1,5 @@
 import { Outlet } from '@tanstack/react-router'
+import { Suspense, lazy } from 'react'
 import { AgentProfileDialog } from '@/components/agent/agent-profile-dialog'
 import { OrganizationAgentsDialog } from '@/components/agent/organization-agents-dialog'
 import { ArtifactLibraryPublication } from '@/components/artifacts/openui/publication'
@@ -14,6 +15,15 @@ import { DailyHost } from '@/components/notes/daily/daily-host'
 import { UrlChoice } from '@/components/notes/media/url-choice'
 import { QueryPickerHost } from '@/components/notes/queries/query-block'
 import { useWorkbenchPlacement } from '@/components/workbench/use-workbench-placement'
+
+// The acceptance probes' handle on live owners. Development builds only: a
+// production bundle neither loads the module nor publishes the global.
+const SpatialRuntimeBridge = import.meta.env.DEV
+  ? lazy(async () => ({
+      default: (await import('@/lib/theorem/spatial-runtime-bridge'))
+        .SpatialRuntimeBridge,
+    }))
+  : () => null
 
 export default function SignedInChat({
   projectId,
@@ -34,6 +44,9 @@ export default function SignedInChat({
       onThreadIdChange={onThreadIdChange}
     >
       <ConversationRecipientProvider>
+        <Suspense fallback={null}>
+          <SpatialRuntimeBridge projectId={projectId} threadId={threadId} />
+        </Suspense>
         <ChatShell projectId={projectId} threadId={threadId} />
         {/* Owns every live artifact runtime above the answer, the dock and the
             expanded view, so moving between them never starts one again. */}

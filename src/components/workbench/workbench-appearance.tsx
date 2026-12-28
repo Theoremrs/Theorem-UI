@@ -57,7 +57,7 @@ export function WorkbenchAppearance({
   host: AppearanceHost
   root: HTMLElement | null
   active?: boolean
-  /** The workspace's resolved palette, for the chrome drawn beside the grid (the seams). */
+  /** The workspace's resolved palette, for the ground under the grid. */
   onWorkspacePalette?: (palette: TerminalPalette | undefined) => void
 }) {
   const roles = useTerminalTheme((state) => state.roles)

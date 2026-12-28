@@ -337,12 +337,18 @@ try {
       })
     }
   }
-  await page
-    .locator('[data-appearance-part="navigation"] button')
+  const dockedNavigation = page
+    .locator('[data-appearance-part="navigation"]')
     .first()
-    .focus()
+  const command = dockedNavigation.locator('button').first()
+  await command.focus()
+  check(
+    'Docked navigation accepts keyboard focus',
+    await command.evaluate((button) => button === document.activeElement),
+  )
   await page.setViewportSize({ width: 320, height: 1000 })
   await settle()
+  check('Collapsed navigation is hidden', await dockedNavigation.isHidden())
   const responsiveFocus = await page.evaluate(() => ({
     label: document.activeElement?.getAttribute('aria-label'),
     visible: Boolean(document.activeElement?.getClientRects().length),

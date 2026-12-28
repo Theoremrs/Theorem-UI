@@ -134,6 +134,9 @@ export function NoteEngineEditor({
   useEffect(() => {
     const element = holder.current
     if (element === null) return
+    // Editor.js paints editable blocks before it binds Enter. During that
+    // gap a browser line break would merge two paragraphs into one block.
+    element.inert = true
     setOpening('loading')
     // Read through a call: the cleanup that sets it runs outside this closure,
     // so a narrowed local (or a narrowed property) would not describe it.
@@ -176,6 +179,7 @@ export function NoteEngineEditor({
           binding?.flush()
           return reason === 'settle' ? document.settle() : document.flush()
         }, note.documentId)
+        element.inert = false
         const place = places.get(key)
         if (place !== undefined && onScreen(element))
           restore(binding, element, place)

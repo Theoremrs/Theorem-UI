@@ -101,13 +101,13 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
         }
         Msg::Immersive(on) => {
             model.immersive = on;
-            // Side by side keeps a two-column gutter, a column of room inside
-            // each frame the page draws across it; stacked panes meet with no
-            // row between them, and the page draws that seam in pixels.
+            // Panes are split by one cell of rule either way, drawn in the
+            // terminal (`view::draw_gutters`), and each strip carries its pane
+            // controls.
             if on {
                 model
                     .dock
-                    .set_chrome(crate::notice::IMMERSIVE_GUTTER_COLS, 0, true);
+                    .set_chrome(crate::notice::IMMERSIVE_GUTTER_COLS, 1, true);
             } else {
                 let base = dock::DockConfig::default();
                 model

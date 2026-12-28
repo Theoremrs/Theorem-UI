@@ -67,32 +67,57 @@ const HEADER = 44
 const ROW = 28
 const PADDING = 12
 
-export const nodeHeight = (node: ProgramNode) =>
-  HEADER + PADDING + Math.max(1, node.inputs.length + node.outputs.length) * ROW
+export const nodeHeight = (node: ProgramNode) => {
+  const base =
+    HEADER +
+    PADDING +
+    Math.max(1, node.inputs.length + node.outputs.length) * ROW
+  const hasViewer =
+    node.block_id.startsWith('theorem.media.') ||
+    node.block_id.startsWith('theorem.artifact.') ||
+    node.block_id.startsWith('theorem.spatial.')
+  return hasViewer ? Math.max(base, 320) : Math.max(base, 148)
+}
 
-export type PortClass = 'table' | 'graph' | 'value' | 'record' | 'other'
+export type PortClass =
+  | 'table'
+  | 'graph'
+  | 'value'
+  | 'record'
+  | 'media'
+  | 'artifact'
+  | 'text'
+  | 'other'
 
 /**
- * The spec's five port shape classes. A shape's class comes from its name and
- * its contract; the color and glyph for each class live with the node view.
+ * Semantic port shape classes mapped to ComfyUI/TouchDesigner-style colored
+ * sockets & wires; the glyph carries the same distinction without relying on hue alone.
  */
 export function portClass(shapeId: string, tabular = false): PortClass {
-  if (tabular || /tabular|variables|columns|table/i.test(shapeId))
+  if (/media|image|asset|png|picture|photo/i.test(shapeId)) return 'media'
+  if (/artifact|observable|openui|html|mixed|spatial|passes|observations|scene/i.test(shapeId))
+    return 'artifact'
+  if (/text|prompt|conditioning/i.test(shapeId)) return 'text'
+  if (tabular || /tabular|variables|columns|table|metrics|data/i.test(shapeId))
     return 'table'
-  if (/graph|node_scores|node-set|neighborhood/i.test(shapeId)) return 'graph'
-  if (/scalar|value|number|bool|score/i.test(shapeId)) return 'value'
-  if (/record|snapshot|event|document|item|message/i.test(shapeId))
+  if (/graph|node_scores|node-set|neighborhood|program|composition/i.test(shapeId))
+    return 'graph'
+  if (/scalar|value|number|bool|score|code/i.test(shapeId)) return 'value'
+  if (/record|snapshot|event|document|item|message|feedback|receipt/i.test(shapeId))
     return 'record'
   return 'other'
 }
 
-/** Five low-chroma classes; the glyph on a port or wire carries the same distinction. */
+/** Accessible ComfyUI-inspired socket & cable colors paired with port glyphs. */
 export const PORT_COLOR: Record<PortClass, string> = {
-  table: 'oklch(0.68 0.06 250)',
-  graph: 'oklch(0.68 0.06 165)',
-  value: 'oklch(0.72 0.06 85)',
-  record: 'oklch(0.68 0.06 25)',
-  other: 'oklch(0.68 0.01 260)',
+  media: 'oklch(0.71 0.14 350)',
+  artifact: 'oklch(0.71 0.13 245)',
+  text: 'oklch(0.77 0.13 78)',
+  table: 'oklch(0.73 0.12 162)',
+  graph: 'oklch(0.72 0.13 292)',
+  value: 'oklch(0.75 0.11 210)',
+  record: 'oklch(0.74 0.13 48)',
+  other: 'oklch(0.68 0.02 260)',
 }
 
 /**
@@ -101,7 +126,10 @@ export const PORT_COLOR: Record<PortClass, string> = {
  */
 export const showsSchema = (node: ProgramNode) =>
   node.kind === 'compound' ||
-  (node.kind === 'source' && node.selector.plane === 'tenant_graph') ||
+  (node.kind === 'source' &&
+    node.selector.plane === 'tenant_graph' &&
+    !node.block_id.startsWith('theorem.media.') &&
+    !node.block_id.startsWith('theorem.spatial.')) ||
   [...node.inputs, ...node.outputs].some((port) => port.column_contract)
 
 /** Programs run left to right, with room between columns for their wires. */
@@ -116,6 +144,18 @@ const box = (node: ProgramNode): LayoutLeaf => ({
   width: NODE_WIDTH,
   height: nodeHeight(node),
 })
+
+const sizedBox = (
+  node: ProgramNode,
+  sizes?: Record<string, { width: number; height: number }>,
+): LayoutLeaf => {
+  const measured = sizes?.[node.id]
+  return {
+    id: node.id,
+    width: Math.max(NODE_WIDTH, measured?.width ?? 0),
+    height: Math.max(nodeHeight(node), measured?.height ?? 0),
+  }
+}
 
 const wires = (program: ProgramDefinition) =>
   program.edges.map((edge) => ({
@@ -410,9 +450,11 @@ const GROUP_INSETS = { top: 48, left: 24, bottom: 24, right: 24 }
 export async function relayoutProgram(
   program: ProgramDefinition,
   layout: ProgramLayout,
+  sizes?: Record<string, { width: number; height: number }>,
 ) {
   const groups = layout.groups ?? []
   const grouped = new Set(groups.flatMap((group) => group.members))
+  const toBox = (node: ProgramNode) => sizedBox(node, sizes)
   const laid = await layOut(
     {
       nodes: [
@@ -420,9 +462,9 @@ export async function relayoutProgram(
           id: group.id,
           members: program.nodes
             .filter((node) => group.members.includes(node.id))
-            .map(box),
+            .map(toBox),
         })),
-        ...program.nodes.filter((node) => !grouped.has(node.id)).map(box),
+        ...program.nodes.filter((node) => !grouped.has(node.id)).map(toBox),
       ],
       edges: wires(program),
     },

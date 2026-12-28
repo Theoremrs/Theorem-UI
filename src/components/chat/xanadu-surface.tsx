@@ -125,6 +125,7 @@ export type XanaduSurfaceContextValue = {
     startY: number,
   ) => void
   onMoveToMargin?: (block: ResponseBlock) => void
+  onPlaceInSpatial?: (block: ResponseBlock) => void
   onToggleSelectSeed?: (block: ResponseBlock) => void
   onNavigateDestination?: (trace: BlockTraceLink) => void
 }
@@ -157,6 +158,7 @@ export const XanaduSurfaceProvider: FC<
   draggingBlock,
   onStartPointerDrag,
   onMoveToMargin,
+  onPlaceInSpatial,
   onToggleSelectSeed,
   onNavigateDestination,
 }) => {
@@ -172,6 +174,7 @@ export const XanaduSurfaceProvider: FC<
       draggingBlock,
       onStartPointerDrag,
       onMoveToMargin,
+      onPlaceInSpatial,
       onToggleSelectSeed,
       onNavigateDestination,
     }),
@@ -185,6 +188,7 @@ export const XanaduSurfaceProvider: FC<
       draggingBlock,
       onStartPointerDrag,
       onMoveToMargin,
+      onPlaceInSpatial,
       onToggleSelectSeed,
       onNavigateDestination,
     ],

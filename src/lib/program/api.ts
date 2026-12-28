@@ -81,6 +81,10 @@ export type ProgramSummary = {
   program_id?: string
   content_id?: string
   liveness?: Record<string, number>
+  node_count?: number
+  space_id?: string | null
+  project_id?: string | null
+  template_kind?: string | null
   updated_at_ms?: number | null
 }
 
@@ -211,17 +215,33 @@ export const programNames = () =>
 
 /**
  * Activating a program records the version that runs beside the draft being edited.
- * A person has one program with that name, so the draft stands for both.
+ * Fold an activated copy behind its sibling draft in the same space, while keeping
+ * distinct drafts with the same title visible across spaces.
  */
 function onePerName(programs: Array<ProgramSummary>) {
-  const byName = new Map<string, ProgramSummary>()
+  const byKey = new Map<string, ProgramSummary>()
   for (const program of programs) {
-    const held = byName.get(program.name)
-    if (!held || (program.status === 'draft' && held.status !== 'draft')) {
-      byName.set(program.name, program)
+    const scope = program.project_id ?? program.space_id ?? ''
+    const isDraft = program.status === 'draft'
+    if (
+      !isDraft &&
+      programs.some(
+        (other) =>
+          other.status === 'draft' &&
+          other.name === program.name &&
+          (other.project_id ?? other.space_id ?? '') === scope,
+      )
+    ) {
+      continue
+    }
+    const key = isDraft
+      ? `draft:${program.node_id}`
+      : `active:${scope}:${program.name}`
+    if (!byKey.has(key)) {
+      byKey.set(key, program)
     }
   }
-  return [...byName.values()].sort(
+  return [...byKey.values()].sort(
     (left, right) =>
       (right.updated_at_ms ?? 0) - (left.updated_at_ms ?? 0) ||
       left.name.localeCompare(right.name, undefined, { numeric: true }),
@@ -330,6 +350,12 @@ export const saveProgram = (
     program,
     layout,
     ...(nodeId ? { node_id: nodeId } : {}),
+  })
+
+export const deleteProgram = (nodeId: string) =>
+  apply<{ node_id: string; deleted: boolean }>({
+    action: 'delete',
+    node_id: nodeId,
   })
 
 export const forkStarter = (starter: string, name: string, intent: string) =>

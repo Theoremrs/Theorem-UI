@@ -16,7 +16,7 @@ import {
 } from '@/components/settings/settings-frame'
 import {
   EDITABLE_COLOR_ROLES,
-  useAppearance,
+  useAppearanceSettings,
   appearanceOverridesSchema,
 } from '@/lib/appearance'
 import type { ResolvedAppearance } from '@/lib/appearance'
@@ -78,7 +78,8 @@ const rowToken = (token: string) =>
  * a control afterwards keeps it.
  */
 function PaletteRoleColors({ recipe }: { recipe: PaletteRecipe | undefined }) {
-  const { appearance, overrides, setOverrides } = useAppearance()
+  const { appearance, overrides, setOverrides, previewSelection } =
+    useAppearanceSettings()
   const paletteKey = JSON.stringify([
     appearance.preset,
     appearance.palette,
@@ -134,7 +135,6 @@ function PaletteRoleColors({ recipe }: { recipe: PaletteRecipe | undefined }) {
         ),
       )
     const parsed = appearanceOverridesSchema.safeParse({
-      ...overrides,
       palette: 'custom',
       customPalette: {
         name: overrides.customPalette?.name ?? 'Custom palette',
@@ -157,17 +157,31 @@ function PaletteRoleColors({ recipe }: { recipe: PaletteRecipe | undefined }) {
       )
       return
     }
-    setOverrides(parsed.data)
+    if (!setOverrides(parsed.data)) {
+      setInvalid(true)
+      setMessage('Custom palette could not be saved.')
+      return
+    }
     setDraft(undefined)
     setInvalid(false)
-    setMessage('Custom palette applied.')
+    setMessage(
+      previewSelection
+        ? 'Custom palette preview updated.'
+        : 'Custom palette applied.',
+    )
   }
   const reset = () => {
+    if (
+      appearance.palette === 'custom' &&
+      !setOverrides({ palette: 'github-sharp', customPalette: undefined })
+    ) {
+      setInvalid(true)
+      setMessage('Custom palette could not be reset.')
+      return
+    }
     setDraft(undefined)
     setMessage('')
     setInvalid(false)
-    if (appearance.palette === 'custom')
-      setOverrides({ palette: 'github-sharp', customPalette: undefined })
   }
   return (
     <div className="flex flex-col gap-2" data-palette-role-colors="">
@@ -334,7 +348,7 @@ function PalettePreview({ colors, mode }: { colors: Colors; mode: Mode }) {
  * built-ins, so the hierarchy and every registered contrast pair hold.
  */
 export function PaletteColors() {
-  const { appearance, overrides, setOverrides } = useAppearance()
+  const { appearance, overrides, setOverrides } = useAppearanceSettings()
   const [message, setMessage] = useState('')
   const calm = appearance.preset === 'calm'
   const saved =
@@ -387,7 +401,6 @@ export function PaletteColors() {
     const tokens = generatePalette(next, calm)
     if (!tokens) return
     const parsed = appearanceOverridesSchema.safeParse({
-      ...overrides,
       palette: 'custom',
       customPalette: {
         name: saved?.recipe ? saved.name : `Your ${baseLabel}`,

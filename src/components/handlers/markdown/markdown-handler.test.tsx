@@ -6,7 +6,6 @@ import {
   beforeAll,
   describe,
   expect,
-  mock,
   test,
 } from 'bun:test'
 import { act } from 'react'
@@ -22,10 +21,6 @@ import {
   waitFor,
 } from '../../../../test/workspace'
 
-// The icon set imports SVGs through a Vite plugin bun does not run.
-void mock.module('@/components/icons', () => ({
-  Icon: new Proxy({}, { get: () => () => null }),
-}))
 const { MarkdownCard, MarkdownPanel } = await import('./markdown-handler')
 
 const PLAN = `---

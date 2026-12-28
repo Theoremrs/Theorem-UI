@@ -29,10 +29,20 @@ export type SpringName = keyof typeof springs
 /** Leaving: quick and flat. */
 export const exit = { ease: 'in(3)', duration: 150 } as const
 
-const reduceQuery =
-  typeof window === 'undefined'
-    ? undefined
-    : window.matchMedia('(prefers-reduced-motion: reduce)')
+let cachedReduceQuery: MediaQueryList | null | undefined
+
+function getReduceQuery(): MediaQueryList | undefined {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function')
+    return undefined
+  if (cachedReduceQuery === undefined) {
+    try {
+      cachedReduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+    } catch {
+      cachedReduceQuery = null
+    }
+  }
+  return cachedReduceQuery ?? undefined
+}
 
 /** True when the user explicitly disabled decorative motion (`motion: 'off'`, C13-10). */
 export const isMotionOff = () =>
@@ -42,7 +52,7 @@ export const isMotionOff = () =>
 /** Reduced motion keeps crossfades and drops movement, scale and bounce; 'off' drops decorative motion completely. */
 export const prefersReducedMotion = () =>
   isMotionOff() ||
-  (reduceQuery?.matches ?? true) ||
+  (getReduceQuery()?.matches ?? true) ||
   (typeof document !== 'undefined' &&
     document.documentElement.dataset.appearanceMotion === 'reduced')
 

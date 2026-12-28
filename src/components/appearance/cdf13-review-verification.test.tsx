@@ -49,16 +49,15 @@ function ScopedProbeInner({ testId }: { testId: string }) {
   )
 }
 
-async function setSelectValue(el: HTMLSelectElement, next: string) {
-  await act(async () => {
-    const setter = Object.getOwnPropertyDescriptor(
-      window.HTMLSelectElement.prototype,
-      'value',
-    )?.set
-    if (setter) setter.call(el, next)
-    else el.value = next
-    el.dispatchEvent(new Event('change', { bubbles: true }))
-  })
+async function setSelectValue(trigger: HTMLElement, optionLabel: string) {
+  await click(trigger)
+  const option = [
+    ...document.querySelectorAll<HTMLElement>('[role="option"]'),
+  ].find((el) => el.textContent?.trim() === optionLabel)
+  if (!option) {
+    throw new Error(`Could not find select option "${optionLabel}"`)
+  }
+  await click(option)
 }
 
 async function setInputValue(el: HTMLInputElement, next: string) {
@@ -324,15 +323,15 @@ describe('CDF 1.3 Review Steps 1–3: Persistence/Concurrency, 4 Scopes & All 36
     useCustomizeUi.getState().openCustomizeForElement(compAlpha1)
 
     const scopeSelect = container.querySelector(
-      'select[aria-label="Customization scope"]',
-    ) as HTMLSelectElement
+      '[aria-label="Customization scope"]',
+    ) as HTMLElement
     const getRadiusInput = () =>
       container.querySelector(
         '#corners-composer-radius-number',
       ) as HTMLInputElement
 
     // 1. Scope: "This view" -> 17px
-    await setSelectValue(scopeSelect, 'this-view')
+    await setSelectValue(scopeSelect, 'This view')
     await setInputValue(getRadiusInput(), '17')
 
     expect(
@@ -356,7 +355,7 @@ describe('CDF 1.3 Review Steps 1–3: Persistence/Concurrency, 4 Scopes & All 36
           instanceId: 'composer:project:alpha:t1',
         })
     })
-    await setSelectValue(scopeSelect, 'surface-family')
+    await setSelectValue(scopeSelect, 'All composers')
     await setInputValue(getRadiusInput(), '17')
 
     expect(
@@ -383,7 +382,7 @@ describe('CDF 1.3 Review Steps 1–3: Persistence/Concurrency, 4 Scopes & All 36
           surfaceFamily: 'composer',
         })
     })
-    await setSelectValue(scopeSelect, 'this-workspace')
+    await setSelectValue(scopeSelect, 'This workspace')
     await setInputValue(getRadiusInput(), '17')
 
     expect(
@@ -421,7 +420,7 @@ describe('CDF 1.3 Review Steps 1–3: Persistence/Concurrency, 4 Scopes & All 36
           workspaceId: 'project:alpha',
         })
     })
-    await setSelectValue(scopeSelect, 'all-workspaces')
+    await setSelectValue(scopeSelect, 'All workspaces')
     await setInputValue(getRadiusInput(), '17')
 
     expect(useAppearance.getState().overrides.corners?.composerRadiusPx).toBe(17)
@@ -445,11 +444,12 @@ describe('CDF 1.3 Review Steps 1–3: Persistence/Concurrency, 4 Scopes & All 36
     expect(inspectBtns.length).toBeGreaterThanOrEqual(28)
     for (const btn of inspectBtns) {
       await click(btn)
-      const select = container.querySelector<HTMLSelectElement>(
-        'select[aria-label="Choose property to inspect"]',
+      const select = container.querySelector<HTMLElement>(
+        '[aria-label="Choose property to inspect"]',
       )
       if (select) {
-        expect(validIds.has(select.value)).toBe(true)
+        const selectedId = select.getAttribute('data-value') ?? ''
+        expect(validIds.has(selectedId)).toBe(true)
       }
     }
 

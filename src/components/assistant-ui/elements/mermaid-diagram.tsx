@@ -95,8 +95,60 @@ const MAX_SCALE = 4;
 
 const DANGLING_LINK = /(?:--|==|-\.|~~)[-.=~]*[>ox]?\s*(?:\|[^|]*\|)?$/;
 const DANGLING_LABELED_LINK = /(?:--|==|-\.)\s+[^-\n=>]+$/;
-const DANGLING_SEQUENCE_ARROW =
-  /^[A-Za-z0-9_.\s-]+?\s*(?:<<?-?-?>>?|-?-?>>?|-?-?x|-?-?\))\s*[+-]?\s*[A-Za-z0-9_.\s-]*$/;
+
+const SEQUENCE_ARROW_TOKENS = [
+  "<<-->>",
+  "<<->>",
+  "-->>",
+  "->>",
+  "-->",
+  "->",
+  "--x",
+  "-x",
+  "--)",
+  "-)",
+] as const;
+
+const isSequenceParticipantChar = (ch: string): boolean => {
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    ch === "_" ||
+    ch === "." ||
+    ch === "-" ||
+    ch === " " ||
+    ch === "\t"
+  );
+};
+
+const isAllSequenceParticipantChars = (text: string): boolean => {
+  for (let i = 0; i < text.length; i++) {
+    if (!isSequenceParticipantChar(text[i]!)) return false;
+  }
+  return true;
+};
+
+/**
+ * Pure-string check for a Mermaid sequence-diagram transition line that has an
+ * arrow token but no `:` message separator (e.g. `A->>B` mid-stream).
+ */
+const isDanglingSequenceArrow = (line: string): boolean => {
+  if (line.includes(":")) return false;
+  for (const token of SEQUENCE_ARROW_TOKENS) {
+    const idx = line.indexOf(token);
+    if (idx <= 0) continue;
+    const sender = line.slice(0, idx).trim();
+    if (!sender || !isAllSequenceParticipantChars(sender)) continue;
+    let rest = line.slice(idx + token.length).trim();
+    if (rest.startsWith("+") || rest.startsWith("-")) {
+      rest = rest.slice(1).trim();
+    }
+    if (isAllSequenceParticipantChars(rest)) return true;
+  }
+  return false;
+};
 
 /**
  * Checks whether Mermaid source code appears structurally incomplete (e.g.
@@ -135,7 +187,7 @@ export const isIncompleteDiagramCode = (code: string): boolean => {
     );
   }
   if (/^sequenceDiagram\b/i.test(header)) {
-    if (DANGLING_SEQUENCE_ARROW.test(lastLine) && !lastLine.includes(":")) {
+    if (isDanglingSequenceArrow(lastLine)) {
       return true;
     }
   }

@@ -411,6 +411,39 @@ describe('extractMetadata', () => {
       '<meta property="og:title" content="X"><meta property="og:image" content="javascript:alert(1)">'
     expect(extractMetadata(html, base).image).toBeUndefined()
   })
+
+  test('normalizes HTML5 entities and escaped emphasis tags while preserving literal code and falling through blank markup (S-07 / AC-06)', () => {
+    const html = `<html><head>
+      <meta property="og:title" content="  &lt;em&gt;   &lt;/em&gt;  ">
+      <meta name="twitter:title" content="Theorem &mdash; &lt;strong&gt;Semantic&lt;/strong&gt; Preview&rsquo;s Guide &#151; 2026">
+      <meta property="og:description" content="<script>alert(1)</script><img src=x onerror=alert(2)>Measured &lt;em&gt;p50&lt;/em&gt; = 12.4 ms (&le; 15 ms); use &lt;code&gt;&lt;em&gt;literal&lt;/em&gt;&lt;/code&gt; &amp; \`&lt;strong&gt;code&lt;/strong&gt;\`&hellip;">
+      <meta property="og:site_name" content="O&#x27;Reilly &amp; <b>Associates</b> &ndash; Docs">
+      <meta property="og:image" content="/img/card.png?a=1&amp;b=2">
+    </head></html>`
+    expect(extractMetadata(html, base)).toEqual({
+      href: base.href,
+      title: 'Theorem — Semantic Preview’s Guide — 2026',
+      description:
+        'Measured p50 = 12.4 ms (≤ 15 ms); use <em>literal</em> & `<strong>code</strong>`…',
+      siteName: "O'Reilly & Associates – Docs",
+      image: 'https://example.com/img/card.png?a=1&b=2',
+      favicon: 'https://example.com/favicon.ico',
+    })
+  })
+
+  test('truncates long Unicode metadata without splitting astral surrogate pairs', () => {
+    const title = `${'a'.repeat(299)}🧬overflow`
+    const metadata = extractMetadata(
+      `<meta property="og:title" content="${title}">`,
+      base,
+    )
+    expect(metadata.title).toBe(`${'a'.repeat(299)}🧬`)
+    expect(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(
+        metadata.title ?? '',
+      ),
+    ).toBe(false)
+  })
 })
 
 // The resolver always uses lookup's all:true overload. Bind its mock to that

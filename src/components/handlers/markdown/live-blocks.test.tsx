@@ -1,7 +1,7 @@
 // SOURCING: bun:test over the Markdown handler's panel with live blocks
 // registered as the app registers them, rendered with React into happy-dom
 // against the live block tests' in-memory workspace and stand-in block routes.
-import { afterAll, afterEach, beforeAll, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { act } from 'react'
 import { registerLiveBlocks } from '@/lib/blocks'
 import { BLOCK_SANDBOX } from '@/lib/blocks/executor'
@@ -14,10 +14,6 @@ import type { LocalServer } from '../../../../test/blocks/local-server'
 import { memoryWorkspace } from '../../../../test/blocks/memory-workspace'
 import { cleanup, render, settle, waitFor } from '../../../../test/workspace'
 
-// The icon set imports SVGs through a Vite plugin bun does not run.
-void mock.module('@/components/icons', () => ({
-  Icon: new Proxy({}, { get: () => () => null }),
-}))
 const { MarkdownCard, MarkdownPanel } = await import('./markdown-handler')
 
 const CODE = '"Hello from a block"'

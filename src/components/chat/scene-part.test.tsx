@@ -8,7 +8,6 @@ import {
   afterEach,
   expect,
   jest,
-  mock,
   spyOn,
   test,
 } from 'bun:test'
@@ -17,9 +16,6 @@ import { act } from 'react'
 import { cleanup, render } from '../../../test/workspace'
 import type { ModuleError, Scene, SceneEntity, SceneTheme } from './scene-model'
 
-void mock.module('@/components/icons', () => ({
-  Icon: new Proxy({}, { get: () => () => null }),
-}))
 const { SceneCard } = await import('./scene-part')
 
 const scene: Scene = {

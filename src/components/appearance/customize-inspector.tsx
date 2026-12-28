@@ -13,6 +13,7 @@ import { useCdfPortalAttributes } from '@/components/ui/cdf-profile-scope'
 import { resolveAppearance, useAppearance } from '@/lib/appearance'
 import { buildSuperellipseBoxSvgPath } from '@/lib/cdf'
 import { AppearanceEditorControls } from './appearance-editor-controls'
+import { AppearanceSelect } from './appearance-select'
 import {
   CUSTOMIZE_TARGET_LIST,
   CUSTOMIZE_TARGETS,
@@ -337,22 +338,18 @@ function InspectorBody({
         ) : null}
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <select
-            aria-label="Selected target element"
+          <AppearanceSelect
+            ariaLabel="Selected target element"
             value={targetId}
-            onChange={(e) =>
-              openCustomizeForTargetId(
-                e.currentTarget.value as CustomizeTargetId,
-              )
+            onValueChange={(value) =>
+              openCustomizeForTargetId(value as CustomizeTargetId)
             }
-            className="min-w-0 flex-1 truncate rounded-md border border-control bg-surface-raised px-2 py-1 text-xs font-medium text-ink"
-          >
-            {CUSTOMIZE_TARGET_LIST.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.label}
-              </option>
-            ))}
-          </select>
+            options={CUSTOMIZE_TARGET_LIST.map((t) => ({
+              value: t.id,
+              label: t.label,
+            }))}
+            className="min-w-0 flex-1 font-medium"
+          />
 
           <div
             role="tablist"

@@ -24,6 +24,8 @@ import type { ReactNode } from 'react'
 import { usePaneAllocation } from '@/components/ui/cdf-two-pane'
 import { CdfProfileScope } from '@/components/ui/cdf-profile-scope'
 import { useInspector } from '@/components/objects/object-inspector'
+import { useScopedCdfProfile } from '@/components/ui/cdf-profile-scope'
+import { useRegisterCdfSurfaceCommand } from '@/lib/cdf/surface-commands'
 import { useNewNote } from '@/lib/theorem/note-library'
 import { ObjectLibrary } from '@/components/objects/object-library'
 import {
@@ -208,11 +210,12 @@ function NoteTab({
     <div
       data-tab=""
       data-pinned={pinned || undefined}
-      className="group flex h-full min-w-0 items-center gap-1 ps-4 pe-1"
+      className="group flex h-full min-w-0 items-center gap-0.5 ps-[16px] pe-[12px]"
     >
       <span
+        data-cdf-role="body"
         title={title}
-        className="max-w-[clamp(5rem,100cqi-16rem,16rem)] min-w-0 truncate"
+        className="max-w-64 min-w-0 truncate"
       >
         {title}
       </span>
@@ -231,7 +234,7 @@ function NoteTab({
           api.updateParameters({ pinned: !pinned })
           saveLayout(containerApi)
         }}
-        className={`flex size-6 shrink-0 items-center justify-center rounded-sm text-(--notes-muted) outline-hidden hover:text-(--notes-ink) focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus ${pinned ? '' : 'opacity-0 group-hover:opacity-100'}`}
+        className={`size-6 shrink-0 items-center justify-center rounded-sm text-(--notes-muted) outline-hidden hover:text-(--notes-ink) focus-visible:flex focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus ${pinned ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'}`}
       >
         <Pin className="size-3" />
       </button>
@@ -285,6 +288,7 @@ function AddTab({ group, containerApi }: IDockviewHeaderActionsProps) {
   return (
     <button
       type="button"
+      data-cdf-role={tools ? undefined : 'primary-action'}
       aria-label={tools ? 'Show every tool' : 'New page'}
       disabled={create.isPending}
       onClick={() =>
@@ -332,7 +336,9 @@ function PaneActions({ group, containerApi }: IDockviewHeaderActionsProps) {
         active &&
         (kind === TOOL ||
           (!toolsOpen && (kind === 'note' || kind === 'record'))) && (
-          <ToolsToggle />
+          <span data-cdf-role="focus-indicator" className="flex">
+            <ToolsToggle />
+          </span>
         )
       )}
       {corner && shell && (
@@ -399,6 +405,7 @@ function WorkspaceDock({
   actions?: ReactNode
   documentId?: string
 }) {
+  const cdfProfile = useScopedCdfProfile()
   const navigate = useNavigate()
   const { containerRef, allocation } = usePaneAllocation({
     minimumToolWidth: MIN_TOOL_WIDTH,
@@ -427,6 +434,17 @@ function WorkspaceDock({
   const active = useNotesWorkspace((s) => s.active)
   const focused = active ? specOfPane(active) : undefined
   const toolsOpen = useInspector((s) => s.open)
+  const surface = useRef<HTMLDivElement>(null)
+  useRegisterCdfSurfaceCommand({
+    surfaceKey: 'notebook',
+    commandId: 'notes.toggle-inspector',
+    shortcut: 'Alt+Shift+I',
+    bindShortcut: true,
+    toggleValue: toolsOpen,
+    getToggleValue: () => useInspector.getState().open,
+    onSetToggle: (next) => useInspector.setState({ open: next }),
+    scopeRef: surface,
+  })
   const subject = useToolSubject(active)
   const installed = useNotesTools((s) => s.tools)
   const closed = useClosedTools((s) => s.closed)
@@ -604,7 +622,11 @@ function WorkspaceDock({
           }
         >
           <div
+            ref={surface}
             data-notes-workspace=""
+            data-cdf-role-surface="notebook"
+            data-cdf-role="surface"
+            data-cdf-profile={cdfProfile.profileId}
             data-groups={groups > 1 ? 'many' : 'one'}
             className="flex h-full bg-(--notes-ground) ps-1 pe-4 pb-4"
           >

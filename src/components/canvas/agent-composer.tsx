@@ -234,7 +234,8 @@ function ComposerBody({
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const close = useComposer((s) => s.close)
-  const [prompt, setPrompt] = useState('')
+  const prompt = useComposer((s) => s.draft)
+  const setPrompt = useComposer((s) => s.setDraft)
   const [run, setRun] = useState<Run>({ phase: 'idle' })
   const abort = useRef<AbortController>(undefined)
   // A result lands on the canvas being looked at, nested or not.
@@ -362,7 +363,10 @@ function ComposerBody({
   useEffect(() => setBusy(running), [running, setBusy])
   const submit = () => {
     const text = prompt.trim()
-    if (text && !running) void start(text, 'Answer')
+    if (text && !running) {
+      setPrompt('')
+      void start(text, 'Answer')
+    }
   }
 
   return (

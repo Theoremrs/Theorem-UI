@@ -18,7 +18,7 @@ import { chromium } from 'playwright-core'
 import { servePage } from './harness.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
-const workerPyPath = resolve(
+const workerPyPath = process.env.E2E_NOTEBOOK_WORKER ?? resolve(
   root,
   '../Theorem/rustyredcore_THG/crates/theorem-compute/python/notebook_kernel_worker.py',
 )
@@ -88,6 +88,7 @@ const commStates = new Map([
       state: { ...openedComm.state },
       bufferPaths: [],
       buffers: [],
+      lastCallbackSeq: 0,
       closed: false,
     },
   ],
@@ -229,62 +230,41 @@ const notebookApiMiddleware = async (req, res, next) => {
       res.end(JSON.stringify({ code: 'notebook_comm_closed', detail: 'Comm closed' }))
       return
     }
-    if (body.action === 'update') {
-      const delta = body.stateDelta ?? {}
-      const bufsB64 = (body.buffers ?? []).map((b) => b.base64)
+    if (body.action === 'update' || body.action === 'custom') {
+      const isUpdate = body.action === 'update'
+      const delta = isUpdate ? (body.stateDelta ?? {}) : {}
       const ans = await pyRpc({
-        op: 'comm_update',
+        op: isUpdate ? 'comm_update' : 'comm_custom',
         comm_id: commId,
-        state_delta: delta,
-        buffer_paths: body.bufferPaths ?? [],
-        buffers: bufsB64,
+        ...(isUpdate
+          ? { state_delta: delta, buffer_paths: body.bufferPaths ?? [] }
+          : { content: body.content }),
+        buffers: (body.buffers ?? []).map((buffer) => buffer.base64),
       })
-      held.state = { ...held.state, ...delta, ...(ans.state_delta ?? {}) }
-      const wireBufs = (ans.buffers ?? []).map(sha256Digest)
-      const wireCustom = (ans.custom_messages ?? []).map((m) => ({
-        content: m.content,
-        buffers: (m.buffers ?? []).map(sha256Digest),
+      const stateDelta = { ...delta, ...(ans.state_delta ?? {}) }
+      const bufferPaths = ans.buffer_paths ?? []
+      const buffers = (ans.buffers ?? []).map(sha256Digest)
+      const customMessages = (ans.custom_messages ?? []).map((message) => ({
+        callbackSeq: ++held.lastCallbackSeq,
+        content: message.content,
+        buffers: (message.buffers ?? []).map(sha256Digest),
       }))
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(
-        JSON.stringify({
-          comm: held,
-          stateDelta: { ...delta, ...(ans.state_delta ?? {}) },
-          bufferPaths: ans.buffer_paths ?? [],
-          buffers: wireBufs,
-          customMessages: wireCustom,
-          commsHeads: ['cm-head-2'],
-        }),
-      )
-      return
-    }
-    if (body.action === 'custom') {
-      const bufsB64 = (body.buffers ?? []).map((b) => b.base64)
-      const ans = await pyRpc({
-        op: 'comm_custom',
-        comm_id: commId,
-        content: body.content,
-        buffers: bufsB64,
-      })
-      if (ans.state_delta && Object.keys(ans.state_delta).length > 0) {
-        held.state = { ...held.state, ...ans.state_delta }
+      held.state = { ...held.state, ...stateDelta }
+
+      const identity = { sessionId: 'sess-e2e', leaseEpoch: activeLeaseEpoch, commId }
+      const commsHeads = ['cm-head-2']
+      if (isUpdate || Object.keys(stateDelta).length > 0 || buffers.length > 0) {
+        broadcastSse('comm_update', {
+          ...identity, type: 'comm_update', stateDelta, bufferPaths, buffers, commsHeads,
+        })
       }
-      const wireBufs = (ans.buffers ?? []).map(sha256Digest)
-      const wireCustom = (ans.custom_messages ?? []).map((m) => ({
-        content: m.content,
-        buffers: (m.buffers ?? []).map(sha256Digest),
-      }))
+      for (const message of customMessages) {
+        broadcastSse('comm_custom', { ...identity, type: 'comm_custom', ...message })
+      }
       res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(
-        JSON.stringify({
-          comm: held,
-          stateDelta: ans.state_delta ?? {},
-          bufferPaths: ans.buffer_paths ?? [],
-          buffers: wireBufs,
-          customMessages: wireCustom,
-          commsHeads: ['cm-head-2'],
-        }),
-      )
+      res.end(JSON.stringify({
+        comm: held, stateDelta, bufferPaths, buffers, customMessages, commsHeads,
+      }))
       return
     }
   }
@@ -481,6 +461,19 @@ const unrelatedSiblingStub = {
 }
 
 const pageServer = await servePage('output-frame', [
+  {
+    name: 'e2e:output-frame-wasm-dependencies',
+    // Use the same URL-based WASM initialization as the app's Vite client.
+    config: () => ({
+      optimizeDeps: { exclude: ['@automerge/automerge'] },
+      resolve: {
+        alias: [{
+          find: /^@automerge\/automerge$/,
+          replacement: resolve(root, 'src/lib/sync/automerge/browser.ts'),
+        }],
+      },
+    }),
+  },
   liveNotebookApiPlugin,
   injectBootstrapMeta,
   unrelatedSiblingStub,
@@ -489,7 +482,9 @@ const pageServer = await servePage('output-frame', [
 ])
 allowedAppOrigin = new URL(pageServer.url).origin
 
-const browser = await chromium.launch()
+const browser = await chromium.launch(
+  process.env.E2E_CHROMIUM ? { executablePath: process.env.E2E_CHROMIUM } : undefined,
+)
 
 try {
   const context = await browser.newContext({
@@ -680,8 +675,14 @@ try {
     (await page.locator('#asked-refs').textContent()) || '[]',
   )
   assert.equal(asked.length, 1)
-  assert.ok(asked[0].excerpt.includes('run-live-1'))
-  assert.ok(asked[0].excerpt.includes('artifact:telemetry-follow'))
+  const followView = page.locator('#view-follow [data-slot="theorem-output-frame"]')
+  const followViewId = await followView.getAttribute('data-view-id')
+  assert.ok(followViewId)
+  const { selection } = JSON.parse(asked[0].excerpt)
+  assert.equal(selection.state.runId, 'run-live-1')
+  assert.equal(selection.state.artifactId, 'telemetry-follow')
+  assert.equal(selection.state.viewId, followViewId)
+  assert.equal(selection.entityId, followViewId)
 
   // Close (unmount) Follow view, verify clean teardown (0 iframes inside #view-follow), then reopen!
   await page.locator('#btn-toggle-follow').click()
@@ -697,6 +698,7 @@ try {
     'Selected',
     'selection must survive close/reopen',
   )
+  assert.equal(await followView.getAttribute('data-view-id'), followViewId)
   assert.equal(
     await page.locator('#view-follow [data-slot="run-ref"]').textContent(),
     'run:run-live-1',
@@ -802,7 +804,8 @@ try {
 
   const liveCommFrame = page.frameLocator('#view-live-comm iframe')
   const livePinnedFrame = page.frameLocator('#view-live-pinned iframe')
-  await liveCommFrame.locator('#live-state').waitFor()
+  await liveCommFrame.locator('#live-state').filter({ hasText: 'count:2/doubled:4' }).waitFor()
+  await page.locator('#view-live-comm [data-output-state="ready"][data-comm-state="connected"]').waitFor()
   await livePinnedFrame.locator('#live-state').waitFor()
   assert.equal(
     await liveCommFrame.locator('#live-state').textContent(),
@@ -810,7 +813,7 @@ try {
   )
   assert.equal(
     await livePinnedFrame.locator('#live-state').textContent(),
-    'count:2/doubled:4',
+    'count:-1/doubled:-2',
   )
 
   // Real save_changes() -> Python @w.on_change("count") computes w.doubled = 22!
@@ -819,10 +822,10 @@ try {
     .locator('#live-state')
     .filter({ hasText: 'count:11/doubled:22' })
     .waitFor({ timeout: 10_000 })
-  // Historical pinned view stays completely frozen at count:2/doubled:4!
+  // Historical pinned view stays frozen at the published -1/-2.
   assert.equal(
     await livePinnedFrame.locator('#live-state').textContent(),
-    'count:2/doubled:4',
+    'count:-1/doubled:-2',
     'pinned historical revision must not mutate when live kernel comm advances',
   )
 
@@ -849,11 +852,12 @@ try {
       '#view-live-comm [data-slot="output-comm-status"][data-comm-status="superseded"]',
     )
     .waitFor({ timeout: 10_000 })
-  await liveCommFrame.locator('#live-send-binary').click()
+  assert.equal(await page.locator('#view-live-comm iframe').isVisible(), false)
+  await liveCommFrame.locator('#live-send-binary').evaluate((button) => button.click())
   await liveCommFrame
     .locator('#live-err')
     .filter({ hasText: 'err:' })
-    .waitFor({ timeout: 5_000 })
+    .waitFor({ state: 'attached', timeout: 5_000 })
 
   // 9. Zero page errors & zero unsolicited model/MCP calls!
   assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join('; ')}`)

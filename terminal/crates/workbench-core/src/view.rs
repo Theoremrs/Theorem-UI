@@ -399,85 +399,102 @@ fn ground(buf: &Buffer, rect: Rect, theme: &Theme) -> Style {
 }
 
 fn draw_gutters(model: &Model, frame: &SolvedFrame, buf: &mut Buffer, theme: &Theme) {
-    // The immersive workspace's seams are the page's to draw, in pixels, at
-    // the middle of each gutter and margin. Each side of that middle is room
-    // inside the frame of the pane beside it, so it takes that pane's ground:
-    // the strip's on the strip row, the body's below it. The ground is the
-    // colour most of the strip or body is drawn on, so a cursor or a selected
-    // row at the pane's edge stays inside the pane.
     if model.immersive {
-        let grounds: Vec<(Rect, Rect, Style, Style)> = frame
-            .groups
-            .iter()
-            .filter(|g| !g.overlay)
-            .map(|g| {
-                (
-                    g.rect,
-                    g.tab_strip,
-                    ground(buf, g.tab_strip, theme),
-                    ground(buf, g.body, theme),
-                )
-            })
-            .collect();
-        let ground_at = |x: Option<u16>, y: u16| -> Style {
-            x.and_then(|x| {
-                grounds.iter().find(|(rect, ..)| {
-                    x >= rect.left() && x < rect.right() && y >= rect.top() && y < rect.bottom()
-                })
-            })
-            .map_or(theme.bg, |(_, strip, strip_ground, body_ground)| {
-                if y >= strip.top() && y < strip.bottom() {
-                    *strip_ground
-                } else {
-                    *body_ground
-                }
-            })
-        };
-        let mut blank = |x: u16, y: u16, style: Style| {
-            if let Some(cell) = buf.cell_mut((x, y)) {
-                cell.set_symbol(" ").set_style(style);
-            }
-        };
-        for splitter in &frame.splitters {
-            if splitter.direction != Direction::Horizontal {
-                continue;
-            }
-            let r = splitter.rect;
-            let middle = r.left() + r.width / 2;
-            for y in r.top()..r.bottom() {
-                let left = ground_at(r.left().checked_sub(1), y);
-                let right = ground_at(Some(r.right()), y);
-                for x in r.left()..r.right() {
-                    blank(x, y, if x < middle { left } else { right });
-                }
-            }
-        }
-        let area = frame.area;
-        let margin = crate::notice::IMMERSIVE_MARGIN_COLS;
-        for y in area.top()..area.bottom() {
-            let left = ground_at(Some(area.left()), y);
-            let right = ground_at(area.right().checked_sub(1), y);
-            for x in area.left().saturating_sub(margin)..area.left() {
-                blank(x, y, left);
-            }
-            for x in area.right()..area.right().saturating_add(margin) {
-                blank(x, y, right);
-            }
-        }
-        return;
+        draw_margins(frame, buf, theme);
     }
+    // Panes are split by one cell of rule, drawn in the terminal like everything else in it
+    // (owner, 2026-12-16): no frame around a pane and no seam the page draws. Where a column
+    // rule meets a row rule they join.
+    let mut rules: Vec<(u16, u16, bool, Style)> = Vec::new();
     for splitter in &frame.splitters {
         let dragging = model.drag.as_ref().is_some_and(|d| d.path == splitter.path);
         let style = if dragging { theme.focus } else { theme.line };
-        let glyph = match splitter.direction {
-            Direction::Horizontal => "\u{2502}",
-            Direction::Vertical => "\u{2500}",
-        };
+        let upright = splitter.direction == Direction::Horizontal;
         for y in splitter.rect.top()..splitter.rect.bottom() {
             for x in splitter.rect.left()..splitter.rect.right() {
-                if let Some(cell) = buf.cell_mut((x, y)) {
-                    cell.set_symbol(glyph).set_style(style);
-                }
+                rules.push((x, y, upright, style));
+            }
+        }
+    }
+    let ruled = |x: Option<u16>, y: Option<u16>| {
+        x.zip(y)
+            .is_some_and(|(x, y)| rules.iter().any(|&(rx, ry, ..)| (rx, ry) == (x, y)))
+    };
+    for &(x, y, upright, style) in &rules {
+        let up = ruled(Some(x), y.checked_sub(1));
+        let down = ruled(Some(x), y.checked_add(1));
+        let left = ruled(x.checked_sub(1), Some(y));
+        let right = ruled(x.checked_add(1), Some(y));
+        let glyph = junction(upright, up, down, left, right);
+        if let Some(cell) = buf.cell_mut((x, y)) {
+            cell.set_symbol(glyph).set_style(style);
+        }
+    }
+}
+
+/// The rule a splitter cell draws: a straight line, or a joint where rules of the other way meet it.
+fn junction(upright: bool, up: bool, down: bool, left: bool, right: bool) -> &'static str {
+    // A rule runs on along its own way; the cells beside it say where another meets it.
+    let (up, down, left, right) = if upright {
+        (true, true, left, right)
+    } else {
+        (up, down, true, true)
+    };
+    match (up, down, left, right) {
+        (true, true, true, true) => "\u{253c}",
+        (true, true, true, false) => "\u{2524}",
+        (true, true, false, true) => "\u{251c}",
+        (false, true, true, true) => "\u{252c}",
+        (true, false, true, true) => "\u{2534}",
+        (true, true, false, false) => "\u{2502}",
+        _ => "\u{2500}",
+    }
+}
+
+/// The immersive workspace's margin columns: room at either side of the dock, on the ground of
+/// the pane at that edge (the colour most of its strip, or its body, is drawn on), so a cursor or a
+/// selected row at the pane's edge stays inside the pane.
+fn draw_margins(frame: &SolvedFrame, buf: &mut Buffer, theme: &Theme) {
+    let grounds: Vec<(Rect, Rect, Style, Style)> = frame
+        .groups
+        .iter()
+        .filter(|g| !g.overlay)
+        .map(|g| {
+            (
+                g.rect,
+                g.tab_strip,
+                ground(buf, g.tab_strip, theme),
+                ground(buf, g.body, theme),
+            )
+        })
+        .collect();
+    let ground_at = |x: Option<u16>, y: u16| -> Style {
+        x.and_then(|x| {
+            grounds.iter().find(|(rect, ..)| {
+                x >= rect.left() && x < rect.right() && y >= rect.top() && y < rect.bottom()
+            })
+        })
+        .map_or(theme.bg, |(_, strip, strip_ground, body_ground)| {
+            if y >= strip.top() && y < strip.bottom() {
+                *strip_ground
+            } else {
+                *body_ground
+            }
+        })
+    };
+    let area = frame.area;
+    let margin = crate::notice::IMMERSIVE_MARGIN_COLS;
+    for y in area.top()..area.bottom() {
+        let left = ground_at(Some(area.left()), y);
+        let right = ground_at(area.right().checked_sub(1), y);
+        for x in area.left().saturating_sub(margin)..area.left() {
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.set_symbol(" ").set_style(left);
+            }
+        }
+        for x in area.right()..area.right().saturating_add(margin) {
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.set_symbol(" ").set_style(right);
             }
         }
     }

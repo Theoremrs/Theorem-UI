@@ -67,8 +67,9 @@ function useLiquidComposer() {
     const appearance = useAppearance.getState()
     const before = appearance.appearance.materials.composer
     appearance.setOverrides({ materials: { composer: 'liquid' } })
-    return () =>
+    return () => {
       useAppearance.getState().setOverrides({ materials: { composer: before } })
+    }
   }, [])
 }
 

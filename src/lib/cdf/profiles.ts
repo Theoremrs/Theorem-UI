@@ -527,6 +527,43 @@ function compareSemver(a: string, b: string): number {
   return 0
 }
 
+function coarseDensityOrigin(
+  profileId: string,
+  profileRevision: string,
+  origin: CdfOriginExplanation | undefined,
+): CdfOriginExplanation {
+  return {
+    field: 'density',
+    requestedValue: origin?.requestedValue ?? 'comfortable',
+    effectiveValue: 'touch',
+    sourceLayer: 'environment-adaptation',
+    sourceProfileId: origin?.sourceProfileId ?? profileId,
+    sourceRevision: origin?.sourceRevision ?? profileRevision,
+    scopeLabel: 'Input mode',
+    adaptationReason:
+      'Coarse pointer detected; comfortable density uses touch spacing and control sizes while preserving text size.',
+  }
+}
+
+/** Explain CSS's coarse-pointer projection without changing the authored density selector. */
+export function withCoarseDensityReceipt(
+  profile: ResolvedCdfProfile,
+  coarsePointer: boolean,
+): ResolvedCdfProfile {
+  if (!coarsePointer || profile.density !== 'comfortable') return profile
+  return {
+    ...profile,
+    origins: {
+      ...profile.origins,
+      density: coarseDensityOrigin(
+        profile.profileId,
+        profile.profileRevision,
+        profile.origins.density,
+      ),
+    },
+  }
+}
+
 /**
  * Resolves single-parent profile ancestry + 7 precedence layers + personal preference
  * sub-scopes (`All workspaces` -> `This workspace` -> `All <surfaces>` -> `This view`) +
@@ -1412,6 +1449,89 @@ export function importCdfProfilePayload(
           originalPayloadJson: rawJson,
           preservedUnknownExtensions: [],
           rejectedReason: `Profile requires unsupported capability "${String(missingCap)}".`,
+          importedAtIso: now,
+        },
+      }
+    }
+  }
+
+  if (
+    (obj.parentId !== undefined || obj.parentRevision !== undefined) &&
+    (typeof obj.parentId !== 'string' ||
+      !obj.parentId.trim() ||
+      typeof obj.parentRevision !== 'string' ||
+      !obj.parentRevision.trim())
+  ) {
+    return {
+      receipt: {
+        accepted: false,
+        migratedFromSchema: String(obj.schema),
+        originalPayloadJson: rawJson,
+        preservedUnknownExtensions: [],
+        rejectedReason:
+          'A profile must supply both a nonblank parent identity and a pinned revision, or omit both.',
+        importedAtIso: now,
+      },
+    }
+  }
+
+  if (obj.relationships !== undefined && !Array.isArray(obj.relationships)) {
+    return {
+      receipt: {
+        accepted: false,
+        migratedFromSchema: String(obj.schema),
+        originalPayloadJson: rawJson,
+        preservedUnknownExtensions: [],
+        rejectedReason: 'Invalid profile relationships.',
+        importedAtIso: now,
+      },
+    }
+  }
+
+  if (obj.values !== undefined) {
+    if (!obj.values || typeof obj.values !== 'object' || Array.isArray(obj.values)) {
+      return {
+        receipt: {
+          accepted: false,
+          migratedFromSchema: String(obj.schema),
+          originalPayloadJson: rawJson,
+          preservedUnknownExtensions: [],
+          rejectedReason: 'Invalid profile values.',
+          importedAtIso: now,
+        },
+      }
+    }
+    const vals = obj.values as Record<string, unknown>
+    if (
+      vals.density !== undefined &&
+      vals.density !== 'compact' &&
+      vals.density !== 'comfortable' &&
+      vals.density !== 'touch'
+    ) {
+      return {
+        receipt: {
+          accepted: false,
+          migratedFromSchema: String(obj.schema),
+          originalPayloadJson: rawJson,
+          preservedUnknownExtensions: [],
+          rejectedReason: 'Invalid profile values.',
+          importedAtIso: now,
+        },
+      }
+    }
+    if (
+      vals.motion !== undefined &&
+      vals.motion !== 'system' &&
+      vals.motion !== 'reduced' &&
+      vals.motion !== 'off'
+    ) {
+      return {
+        receipt: {
+          accepted: false,
+          migratedFromSchema: String(obj.schema),
+          originalPayloadJson: rawJson,
+          preservedUnknownExtensions: [],
+          rejectedReason: 'Invalid profile values.',
           importedAtIso: now,
         },
       }

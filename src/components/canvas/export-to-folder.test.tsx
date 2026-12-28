@@ -1,16 +1,13 @@
 // SOURCING: bun:test over the Spaces canvas's "Export to folder" control,
 // rendered with React into happy-dom. The writing itself is
 // space-export.test.ts's.
-import { afterEach, describe, expect, mock, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import { act } from 'react'
 import type { Theorem } from '@/lib/theorem/client'
 import type { WorkspaceSummary } from '@/lib/workspace/types'
 import { WORKSPACES_KEY } from '@/lib/workspace/workspaces'
 import { cleanup, render, settle, waitFor } from '../../../test/workspace'
 
-void mock.module('@/components/icons', () => ({
-  Icon: new Proxy({}, { get: () => () => null }),
-}))
 const { ExportToFolder } = await import('./export-to-folder')
 
 afterEach(cleanup)

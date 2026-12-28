@@ -1,0 +1,36 @@
+{
+  "spatial": {
+    "abi": 1,
+    "outputs": [
+      {
+        "name": "theorem_spatial_cadrs.js",
+        "type": "text/javascript; charset=utf-8"
+      },
+      {
+        "name": "theorem_spatial_cadrs.d.ts",
+        "type": "text/plain; charset=utf-8"
+      },
+      {
+        "name": "theorem_spatial_cadrs_bg.wasm",
+        "type": "application/wasm"
+      },
+      {
+        "name": "theorem_spatial_cadrs_bg.wasm.d.ts",
+        "type": "text/plain; charset=utf-8"
+      }
+    ]
+  },
+  "studio": {
+    "abi": 1,
+    "outputs": [
+      {
+        "name": "theorem_studio.js",
+        "type": "text/javascript; charset=utf-8"
+      },
+      {
+        "name": "theorem_studio_bg.wasm.gz",
+        "type": "application/gzip"
+      }
+    ]
+  }
+}

@@ -684,7 +684,7 @@ function App() {
             _esmDigest: liveCommEsmDigest,
             _css: AFM_WIDGET_CSS,
             _cssDigest: afmCssDigest,
-            state: firstComm.state,
+            state: { ...firstComm.state, count: -1, doubled: -2 },
             kernelComm: {
               notebookId: 'nb-e2e',
               sessionId: 'sess-e2e',

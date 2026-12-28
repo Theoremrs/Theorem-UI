@@ -21,6 +21,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/coss/segmented-control'
+import { AppearanceSelect } from './appearance-select'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { MATERIALS, PALETTES } from '@/lib/appearance-policy'
 import type { Material, SurfaceRole } from '@/lib/appearance-policy'
@@ -511,9 +512,11 @@ function ControlRowHeader({
 export function AppearanceEditorControls({
   compact = false,
   showTargetJump = true,
+  embeddedInSettings = false,
 }: {
   compact?: boolean
   showTargetJump?: boolean
+  embeddedInSettings?: boolean
 }) {
   const { theme, resolvedTheme } = useTheme()
   const setPreviewThemeMode = useAppearance((s) => s.setPreviewThemeMode)
@@ -1010,21 +1013,23 @@ export function AppearanceEditorControls({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <label className="flex items-center gap-1.5 text-xs text-ink-muted">
           <span>Scope</span>
-          <select
-            aria-label="Customization scope"
+          <AppearanceSelect
+            ariaLabel="Customization scope"
             value={scopeLevel}
-            onChange={(e) =>
-              setScopeLevel(e.currentTarget.value as CustomizeScopeLevel)
+            onValueChange={(value) =>
+              setScopeLevel(value as CustomizeScopeLevel)
             }
-            className="rounded-md border border-control bg-background px-2 py-1 text-xs font-medium text-ink"
-          >
-            <option value="all-workspaces">All workspaces</option>
-            <option value="this-workspace">This workspace</option>
-            <option value="surface-family">
-              {targetDef.surfaceFamilyLabel}
-            </option>
-            <option value="this-view">This view</option>
-          </select>
+            options={[
+              { value: 'all-workspaces', label: 'All workspaces' },
+              { value: 'this-workspace', label: 'This workspace' },
+              {
+                value: 'surface-family',
+                label: targetDef.surfaceFamilyLabel,
+              },
+              { value: 'this-view', label: 'This view' },
+            ]}
+            className="font-medium"
+          />
         </label>
         <label className="flex items-center gap-1.5 text-xs text-ink">
           <Switch
@@ -1546,20 +1551,17 @@ export function AppearanceEditorControls({
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator bg-background/60 p-2.5 text-xs">
           <span className="font-medium text-ink">Edit in workspace</span>
           <div className="flex flex-wrap items-center gap-1.5">
-            <select
-              aria-label="Target element to customize"
+            <AppearanceSelect
+              ariaLabel="Target element to customize"
               value={targetId}
-              onChange={(e) =>
-                setTargetId(e.currentTarget.value as CustomizeTargetId)
+              onValueChange={(value) =>
+                setTargetId(value as CustomizeTargetId)
               }
-              className="rounded-md border border-control bg-background px-2 py-1 text-xs text-ink"
-            >
-              {CUSTOMIZE_TARGET_LIST.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
+              options={CUSTOMIZE_TARGET_LIST.map((t) => ({
+                value: t.id,
+                label: t.label,
+              }))}
+            />
             <Button
               size="sm"
               variant="outline"
@@ -1737,8 +1739,8 @@ export function AppearanceEditorControls({
                         scope={activeScope}
                         onBeforeMutate={ensurePreview}
                       />
-                      <select
-                        aria-label={item.title}
+                      <AppearanceSelect
+                        ariaLabel={item.title}
                         value={
                           (item.choices as readonly string[]).includes(
                             currentFamily,
@@ -1746,27 +1748,25 @@ export function AppearanceEditorControls({
                             ? currentFamily
                             : '__custom__'
                         }
-                        onChange={(e) => {
-                          const val = e.currentTarget.value
+                        onValueChange={(val) => {
                           if (val !== '__custom__') {
                             applyTypographyParent(item.role, val)
                           }
                         }}
-                        className="rounded-md border border-control bg-background px-2.5 py-1 text-xs text-ink"
-                      >
-                        {item.choices.map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                        {!(item.choices as readonly string[]).includes(
-                          currentFamily,
-                        ) ? (
-                          <option value="__custom__">
-                            Custom: {currentFamily}
-                          </option>
-                        ) : null}
-                      </select>
+                        options={[
+                          ...item.choices.map((c) => ({ value: c, label: c })),
+                          ...(!(item.choices as readonly string[]).includes(
+                            currentFamily,
+                          )
+                            ? [
+                                {
+                                  value: '__custom__',
+                                  label: `Custom: ${currentFamily}`,
+                                },
+                              ]
+                            : []),
+                        ]}
+                      />
                     </div>
 
                     <div className="grid grid-cols-3 gap-1.5">
@@ -1966,11 +1966,10 @@ export function AppearanceEditorControls({
                             </span>
                           </div>
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <select
-                              aria-label={`${summary.label} font role binding`}
+                            <AppearanceSelect
+                              ariaLabel={`${summary.label} font role binding`}
                               value={selectValue}
-                              onChange={(e) => {
-                                const v = e.currentTarget.value
+                              onValueChange={(v) => {
                                 if (v === 'inherit') {
                                   applyTypographyLeafRole(leaf, null)
                                 } else if (v.startsWith('link:')) {
@@ -1994,51 +1993,56 @@ export function AppearanceEditorControls({
                                   })
                                 }
                               }}
-                              className="rounded border border-control bg-background px-2 py-1 text-xs"
-                            >
-                              <option value="inherit">
-                                Inherit ({TYPOGRAPHY_LEAF_METADATA[leaf].defaultParent})
-                              </option>
-                              <option value="link:main">Link to Main</option>
-                              <option value="link:human">Link to Human</option>
-                              <option value="link:code">Link to Code</option>
-                              {(
-                                Object.keys(
-                                  TYPOGRAPHY_LEAF_METADATA,
-                                ) as TypographyLeafRole[]
-                              )
-                                .filter((other) => other !== leaf)
-                                .map((other) => (
-                                  <option key={other} value={`link:${other}`}>
-                                    Link to {TYPOGRAPHY_LEAF_METADATA[other].label}
-                                  </option>
-                                ))}
-                              <option value="override:IBM Plex Sans">
-                                Detach: IBM Plex Sans
-                              </option>
-                              <option value="override:Manrope">
-                                Detach: Manrope
-                              </option>
-                              <option value="override:Inter">
-                                Detach: Inter
-                              </option>
-                              <option value="override:Paper Mono">
-                                Detach: Paper Mono
-                              </option>
-                              {![
-                                'IBM Plex Sans',
-                                'Manrope',
-                                'Inter',
-                                'Paper Mono',
-                              ].includes(summary.effectiveFamily) &&
-                              summary.binding?.family ? (
-                                <option
-                                  value={`override:${summary.effectiveFamily}`}
-                                >
-                                  Detach: {summary.effectiveFamily}
-                                </option>
-                              ) : null}
-                            </select>
+                              options={[
+                                {
+                                  value: 'inherit',
+                                  label: `Inherit (${TYPOGRAPHY_LEAF_METADATA[leaf].defaultParent})`,
+                                },
+                                { value: 'link:main', label: 'Link to Main' },
+                                { value: 'link:human', label: 'Link to Human' },
+                                { value: 'link:code', label: 'Link to Code' },
+                                ...(
+                                  Object.keys(
+                                    TYPOGRAPHY_LEAF_METADATA,
+                                  ) as TypographyLeafRole[]
+                                )
+                                  .filter((other) => other !== leaf)
+                                  .map((other) => ({
+                                    value: `link:${other}`,
+                                    label: `Link to ${TYPOGRAPHY_LEAF_METADATA[other].label}`,
+                                  })),
+                                {
+                                  value: 'override:IBM Plex Sans',
+                                  label: 'Detach: IBM Plex Sans',
+                                },
+                                {
+                                  value: 'override:Manrope',
+                                  label: 'Detach: Manrope',
+                                },
+                                {
+                                  value: 'override:Inter',
+                                  label: 'Detach: Inter',
+                                },
+                                {
+                                  value: 'override:Paper Mono',
+                                  label: 'Detach: Paper Mono',
+                                },
+                                ...(!([
+                                  'IBM Plex Sans',
+                                  'Manrope',
+                                  'Inter',
+                                  'Paper Mono',
+                                ].includes(summary.effectiveFamily)) &&
+                                summary.binding?.family
+                                  ? [
+                                      {
+                                        value: `override:${summary.effectiveFamily}`,
+                                        label: `Detach: ${summary.effectiveFamily}`,
+                                      },
+                                    ]
+                                  : []),
+                              ]}
+                            />
                             {summary.detached || summary.mode !== 'inherit' ? (
                               <Button
                                 size="sm"
@@ -2160,26 +2164,45 @@ export function AppearanceEditorControls({
                   scope={activeScope}
                   onBeforeMutate={ensurePreview}
                 />
-                <SegmentedControl size="sm" aria-label="Reading measure">
-                  {(['comfortable', 'wide', 'custom'] as const).map((m) => (
-                    <SegmentedControlItem
-                      key={m}
-                      size="sm"
-                      aria-pressed={appearance.readingMeasure.mode === m}
-                      data-pressed={
-                        appearance.readingMeasure.mode === m ? '' : undefined
-                      }
-                      onClick={() =>
-                        applyOverrides({
-                          reading: m,
-                          readingMeasure: { mode: m },
-                        })
-                      }
-                    >
-                      {m[0]!.toUpperCase() + m.slice(1)}
-                    </SegmentedControlItem>
-                  ))}
-                </SegmentedControl>
+                {embeddedInSettings ? (
+                  <AppearanceSelect
+                    ariaLabel="Reading measure"
+                    value={appearance.readingMeasure.mode}
+                    onValueChange={(m) => {
+                      const mode = m as 'comfortable' | 'wide' | 'custom'
+                      applyOverrides({
+                        reading: mode,
+                        readingMeasure: { mode },
+                      })
+                    }}
+                    options={[
+                      { value: 'comfortable', label: 'Comfortable' },
+                      { value: 'wide', label: 'Wide' },
+                      { value: 'custom', label: 'Custom' },
+                    ]}
+                  />
+                ) : (
+                  <SegmentedControl size="sm" aria-label="Reading measure">
+                    {(['comfortable', 'wide', 'custom'] as const).map((m) => (
+                      <SegmentedControlItem
+                        key={m}
+                        size="sm"
+                        aria-pressed={appearance.readingMeasure.mode === m}
+                        data-pressed={
+                          appearance.readingMeasure.mode === m ? '' : undefined
+                        }
+                        onClick={() =>
+                          applyOverrides({
+                            reading: m,
+                            readingMeasure: { mode: m },
+                          })
+                        }
+                      >
+                        {m[0]!.toUpperCase() + m.slice(1)}
+                      </SegmentedControlItem>
+                    ))}
+                  </SegmentedControl>
+                )}
               </div>
 
               {(appearance.readingMeasure.mode === 'custom' ||
@@ -2351,24 +2374,40 @@ export function AppearanceEditorControls({
                   onInspect={handleInspect}
                   scope={activeScope}
                 />
-                <SegmentedControl size="sm" aria-label="Display mode">
-                  {(['light', 'dark', 'system'] as const).map((m) => (
-                    <SegmentedControlItem
-                      key={m}
-                      size="sm"
-                      aria-pressed={theme === m}
-                      data-pressed={theme === m ? '' : undefined}
-                      onClick={() => {
-                        // Part of the preview: shown now, saved only with it
-                        // (PreviewThemeBridge in routes/__root).
-                        ensurePreview()
-                        setPreviewThemeMode(m)
-                      }}
-                    >
-                      {m[0]!.toUpperCase() + m.slice(1)}
-                    </SegmentedControlItem>
-                  ))}
-                </SegmentedControl>
+                {embeddedInSettings ? (
+                  <AppearanceSelect
+                    ariaLabel="Display mode"
+                    value={theme ?? 'system'}
+                    onValueChange={(m) => {
+                      ensurePreview()
+                      setPreviewThemeMode(m as 'light' | 'dark' | 'system')
+                    }}
+                    options={[
+                      { value: 'light', label: 'Light' },
+                      { value: 'dark', label: 'Dark' },
+                      { value: 'system', label: 'System' },
+                    ]}
+                  />
+                ) : (
+                  <SegmentedControl size="sm" aria-label="Display mode">
+                    {(['light', 'dark', 'system'] as const).map((m) => (
+                      <SegmentedControlItem
+                        key={m}
+                        size="sm"
+                        aria-pressed={theme === m}
+                        data-pressed={theme === m ? '' : undefined}
+                        onClick={() => {
+                          // Part of the preview: shown now, saved only with it
+                          // (PreviewThemeBridge in routes/__root).
+                          ensurePreview()
+                          setPreviewThemeMode(m)
+                        }}
+                      >
+                        {m[0]!.toUpperCase() + m.slice(1)}
+                      </SegmentedControlItem>
+                    ))}
+                  </SegmentedControl>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2380,29 +2419,30 @@ export function AppearanceEditorControls({
                   resetPath="palette"
                   scope={activeScope}
                 />
-                <select
-                  aria-label="Foundation palette"
+                <AppearanceSelect
+                  ariaLabel="Foundation palette"
                   value={appearance.palette}
-                  onChange={(e) => {
-                    const val = e.currentTarget.value
+                  onValueChange={(val) => {
                     const found = PALETTES.find((p) => p.value === val)
                     if (found) applyOverrides({ palette: found.value })
                     else if (val === 'custom' && appearance.customPalette)
                       applyOverrides({ palette: 'custom' })
                   }}
-                  className="rounded-md border border-control bg-background px-2.5 py-1 text-xs text-ink"
-                >
-                  {PALETTES.map((p) => (
-                    <option key={p.value} value={p.value}>
-                      {p.label}
-                    </option>
-                  ))}
-                  {appearance.customPalette ? (
-                    <option value="custom">
-                      {appearance.customPalette.name}
-                    </option>
-                  ) : null}
-                </select>
+                  options={[
+                    ...PALETTES.map((p) => ({
+                      value: p.value,
+                      label: p.label,
+                    })),
+                    ...(appearance.customPalette
+                      ? [
+                          {
+                            value: 'custom',
+                            label: appearance.customPalette.name,
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2522,26 +2562,23 @@ export function AppearanceEditorControls({
                   scope={activeScope}
                   onBeforeMutate={ensurePreview}
                 />
-                <select
-                  aria-label="Background field preset"
+                <AppearanceSelect
+                  ariaLabel="Background field preset"
                   value={appearance.backgroundFields.presetId}
-                  onChange={(e) => {
-                    const presetId = e.currentTarget.value as
-                      | ThemeFieldPresetId
-                      | 'custom'
+                  onValueChange={(val) => {
+                    const presetId = val as ThemeFieldPresetId | 'custom'
                     if (presetId !== 'custom') {
                       applyOverrides({ backgroundField: { presetId } })
                     }
                   }}
-                  className="rounded-md border border-control bg-background px-2.5 py-1 text-xs text-ink"
-                >
-                  {Object.values(BUILTIN_THEME_FIELD_PRESETS).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
-                    </option>
-                  ))}
-                  <option value="custom">Custom light</option>
-                </select>
+                  options={[
+                    ...Object.values(BUILTIN_THEME_FIELD_PRESETS).map((p) => ({
+                      value: p.id,
+                      label: p.label,
+                    })),
+                    { value: 'custom', label: 'Custom light' },
+                  ]}
+                />
               </div>
 
               {/* Visual background preset thumbnails */}
@@ -2758,49 +2795,51 @@ export function AppearanceEditorControls({
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span>Background layers</span>
-                    <select
-                      aria-label="Field structure kind"
+                    <AppearanceSelect
+                      ariaLabel="Field structure kind"
                       value={activeBgField.kind}
-                      onChange={(e) =>
+                      onValueChange={(val) =>
                         updateActiveBgField({
                           ...activeBgField,
-                          kind: e.currentTarget
-                            .value as ThemeFieldDescription['kind'],
+                          kind: val as ThemeFieldDescription['kind'],
                         })
                       }
-                      className="rounded border border-control bg-background px-2 py-1 text-xs"
-                    >
-                      <option value="solid">Flat color</option>
-                      <option value="legacy-vertical">
-                        Classic vertical shade
-                      </option>
-                      <option value="multistop-linear">
-                        Multi-stop gradient
-                      </option>
-                      <option value="layered">
-                        Gradient with ambient light
-                      </option>
-                    </select>
+                      options={[
+                        { value: 'solid', label: 'Flat color' },
+                        {
+                          value: 'legacy-vertical',
+                          label: 'Classic vertical shade',
+                        },
+                        {
+                          value: 'multistop-linear',
+                          label: 'Multi-stop gradient',
+                        },
+                        {
+                          value: 'layered',
+                          label: 'Gradient with ambient light',
+                        },
+                      ]}
+                    />
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span>Color blending</span>
-                    <select
-                      aria-label="Background interpolation color space"
+                    <AppearanceSelect
+                      ariaLabel="Background interpolation color space"
                       value={activeBgField.interpolationSpace}
-                      onChange={(e) =>
+                      onValueChange={(val) =>
                         updateActiveBgField({
                           ...activeBgField,
-                          interpolationSpace: e.currentTarget
-                            .value as ThemeFieldDescription['interpolationSpace'],
+                          interpolationSpace:
+                            val as ThemeFieldDescription['interpolationSpace'],
                         })
                       }
-                      className="rounded border border-control bg-background px-2 py-1 text-xs"
-                    >
-                      <option value="oklab">Perceptual (smooth)</option>
-                      <option value="linear-srgb">Linear light</option>
-                      <option value="srgb">Standard screen</option>
-                    </select>
+                      options={[
+                        { value: 'oklab', label: 'Perceptual (smooth)' },
+                        { value: 'linear-srgb', label: 'Linear light' },
+                        { value: 'srgb', label: 'Standard screen' },
+                      ]}
+                    />
                   </div>
 
                   {activeBgField.kind === 'solid' ? (
@@ -3223,14 +3262,14 @@ export function AppearanceEditorControls({
                             </label>
                             <label className="col-span-2 flex flex-col gap-0.5">
                               <span className="text-ink-muted">Falloff</span>
-                              <select
-                                aria-label={`Lobe ${idx + 1} falloff`}
+                              <AppearanceSelect
+                                ariaLabel={`Lobe ${idx + 1} falloff`}
                                 value={lobe.falloff}
-                                onChange={(e) => {
+                                onValueChange={(val) => {
                                   const next = [...activeBgField.radialLobes]
                                   next[idx] = {
                                     ...lobe,
-                                    falloff: e.currentTarget.value as
+                                    falloff: val as
                                       | 'smooth'
                                       | 'gaussian'
                                       | 'quadratic',
@@ -3240,12 +3279,12 @@ export function AppearanceEditorControls({
                                     radialLobes: next,
                                   })
                                 }}
-                                className="rounded border border-control bg-background px-1.5 py-1"
-                              >
-                                <option value="smooth">Smooth cubic</option>
-                                <option value="gaussian">Gaussian</option>
-                                <option value="quadratic">Quadratic</option>
-                              </select>
+                                options={[
+                                  { value: 'smooth', label: 'Smooth cubic' },
+                                  { value: 'gaussian', label: 'Gaussian' },
+                                  { value: 'quadratic', label: 'Quadratic' },
+                                ]}
+                              />
                             </label>
                           </div>
                         </div>
@@ -3398,11 +3437,10 @@ export function AppearanceEditorControls({
                           <span className="font-medium capitalize text-ink">
                             {rk.replace('-', ' ')}
                           </span>
-                          <select
-                            aria-label={`${rk} corner shape`}
+                          <AppearanceSelect
+                            ariaLabel={`${rk} corner shape`}
                             value={roleOv?.shape ?? 'inherit'}
-                            onChange={(e) => {
-                              const v = e.currentTarget.value
+                            onValueChange={(v) => {
                               if (v === 'inherit') {
                                 resetOverrideKey(
                                   `corners.roleCorners.${rk}`,
@@ -3421,15 +3459,16 @@ export function AppearanceEditorControls({
                                 })
                               }
                             }}
-                            className="rounded border border-control bg-background px-2 py-1 text-xs"
-                          >
-                            <option value="inherit">
-                              Inherit ({appearance.corners.shape})
-                            </option>
-                            <option value="squircle">Squircle</option>
-                            <option value="round">Round</option>
-                            <option value="square">Square</option>
-                          </select>
+                            options={[
+                              {
+                                value: 'inherit',
+                                label: `Inherit (${appearance.corners.shape})`,
+                              },
+                              { value: 'squircle', label: 'Squircle' },
+                              { value: 'round', label: 'Round' },
+                              { value: 'square', label: 'Square' },
+                            ]}
+                          />
                           <label className="flex items-center gap-1">
                             <span className="text-[11px] text-ink-muted">R</span>
                             <input
@@ -3592,22 +3631,17 @@ export function AppearanceEditorControls({
                       resetPath={`materialTuning.${tuningSurfaceRole}`}
                       scope={activeScope}
                     />
-                    <select
-                      aria-label="Surface role to tune"
+                    <AppearanceSelect
+                      ariaLabel="Surface role to tune"
                       value={tuningSurfaceRole}
-                      onChange={(e) =>
-                        setTuningSurfaceRole(
-                          e.currentTarget.value as SurfaceRole,
-                        )
+                      onValueChange={(val) =>
+                        setTuningSurfaceRole(val as SurfaceRole)
                       }
-                      className="rounded border border-control bg-background px-2 py-1 text-xs"
-                    >
-                      {TUNABLE_SURFACE_ROLES.map((r) => (
-                        <option key={r.role} value={r.role}>
-                          {r.label}
-                        </option>
-                      ))}
-                    </select>
+                      options={TUNABLE_SURFACE_ROLES.map((r) => ({
+                        value: r.role,
+                        label: r.label,
+                      }))}
+                    />
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3772,25 +3806,24 @@ export function AppearanceEditorControls({
                     <div className="mt-2 flex flex-col gap-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span>Glass rendering check</span>
-                        <select
-                          aria-label="Paint isolation diagnostic mode"
+                        <AppearanceSelect
+                          ariaLabel="Paint isolation diagnostic mode"
                           value={opticalDiagnostic}
-                          onChange={(e) =>
-                            setOpticalDiagnostic(
-                              e.currentTarget.value as OpticalDiagnosticMode,
-                            )
+                          onValueChange={(val) =>
+                            setOpticalDiagnostic(val as OpticalDiagnosticMode)
                           }
-                          className="rounded border border-control bg-background px-2 py-1 text-xs"
-                        >
-                          <option value="normal">Standard</option>
-                          <option value="neither">Flat fill only</option>
-                          <option value="css-only">Frosted blur only</option>
-                          <option value="webgl-only">Refraction only</option>
-                          <option value="both">Blur and refraction</option>
-                          <option value="silhouette">
-                            High-contrast outline
-                          </option>
-                        </select>
+                          options={[
+                            { value: 'normal', label: 'Standard' },
+                            { value: 'neither', label: 'Flat fill only' },
+                            { value: 'css-only', label: 'Frosted blur only' },
+                            { value: 'webgl-only', label: 'Refraction only' },
+                            { value: 'both', label: 'Blur and refraction' },
+                            {
+                              value: 'silhouette',
+                              label: 'High-contrast outline',
+                            },
+                          ]}
+                        />
                       </div>
                       <label className="flex items-center justify-between gap-2">
                         <span>Compare classic two-stop gradient</span>
@@ -4028,85 +4061,76 @@ export function AppearanceEditorControls({
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <label className="flex items-center justify-between gap-2">
                       <span>Reading &amp; live reply arrival</span>
-                      <select
-                        aria-label="Reading motion policy"
+                      <AppearanceSelect
+                        ariaLabel="Reading motion policy"
                         value={appearance.motionPolicy.readingMotion}
-                        onChange={(e) =>
+                        onValueChange={(val) =>
                           applyOverrides({
                             motionPolicy: {
-                              readingMotion: e.currentTarget.value as
-                                | 'subtle'
-                                | 'off',
+                              readingMotion: val as 'subtle' | 'off',
                             },
                           })
                         }
-                        className="rounded border border-control bg-background px-2 py-0.5"
-                      >
-                        <option value="subtle">Subtle fade</option>
-                        <option value="off">Off</option>
-                      </select>
+                        options={[
+                          { value: 'subtle', label: 'Subtle fade' },
+                          { value: 'off', label: 'Off' },
+                        ]}
+                      />
                     </label>
                     <label className="flex items-center justify-between gap-2">
                       <span>Sending a message</span>
-                      <select
-                        aria-label="Send motion policy"
+                      <AppearanceSelect
+                        ariaLabel="Send motion policy"
                         value={appearance.motionPolicy.sendMotion}
-                        onChange={(e) =>
+                        onValueChange={(val) =>
                           applyOverrides({
                             motionPolicy: {
-                              sendMotion: e.currentTarget.value as
-                                | 'subtle'
-                                | 'off',
+                              sendMotion: val as 'subtle' | 'off',
                             },
                           })
                         }
-                        className="rounded border border-control bg-background px-2 py-0.5"
-                      >
-                        <option value="subtle">Quiet fade</option>
-                        <option value="off">Off</option>
-                      </select>
+                        options={[
+                          { value: 'subtle', label: 'Quiet fade' },
+                          { value: 'off', label: 'Off' },
+                        ]}
+                      />
                     </label>
                     <label className="flex items-center justify-between gap-2">
                       <span>Surface &amp; menu opening</span>
-                      <select
-                        aria-label="Opening motion policy"
+                      <AppearanceSelect
+                        ariaLabel="Opening motion policy"
                         value={appearance.motionPolicy.openMotion}
-                        onChange={(e) =>
+                        onValueChange={(val) =>
                           applyOverrides({
                             motionPolicy: {
-                              openMotion: e.currentTarget.value as
-                                | 'standard'
-                                | 'subtle'
-                                | 'off',
+                              openMotion: val as 'standard' | 'subtle' | 'off',
                             },
                           })
                         }
-                        className="rounded border border-control bg-background px-2 py-0.5"
-                      >
-                        <option value="standard">Standard</option>
-                        <option value="subtle">Subtle</option>
-                        <option value="off">Off</option>
-                      </select>
+                        options={[
+                          { value: 'standard', label: 'Standard' },
+                          { value: 'subtle', label: 'Subtle' },
+                          { value: 'off', label: 'Off' },
+                        ]}
+                      />
                     </label>
                     <label className="flex items-center justify-between gap-2">
                       <span>Composer drag repositioning</span>
-                      <select
-                        aria-label="Drag motion policy"
+                      <AppearanceSelect
+                        ariaLabel="Drag motion policy"
                         value={appearance.motionPolicy.dragMotion}
-                        onChange={(e) =>
+                        onValueChange={(val) =>
                           applyOverrides({
                             motionPolicy: {
-                              dragMotion: e.currentTarget.value as
-                                | 'standard'
-                                | 'off',
+                              dragMotion: val as 'standard' | 'off',
                             },
                           })
                         }
-                        className="rounded border border-control bg-background px-2 py-0.5"
-                      >
-                        <option value="standard">Standard</option>
-                        <option value="off">Off</option>
-                      </select>
+                        options={[
+                          { value: 'standard', label: 'Standard' },
+                          { value: 'off', label: 'Off' },
+                        ]}
+                      />
                     </label>
                   </div>
                 </div>
@@ -4234,43 +4258,39 @@ export function AppearanceEditorControls({
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <label className="flex items-center justify-between gap-2">
                       <span>Diagrams &amp; figures</span>
-                      <select
-                        aria-label="Diagram narration policy"
+                      <AppearanceSelect
+                        ariaLabel="Diagram narration policy"
                         value={appearance.readingAloud.diagramPolicy}
-                        onChange={(e) =>
+                        onValueChange={(val) =>
                           applyOverrides({
                             readingAloud: {
-                              diagramPolicy: e.currentTarget.value as
-                                | 'explain'
-                                | 'skip',
+                              diagramPolicy: val as 'explain' | 'skip',
                             },
                           })
                         }
-                        className="rounded border border-control bg-background px-2 py-0.5"
-                      >
-                        <option value="explain">Describe diagrams</option>
-                        <option value="skip">Skip diagrams</option>
-                      </select>
+                        options={[
+                          { value: 'explain', label: 'Describe diagrams' },
+                          { value: 'skip', label: 'Skip diagrams' },
+                        ]}
+                      />
                     </label>
                     <label className="flex items-center justify-between gap-2">
                       <span>Code block narration</span>
-                      <select
-                        aria-label="Code block narration policy"
+                      <AppearanceSelect
+                        ariaLabel="Code block narration policy"
                         value={appearance.readingAloud.codePolicy}
-                        onChange={(e) =>
+                        onValueChange={(val) =>
                           applyOverrides({
                             readingAloud: {
-                              codePolicy: e.currentTarget.value as
-                                | 'summarize'
-                                | 'read',
+                              codePolicy: val as 'summarize' | 'read',
                             },
                           })
                         }
-                        className="rounded border border-control bg-background px-2 py-0.5"
-                      >
-                        <option value="summarize">Summarize code blocks</option>
-                        <option value="read">Read code lines</option>
-                      </select>
+                        options={[
+                          { value: 'summarize', label: 'Summarize code blocks' },
+                          { value: 'read', label: 'Read code lines' },
+                        ]}
+                      />
                     </label>
                   </div>
                 </div>
@@ -4292,12 +4312,11 @@ export function AppearanceEditorControls({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium text-ink">Saved style</span>
             <div className="flex flex-wrap items-center gap-1.5">
-              <select
-                aria-label="Select saved style"
+              <AppearanceSelect
+                ariaLabel="Select saved style"
                 value={appearance.cdfProfileId}
-                onChange={(e) => {
+                onValueChange={(id) => {
                   ensurePreview()
-                  const id = e.currentTarget.value
                   const isGlobal = activeScope.level === 'all-workspaces'
                   if (
                     isGlobal &&
@@ -4316,14 +4335,11 @@ export function AppearanceEditorControls({
                     selectCdfProfile(id, activeScope)
                   }
                 }}
-                className="rounded border border-control bg-background px-2.5 py-1 text-xs"
-              >
-                {Object.values(allProfiles).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
+                options={Object.values(allProfiles).map((p) => ({
+                  value: p.id,
+                  label: p.label,
+                }))}
+              />
             </div>
           </div>
 
@@ -4393,23 +4409,20 @@ export function AppearanceEditorControls({
                 Portable export bundle
               </span>
               <div className="flex flex-wrap items-center gap-1.5">
-                <select
-                  aria-label="Portable export format"
+                <AppearanceSelect
+                  ariaLabel="Portable export format"
                   value={exportFormat}
-                  onChange={(e) =>
+                  onValueChange={(val) =>
                     setExportFormat(
-                      e.currentTarget.value as
-                        | 'profile-only'
-                        | 'palette-only'
-                        | 'full-backup',
+                      val as 'profile-only' | 'palette-only' | 'full-backup',
                     )
                   }
-                  className="rounded border border-control bg-background px-2 py-1"
-                >
-                  <option value="profile-only">Profile only</option>
-                  <option value="palette-only">Palette only</option>
-                  <option value="full-backup">Full appearance backup</option>
-                </select>
+                  options={[
+                    { value: 'profile-only', label: 'Profile only' },
+                    { value: 'palette-only', label: 'Palette only' },
+                    { value: 'full-backup', label: 'Full appearance backup' },
+                  ]}
+                />
                 <Button
                   size="sm"
                   variant="outline"

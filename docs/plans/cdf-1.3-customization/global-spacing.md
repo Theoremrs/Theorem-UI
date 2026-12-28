@@ -55,8 +55,14 @@ supplies heading blocks, so the Outline and heading styles can be exercised.
 This does not convert existing notes. The story has no live Theorem API and
 displays the missing configuration message in its object navigation.
 
-Better Design reported zero critical, five serious and thirty moderate findings
-in the last three-width capture. The serious findings concern the tab title,
-scroll boundary, a one-pixel status span and two panel insets. The narrow tab
-intentionally truncates and exposes its full title. The scroll measurements
-above rule out horizontal overflow in the editor. Visual sign-off remains open.
+Better Design `inspect-spacing` across `390×960`, `1440×960`, and `1728×960`
+(`sc_0cc8ba2d86e842b2adb5c54e8c21caf3`, `sc_4e84fbad38c34053a9f0ed7ea131f13e`,
+`sc_a758038d3d6e4ec8a1e0510ba6641985`) now passes with **0 critical, 0 serious,
+and 9 moderate** findings (spacing score 55/100; `check-comprehension` passed).
+Moving the painted paper surface onto `.notes-dock .dv-render-overlay` gave
+each Notes pane DOM ownership of its own scrolling content, refining `.notes-dock .dv-tab`
+padding (`16px` start / `12px` end, `12px` tab label, `32px` height) eliminated
+narrow-viewport tab overflow and cramping, and inset positioning on
+`ActivityCompact` kept the floating activity preview clear of pane edges.
+Updated screenshots ([After](notes-after.png), [Narrow](notes-narrow.png)) were
+visually inspected.

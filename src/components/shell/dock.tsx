@@ -38,6 +38,8 @@ import {
   OutlinePanel,
 } from '@/components/inspector/inspector-panels'
 import { NotePanel } from '@/components/notes/note-panel'
+import { SpacesHeader } from '@/components/canvas/spaces-header'
+import { useOnNetworkGround } from './network-ground'
 import { ThreadHeader } from '@/components/organize/thread-header'
 import { useProjectHomeTitle } from '@/components/projects/project-home'
 import { useNoteView } from '@/components/notes/note-view'
@@ -122,7 +124,11 @@ function ThreadPanel({ api, containerApi }: IDockviewPanelProps) {
   // alone in its group, and Notes' panes draw their own pills; a tab dropped
   // beside it, or stacked behind it in a narrow dock, brings the tab bar back.
   const inChat = mode === 'chat'
-  const ownTop = inChat || mode === 'notes'
+  const inSpaces = mode === 'spaces'
+  // The node canvas has no row above it: its ground runs to the sheet's top edge,
+  // and the panel controls stand on it in the corner.
+  const onNetworkGround = useOnNetworkGround()
+  const ownTop = inChat || mode === 'notes' || inSpaces
   const alone = useSyncExternalStore(
     subscribe(containerApi.onDidLayoutChange),
     () => api.group.panels.length === 1,
@@ -141,8 +147,17 @@ function ThreadPanel({ api, containerApi }: IDockviewPanelProps) {
       className="flex h-full min-w-0 flex-col"
     >
       {inChat && <ThreadHeader actions={actions} />}
+      {inSpaces && !onNetworkGround && <SpacesHeader actions={actions} />}
       <div className="relative min-h-0 flex-1">
         <ModeView docked actions={mode === 'notes' ? actions : undefined} />
+        {onNetworkGround && actions && (
+          <div
+            data-slot="canvas-panel-controls"
+            className="absolute end-[calc(var(--canvas-inset-end,0px)+0.5rem)] top-2.5 z-30 h-9"
+          >
+            {actions}
+          </div>
+        )}
       </div>
     </div>
   )

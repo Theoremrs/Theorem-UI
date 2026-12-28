@@ -35,16 +35,9 @@ const transcript = () =>
   )
 const sidebar = () =>
   page.evaluate(() => {
-    const label = [...document.querySelectorAll('*')].find(
-      (node) =>
-        node.children.length === 0 &&
-        node.textContent.trim() === 'Projects',
-    )
-    let box = label
-    for (let up = 0; up < 8 && box; up++) {
-      box = box.parentElement
-      if (box && box.innerText.length > 200) break
-    }
+    const box =
+      document.querySelector('[data-organize-panel]') ??
+      document.querySelector('[aria-label="Threads"]')
     return box ? box.innerText.replace(/\n+/g, ' | ') : ''
   })
 

@@ -64,6 +64,8 @@ The issuer does not have to be Theorem. `THEOREM_OAUTH_ISSUER`, `THEOREM_OAUTH_D
 
 Browser Q8 model downloads use an optional [private R2 binding](docs/semantic-q8-assets.md#provision-and-seed-r2). Configure `THEOREM_SEMANTIC_Q8_R2_BUCKET` in the Worker build environment after seeding the bucket; the weights do not ship in the Worker bundle.
 
+The browser CAD units are prebuilt and released once per input, never compiled by the Worker build: see [docs/cad-releases.md](docs/cad-releases.md). A deployment needs `THEOREM_CAD_R2_BUCKET`, `THEOREM_CAD_R2_ENDPOINT` and the read-only `THEOREM_CAD_R2_READ_*` credential, and a lock that selects a published release for both units; otherwise the build stops before Wrangler.
+
 `bunfig.toml` holds back package versions published less than three days ago. Exemptions are listed there with the reason.
 
 ## Documents v2 release compatibility
@@ -89,14 +91,26 @@ with the slim entry and never compiles WASM from bytes. Use `bun run build`
 then `bun run e2e:stack --built` to check the packaged Bun server: `/login`
 must render, not just start listening.
 
-For the web deployment, run `bun run build:cloudflare`, then
-`E2E_SERVER_BIN=<path> E2E_SCRIPTED_MODEL=1 bun run e2e:stack --worker`.
-This serves the generated Worker and assets in local workerd with the
-stack's OIDC provider and local API, not production credentials. Run
-`bun run e2e:notes` and `bun run e2e:composer-live` against that stack.
+For the web deployment, build the Worker and serve it in local workerd with
+the stack's OIDC provider, scripted model and local API. Use a fresh store:
+the Notes scenario changes the test account and the composer scenario
+refuses a non-disposable directory.
+
+```sh
+bun run build:cloudflare
+export E2E_DATA_DIR="$(mktemp -d "${TMPDIR:-/tmp}/composer-live.XXXXXXXX")"
+printf 'In the second terminal: export E2E_DATA_DIR="%s"\n' "$E2E_DATA_DIR"
+E2E_SERVER_BIN=/path/to/rustyred-thg-server E2E_SCRIPTED_MODEL=1 bun run e2e:stack --worker
+```
+
+Once the stack is up, set `E2E_DATA_DIR` to the printed path in the second
+terminal and run `bun run e2e:notes` and `bun run e2e:composer-live`.
 Notes simulates an HTML 503 on the first snapshot, checks that the editor
 is unavailable rather than claiming a save, then retries on the same note
-and verifies real edits. This does not reproduce Cloudflare's memory limit.
+and verifies real edits. A note stays inert while Editor.js installs the
+keyboard and save handlers. The browser check waits for that handover
+before typing, then verifies the title and body were saved as separate
+blocks. This does not reproduce Cloudflare's memory limit.
 
 After `bun install --frozen-lockfile`, run `bun run build:output-frame`
 and `sh terminal/build.sh` before `bun run typecheck`. Use
