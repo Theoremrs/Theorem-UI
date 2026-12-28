@@ -1049,3 +1049,26 @@ test('refused origin storage never throws, skips ownerless writes, removes unrea
   expect(() => safe.sweepRefusedOrigins(ownerA)).not.toThrow()
   expect(() => safe.sweepRefusedOrigins(null)).not.toThrow()
 })
+
+test('refusal storage bounds both queue length and UTF-8 size without overwriting an existing record', () => {
+  const storage = storageFixture()
+  const recovery = createSendRecovery(storage, fetch)
+  const owner = { tenantId: 't', principalId: 'p' }
+  const first = {
+    text: 'First',
+    reason: 'Failed',
+    origin: { kind: 'app', name: 'Budget' },
+    owner,
+  }
+  expect(recovery.holdRefusedOrigin('id', first)).toBe(true)
+  expect(
+    recovery.holdRefusedOrigin('id', {
+      ...first,
+      waiting: Array(8).fill(first),
+    }),
+  ).toBe(false)
+  expect(
+    recovery.holdRefusedOrigin('id', { ...first, text: 'é'.repeat(524288) }),
+  ).toBe(false)
+  expect(recovery.readRefusedOrigin('id', owner)).toEqual(first)
+})

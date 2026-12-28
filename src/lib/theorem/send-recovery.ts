@@ -46,7 +46,12 @@ export interface StoredRefusedOriginSend extends RefusedOriginItem {
   readonly owner?: SendOwner
   readonly waiting?: ReadonlyArray<RefusedOriginItem>
 }
+export const REFUSED_LIMIT = 8
+const REFUSED_BYTES = 1024 * 1024
+
 interface RefusedOriginItem {
+  readonly retryBody?: string
+  readonly retryRevision?: string
   readonly retryKey?: string
   readonly text: string
   readonly reason: string
@@ -211,6 +216,7 @@ export class RefusedSend extends TheoremError {
     readonly origin?: unknown,
     readonly contextReferences?: ReadonlyArray<unknown>,
     readonly owner?: SendOwner,
+    readonly retryBody?: string,
   ) {
     super({ statusCode, body })
   }
@@ -298,6 +304,12 @@ export function createSendRecovery(
     )
       return undefined
     return {
+      ...(typeof parsed.retryBody === 'string'
+        ? { retryBody: parsed.retryBody }
+        : {}),
+      ...(typeof parsed.retryRevision === 'string'
+        ? { retryRevision: parsed.retryRevision }
+        : {}),
       ...(typeof parsed.retryKey === 'string'
         ? { retryKey: parsed.retryKey }
         : {}),
@@ -498,6 +510,7 @@ export function createSendRecovery(
             refusedOrigin,
             Array.isArray(contextReferences) ? contextReferences : undefined,
             pending.owner,
+            pending.body,
           )
         }
         throw new TheoremError({ statusCode: response.status, body })
@@ -522,7 +535,9 @@ export function createSendRecovery(
     pendingResponseStyle(threadId: string) {
       const pending = read(threadId)
       if (!pending) return
-      const { responseStyle } = JSON.parse(pending.body) as { responseStyle?: unknown }
+      const { responseStyle } = JSON.parse(pending.body) as {
+        responseStyle?: unknown
+      }
       return typeof responseStyle === 'string' ? responseStyle : undefined
     },
     /** The text of the send saved for this thread, once that write has happened. */
@@ -539,20 +554,41 @@ export function createSendRecovery(
     /** Keeps a refused send's text, which only this holds, for its chat's composer. */
     holdRefused(threadId: string, text: string, agent?: string) {
       const held = storage.getItem(refusedSlot(threadId, agent))
-      storage.setItem(refusedSlot(threadId, agent), held ? `${held}\n\n${text}` : text)
+      storage.setItem(
+        refusedSlot(threadId, agent),
+        held ? `${held}\n\n${text}` : text,
+      )
     },
     takeRefused(threadId: string, agent?: string) {
       const text = storage.getItem(refusedSlot(threadId, agent))
       if (text !== null) storage.removeItem(refusedSlot(threadId, agent))
       return text ?? undefined
     },
+    pendingOrigin(threadId: string) {
+      const pending = read(threadId)
+      return (
+        pending && (JSON.parse(pending.body) as { origin?: unknown }).origin
+      )
+    },
+    // Use the existing journal and replay path, including its owner checks.
+    stageRetry(threadId: string, pending: PendingSend) {
+      if (read(threadId)) throw new Error('Finish the saved send first.')
+      storage.setItem(slot(threadId), JSON.stringify(pending))
+    },
     /** Keeps a refused originated send in session storage for its thread and account. */
     holdRefusedOrigin(threadId: string, record: StoredRefusedOriginSend) {
-      if (!record.owner?.tenantId || !record.owner.principalId) return
+      if (!record.owner?.tenantId || !record.owner.principalId) return false
+      const raw = JSON.stringify(record)
+      if (
+        (record.waiting?.length ?? 0) >= REFUSED_LIMIT ||
+        new TextEncoder().encode(raw).length > REFUSED_BYTES
+      )
+        return false
       try {
-        storage.setItem(refusedOriginSlot(threadId), JSON.stringify(record))
+        storage.setItem(refusedOriginSlot(threadId), raw)
+        return true
       } catch {
-        // Storage quota or restriction never blocks in-memory recovery.
+        return false
       }
     },
     /** Reads a refused originated send only when the signed-in account matches its owner. */

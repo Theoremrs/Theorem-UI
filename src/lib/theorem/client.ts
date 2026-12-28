@@ -125,7 +125,7 @@ export function subscribeRefusedOriginCleared(
   }
 }
 
-function currentSessionOwner(): SendOwner | null {
+export function currentSessionOwner(): SendOwner | null {
   const owner = authoritativeBootstrap ? sessionOwner(authoritativeBootstrap) : null
   return owner ? { tenantId: owner.tenantId, principalId: owner.principalId } : null
 }
@@ -156,8 +156,85 @@ export function holdRefusedOriginSend(
   if (!current || !matchesCurrentSession(record.owner)) return false
   if (typeof window === 'undefined') return true
   theorem()
-  sendRecovery?.holdRefusedOrigin(threadId, { ...record, owner: current })
+  return (
+    sendRecovery?.holdRefusedOrigin(threadId, {
+      ...record,
+      retryKey: record.retryKey ?? crypto.randomUUID(),
+      owner: current,
+    }) ?? false
+  )
+}
+
+/** Remove only the accepted owner's exact record, even during a refresh.
+ * A successor still belongs to that owner and stays hidden until verified. */
+export function retireRefusedOrigin(
+  threadId: string,
+  owner: SendOwner,
+  key: string,
+) {
+  const stored = sendRecovery?.readRefusedOrigin(threadId, owner)
+  if (!stored || stored.retryKey !== key) return
+  // A quota failure writing the successor must not restore the accepted text.
+  sendRecovery?.clearRefusedOrigin(threadId)
+  const [next, ...waiting] = stored.waiting ?? []
+  if (next)
+    return sendRecovery?.holdRefusedOrigin(threadId, {
+      ...next,
+      waiting,
+      owner,
+    })
   return true
+}
+
+export function pendingOrigin(threadId: string) {
+  return sendRecovery?.pendingOrigin(threadId)
+}
+
+export function stageRefusedRetry(
+  threadId: string,
+  record: StoredRefusedOriginSend,
+  branchId: string,
+  revision: number,
+) {
+  const owner = currentSessionOwner()
+  if (
+    !owner ||
+    !matchesCurrentSession(record.owner) ||
+    !record.retryKey ||
+    !sendRecovery
+  )
+    throw new Error('The signed-in session changed before retry.')
+  // Older records contain just the message and references. Never mix in
+  // the current tab's model, tools, recipient or composer settings.
+  const body =
+    record.retryBody ??
+    JSON.stringify({
+      branchId,
+      text: record.text,
+      origin: record.origin,
+      agent: record.agent,
+      contextReferences: record.contextReferences,
+    })
+  const payload = JSON.parse(body) as {
+    text?: unknown
+    origin?: unknown
+    role?: unknown
+  }
+  if (
+    payload.text !== record.text ||
+    payload.role !== undefined ||
+    JSON.stringify(readDisplayOrigin(payload.origin)) !==
+      JSON.stringify(readDisplayOrigin(record.origin))
+  )
+    throw new Error(
+      'The saved message no longer matches the displayed message.',
+    )
+  sendRecovery.stageRetry(threadId, {
+    key: record.retryKey,
+    revision: record.retryRevision ?? String(revision),
+    owner,
+    body,
+  })
 }
 
 /** Reads a refused App or card send only for the signed-in account that sent it. */

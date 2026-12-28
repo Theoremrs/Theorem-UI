@@ -73,6 +73,27 @@ export function ComposerSavedSend() {
           >
             {refusedOrigin.text}
           </div>
+          {refusedOrigin.memoryOnly && (
+            <>
+              <span role="alert">
+                Storage is full or unavailable. Copy these messages before
+                reloading or leaving this page.
+              </span>
+              {refusedOrigin.waiting?.length ? (
+                <details>
+                  <summary>Other unsent messages</summary>
+                  {refusedOrigin.waiting.map((item) => (
+                    <div
+                      key={item.retryKey}
+                      className="break-words whitespace-pre-wrap"
+                    >
+                      {item.text}
+                    </div>
+                  ))}
+                </details>
+              ) : null}
+            </>
+          )}
           {refusedOrigin.outgoing && recovery && (
             <span role="status">
               Finish the saved send before retrying this message.
