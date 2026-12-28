@@ -354,6 +354,7 @@ export async function startStack({ name, serverPort, uiPort, chat, outbound }) {
       HOME: join(home, 'ui-home'),
       TMPDIR: join(home, 'tmp'),
       THEOREM_API_URL: `http://127.0.0.1:${SERVER_PORT}`,
+      // A throwaway token: Theorem counts it as an agent, not a person.
       THEOREM_API_TOKEN: token,
     },
   )
