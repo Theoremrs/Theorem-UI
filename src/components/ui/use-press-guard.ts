@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useRef } from 'react'
 import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react'
 import { useIsomorphicLayoutEffect } from '@/components/assistant-ui/utils/useIsomorphicLayoutEffect'
 
@@ -16,9 +16,13 @@ const INVALID = -1
  * - Pointer: a primary press (`isPrimary !== false` and primary button `0`) is
  *   recorded on pointerdown and judged on its click (`event.detail >= 1`).
  *   Non-primary pointers (such as a second touch finger) and non-primary mouse
- *   buttons neither record nor clear an in-progress primary press. Clicks that
- *   arrive with `event.detail >= 1` and no recorded pointerdown (`began === null`)
- *   — such as `<label>` clicks/taps and assistive or voice-control clicks — are
+ *   buttons neither record nor clear an in-progress primary press. A primary
+ *   `pointercancel` clears the record. A press dragged off the button leaves
+ *   its record until the next click, so it may swallow one later `<label>`
+ *   click; that fails closed and is accepted so a press released on a wrapping
+ *   `<label>` can never confirm new content. Clicks that arrive with
+ *   `event.detail >= 1` and no recorded pointerdown (`began === null`) — such
+ *   as `<label>` clicks/taps and assistive or voice-control clicks — are
  *   allowed once the control is ready.
  * - Space: browsers click on keyup, unless keyup is cancelled. The press is
  *   recorded on keydown and judged on keyup. It may be held long enough to
@@ -33,14 +37,6 @@ export function usePressGuard(revision: number, ready: boolean) {
   /** The revision each press began on, `INVALID`, or null when not pressed. */
   const pointerRef = useRef<number | null>(null)
   const spaceRef = useRef<number | null>(null)
-  const cleanupOutsideRef = useRef<(() => void) | null>(null)
-
-  const clearOutsideListener = () => {
-    cleanupOutsideRef.current?.()
-    cleanupOutsideRef.current = null
-  }
-
-  useEffect(() => clearOutsideListener, [])
 
   useIsomorphicLayoutEffect(() => {
     if (ready) return
@@ -63,39 +59,11 @@ export function usePressGuard(revision: number, ready: boolean) {
         if (isPrimary === false) return
         if (typeof button === 'number' && button !== 0) return
         pointerRef.current = canPress() ? revision : INVALID
-        clearOutsideListener()
-        const targetButton = event.currentTarget
-        const onWindowPointerEnd = (
-          endEvent: globalThis.PointerEvent | Event,
-        ) => {
-          const { isPrimary: endPrimary, button: endButton } =
-            endEvent as Partial<globalThis.PointerEvent>
-          if (endPrimary === false) return
-          if (
-            endEvent.type === 'pointerup' &&
-            typeof endButton === 'number' &&
-            endButton !== 0
-          ) {
-            return
-          }
-          clearOutsideListener()
-          const target = endEvent.target
-          // Only clear on pointercancel or release on a connected node outside
-          // the button; releases inside the button keep the record for onClick.
-          const outside =
-            target instanceof Node &&
-            target.isConnected &&
-            !targetButton.contains(target)
-          if (endEvent.type === 'pointercancel' || outside) {
-            pointerRef.current = null
-          }
-        }
-        window.addEventListener('pointerup', onWindowPointerEnd, true)
-        window.addEventListener('pointercancel', onWindowPointerEnd, true)
-        cleanupOutsideRef.current = () => {
-          window.removeEventListener('pointerup', onWindowPointerEnd, true)
-          window.removeEventListener('pointercancel', onWindowPointerEnd, true)
-        }
+      },
+      onPointerCancel: (event: PointerEvent<HTMLButtonElement>) => {
+        const { isPrimary } = event as Partial<PointerEvent<HTMLButtonElement>>
+        if (isPrimary === false) return
+        pointerRef.current = null
       },
       onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
         if (event.key === 'Enter') {
@@ -123,7 +91,6 @@ export function usePressGuard(revision: number, ready: boolean) {
       onClick: (event: MouseEvent<HTMLButtonElement>) => {
         let stale = false
         if (event.detail >= 1) {
-          clearOutsideListener()
           const began = pointerRef.current
           pointerRef.current = null
           // Label clicks/taps and detail >= 1 assistive/voice-control clicks

@@ -414,9 +414,9 @@ test('non-primary pointers neither record nor clear a primary press, while norma
   expect(calls).toBe(4)
 })
 
-test('pointercancel and dragging a primary press off the button clear the stale record without letting a held old press act', async () => {
+test('pointercancel clears a stale primary press while a held old press released on a wrapping label does not act', async () => {
   let calls = 0
-  function DragHarness({
+  function WrapLabelHarness({
     fingerprint,
     onAllow,
   }: {
@@ -425,21 +425,19 @@ test('pointercancel and dragging a primary press off the button clear the stale 
   }) {
     const { allowButtonProps } = useAllowSettle(true, fingerprint)
     return (
-      <div>
-        <div data-outside="true">Outside</div>
-        <label htmlFor="drag-target">Confirm</label>
-        <button id="drag-target" type="button" {...allowButtonProps(onAllow)}>
+      <label data-wrap-label="true">
+        <span>Wrap label text</span>
+        <button type="button" {...allowButtonProps(onAllow)}>
           Allow
         </button>
-      </div>
+      </label>
     )
   }
   const view = await render(
-    <DragHarness fingerprint="drag-1" onAllow={() => (calls += 1)} />,
+    <WrapLabelHarness fingerprint="wrap-1" onAllow={() => (calls += 1)} />,
   )
   const btn = view.container.querySelector('button')!
-  const outside = view.container.querySelector('[data-outside]')!
-  const label = view.container.querySelector('label')!
+  const wrapLabel = view.container.querySelector('[data-wrap-label]')!
 
   const dispatchPointer = (
     target: Element,
@@ -454,31 +452,40 @@ test('pointercancel and dragging a primary press off the button clear the stale 
     target.dispatchEvent(ev)
   }
 
-  // 1. Primary press during wait, dragged off and released outside the button:
-  //    stale record clears so the FIRST settled detail: 1 click (as delivered
-  //    by a real browser <label> click or AT tool) acts immediately.
+  // 1. Held old press on the button dragged onto a wrapping <label> and
+  //    released: the resulting detail: 1 click on the button must NOT act.
   await act(async () => {
     dispatchPointer(btn, 'pointerdown', { isPrimary: true })
   })
   await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
   await act(async () => {
-    dispatchPointer(outside, 'pointerup', { isPrimary: true, button: 0 })
+    dispatchPointer(wrapLabel, 'pointerup', { isPrimary: true, button: 0 })
     btn.dispatchEvent(
       new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
     )
   })
-  expect(calls).toBe(1)
+  expect(calls).toBe(0)
+
+  // 2. Primary press during wait cancelled by pointercancel: FIRST settled
+  //    detail: 1 click without pointerdown acts, while a non-primary
+  //    pointercancel does not clear the held primary press.
+  await view.rerender(
+    <WrapLabelHarness fingerprint="wrap-2" onAllow={() => (calls += 1)} />,
+  )
   await act(async () => {
-    label.dispatchEvent(
+    dispatchPointer(btn, 'pointerdown', { isPrimary: true })
+  })
+  await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    dispatchPointer(btn, 'pointercancel', { isPrimary: false })
+    btn.dispatchEvent(
       new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
     )
   })
-  expect(calls).toBe(2)
+  expect(calls).toBe(0)
 
-  // 2. Primary press during wait cancelled by pointercancel: FIRST settled
-  //    detail: 1 click without pointerdown acts.
   await view.rerender(
-    <DragHarness fingerprint="drag-2" onAllow={() => (calls += 1)} />,
+    <WrapLabelHarness fingerprint="wrap-3" onAllow={() => (calls += 1)} />,
   )
   await act(async () => {
     dispatchPointer(btn, 'pointerdown', { isPrimary: true })
@@ -490,26 +497,7 @@ test('pointercancel and dragging a primary press off the button clear the stale 
       new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
     )
   })
-  expect(calls).toBe(3)
-
-  // 3. Primary press during wait + non-primary finger OR right-button released
-  //    outside must NOT clear the held old press; releasing inside still blocks.
-  await view.rerender(
-    <DragHarness fingerprint="drag-3" onAllow={() => (calls += 1)} />,
-  )
-  await act(async () => {
-    dispatchPointer(btn, 'pointerdown', { isPrimary: true })
-  })
-  await waitFor(() => btn.getAttribute('aria-disabled') !== 'true')
-  await act(async () => {
-    dispatchPointer(outside, 'pointerup', { isPrimary: false, button: 0 })
-    dispatchPointer(outside, 'pointerup', { isPrimary: true, button: 2 })
-    dispatchPointer(btn, 'pointerup', { isPrimary: true, button: 0 })
-    btn.dispatchEvent(
-      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
-    )
-  })
-  expect(calls).toBe(3)
+  expect(calls).toBe(1)
 })
 
 test('usePressGuard lets a slow Space press act once on release and a blocked key leaves nothing behind for a later assistive click', async () => {
