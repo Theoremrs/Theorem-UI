@@ -171,19 +171,30 @@ export function retireRefusedOrigin(
   threadId: string,
   owner: SendOwner,
   key: string,
+  successor?: StoredRefusedOriginSend,
 ) {
   const stored = sendRecovery?.readRefusedOrigin(threadId, owner)
-  if (!stored || stored.retryKey !== key) return
-  // A quota failure writing the successor must not restore the accepted text.
-  sendRecovery?.clearRefusedOrigin(threadId)
-  const [next, ...waiting] = stored.waiting ?? []
-  if (next)
-    return sendRecovery?.holdRefusedOrigin(threadId, {
-      ...next,
-      waiting,
+  if (stored ? stored.retryKey !== key : !matchesCurrentSession(owner))
+    return false
+  // Replace in one write. Only discard an accepted head if replacement failed
+  // or there is nothing left to save.
+  if (successor && sendRecovery?.holdRefusedOrigin(threadId, successor))
+    return true
+  // An oversize tail can still leave a saved prefix after advancing.
+  const [first, ...rest] = stored?.waiting ?? []
+  if (
+    first &&
+    successor &&
+    rest.length < (successor.waiting?.length ?? 0) &&
+    sendRecovery?.holdRefusedOrigin(threadId, {
+      ...first,
+      waiting: rest,
       owner,
     })
-  return true
+  )
+    return false
+  if (stored) sendRecovery?.clearRefusedOrigin(threadId)
+  return !successor
 }
 
 export function pendingOrigin(threadId: string) {
@@ -320,21 +331,31 @@ function sessionOwner(session: Theorem.Bootstrap): SessionOwner | null {
   return tenantId && principalId ? { tenantId, principalId, personKey } : null
 }
 
-const sessionOwnerListeners = new Set<(owner: SessionOwner | null) => void>()
+type OwnerListener = (
+  owner: SessionOwner | null,
+  transientFailure?: boolean,
+) => void
+const sessionOwnerListeners = new Set<OwnerListener>()
 
-export function subscribeSessionOwner(listener: (owner: SessionOwner | null) => void): () => void {
+export function subscribeSessionOwner(listener: OwnerListener): () => void {
   forgetSessionOnLeave()
   sessionOwnerListeners.add(listener)
   if (authoritativeBootstrap) listener(sessionOwner(authoritativeBootstrap))
-  return () => { sessionOwnerListeners.delete(listener) }
+  return () => {
+    sessionOwnerListeners.delete(listener)
+  }
 }
 
 export function isCurrentBootstrap(session: Theorem.Bootstrap): boolean {
   return session === authoritativeBootstrap
 }
 
-function publishSessionOwner(owner: SessionOwner | null): void {
-  for (const listener of sessionOwnerListeners) listener(owner)
+function publishSessionOwner(
+  owner: SessionOwner | null,
+  transientFailure = false,
+): void {
+  for (const listener of sessionOwnerListeners)
+    listener(owner, transientFailure)
 }
 
 /** Returns the most recently fetched CSRF token without triggering a network call. */
@@ -392,7 +413,7 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
           bootstrapPromise = undefined
           latestCsrfToken = undefined
           if (hasStatus(error, 401)) sendRecovery?.sweepRefusedOrigins(null)
-          publishSessionOwner(null)
+          publishSessionOwner(null, !hasStatus(error, 401))
         }
         throw error
       })

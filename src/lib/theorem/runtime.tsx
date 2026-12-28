@@ -771,6 +771,7 @@ const retryingSends = new Set<string>()
 /** A refused App/card send kept visible with its label, reason and Retry instead of entering the composer. */
 export interface RefusedOriginSend extends StoredRefusedOriginSend {
   readonly memoryOnly?: boolean
+  readonly waitingForReply?: boolean
   readonly origin: DisplayOrigin
   readonly outgoing?: MessageOrigin
   readonly agent?: string
@@ -801,7 +802,7 @@ function displayRefusal(
       ...stored,
       memoryOnly,
       origin,
-      outgoing: outgoingOrigin(stored.origin),
+      outgoing: stored.checkHistory ? undefined : outgoingOrigin(stored.origin),
       contextReferences: stored.contextReferences as
         ReadonlyArray<TheoremContextReference> | undefined,
     },
@@ -817,7 +818,9 @@ function keepRefusal(threadId: string, record: StoredRefusedOriginSend) {
     retryKey: record.retryKey ?? crypto.randomUUID(),
   }
   const persisted = holdRefusedOriginSend(threadId, next)
-  if (!persisted) clearRefusedOriginSend(threadId)
+  // A failed append must leave the previously saved prefix intact.
+  if (!persisted && readRefusedOriginSend(threadId)?.retryKey !== next.retryKey)
+    clearRefusedOriginSend(threadId)
   displayRefusal(threadId, next, !persisted)
 }
 
@@ -835,20 +838,38 @@ export function useRefusedOriginSend(): RefusedOriginSend | undefined {
   )
 }
 
-async function advanceRefusal(threadId: string, current: RefusedOriginSend) {
+// A transient bootstrap failure hides unsaved messages until their owner returns.
+const hiddenRefusals = new Map<
+  string,
+  StoredRefusedOriginSend & { memoryOnly?: boolean }
+>()
+
+function advanceRefusal(threadId: string, current: RefusedOriginSend) {
   const { owner, retryKey } = current
   if (!owner || !retryKey) return
-  // Retire before awaiting a refresh. A reload or a second press must not
-  // bring back the accepted head. Only its verified owner sees the next item.
-  const persisted = retireRefusedOrigin(threadId, owner, retryKey)
-  if (useRefusedOriginSends.getState()[threadId]?.retryKey === retryKey)
-    useRefusedOriginSends.setState({ [threadId]: undefined })
   const [next, ...waiting] = current.waiting ?? []
-  if (!next || !(await confirmCurrentSession(owner))) return
-  if (useRefusedOriginSends.getState()[threadId]) return
-  if (!persisted || !next.retryKey)
-    keepRefusal(threadId, { ...next, waiting, owner })
-  else displayRefusal(threadId, { ...next, waiting, owner })
+  const successor = next && {
+    ...next,
+    retryKey: next.retryKey ?? crypto.randomUUID(),
+    waiting,
+    owner,
+  }
+  const active =
+    useRefusedOriginSends.getState()[threadId] ?? hiddenRefusals.get(threadId)
+  if (
+    active?.retryKey !== retryKey ||
+    active.owner?.tenantId !== owner.tenantId ||
+    active.owner.principalId !== owner.principalId
+  )
+    return
+  const persisted = retireRefusedOrigin(threadId, owner, retryKey, successor)
+  hiddenRefusals.delete(threadId)
+  useRefusedOriginSends.setState({ [threadId]: undefined })
+  if (!successor) return
+  if (matchesCurrentSession(owner))
+    displayRefusal(threadId, successor, !persisted)
+  else if (!persisted)
+    hiddenRefusals.set(threadId, { ...successor, memoryOnly: true })
 }
 
 export function dismissRefusedOriginSend(
@@ -857,22 +878,33 @@ export function dismissRefusedOriginSend(
 ) {
   const current = useRefusedOriginSends.getState()[threadId]
   if (shown && shown !== current) return
-  if (current) void advanceRefusal(threadId, current)
+  if (current) advanceRefusal(threadId, current)
   else clearRefusedOriginSend(threadId)
 }
 
 export function clearRefusedOriginSends() {
+  hiddenRefusals.clear()
   useRefusedOriginSends.setState({}, true)
 }
 
 subscribeRefusedOriginCleared((threadId) => {
+  hiddenRefusals.delete(threadId)
   if (useRefusedOriginSends.getState()[threadId] !== undefined) {
     useRefusedOriginSends.setState({ [threadId]: undefined })
   }
 })
 
 let lastOriginSendOwnerKey: string | undefined
-subscribeSessionOwner((owner) => {
+subscribeSessionOwner((owner, transientFailure) => {
+  if (transientFailure) {
+    for (const [id, record] of Object.entries(
+      useRefusedOriginSends.getState(),
+    )) {
+      if (record) hiddenRefusals.set(id, record)
+    }
+    useRefusedOriginSends.setState({}, true)
+    return
+  }
   const next = owner
     ? `${owner.tenantId}\u0000${owner.personKey ?? owner.principalId}`
     : null
@@ -884,6 +916,11 @@ subscribeSessionOwner((owner) => {
   if (lastOriginSendOwnerKey !== undefined && lastOriginSendOwnerKey !== next) {
     clearRefusedOriginSends()
   }
+  for (const [id, record] of hiddenRefusals) {
+    if (matchesCurrentSession(record.owner))
+      displayRefusal(id, record, record.memoryOnly)
+  }
+  hiddenRefusals.clear()
   lastOriginSendOwnerKey = next
 })
 
@@ -909,7 +946,40 @@ function reportSavedSend(threadId: string, history?: DurableHistory, recorded = 
   }
 }
 
-/** Retry a saved wire request once, only after an explicit action and a durable read. */
+function refusalCode(error: unknown) {
+  return error instanceof RefusedSend
+    ? (error.body as { code?: unknown } | undefined)?.code
+    : undefined
+}
+
+// The history API does not expose the send key. Do not mistake an older
+// repetition, or the person's own words, for the refused App/card message.
+function appearsInHistory(record: RefusedOriginSend, history: DurableHistory) {
+  const { messages, thread } = history.snapshot
+  if (!record.retryBody || record.afterMessageId === undefined) return false
+  const body = JSON.parse(record.retryBody) as { branchId?: string }
+  if (body.branchId !== thread.selectedBranchId) return false
+  const start = record.afterMessageId
+    ? messages.findIndex((m) => m.messageId === record.afterMessageId)
+    : -1
+  if (record.afterMessageId && start < 0) return false
+  return messages.slice(start + 1).some(
+    (message) =>
+      message.role === 'user' &&
+      message.parts.some((part) => {
+        const payload = part.payload as
+          { text?: unknown; origin?: unknown } | undefined
+        return (
+          part.type === 'text' &&
+          payload?.text === record.text &&
+          JSON.stringify(readDisplayOrigin(payload.origin)) ===
+            JSON.stringify(record.origin)
+        )
+      }),
+  )
+}
+
+/** An explicit retry can refresh a refused revision once after a durable read. */
 export async function retrySavedSend(
   threadId: string,
   signal = new AbortController().signal,
@@ -926,6 +996,11 @@ export async function retrySavedSend(
     // This snapshot can name a live run without proving which local request
     // created it. Follow it read-only and retain the local journal.
     if (history.snapshot.liveRun) {
+      if (retry && useRefusedOriginSends.getState()[threadId] === retry) {
+        useRefusedOriginSends.setState({
+          [threadId]: { ...retry, waitingForReply: true },
+        })
+      }
       reportSavedSend(threadId, history)
       return {
         repository: history.repository,
@@ -940,7 +1015,10 @@ export async function retrySavedSend(
       const { selectedBranchId, revision } = history.snapshot.thread
       stageRefusedRetry(
         threadId,
-        { ...retry, origin: retry.outgoing },
+        {
+          ...retry,
+          origin: retry.outgoing,
+        },
         selectedBranchId,
         revision,
       )
@@ -959,10 +1037,36 @@ export async function retrySavedSend(
       )
     }
     const responseStyle = pendingSendResponseStyle(threadId)
-    const runId = await recoverPendingSend(threadId, undefined, signal, true)
+    let runId
+    try {
+      runId = await recoverPendingSend(threadId, undefined, signal, true)
+    } catch (error) {
+      if (!retry?.outgoing || refusalCode(error) !== 'chat_revision_conflict')
+        throw error
+      // Revision refusal precedes admission. Re-read once and change only
+      // If-Match. Every tab continues to use this same key and body.
+      const previous =
+        retry.retryRevision ?? String(history.snapshot.thread.revision)
+      history = await durableHistory(threadId, signal)
+      const { selectedBranchId, revision } = history.snapshot.thread
+      if (
+        history.snapshot.liveRun ||
+        String(revision) === previous ||
+        useRefusedOriginSends.getState()[threadId] !== retry ||
+        pendingSendKey(threadId)
+      )
+        throw error
+      stageRefusedRetry(
+        threadId,
+        { ...retry, origin: retry.outgoing, retryRevision: String(revision) },
+        selectedBranchId,
+        revision,
+      )
+      runId = await recoverPendingSend(threadId, undefined, signal, true)
+    }
     if (!runId) return
     accepted = true
-    if (head?.retryKey === savedKey) void advanceRefusal(threadId, head)
+    if (head?.retryKey === savedKey) advanceRefusal(threadId, head)
     consumePendingStyle(threadId, responseStyle)
     const latest = await durableHistory(threadId, signal).catch(() => undefined)
     const alreadySaved =
@@ -982,18 +1086,45 @@ export async function retrySavedSend(
         if (await confirmCurrentSession(error.owner)) {
           hydrateRefusedOriginSend(threadId)
           const current = useRefusedOriginSends.getState()[threadId]
+          // The same key with another revision can be an admission in a
+          // copied tab. Never issue a fresh key on that ambiguous response.
+          const conflict = refusalCode(error) === 'chat_idempotency_conflict'
+          const own = current?.retryKey === savedKey ? current : undefined
+          if (conflict && own) {
+            const latest = await durableHistory(threadId, signal).catch(
+              () => undefined,
+            )
+            if (
+              useRefusedOriginSends.getState()[threadId] !== own ||
+              !matchesCurrentSession(own.owner)
+            )
+              throw error
+            if (latest && appearsInHistory(own, latest)) {
+              advanceRefusal(threadId, own)
+              accepted = true
+              return { repository: latest.repository, runId: latest.runId }
+            }
+          }
           const item = {
-            retryKey: crypto.randomUUID(),
+            retryKey:
+              own?.retryKey ?? (conflict ? savedKey : crypto.randomUUID()),
+            afterMessageId:
+              own?.afterMessageId ??
+              history!.snapshot.messages.at(-1)?.messageId ??
+              '',
+            ...(conflict ? { checkHistory: true } : {}),
             retryBody: error.retryBody,
             retryRevision: String(history!.snapshot.thread.revision),
             text: error.text,
-            reason: describeError(error),
+            reason: conflict
+              ? 'This message may already have been sent. Check the conversation before dismissing it.'
+              : describeError(error),
             origin: outgoingOrigin(error.origin) ?? error.origin,
             agent: error.agent,
             contextReferences: error.contextReferences,
           }
           // A different App/card can also be refused while this one waits.
-          // Keep both in order. Only a definitive refusal starts a new identity.
+          // Keep both in order, preserving the identity of a retried head.
           if (current && current.retryKey !== savedKey) {
             keepRefusal(threadId, {
               ...current,

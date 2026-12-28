@@ -17,6 +17,12 @@ export function ComposerSavedSend() {
   const retryOrigin = useRetryRefusedOriginSend(refusedOrigin)
   const threadId = useAuiState((s) => s.threadListItem.remoteId)
   const running = useAuiState((s) => s.thread.isRunning)
+  if (running && refusedOrigin?.waitingForReply)
+    return (
+      <span role="status">
+        This message is waiting for the reply to finish. Retry it afterwards.
+      </span>
+    )
   if ((!recovery && !refusedOrigin) || running) return null
   const saved = recovery === 'saved' || recovery === 'saved-readonly'
   const canRetry = recovery === 'saved' || recovery === 'unconfirmed'
@@ -73,6 +79,12 @@ export function ComposerSavedSend() {
           >
             {refusedOrigin.text}
           </div>
+          {refusedOrigin.waitingForReply && (
+            <span role="status">
+              This message is waiting for the reply to finish. Retry it
+              afterwards.
+            </span>
+          )}
           {refusedOrigin.memoryOnly && (
             <>
               <span role="alert">

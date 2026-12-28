@@ -50,6 +50,8 @@ export const REFUSED_LIMIT = 8
 const REFUSED_BYTES = 1024 * 1024
 
 interface RefusedOriginItem {
+  readonly afterMessageId?: string
+  readonly checkHistory?: boolean
   readonly retryBody?: string
   readonly retryRevision?: string
   readonly retryKey?: string
@@ -304,6 +306,10 @@ export function createSendRecovery(
     )
       return undefined
     return {
+      ...(typeof parsed.afterMessageId === 'string'
+        ? { afterMessageId: parsed.afterMessageId }
+        : {}),
+      ...(parsed.checkHistory === true ? { checkHistory: true } : {}),
       ...(typeof parsed.retryBody === 'string'
         ? { retryBody: parsed.retryBody }
         : {}),

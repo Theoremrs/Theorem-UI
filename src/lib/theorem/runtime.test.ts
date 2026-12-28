@@ -3485,7 +3485,7 @@ test('refused Retry survives another refusal and a lost response until its own r
   await waitFor(() => pendingSendKey(threadId) && retry()?.disabled)
   expect(stored()).toContain('Recalculate')
   const key = pendingSendKey(threadId)
-  expect(sends[0]?.key).not.toBe(key)
+  expect(sends[0]?.key).toBe(key)
   await cleanup()
   clearRefusedOriginSends()
   await openChat(threadId)
@@ -3552,9 +3552,10 @@ async function queueRefusals(threadId: string, count: number) {
   return ui
 }
 
-test.each([true, false])(
-  'accepted refusal retires during refresh and advances only for its verified owner (quota failure %s)',
-  async (full) => {
+test.each(['full', 'saved', 'disconnected', 'disconnected first'])(
+  'accepted refusal retires during refresh and advances only for its verified owner (%s)',
+  async (mode) => {
+    const full = mode !== 'saved'
     const threadId = crypto.randomUUID()
     const { pressRetry, stored, retry } = await queueRefusals(
       threadId,
@@ -3576,14 +3577,19 @@ test.each([true, false])(
     const session = spyOn(theorem().session, 'bootstrap').mockImplementation(
       (async () => {
         await gate
+        if (mode.startsWith('disconnected'))
+          throw new Error('Network disconnected')
         return original({})
       }) as never,
     )
+    const before = stored()
+    let replaced: string | null = null
     const set = window.sessionStorage.setItem.bind(window.sessionStorage)
     Object.defineProperty(window.sessionStorage, 'setItem', {
       configurable: true,
       writable: true,
       value: (key: string, value: string) => {
+        if (key.startsWith('theorem.refused-origin:')) replaced = stored()
         if (full && key.startsWith('theorem.refused-origin:'))
           throw new DOMException('Full', 'QuotaExceededError')
         set(key, value)
@@ -3591,6 +3597,10 @@ test.each([true, false])(
     })
     try {
       const refresh = bootstrap(true)
+      if (mode === 'disconnected first') {
+        release()
+        await expect(refresh).rejects.toThrow()
+      }
       settle(
         Response.json(
           { record: { messageId: 'm' }, run: { runId: 'run-1' } },
@@ -3598,12 +3608,18 @@ test.each([true, false])(
         ),
       )
       await waitFor(() => eventRequests.length > 0)
+      expect(before).toBe(replaced)
       if (full) expect(stored()).toBeNull()
       else expect(JSON.parse(stored()!).text).toBe('Next 1')
       expect(retry()).toBeNull()
       await act(async () => {
         release()
-        await refresh
+        if (mode.startsWith('disconnected')) {
+          await expect(refresh).rejects.toThrow()
+          expect(retry()).toBeNull()
+          session.mockRestore()
+          await bootstrap(true)
+        } else await refresh
       })
       await waitFor(retry)
       expect(document.body.textContent).toContain('Next 1')
@@ -3713,4 +3729,177 @@ test('a full refusal queue leaves the next App request in the journal until dism
   await expect(retrySavedSend(id)).rejects.toThrow()
   expect(JSON.parse(stored()!).waiting.at(-1).text).toBe('Ninth')
   expect(JSON.parse(stored()!).waiting).toHaveLength(7)
+})
+async function refuseApp(id: string, text: string, extra = '') {
+  lostReplies = 1
+  const turn = {
+    ...options(text),
+    runConfig: {
+      custom: {
+        theoremTurnOptions: {
+          origin: { kind: 'app', name: 'Budget' },
+          contextReferences: [{ label: 'x', excerpt: extra }],
+        },
+      },
+    },
+  }
+  await expect(drain(runTurn(id, turn))).rejects.toThrow()
+  answers = [revisionConflict()]
+  await expect(retrySavedSend(id)).rejects.toThrow()
+}
+test.each([true, false])(
+  'first Retry after revision moves and copied stale retries (history matches %s)',
+  async (matches) => {
+    const id = crypto.randomUUID(),
+      slot = 'theorem.refused-origin:' + id
+    await bootstrap(true)
+    await refuseApp(id, 'hello')
+    const copy = window.sessionStorage.getItem(slot)!
+    const original = globalThis.fetch
+    const accepted = new Map<string, string>()
+    const copies = [new Map([[slot, copy]]), new Map([[slot, copy]])]
+    let rev = 2
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      const req = new Request(input, init)
+      if (req.method === 'POST' && req.url.endsWith('/messages')) {
+        const key = req.headers.get('Idempotency-Key')!
+        const request = JSON.stringify([
+          req.headers.get('If-Match'),
+          await req.clone().text(),
+        ])
+        if (accepted.has(key)) {
+          if (accepted.get(key) !== request)
+            answers = [
+              Response.json(
+                { code: 'chat_idempotency_conflict' },
+                { status: 409 },
+              ),
+            ]
+        } else {
+          if (req.headers.get('If-Match') !== String(rev))
+            answers = [revisionConflict()]
+          else {
+            accepted.set(key, request)
+            rev++
+          }
+        }
+      }
+      if (
+        req.method === 'GET' &&
+        req.url.endsWith('/threads/' + id) &&
+        accepted.size
+      ) {
+        const snapshot = titleSnapshot(id)
+        return Response.json({
+          ...snapshot,
+          messages: [
+            {
+              messageId: 'copied',
+              role: 'user',
+              parts: [
+                {
+                  partId: 'p',
+                  type: 'text',
+                  payload: {
+                    text: 'hello',
+                    ...(matches
+                      ? { origin: { kind: 'app', name: 'Budget' } }
+                      : {}),
+                  },
+                },
+              ],
+            },
+          ],
+        })
+      }
+      return original(input, init)
+    }) as typeof fetch
+    try {
+      for (let i = 0; i < 2; i++) {
+        await cleanup()
+        clearRefusedOriginSends()
+        window.sessionStorage.setItem(slot, copies[i]!.get(slot)!)
+        titleThreads.set(id, { revision: rev, title: 'Budget', text: '' })
+        const ui = await showRefusal(id)
+        await ui.pressRetry()
+        await waitFor(() => wireSends.length === 4 + i && !pendingSendKey(id))
+        if (ui.stored()) copies[i]!.set(slot, ui.stored()!)
+        else copies[i]!.delete(slot)
+        expect(accepted.size).toBe(1)
+        expect(wireSends[2]?.key).toBe(wireSends[3]?.key)
+        if (i === 0 || matches) expect(ui.stored()).toBeNull()
+        else {
+          expect(document.body.textContent).toContain(
+            'may already have been sent',
+          )
+          expect(ui.retry()?.textContent).toBe('Dismiss')
+          expect(wireSends[3]?.key).toBe(wireSends[4]?.key)
+          expect(wireSends[3]?.body).toBe(wireSends[4]?.body)
+        }
+      }
+      expect(copies[0]!.has(slot)).toBe(false)
+      if (matches) expect(copies[1]!.has(slot)).toBe(false)
+      else expect(JSON.parse(copies[1]!.get(slot)!).checkHistory).toBe(true)
+    } finally {
+      globalThis.fetch = original
+    }
+  },
+)
+test('oversize tail leaves earlier persisted head intact', async () => {
+  const id = crypto.randomUUID()
+  const ui = await queueRefusals(id, 2)
+  const before = ui.stored()
+  await act(async () => await refuseApp(id, 'other', 'a'.repeat(550000)))
+  expect(document.body.textContent).toContain('Storage is full')
+  expect(ui.stored()).toBe(before)
+  await act(async () => dismissRefusedOriginSend(id))
+  expect(JSON.parse(ui.stored()!).text).toBe('Next 1')
+  expect(document.body.textContent).toContain('other')
+})
+test('busy thread leaves refusal and reports no new send', async () => {
+  const id = crypto.randomUUID()
+  const ui = await openRefusedApp(id)
+  const before = ui.stored()
+  liveRunId = 'unrelated'
+  await ui.pressRetry()
+  await waitFor(() => eventRequests.length > 0)
+  expect(sends.length).toBe(0)
+  expect(ui.stored()).toBe(before)
+  expect(document.body.textContent).toContain('waiting for the reply to finish')
+})
+
+test('revision movement during the POST gets one retry and an uncertain response keeps its key', async () => {
+  const id = crypto.randomUUID()
+  await bootstrap(true)
+  await refuseApp(id, 'hello')
+  const ui = await showRefusal(id)
+  let resolve!: (response: Response) => void
+  answers = [
+    new Promise<Response>((r) => {
+      resolve = r
+    }),
+    Response.json({ code: 'temporary' }, { status: 503 }),
+  ]
+  await ui.pressRetry()
+  await waitFor(() => wireSends.length === 3)
+  titleThreads.set(id, { revision: 4, title: 'Budget', text: '' })
+  await act(async () => resolve(revisionConflict()))
+  await waitFor(() => wireSends.length === 4 && ui.retry()?.disabled)
+  const successor = wireSends[3]!
+  expect(successor.key).toBe(wireSends[2]!.key)
+  expect(successor.revision).toBe('4')
+  expect(pendingSendKey(id)).toBe(successor.key!)
+  expect(JSON.parse(ui.stored()!).retryKey).toBe(successor.key)
+  await act(async () => {
+    await retrySavedSend(id)
+  })
+  expect(wireSends.at(-1)).toMatchObject({
+    key: successor.key,
+    revision: '4',
+    body: successor.body,
+  })
+  expect(ui.stored()).toBeNull()
 })
