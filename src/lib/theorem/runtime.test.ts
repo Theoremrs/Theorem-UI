@@ -1248,7 +1248,7 @@ for (const count of [1, 2, 3]) {
             states.forEach(({ state }, i) => {
               const saved = (directSaves | scriptSaves) & (1 << i)
               if (!saved) expect(state).not.toBe('settled')
-              else if (withDoc || !duplicate || count === 1)
+              else if (withDoc || (count === 1 && drafts[i]?.callId))
                 expect(state).toBe('settled')
               else expect(['settled', 'unmatched']).toContain(state)
             })
@@ -1330,6 +1330,39 @@ for (const named of [false, true]) {
         }
       }
     }
+    // Each script patches Lake. Its progress may independently omit any
+    // combination of call id, document id and title. Only the save mask
+    // determines which scripts actually published a revision.
+    if (named) {
+      for (let fields = 0; fields < 64; fields++) {
+        const drafts = ['a', 'b'].map((id, i) => {
+          const bits = fields >> (3 * i)
+          return {
+            ...draft(id, 'Lake', i),
+            callId: bits & 1 ? 'model-' + id : undefined,
+            documentId: bits & 2 ? 'Lake' : undefined,
+            title: bits & 4 ? 'Lake' : undefined,
+          }
+        })
+        for (let mask = 0; mask < 4; mask++) {
+          const parts = [
+            ...drafts,
+            ...scriptPatch('a', Boolean(mask & 1)),
+            ...scriptPatch('b', Boolean(mask & 2)),
+          ]
+          for (const states of await appProjections(parts)) {
+            expect(states.length).toBe(2)
+            states.forEach(({ state }, i) => {
+              const saved = Boolean(mask & (1 << i))
+              if (drafts.every((one) => one.callId))
+                expect(state).toBe(saved ? 'settled' : 'unsaved')
+              else if (saved) expect(['settled', 'unmatched']).toContain(state)
+              else expect(state).not.toBe('settled')
+            })
+          }
+        }
+      }
+    }
     // Older engines replace the first slot across steps. A streaming retry
     // stopped before invocation cannot have made the preceding revision.
     for (const firstSaved of [false, true]) {
@@ -1364,8 +1397,8 @@ for (const named of [false, true]) {
               states.slice(0, first.length).map((one) => one.state),
             ).toEqual([...first])
             const last = states.at(-1)?.state
-            if (!named && firstSaved)
-              expect(['settled', 'unmatched']).toContain(last ?? '')
+            if (!named && (firstSaved || secondSaved))
+              expect(last).toBe('unmatched')
             else expect(last).toBe(secondSaved ? 'settled' : 'unsaved')
           }
         }
@@ -1462,15 +1495,15 @@ for (const named of [false, true]) {
         const outcomes = [exact(first), exact(saved)]
         await check(
           [...start, retry, ...next],
-          named ? outcomes : [first || saved ? 'Lake settled' : 'Lake unsaved'],
+          named
+            ? outcomes
+            : [first || saved ? 'Lake unmatched' : 'Lake unsaved'],
         )
         await check(
           [...start, retry, map, ...next, ...patch('new', 'Map', true)],
           [
-            ...(named
-              ? outcomes
-              : [first || saved ? 'Lake settled' : 'Lake unmatched']),
-            'Map settled',
+            ...(named ? outcomes : ['Lake unmatched']),
+            named ? 'Map settled' : 'Map unmatched',
           ],
         )
         await check(
@@ -1523,7 +1556,9 @@ test('existing New Chat rows get meaningful projected titles without revision wr
   expect((await adapter.fetch('title-old')).title).toBe(
     'Compare SQLite and PostgreSQL',
   )
-  expect((await adapter.list()).threads[0]?.title).toBe('Compare SQLite and PostgreSQL')
+  expect((await adapter.list()).threads[0]?.title).toBe(
+    'Compare SQLite and PostgreSQL',
+  )
   expect(titleEvents).toEqual([])
   expect(titleReads).not.toContain('title-custom')
 })
