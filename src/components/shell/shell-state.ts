@@ -41,6 +41,12 @@ type ShellState = {
   layouts: Readonly<Record<string, SavedLayout>>
   /** Desktop context panel width, shared by every mode. */
   panelWidth: number
+  /**
+   * The custom Sidebar width (Customize) last written over `panelWidth`. A custom
+   * width is applied only when it differs from this, so a width the person dragged to
+   * afterwards survives a reload until they choose a different custom width.
+   */
+  appliedNavWidth: number | undefined
   /** Modes whose context panel the user has closed; each starts open. */
   panelCollapsed: Readonly<Partial<Record<ShellMode, boolean>>>
   /**
@@ -124,6 +130,11 @@ type ShellState = {
   setNoteOrder: (order: NoteOrder) => void
   saveLayout: (projectId: string, layout: SavedLayout) => void
   setPanelWidth: (width: number) => void
+  /**
+   * Writes a custom Sidebar width over `panelWidth` unless it is the one already applied.
+   * Returns whether it wrote.
+   */
+  applyCustomPanelWidth: (width: number) => boolean
   togglePanel: (mode: ShellMode) => void
   setPanelOpen: (mode: ShellMode, open: boolean) => void
   setRailOrder: (order: readonly ShellMode[]) => void
@@ -239,6 +250,7 @@ export const useShell = create<ShellState>()(
       askedProject: undefined,
       layouts: {},
       panelWidth: PANEL_WIDTH.default,
+      appliedNavWidth: undefined,
       panelCollapsed: {},
       railOrder: [],
       filesShown: false,
@@ -266,6 +278,11 @@ export const useShell = create<ShellState>()(
       saveLayout: (projectId, layout) =>
         set((s) => ({ layouts: { ...s.layouts, [projectId]: layout } })),
       setPanelWidth: (panelWidth) => set({ panelWidth }),
+      applyCustomPanelWidth: (width) => {
+        if (useShell.getState().appliedNavWidth === width) return false
+        set({ panelWidth: width, appliedNavWidth: width })
+        return true
+      },
       togglePanel: (mode) =>
         set((s) => ({
           panelCollapsed: {
@@ -399,6 +416,7 @@ export const useShell = create<ShellState>()(
         projectId,
         layouts,
         panelWidth,
+        appliedNavWidth,
         panelCollapsed,
         railOrder,
         explorerOpen,
@@ -420,6 +438,7 @@ export const useShell = create<ShellState>()(
         projectId,
         layouts,
         panelWidth,
+        appliedNavWidth,
         panelCollapsed,
         railOrder,
         explorerOpen,

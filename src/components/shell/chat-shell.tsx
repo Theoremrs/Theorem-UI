@@ -413,6 +413,40 @@ const splitComponents = {
 }
 
 /**
+ * Applies the custom Sidebar width (Customize) to the navigation panel, once per change.
+ * The width is written over the saved panel width only when it differs from the custom
+ * width applied last, so a width the person dragged to is not lost on the next mount; a
+ * change made on the settings route, or a workspace with its own width, still applies.
+ */
+export function useCustomNavigationWidth(split: SplitviewApi | undefined) {
+  const customNavWidth = useAppearance((s) => {
+    const ws = s.activeWorkspaceId
+    const wsNav = ws
+      ? s.overrides.scopedOverrides?.workspaces?.[ws]?.geometry
+          ?.navigationWidthPx
+      : undefined
+    return (
+      wsNav ??
+      s.overrides.scopedOverrides?.surfaceFamilies?.navigation?.geometry
+        ?.navigationWidthPx ??
+      s.overrides.geometry?.navigationWidthPx
+    )
+  })
+  useEffect(() => {
+    if (customNavWidth === undefined) return
+    const clamped = Math.min(
+      PANEL_WIDTH.max,
+      Math.max(PANEL_WIDTH.min, Math.round(customNavWidth)),
+    )
+    if (!useShell.getState().applyCustomPanelWidth(clamped)) return
+    const panel = split?.getPanel(PANEL)
+    if (panel?.api.isVisible) {
+      panel.api.setSize({ size: clamped })
+    }
+  }, [customNavWidth, split])
+}
+
+/**
  * The sheet's two columns: the active mode's panel and the dock. The panel
  * keeps its width as the window resizes, can be dragged within its range and
  * closes per mode from the rail.
@@ -441,31 +475,7 @@ function SheetSplit({
     cdfProfile.minMainCssPx +
     cdfProfile.minInspectorCssPx +
     cdfProfile.trackGapPx
-  const customNavWidth = useAppearance((s) => {
-    const ws = s.activeWorkspaceId
-    const wsNav = ws
-      ? s.overrides.scopedOverrides?.workspaces?.[ws]?.geometry
-          ?.navigationWidthPx
-      : undefined
-    return (
-      wsNav ??
-      s.overrides.scopedOverrides?.surfaceFamilies?.navigation?.geometry
-        ?.navigationWidthPx ??
-      s.overrides.geometry?.navigationWidthPx
-    )
-  })
-  useEffect(() => {
-    if (customNavWidth === undefined) return
-    const clamped = Math.min(
-      PANEL_WIDTH.max,
-      Math.max(PANEL_WIDTH.min, Math.round(customNavWidth)),
-    )
-    useShell.getState().setPanelWidth(clamped)
-    const panel = split?.getPanel(PANEL)
-    if (panel?.api.isVisible) {
-      panel.api.setSize({ size: clamped })
-    }
-  }, [customNavWidth, split])
+  useCustomNavigationWidth(split)
   const [overlay, setOverlay] = useState(false)
   const onNetworkGround = useOnNetworkGround()
   useEffect(() => {
