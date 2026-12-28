@@ -164,6 +164,45 @@ export class FrameConnection {
 
   dispose = () => this.close(true)
 
+  private drainWrites(
+    port: MessagePort,
+    receive: NonNullable<MessagePort['onmessage']>,
+  ) {
+    // A live peer's reply (even method-not-found) follows its earlier
+    // messages on this FIFO port. A removed frame cannot reply, so also
+    // end after a quiet interval, measured from activity, not disposal.
+    const marker = 'closing-frame'
+    const probe = setTimeout(() => {
+      port.postMessage({
+        jsonrpc: '2.0',
+        method: 'frame.state_generation',
+        params: {},
+        id: marker,
+      })
+    }, 50)
+    let quiet: ReturnType<typeof setTimeout>
+    const finish = () => {
+      clearTimeout(probe)
+      clearTimeout(quiet)
+      port.onmessage = null
+      this.writes.stopDrain()
+      void this.writes.finished().then(() => setTimeout(() => port.close(), 0))
+    }
+    const restart = () => {
+      clearTimeout(quiet)
+      quiet = setTimeout(finish, 50)
+    }
+    // Start counting after the current synchronous teardown has returned.
+    quiet = setTimeout(restart, 0)
+    port.onmessage = (event: MessageEvent) => {
+      const data = event.data as { method?: unknown; id?: unknown } | null
+      if (data?.id === marker && data.method === undefined) return finish()
+      if (data?.method === 'state.set' || data?.method === 'state.delete')
+        receive.call(port, event)
+      restart()
+    }
+  }
+
   private close(drain: boolean) {
     if (this.closed) return
     this.closed = true
@@ -174,18 +213,7 @@ export class FrameConnection {
     if (port) {
       const receive = port.onmessage
       if (drain && receive && this.writes.startDrain()) {
-        // The removed window can no longer run. Give its queued state
-        // writes a short turn on the port, with no other bridge access.
-        port.onmessage = (event: MessageEvent) => {
-          const method = (event.data as { method?: unknown } | null)?.method
-          if (method === 'state.set' || method === 'state.delete')
-            receive.call(port, event)
-        }
-        setTimeout(() => {
-          port.onmessage = null
-          port.close()
-          this.writes.stopDrain()
-        }, 50)
+        this.drainWrites(port, receive)
       } else {
         port.onmessage = null
         port.close()

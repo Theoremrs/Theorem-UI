@@ -171,6 +171,9 @@ export type ContentPart = {
   isError?: boolean
 }
 
+const callIdentity = (part: ContentPart) =>
+  part.providerCallId ?? part.toolCallId
+
 const progressOf = (part: ContentPart): ToolProgress | undefined =>
   part.type === 'data' && part.name === TOOL_PROGRESS_PART
     ? readToolProgress(part.data)
@@ -256,7 +259,7 @@ function callOf(
         at > index &&
         part.type === 'tool-call' &&
         part.toolName === progress.toolName &&
-        (part.providerCallId ?? part.toolCallId) === progress.callId,
+        callIdentity(part) === progress.callId,
     )
   const waiting: number[] = []
   let answered = -1
@@ -309,8 +312,8 @@ function claimed(
   // A write's App is not a patch's, nor the other way round. An older engine's
   // patch part can stand ahead of the write's call, in the place it took.
   if (call.toolName !== toolName) return true
-  const id = call.providerCallId ?? call.toolCallId
-  return others.some((one) => one.callId === id)
+  const id = callIdentity(call)
+  return id !== undefined && others.some((one) => one.callId === id)
 }
 
 /**
@@ -340,19 +343,28 @@ function revised(
     const call = content
       .slice(0, from + 1 + offset)
       .findLast((one) => one.type === 'tool-call')
-    // Two drafts may have the same title. A script's provider id identifies
-    // the producing draft when it matches another progress part.
+    const id = call && callIdentity(call)
     if (
-      call?.providerCallId &&
+      id &&
       call.toolName !== 'write_app' &&
       call.toolName !== 'patch_app' &&
-      others.some((one) => one.callId === call.providerCallId)
+      others.some((one) => one.callId === id)
     )
       return false
-    if (progress.title === artifact.title) return true
+    if (progress.title === artifact.title) {
+      const competing = others.filter(
+        (one) => one.step === progress.step && one.title === artifact.title,
+      )
+      if (!competing.length) return true
+      // Only one draft can own this App. An unmatched call can belong to
+      // the sole unnamed draft. If several remain possible, keep their
+      // notices rather than claiming an interrupted edit was saved.
+      if (!id) return false
+      if (progress.callId) return progress.callId === id
+      return competing.every((one) => one.callId && one.callId !== id)
+    }
     if (own && call !== own) return false
     if (!own && call) {
-      const id = call.providerCallId ?? call.toolCallId
       if (
         progress.callId
           ? id !== progress.callId

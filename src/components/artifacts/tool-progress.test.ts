@@ -704,3 +704,29 @@ test('the producing script distinguishes two drafts with the same title', () => 
   expect(stateAt(content, 1)).toBe('settled')
   expect(stateAt([cut, made, saved], 0)).toBe('settled')
 })
+
+for (const [mode, first, second, provider] of [
+  ['both ids', 'a', 'b', 'b'],
+  ['missing provider', 'a', 'b', undefined],
+  ['missing first id', undefined, 'b', 'b'],
+  ['missing second id', 'a', undefined, 'b'],
+  ['both progress ids missing', undefined, undefined, 'b'],
+] as const) {
+  test(`same-title script ownership with ${mode}`, () => {
+    const content = [
+      data({ partId: 'p1', callId: first, title: 'Map', status: 'incomplete' }),
+      data({
+        partId: 'p2',
+        callId: second,
+        title: 'Map',
+        callIndex: 1,
+        status: 'complete',
+        streaming: false,
+      }),
+      script({ toolCallId: 'b', providerCallId: provider, result: {} }),
+      artifact('doc2', 'Map'),
+    ]
+    expect(stateAt(content, 0)).toBe('interrupted')
+    expect(stateAt(content, 1)).toBe(first || second ? 'settled' : 'unsaved')
+  })
+}
