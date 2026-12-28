@@ -10,6 +10,8 @@ import {
   Mail,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { useAllowSettle } from '@/components/ui/use-allow-settle'
+import { VisibleText } from '@/components/ui/visible-text'
 import { describeError } from '@/lib/theorem/client'
 import { useDataModel } from '@/components/records/queries'
 import { RecordLink } from './context-manifest-part'
@@ -74,6 +76,17 @@ export function RecordChangeProposalView({
     },
   })
   const pending = proposal.status === 'pending_approval'
+  const settleFingerprint = JSON.stringify([
+    proposal.proposalId,
+    proposal.baseRevision,
+    proposal.objectType,
+    proposal.task ?? null,
+    proposal.draft ?? null,
+    proposal.fields,
+    proposal.reason,
+    proposal.sources,
+  ])
+  const { allowButtonProps } = useAllowSettle(pending, settleFingerprint)
   const outcome = outcomeWords(proposal)
   const failure =
     decide.isError &&
@@ -120,16 +133,20 @@ export function RecordChangeProposalView({
             typeName={proposal.objectType}
             recordId={proposal.recordId}
           >
-            {type?.label_singular ?? proposal.objectType}
+            <VisibleText text={type?.label_singular ?? proposal.objectType} />
           </RecordLink>
         </span>
       </h4>
 
       {task && (
         <div aria-label="Task" className="flex flex-col gap-0.5 leading-5">
-          <span className="font-medium text-ink">{task.title}</span>
+          <span className="font-medium break-words whitespace-pre-wrap text-ink">
+            <VisibleText text={task.title} />
+          </span>
           {task.details && (
-            <span className="text-xs text-ink-muted">{task.details}</span>
+            <span className="text-xs break-words whitespace-pre-wrap text-ink-muted">
+              <VisibleText text={task.details} />
+            </span>
           )}
         </div>
       )}
@@ -148,13 +165,15 @@ export function RecordChangeProposalView({
                 recordId={draft.to.recordId}
                 className="font-normal"
               >
-                {draft.to.title}
+                <VisibleText text={draft.to.title} />
               </RecordLink>
             </span>
           )}
-          <span className="font-medium text-ink">{draft.subject}</span>
-          <p className="whitespace-pre-wrap border-l-2 border-separator ps-2 text-xs text-ink">
-            {draft.body}
+          <span className="font-medium break-words whitespace-pre-wrap text-ink">
+            <VisibleText text={draft.subject} />
+          </span>
+          <p className="border-l-2 border-separator ps-2 text-xs break-words whitespace-pre-wrap text-ink">
+            <VisibleText text={draft.body} />
           </p>
         </div>
       )}
@@ -166,16 +185,20 @@ export function RecordChangeProposalView({
               key={field.key}
               className="flex flex-wrap items-baseline gap-x-2 leading-5"
             >
-              <span className="font-medium text-ink">{field.label}</span>
+              <span className="font-medium break-words text-ink">
+                <VisibleText text={field.label} />
+              </span>
               <span className="flex min-w-0 items-baseline gap-1.5">
-                <span className="text-ink-muted line-through decoration-ink-faint">
-                  {valueWords(field.from)}
+                <span className="break-words whitespace-pre-wrap text-ink-muted line-through decoration-ink-faint">
+                  <VisibleText text={valueWords(field.from)} />
                 </span>
                 <ArrowRight
                   aria-hidden
                   className="size-3 shrink-0 self-center text-ink-faint"
                 />
-                <span className="text-ink">{valueWords(field.to)}</span>
+                <span className="break-words whitespace-pre-wrap text-ink">
+                  <VisibleText text={valueWords(field.to)} />
+                </span>
               </span>
             </li>
           ))}
@@ -183,7 +206,9 @@ export function RecordChangeProposalView({
       )}
 
       {proposal.reason && (
-        <p className="text-xs leading-5 text-ink-muted">{proposal.reason}</p>
+        <p className="text-xs leading-5 break-words whitespace-pre-wrap text-ink-muted">
+          <VisibleText text={proposal.reason} />
+        </p>
       )}
 
       {proposal.evidence.length > 0 && (
@@ -222,8 +247,8 @@ export function RecordChangeProposalView({
               key={`${source.documentId}:${source.quote}`}
               className="flex flex-col gap-0.5 text-xs leading-5"
             >
-              <blockquote className="border-l-2 border-separator ps-2 text-ink">
-                {source.quote}
+              <blockquote className="border-l-2 border-separator ps-2 break-words whitespace-pre-wrap text-ink">
+                <VisibleText text={source.quote} />
               </blockquote>
               <span className="flex flex-wrap items-baseline gap-x-1 ps-2.5 text-ink-muted">
                 <FileText aria-hidden className="size-3 self-center" />
@@ -231,7 +256,7 @@ export function RecordChangeProposalView({
                   documentId={source.documentId}
                   className={SOURCE_LINK}
                 >
-                  {source.title}
+                  <VisibleText text={source.title} />
                 </DocumentLink>
                 {source.revision !== null && (
                   <span>{`· revision ${source.revision}`}</span>
@@ -247,8 +272,10 @@ export function RecordChangeProposalView({
           <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
-              disabled={decide.isPending}
-              onClick={() => decide.mutate('approve')}
+              {...allowButtonProps(
+                () => decide.mutate('approve'),
+                decide.isPending,
+              )}
             >
               Approve
             </Button>
@@ -282,8 +309,8 @@ export function RecordChangeProposalView({
         </div>
       ) : (
         outcome && (
-          <p role="status" className="text-xs leading-5 text-ink">
-            {outcome}
+          <p role="status" className="text-xs leading-5 break-words text-ink">
+            <VisibleText text={outcome} />
             {made && (
               <>
                 {' '}
