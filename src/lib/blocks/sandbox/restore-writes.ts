@@ -30,6 +30,10 @@ function held(
     case 'files.write':
     case 'dossier.ask':
       return () => Promise.resolve(null)
+    case 'frame.observe':
+      return () => Promise.resolve({ accepted: false })
+    case 'experiments.record':
+      return () => Promise.resolve({ recorded: 0 })
     case 'db.call':
       return (params as { method?: unknown }).method === 'mutate'
         ? () =>

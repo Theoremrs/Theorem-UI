@@ -7,6 +7,11 @@
 // person takes longer than that to decide. What they decided reaches the
 // agent in their next message.
 
+import {
+  eachGraphemeCluster,
+  visibleText,
+  visibleTextSegments,
+} from '../../../../src/lib/theorem/visible-text'
 import { APP_OPERATIONS } from '../apps/operations'
 
 export const PROPOSE_EVENT = 'phone.calendar.propose_event'
@@ -148,6 +153,66 @@ export function outcomeWords(outcome: EditorOutcome): string {
       return 'The event was deleted in the editor.'
     default:
       return 'The editor closed. The phone was not told whether the event was saved.'
+  }
+}
+
+export type EventNotesView = {
+  full: string
+  preview: string
+  truncated: boolean
+  totalLines: number
+}
+
+const NOTES_PREVIEW_LINES = 6
+const NOTES_PREVIEW_CHARS = 360
+
+/**
+ * Prepares event notes for display on the phone: hidden and direction-changing
+ * characters are spelled out, and long notes get an explicit preview so the
+ * person can expand and read all of them.
+ */
+export function eventNotesPresentation(notes: string): EventNotesView {
+  const full = visibleText(notes)
+  const lines = full.split('\n')
+  const totalLines = lines.length
+  if (totalLines <= NOTES_PREVIEW_LINES && full.length <= NOTES_PREVIEW_CHARS) {
+    return { full, preview: full, truncated: false, totalLines }
+  }
+  let preview = ''
+  let count = 0
+  let lineCount = 1
+  let cut = false
+  outer: for (const part of visibleTextSegments(notes)) {
+    if (part.kind === 'code') {
+      if (count > 0 && count + part.text.length > NOTES_PREVIEW_CHARS) {
+        cut = true
+        break
+      }
+      preview += part.text
+      count += part.text.length
+      continue
+    }
+    for (const unit of eachGraphemeCluster(part.text)) {
+      if (unit === '\n') {
+        if (lineCount >= NOTES_PREVIEW_LINES) {
+          cut = true
+          break outer
+        }
+        lineCount += 1
+      }
+      if (count > 0 && count + unit.length > NOTES_PREVIEW_CHARS) {
+        cut = true
+        break outer
+      }
+      preview += unit
+      count += unit.length
+    }
+  }
+  return {
+    full,
+    preview: cut ? `${preview}…` : full,
+    truncated: cut,
+    totalLines,
   }
 }
 

@@ -763,16 +763,25 @@ test('Allow buttons ignore held Enter/Space (event.repeat) and Space pressed dow
   )!
   allow.focus()
 
-  // Enter and Space while waiting are prevented.
+  // Space while waiting is prevented on keydown, and Enter while waiting does
+  // not confirm when its click arrives.
+  const spaceWhileWaiting = new KeyboardEvent('keydown', {
+    key: ' ',
+    bubbles: true,
+    cancelable: true,
+  })
   const enterWhileWaiting = new KeyboardEvent('keydown', {
     key: 'Enter',
     bubbles: true,
     cancelable: true,
   })
   await act(async () => {
+    allow.dispatchEvent(spaceWhileWaiting)
     allow.dispatchEvent(enterWhileWaiting)
   })
-  expect(enterWhileWaiting.defaultPrevented).toBe(true)
+  expect(spaceWhileWaiting.defaultPrevented).toBe(true)
+  await click(allow)
+  expect(allowed).toBe(0)
 
   await wait(550)
   expect(isWaiting(allow)).toBe(false)
@@ -825,8 +834,29 @@ test('Allow buttons ignore held Enter/Space (event.repeat) and Space pressed dow
     allow.dispatchEvent(spaceUpAfterChange)
   })
   expect(spaceUpAfterChange.defaultPrevented).toBe(true)
-  // Even if a click fires immediately with that keyup, it is ignored.
-  await click(allow)
+  expect(allowed).toBe(0)
+
+  // A pointer press started before the request settled does not confirm on release.
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Changed before pointer release"
+      subtitle="Run code"
+      onAllowOnce={() => {
+        allowed += 1
+      }}
+      onDeny={() => {}}
+    />,
+  )
+  await act(async () => {
+    allow.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+  })
+  await wait(550)
+  await act(async () => {
+    allow.dispatchEvent(
+      new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }),
+    )
+  })
   expect(allowed).toBe(0)
 
   // A fresh normal Space press after settle is not prevented and answers once.
