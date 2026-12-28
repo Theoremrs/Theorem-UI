@@ -463,7 +463,8 @@ export const SyntaxHighlighter: FC<SyntaxHighlighterProps> = ({
 }) => {
   // Given gutter lines name the rows as they are; plain code drops only the
   // trailing blank text, so a file that opens with blank lines keeps its numbers.
-  const trimmed = linesProp ? code : code.replace(/\s+$/g, '')
+  // `trimEnd`, not `\s+$`, which takes quadratic time on a long run of blanks.
+  const trimmed = linesProp ? code : code.trimEnd()
   const lines = useMemo(
     () =>
       linesProp ??

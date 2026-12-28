@@ -18,8 +18,8 @@ import { AppBuildError, appSourcesOf } from './app-source'
 import type { AppProblem } from './app-source'
 import { traceFrameError } from './app-trace'
 import { parseHtmlDeclarations } from './declarations'
-import { pinnedAppHost, pinnedAppState } from './document-app'
-import { FrameConnection, openFrame } from './executor'
+import { checkedAppHost, pinnedAppState } from './document-app'
+import { FrameConnection, sealFrame } from './executor'
 import * as hosted from './hosted-app'
 import {
   MAX_OUTLINE,
@@ -248,7 +248,9 @@ function renderedOf(
 /**
  * Runs an App's page where nobody sees it and nothing it does lasts: off
  * screen, as it runs on the page (network and all), with its state kept in
- * the frame and its databases in memory. Returns what it threw and what it showed.
+ * the frame and its databases in memory, and with nothing of the person's
+ * account (document-app.ts `checkedAppHost`). Returns what it threw and what
+ * it showed.
  */
 async function run(
   html: string,
@@ -295,7 +297,7 @@ async function run(
   })
   const url = URL.createObjectURL(new Blob([page], { type: 'text/html' }))
   const frame = document.createElement('iframe')
-  openFrame(frame)
+  sealFrame(frame)
   frame.setAttribute('aria-hidden', 'true')
   frame.tabIndex = -1
   // Laid out at a real size, so the App measures what it would on screen.
@@ -304,12 +306,7 @@ async function run(
   // App drawn in requestAnimationFrame would never draw.
   frame.style.cssText = `position:fixed;left:0;top:0;width:${PICTURE_WIDTH}px;height:${FRAME_HEIGHT}px;opacity:0;z-index:-1;pointer-events:none;border:0`
   const connection = new FrameConnection(frame, {
-    ...pinnedAppHost(
-      html,
-      'check',
-      state.state,
-      databases,
-    ),
+    ...checkedAppHost(html, state.state, databases),
     onError: (error: FrameError) => {
       problems.push(traceFrameError(error, build))
     },

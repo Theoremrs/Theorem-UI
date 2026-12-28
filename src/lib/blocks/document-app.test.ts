@@ -3,6 +3,7 @@ import * as A from '@automerge/automerge'
 import { appDocumentFixture } from '../../../test/blocks/app-documents'
 import { AppDocument } from '../theorem/apps'
 import {
+  checkedAppHost,
   documentAppHost,
   documentAppState,
   pinnedAppHost,
@@ -111,6 +112,69 @@ test('a pinned revision reads its saved state, keeps edits in the frame and refu
   } finally {
     stop()
     pinned.dispose()
+    channel.port1.close()
+    channel.port2.close()
+  }
+})
+
+test('an App being checked is refused every computation, recording and write', async () => {
+  const state = pinnedAppState(null)
+  await state.ready
+  const db = { call: async () => null, subscribe: () => () => {} }
+  const host = checkedAppHost('<p>Draft</p>', state.state, db)
+  // What the check lends is named; anything more an opened App is given stays out.
+  expect(Object.keys(host).sort()).toEqual([
+    'client',
+    'compute',
+    'db',
+    'recording',
+    'run',
+    'state',
+  ])
+  const channel = new MessageChannel()
+  const stop = serveBridge(rpcOver(channel.port1), host)
+  const frame = rpcOver(channel.port2)
+  const said = (asked: Promise<unknown>) =>
+    asked.then(
+      () => 'answered',
+      (error: Error) => error.message,
+    )
+  try {
+    for (const action of ['run', 'submit', 'status'])
+      expect(
+        await said(
+          call<PageMethods, 'compute.call'>(frame, 'compute.call', {
+            request: { action },
+          }),
+        ),
+      ).toContain('being checked')
+    expect(
+      await said(
+        call<PageMethods, 'compute.output'>(frame, 'compute.output', {
+          job: 'job',
+          name: 'out',
+        }),
+      ),
+    ).toContain('being checked')
+    expect(
+      await said(
+        call<PageMethods, 'trace.recording'>(frame, 'trace.recording', {
+          recordingId: 'run',
+          frames: [],
+        }),
+      ),
+    ).toContain('being checked')
+    expect(
+      await said(
+        call<PageMethods, 'files.write'>(frame, 'files.write', {
+          path: 'index.html',
+          text: '<p>Replaced</p>',
+        }),
+      ),
+    ).toContain('saved revision')
+  } finally {
+    stop()
+    state.dispose()
     channel.port1.close()
     channel.port2.close()
   }
