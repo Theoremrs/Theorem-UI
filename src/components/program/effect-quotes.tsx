@@ -1,6 +1,7 @@
 // SOURCING: the platform's Intl.NumberFormat for money; theme tokens only. The quote is
 // Theorem's EffectQuote, shown as the server wrote it, on the canvas and in chat alike; the
 // prompt it does not carry is read from the graph the quote was made for.
+import { VisibleText } from '@/components/ui/visible-text'
 import type { JsonValue, ProgramDefinition } from '@/lib/program/contracts'
 import type { EffectQuote } from '@/lib/program/media-contracts'
 
@@ -66,31 +67,36 @@ export function EffectQuotes({
   if (quotes.length === 0) return null
   return (
     <ul aria-label="What this run sends" className="flex flex-col gap-2">
-      {quotes.map((quote) => (
-        <li key={quote.nodeId} className="flex flex-col gap-0.5">
-          <p className="text-ink">
-            {quote.nodeId} sends to {quote.endpointHost} ({quote.modelId})
-          </p>
-          <p>
-            {quote.outputCount} {quote.outputCount === 1 ? 'result' : 'results'}
-            . {costOf(quote)}.
-          </p>
-          {promptOf(quote, quoted) && (
-            <p className="break-words whitespace-pre-wrap text-ink">
-              {promptOf(quote, quoted)}
+      {quotes.map((quote) => {
+        const prompt = promptOf(quote, quoted)
+        const nonPromptInputs = quote.inputs.filter(
+          (input) => input.role !== 'prompt',
+        )
+        return (
+          <li key={quote.nodeId} className="flex flex-col gap-0.5">
+            <p className="break-words text-ink">
+              <VisibleText text={quote.nodeId} /> sends to{' '}
+              <VisibleText text={quote.endpointHost} /> (
+              <VisibleText text={quote.modelId} />)
             </p>
-          )}
-          {quote.inputs.some((input) => input.role !== 'prompt') && (
-            <p className="break-all">
-              Sends{' '}
-              {quote.inputs
-                .filter((input) => input.role !== 'prompt')
-                .map(inputOf)
-                .join(', ')}
+            <p>
+              {quote.outputCount}{' '}
+              {quote.outputCount === 1 ? 'result' : 'results'}. {costOf(quote)}.
             </p>
-          )}
-        </li>
-      ))}
+            {prompt && (
+              <p className="break-words whitespace-pre-wrap text-ink">
+                <VisibleText text={prompt} />
+              </p>
+            )}
+            {nonPromptInputs.length > 0 && (
+              <p className="break-all">
+                Sends{' '}
+                <VisibleText text={nonPromptInputs.map(inputOf).join(', ')} />
+              </p>
+            )}
+          </li>
+        )
+      })}
     </ul>
   )
 }
