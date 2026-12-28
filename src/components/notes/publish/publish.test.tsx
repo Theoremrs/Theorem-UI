@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
-import { act } from 'react'
+import { act, useState } from 'react'
 import { cleanup, render, waitFor } from '../../../../test/workspace'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import { PublicSite } from './public-site'
@@ -316,6 +316,228 @@ test('PublishPane discards an in-flight review if edited, preserves edits made d
     })
     await saveClick
     expect(titleInput.value).toBe('Newer unsaved title')
+    expect((button('Save') as HTMLButtonElement).disabled).toBe(false)
+  } finally {
+    restore()
+  }
+})
+
+test('PublishPane links what was actually published when edited mid-publish, keeps draft unsaved, and clears link on later edit', async () => {
+  let releasePublish: (() => void) | undefined
+  const restore = installFakeTheorem({
+    'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'c' }),
+    'GET /api/publish/v1/site': () => ({
+      title: 'Docs',
+      slug: 'docs',
+      home: 'Home.md',
+      entries: ['Docs/'],
+      navigation: 'folders',
+      search: true,
+      graph: true,
+    }),
+    'POST /api/publish/v1/site/plans': () => ({
+      plan_id: 'plan-1',
+      added: [{ path: 'Docs/New.md', title: 'New' }],
+      changed: [],
+      removed: [],
+    }),
+    'POST /api/publish/v1/site/publications': async () => {
+      await new Promise<void>((resolve) => {
+        releasePublish = resolve
+      })
+      return {}
+    },
+  })
+  const setInput = async (input: HTMLInputElement, value: string) => {
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )!.set!
+      set.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  try {
+    const { container } = await render(
+      <PublishPane
+        tree={async () => [
+          { path: 'Docs', kind: 'directory' },
+          { path: 'Docs/New.md', kind: 'file' },
+          { path: 'Home.md', kind: 'file' },
+        ]}
+      />,
+    )
+    const titleInput = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Site title"]',
+    )!
+    const slugInput = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Site slug"]',
+    )!
+    await waitFor(() => slugInput.value === 'docs')
+
+    await click(button('Publish')!)
+    await waitFor(
+      () => button('Publish 1 page')?.getAttribute('aria-disabled') !== 'true',
+    )
+    const publishClick = click(button('Publish 1 page')!)
+    await waitFor(() => releasePublish !== undefined)
+
+    // Edit while publishPlan is in flight: edit stays in the form and stays unsaved.
+    await setInput(slugInput, 'unsaved-draft')
+    await setInput(titleInput, 'Unsaved Draft')
+
+    await act(async () => {
+      releasePublish!()
+    })
+    await publishClick
+
+    // Published link names what was actually published (docs / Docs), not the draft.
+    const link = container.querySelector('a')
+    expect(link?.getAttribute('href')).toBe('/site/docs')
+    expect(link?.textContent).toBe('Docs')
+    expect(slugInput.value).toBe('unsaved-draft')
+    expect(titleInput.value).toBe('Unsaved Draft')
+    expect((button('Save') as HTMLButtonElement).disabled).toBe(false)
+
+    // Editing afterwards clears the published link.
+    await setInput(titleInput, 'Unsaved Draft 2')
+    expect(container.querySelector('a')).toBeNull()
+  } finally {
+    restore()
+  }
+})
+
+test('PublishPane blocks Save/Publish before first load, merges pre-load typing, retries failed load, and prevents stale reload from clobbering a newer Save', async () => {
+  let failLoad = true
+  let releaseLoad: (() => void) | undefined
+  let getCount = 0
+  let putCount = 0
+  let planCount = 0
+  let serverSite = {
+    title: 'Server Title',
+    slug: 'server-slug',
+    home: 'Home.md',
+    entries: ['Docs/'],
+    navigation: 'folders' as const,
+    search: true,
+    graph: true,
+  }
+  const restore = installFakeTheorem({
+    'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'c' }),
+    'GET /api/publish/v1/site': async () => {
+      getCount += 1
+      if (getCount === 1 && failLoad) {
+        return new Response('temporary outage', { status: 503 })
+      }
+      if (getCount === 2 || getCount === 3) {
+        await new Promise<void>((resolve) => {
+          releaseLoad = resolve
+        })
+      }
+      return serverSite
+    },
+    'PUT /api/publish/v1/site': async (_p, request) => {
+      putCount += 1
+      const saved = (await request.json()) as typeof serverSite
+      serverSite = saved
+      return saved
+    },
+    'POST /api/publish/v1/site/plans': () => {
+      planCount += 1
+      return { plan_id: 'p1', added: [], changed: [], removed: [] }
+    },
+  })
+  const setInput = async (input: HTMLInputElement, value: string) => {
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )!.set!
+      set.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  const treeV1 = async () => [
+    { path: 'Docs', kind: 'directory' as const },
+    { path: 'Home.md', kind: 'file' as const },
+  ]
+  const treeV2 = async () => [
+    { path: 'Docs', kind: 'directory' as const },
+    { path: 'Home.md', kind: 'file' as const },
+    { path: 'Extra.md', kind: 'file' as const },
+  ]
+  function TreeHarness() {
+    const [treeFn, setTreeFn] = useState(() => treeV1)
+    return (
+      <>
+        <button type="button" onClick={() => setTreeFn(() => treeV2)}>
+          Swap tree
+        </button>
+        <PublishPane tree={treeFn} />
+      </>
+    )
+  }
+  try {
+    const { container } = await render(<TreeHarness />)
+    const titleInput = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Site title"]',
+    )!
+    const slugInput = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Site slug"]',
+    )!
+
+    // Failed initial load shows error + Try again, and keeps Save and Publish disabled.
+    await waitFor(() => button('Try again'))
+    expect((button('Save') as HTMLButtonElement).disabled).toBe(true)
+    expect((button('Publish') as HTMLButtonElement).disabled).toBe(true)
+
+    // User types a title before the retry load completes.
+    await setInput(titleInput, 'Typed Early')
+    expect((button('Save') as HTMLButtonElement).disabled).toBe(true)
+    expect((button('Publish') as HTMLButtonElement).disabled).toBe(true)
+    expect(putCount).toBe(0)
+    expect(planCount).toBe(0)
+
+    // Retry load starts and resolves: typed title is merged over server's untouched fields.
+    failLoad = false
+    await click(button('Try again')!)
+    await waitFor(() => releaseLoad !== undefined)
+    expect((button('Save') as HTMLButtonElement).disabled).toBe(true)
+    const finishRetry = releaseLoad!
+    releaseLoad = undefined
+    await act(async () => {
+      finishRetry()
+    })
+    await waitFor(() => slugInput.value === 'server-slug')
+    expect(titleInput.value).toBe('Typed Early')
+    expect((button('Save') as HTMLButtonElement).disabled).toBe(false)
+    expect((button('Publish') as HTMLButtonElement).disabled).toBe(false)
+
+    // Reload caused by a changed tree prop starts with stale server snapshot while user saves newer title.
+    const staleSnapshot = { ...serverSite }
+    await click(button('Swap tree')!)
+    await waitFor(() => releaseLoad !== undefined)
+    const finishReload = releaseLoad!
+    releaseLoad = undefined
+
+    // User saves 'Typed Early' before the slow reload resolves.
+    await click(button('Save')!)
+    await waitFor(() => putCount === 1)
+    expect((button('Save') as HTMLButtonElement).disabled).toBe(true)
+
+    // Now the older reload finishes with the earlier server snapshot; it must NOT
+    // replace `saved` (re-enabling dirty/false clean state) or overwrite `site`.
+    serverSite = staleSnapshot
+    await act(async () => {
+      finishReload()
+    })
+    await waitFor(() => container.textContent.includes('Extra.md'))
+    expect(titleInput.value).toBe('Typed Early')
+    expect((button('Save') as HTMLButtonElement).disabled).toBe(true)
+    // Editing back to the older snapshot must still show dirty (Save enabled),
+    // proving `saved` stayed at 'Typed Early'.
+    await setInput(titleInput, 'Server Title')
     expect((button('Save') as HTMLButtonElement).disabled).toBe(false)
   } finally {
     restore()

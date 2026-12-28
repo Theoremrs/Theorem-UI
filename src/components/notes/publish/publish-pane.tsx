@@ -77,35 +77,55 @@ export function PublishPane({
   const [site, setSite] = useState<SiteSettings>(EMPTY_SITE)
   const [tree, setTree] = useState<TreeEntry[]>([])
   const [plan, setPlan] = useState<PublicationPlan>()
+  const [planSite, setPlanSite] = useState<{ slug: string; title: string }>()
   const [busy, setBusy] = useState(false)
-  const [published, setPublished] = useState(false)
+  const [published, setPublished] = useState<{ slug: string; title: string }>()
   const [stalePlanNotice, setStalePlanNotice] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [reloadCount, setReloadCount] = useState(0)
   const [error, setError] = useState<string>()
   const editSeq = useRef(0)
+  const saveSeq = useRef(0)
+  const pendingEdits = useRef<Partial<SiteSettings>>({})
 
   useEffect(() => {
     let current = true
+    const loadSaveSeq = saveSeq.current
     Promise.all([getSite(), loadTree()]).then(
       ([settings, rows]) => {
         if (!current) return
-        setSaved(settings)
-        if (editSeq.current === 0) setSite(settings)
+        setError(undefined)
+        setLoadFailed(false)
         setTree(rows)
+        if (saveSeq.current !== loadSaveSeq) return
+        setSaved(settings)
+        setSite(
+          Object.keys(pendingEdits.current).length > 0
+            ? { ...settings, ...pendingEdits.current }
+            : settings,
+        )
       },
-      (failure) => current && setError(describeError(failure)),
+      (failure) => {
+        if (!current) return
+        setLoadFailed(true)
+        setError(describeError(failure))
+      },
     )
     return () => {
       current = false
     }
-  }, [loadTree])
+  }, [loadTree, reloadCount])
 
-  const dirty = JSON.stringify(site) !== JSON.stringify(saved)
+  const dirty =
+    saved !== undefined && JSON.stringify(site) !== JSON.stringify(saved)
   const notes = useMemo(() => tree.filter((r) => r.kind === 'file'), [tree])
   const edit = (change: Partial<SiteSettings>) => {
     editSeq.current += 1
+    pendingEdits.current = { ...pendingEdits.current, ...change }
     setSite((s) => ({ ...s, ...change }))
     setPlan(undefined)
-    setPublished(false)
+    setPlanSite(undefined)
+    setPublished(undefined)
     setStalePlanNotice(false)
   }
   const toggle = (row: TreeEntry, on: boolean) => {
@@ -130,51 +150,68 @@ export function PublishPane({
   }
   const save = () =>
     run(async () => {
+      if (saved === undefined) return
       const startedSeq = editSeq.current
       const next = await putSite(site)
+      saveSeq.current += 1
       setSaved(next)
       if (editSeq.current === startedSeq) {
+        pendingEdits.current = {}
         setSite(next)
       }
     })
   /** Shows what publishing would change; nothing is published yet. */
   const review = () =>
     run(async () => {
+      if (saved === undefined) return
       setStalePlanNotice(false)
       const startedSeq = editSeq.current
+      let reviewedSite = site
       if (dirty) {
         const next = await putSite(site)
+        saveSeq.current += 1
         setSaved(next)
         if (editSeq.current !== startedSeq) {
           setPlan(undefined)
+          setPlanSite(undefined)
           setStalePlanNotice(true)
           return
         }
+        pendingEdits.current = {}
         setSite(next)
+        reviewedSite = next
       } else {
         const latest = await getSite()
+        saveSeq.current += 1
         setSaved(latest)
         if (editSeq.current !== startedSeq) {
           setPlan(undefined)
+          setPlanSite(undefined)
           setStalePlanNotice(true)
           return
         }
+        pendingEdits.current = {}
         setSite(latest)
+        reviewedSite = latest
       }
       const nextPlan = await planPublication()
       if (editSeq.current !== startedSeq) {
         setPlan(undefined)
+        setPlanSite(undefined)
         setStalePlanNotice(true)
         return
       }
       setPlan(nextPlan)
+      setPlanSite({ slug: reviewedSite.slug, title: reviewedSite.title })
     })
   const publish = () =>
     run(async () => {
-      if (!plan) return
+      if (!plan || !planSite) return
+      const target = planSite
       await publishPlan(plan.planId)
       setPlan(undefined)
-      setPublished(true)
+      setPlanSite(undefined)
+      setPublished(target)
     })
 
   const changes = plan
@@ -273,12 +310,12 @@ export function PublishPane({
           {changes === 0 && <p>Nothing has changed</p>}
         </div>
       )}
-      {published && site.slug && (
+      {published && published.slug && (
         <a
           className="break-words text-link underline"
-          href={`/site/${site.slug}`}
+          href={`/site/${published.slug}`}
         >
-          <VisibleText text={site.title || site.slug} />
+          <VisibleText text={published.title || published.slug} />
         </a>
       )}
       {stalePlanNotice && (
@@ -288,9 +325,22 @@ export function PublishPane({
         </p>
       )}
       {error && (
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
+        <div role="alert" className="flex items-center gap-2 text-destructive">
+          <p className="min-w-0 flex-1 break-words">{error}</p>
+          {loadFailed && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setLoadFailed(false)
+                setError(undefined)
+                setReloadCount((count) => count + 1)
+              }}
+            >
+              Try again
+            </Button>
+          )}
+        </div>
       )}
 
       <div className="flex gap-2">
@@ -311,14 +361,22 @@ export function PublishPane({
             <Button
               variant="ghost"
               disabled={busy}
-              onClick={() => setPlan(undefined)}
+              onClick={() => {
+                setPlan(undefined)
+                setPlanSite(undefined)
+              }}
             >
               Cancel
             </Button>
           </>
         ) : (
           <Button
-            disabled={busy || !site.slug || site.entries.length === 0}
+            disabled={
+              busy ||
+              saved === undefined ||
+              !site.slug ||
+              site.entries.length === 0
+            }
             onClick={() => void review()}
           >
             Publish
