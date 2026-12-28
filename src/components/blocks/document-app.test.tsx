@@ -308,21 +308,30 @@ function press(element: Element, trusted: boolean, detail = 1) {
   })
 }
 
-function keyOn(
+/**
+ * One trusted key event followed by what a browser does with it: Enter clicks
+ * on keydown and Space clicks on keyup, unless that event was cancelled.
+ * Returns whether it was cancelled.
+ */
+async function userKey(
   element: Element,
-  key: string,
-  { trusted = true, repeat = false } = {},
+  type: 'keydown' | 'keyup',
+  key: 'Enter' | ' ',
+  repeat = false,
 ) {
-  return act(async () => {
-    const event = new KeyboardEvent('keydown', {
-      key,
-      repeat,
-      bubbles: true,
-      cancelable: true,
-    })
-    Object.defineProperty(event, 'isTrusted', { value: trusted })
+  const event = new KeyboardEvent(type, {
+    key,
+    repeat,
+    bubbles: true,
+    cancelable: true,
+  })
+  Object.defineProperty(event, 'isTrusted', { value: true })
+  await act(async () => {
     element.dispatchEvent(event)
   })
+  const clicks = type === (key === 'Enter' ? 'keydown' : 'keyup')
+  if (clicks && !event.defaultPrevented) await press(element, true, 0)
+  return event.defaultPrevented
 }
 
 /**
@@ -1101,37 +1110,21 @@ test('AppAskConfirm waits 500 ms while visible, restarts on visibilitychange/pag
     await timers.flush()
     expect(sendBtn.getAttribute('aria-disabled')).toBeNull()
 
-    // 6. Keys & pointers: pre-held Space/pointer never send; early Enter/Space
-    //    clears blockedKey after keyup (and Space keyup calls preventDefault) so
-    //    a later trusted AT click works; onBlur clears press state; a key held
-    //    across an askKey change stays blocked; a fresh Space held into repeat sends.
+    // 6. Keys & pointers: a press that began during the wait, or on another
+    //    request, never sends when released later; a fresh press sends once.
     await act(async () => window.dispatchEvent(new Event('pageshow')))
-    await keyOn(sendBtn, ' ', { trusted: true, repeat: false })
+    await userKey(sendBtn, 'keydown', ' ')
     await timers.flush()
-    // Space keyup while blocked prevents default and blocks same-task click.
-    const blockedSpaceUp = new KeyboardEvent('keyup', {
-      key: ' ',
-      bubbles: true,
-      cancelable: true,
-    })
-    Object.defineProperty(blockedSpaceUp, 'isTrusted', { value: true })
-    await act(async () => {
-      sendBtn.dispatchEvent(blockedSpaceUp)
-    })
-    expect(blockedSpaceUp.defaultPrevented).toBe(true)
-    await press(sendBtn, true, 0)
+    expect(await userKey(sendBtn, 'keyup', ' ')).toBe(true)
     expect(sentCount).toBe(0)
 
-    // Early Enter before ready -> keyup -> next task -> ready -> trusted AT click sends once.
+    // Enter during the wait never sends, and does not block a later assistive
+    // click (detail 0, no key or pointer event) once ready.
     await act(async () => window.dispatchEvent(new Event('pageshow')))
-    await keyOn(sendBtn, 'Enter', { trusted: true, repeat: false })
-    await act(async () => {
-      const enterUp = new KeyboardEvent('keyup', { key: 'Enter', bubbles: true })
-      Object.defineProperty(enterUp, 'isTrusted', { value: true })
-      sendBtn.dispatchEvent(enterUp)
-    })
+    await userKey(sendBtn, 'keydown', 'Enter')
+    await userKey(sendBtn, 'keyup', 'Enter')
+    expect(sentCount).toBe(0)
     await timers.flush()
-    await new Promise<void>((r) => setTimeout(r, 0))
     await press(sendBtn, true, 0)
     expect(sentCount).toBe(1)
 
@@ -1159,8 +1152,8 @@ test('AppAskConfirm waits 500 ms while visible, restarts on visibilitychange/pag
     await press(sendBtn, true, 0)
     expect(sentCount).toBe(2)
 
-    // Holding Space across an askKey change keeps it blocked even after the new prompt settles.
-    await keyOn(sendBtn, ' ', { trusted: true, repeat: false })
+    // Holding Space across an askKey change never sends the new request.
+    await userKey(sendBtn, 'keydown', ' ')
     await view.rerender(
       <AppAskConfirm
         pending={{ ...basePending, id: 'ask-changed-while-held', text: 'Swapped text' }}
@@ -1173,26 +1166,22 @@ test('AppAskConfirm waits 500 ms while visible, restarts on visibilitychange/pag
       />,
     )
     await timers.flush()
-    await press(sendBtn, true, 0)
-    expect(sentCount).toBe(2)
-    await act(async () => {
-      const up = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true })
-      Object.defineProperty(up, 'isTrusted', { value: true })
-      sendBtn.dispatchEvent(up)
-    })
-    await new Promise<void>((r) => setTimeout(r, 0))
-
-    await keyOn(sendBtn, 'Enter', { trusted: true, repeat: true })
-    await press(sendBtn, true, 0)
+    await userKey(sendBtn, 'keydown', ' ', true)
+    expect(await userKey(sendBtn, 'keyup', ' ')).toBe(true)
     expect(sentCount).toBe(2)
 
-    await keyOn(sendBtn, ' ', { trusted: true, repeat: false })
-    await keyOn(sendBtn, ' ', { trusted: true, repeat: true })
-    await press(sendBtn, true, 0)
+    // Enter still held from elsewhere only repeats, and repeats never send.
+    expect(await userKey(sendBtn, 'keydown', 'Enter', true)).toBe(true)
+    expect(sentCount).toBe(2)
+
+    // A fresh Space held long enough to repeat sends once, on release.
+    await userKey(sendBtn, 'keydown', ' ')
+    await userKey(sendBtn, 'keydown', ' ', true)
+    expect(sentCount).toBe(2)
+    await userKey(sendBtn, 'keyup', ' ')
     expect(sentCount).toBe(3)
 
-    await keyOn(sendBtn, 'Enter', { trusted: true, repeat: false })
-    await press(sendBtn, true, 0)
+    await userKey(sendBtn, 'keydown', 'Enter')
     expect(sentCount).toBe(4)
 
     // 7. Bounded responsive height and fixed-height scroll hint slot.
@@ -1958,7 +1947,7 @@ test('a composer slot first rendered in a detached portal, attached, moved, or h
   }
 }, 30_000)
 
-test('AppAskConfirm keeps a fast second Space press blocked when held before the queued clear runs', async () => {
+test('AppAskConfirm keeps Space blocked when it was pressed during the wait and held again without a fresh press', async () => {
   let sends = 0
   const timers = installAskTimers()
   try {
@@ -1979,66 +1968,19 @@ test('AppAskConfirm keeps a fast second Space press blocked when held before the
     const sendBtn = buttonNamed(view.container, 'Send')!
     sendBtn.focus()
 
-    // First Space down while waiting -> blockedKey = true.
-    await act(async () => {
-      const kd1 = new KeyboardEvent('keydown', {
-        key: ' ',
-        bubbles: true,
-        cancelable: true,
-      })
-      Object.defineProperty(kd1, 'isTrusted', { value: true })
-      sendBtn.dispatchEvent(kd1)
-    })
-
-    // Settle passes while Space is held, then Space up queues setTimeout(0) clear,
-    // and a second Space down arrives immediately inside the same task (still held).
+    // Pressed during the wait and released after it.
+    await userKey(sendBtn, 'keydown', ' ')
     await timers.flush()
-    const origSetTimeout = globalThis.setTimeout
-    const queued: Array<() => void> = []
-    globalThis.setTimeout = ((fn: TimerHandler) => {
-      if (typeof fn === 'function') queued.push(fn as () => void)
-      return 1 as unknown as ReturnType<typeof setTimeout>
-    }) as unknown as typeof setTimeout
-    try {
-      await act(async () => {
-        const ku1 = new KeyboardEvent('keyup', {
-          key: ' ',
-          bubbles: true,
-          cancelable: true,
-        })
-        Object.defineProperty(ku1, 'isTrusted', { value: true })
-        sendBtn.dispatchEvent(ku1)
-        expect(ku1.defaultPrevented).toBe(true)
-
-        // Second press held immediately before the queued timeout runs.
-        const kd2 = new KeyboardEvent('keydown', {
-          key: ' ',
-          repeat: true,
-          bubbles: true,
-          cancelable: true,
-        })
-        Object.defineProperty(kd2, 'isTrusted', { value: true })
-        sendBtn.dispatchEvent(kd2)
-      })
-      // Running the queued clear while keyHeld is true MUST NOT clear blockedKey.
-      await act(async () => {
-        for (const fn of queued) fn()
-      })
-    } finally {
-      globalThis.setTimeout = origSetTimeout
-    }
-
-    const ku2 = new KeyboardEvent('keyup', {
-      key: ' ',
-      bubbles: true,
-      cancelable: true,
-    })
-    await act(async () => {
-      Object.defineProperty(ku2, 'isTrusted', { value: true })
-      sendBtn.dispatchEvent(ku2)
-    })
-    expect(ku2.defaultPrevented).toBe(true)
+    expect(await userKey(sendBtn, 'keyup', ' ')).toBe(true)
+    // A repeat with no fresh keydown belongs to a press that began elsewhere.
+    expect(await userKey(sendBtn, 'keydown', ' ', true)).toBe(true)
+    expect(await userKey(sendBtn, 'keyup', ' ')).toBe(true)
     expect(sends).toBe(0)
+
+    // A fresh press sends once.
+    await userKey(sendBtn, 'keydown', ' ')
+    await userKey(sendBtn, 'keyup', ' ')
+    expect(sends).toBe(1)
   } finally {
     timers.restore()
   }
@@ -2199,5 +2141,225 @@ test('ComposerAppAsk reacts to ancestor style.visibility on a detached portal wi
     MutationObserver.prototype.observe = origObserve
     MutationObserver.prototype.disconnect = origDisconnect
     HTMLElement.prototype.getBoundingClientRect = origRect
+  }
+})
+
+test('AppAskConfirm blocks a mouse press held across a request change, owner change, or hidden page, and keeps untrusted events from reaching the press guard', async () => {
+  const sent: Array<string> = []
+  const timers = installAskTimers()
+  let currentPrincipal = 'person-a'
+  const bootSpy = spyOn(theorem().session, 'bootstrap').mockImplementation(
+    (() =>
+      Promise.resolve({
+        csrfToken: `csrf-${currentPrincipal}`,
+        tenantId: 'tenant-1',
+        principalId: currentPrincipal,
+      })) as never,
+  )
+  const savedVisibility = Object.getOwnPropertyDescriptor(
+    document,
+    'visibilityState',
+  )
+  const setVisibility = (value: 'visible' | 'hidden') => {
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value,
+    })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+  const pointerOn = (
+    el: HTMLElement,
+    type: 'pointerdown' | 'pointercancel',
+    trusted: boolean,
+  ) => {
+    const ev = new Event(type, { bubbles: true, cancelable: true })
+    Object.defineProperty(ev, 'isTrusted', { value: trusted })
+    el.dispatchEvent(ev)
+  }
+  const clickOn = (el: HTMLElement, trusted: boolean, detail: number) => {
+    const ev = new MouseEvent('click', {
+      bubbles: true,
+      cancelable: true,
+      detail,
+    })
+    Object.defineProperty(ev, 'isTrusted', { value: trusted })
+    el.dispatchEvent(ev)
+  }
+  const keyEventOn = (
+    el: HTMLElement,
+    type: 'keydown' | 'keyup',
+    key: string,
+    trusted: boolean,
+    repeat = false,
+  ) => {
+    const ev = new KeyboardEvent(type, {
+      key,
+      repeat,
+      bubbles: true,
+      cancelable: true,
+    })
+    Object.defineProperty(ev, 'isTrusted', { value: trusted })
+    el.dispatchEvent(ev)
+    return ev
+  }
+
+  try {
+    await bootstrap(true)
+    const askA = {
+      id: 'ask-held-a',
+      documentId: 'doc-1',
+      origin: { kind: 'app' as const, name: 'Board' },
+      text: 'Request A',
+    }
+    const askB = {
+      id: 'ask-held-b',
+      documentId: 'doc-1',
+      origin: { kind: 'app' as const, name: 'Board' },
+      text: 'Request B',
+    }
+    const renderAsk = (pending: typeof askA) => (
+      <AppAskConfirm
+        pending={pending}
+        onSend={() => sent.push(pending.text)}
+        onCancel={() => {}}
+      />
+    )
+    const view = await render(renderAsk(askA))
+    const sendBtn = buttonNamed(view.container, 'Send')!
+    await timers.flush()
+    expect(sendBtn.getAttribute('aria-disabled')).toBeNull()
+
+    // 1. Mouse press held on Request A -> request swaps to B -> settles -> release sends nothing;
+    //    a fresh full press then sends Request B once.
+    await act(async () => {
+      pointerOn(sendBtn, 'pointerdown', true)
+    })
+    await view.rerender(renderAsk(askB))
+    expect(sendBtn.getAttribute('aria-disabled')).toBe('true')
+    await timers.flush()
+    expect(sendBtn.getAttribute('aria-disabled')).toBeNull()
+    await act(async () => {
+      clickOn(sendBtn, true, 1)
+    })
+    expect(sent).toEqual([])
+    await act(async () => {
+      pointerOn(sendBtn, 'pointerdown', true)
+      clickOn(sendBtn, true, 1)
+    })
+    expect(sent).toEqual(['Request B'])
+
+    // 2. Mouse press held across an owner change -> settles -> release sends nothing;
+    //    a fresh full press sends once.
+    await act(async () => {
+      pointerOn(sendBtn, 'pointerdown', true)
+    })
+    currentPrincipal = 'person-b'
+    await act(async () => {
+      await bootstrap(true)
+    })
+    expect(sendBtn.getAttribute('aria-disabled')).toBe('true')
+    await timers.flush()
+    await act(async () => {
+      clickOn(sendBtn, true, 1)
+    })
+    expect(sent).toEqual(['Request B'])
+    await act(async () => {
+      pointerOn(sendBtn, 'pointerdown', true)
+      clickOn(sendBtn, true, 1)
+    })
+    expect(sent).toEqual(['Request B', 'Request B'])
+
+    // 3. Mouse press held across a hidden page -> returns visible & settles -> release sends nothing;
+    //    a fresh full press sends once.
+    await act(async () => {
+      pointerOn(sendBtn, 'pointerdown', true)
+      setVisibility('hidden')
+    })
+    expect(sendBtn.getAttribute('aria-disabled')).toBe('true')
+    await act(async () => {
+      setVisibility('visible')
+    })
+    await timers.flush()
+    await act(async () => {
+      clickOn(sendBtn, true, 1)
+    })
+    expect(sent).toEqual(['Request B', 'Request B'])
+    await act(async () => {
+      pointerOn(sendBtn, 'pointerdown', true)
+      clickOn(sendBtn, true, 1)
+    })
+    expect(sent).toEqual(['Request B', 'Request B', 'Request B'])
+
+    // 4. Untrusted pointerdown after settle must NOT overwrite a held trusted press's stale record.
+    const askC = { ...askB, id: 'ask-held-c', text: 'Request C' }
+    await act(async () => {
+      pointerOn(sendBtn, 'pointerdown', true)
+    })
+    await view.rerender(renderAsk(askC))
+    await timers.flush()
+    await act(async () => {
+      pointerOn(sendBtn, 'pointerdown', false)
+      clickOn(sendBtn, true, 1)
+    })
+    expect(sent).toEqual(['Request B', 'Request B', 'Request B'])
+
+    // 5. Untrusted click after settle must NEITHER send NOR consume a held trusted press's stale record.
+    const askD = { ...askB, id: 'ask-held-d', text: 'Request D' }
+    await act(async () => {
+      pointerOn(sendBtn, 'pointerdown', true)
+    })
+    await view.rerender(renderAsk(askD))
+    await timers.flush()
+    await act(async () => {
+      clickOn(sendBtn, false, 1)
+      clickOn(sendBtn, false, 0)
+      pointerOn(sendBtn, 'pointercancel', false)
+      clickOn(sendBtn, true, 1)
+    })
+    expect(sent).toEqual(['Request B', 'Request B', 'Request B'])
+
+    // 6. Untrusted Space keydown/keyup must NOT overwrite or clear a held trusted Space press.
+    const askE = { ...askB, id: 'ask-held-e', text: 'Request E' }
+    await act(async () => {
+      keyEventOn(sendBtn, 'keydown', ' ', true)
+    })
+    await view.rerender(renderAsk(askE))
+    await timers.flush()
+    let trustedUp!: KeyboardEvent
+    await act(async () => {
+      keyEventOn(sendBtn, 'keydown', ' ', false)
+      keyEventOn(sendBtn, 'keyup', ' ', false)
+      trustedUp = keyEventOn(sendBtn, 'keyup', ' ', true)
+    })
+    expect(trustedUp.defaultPrevented).toBe(true)
+    expect(sent).toEqual(['Request B', 'Request B', 'Request B'])
+
+    // 7. Untrusted clicks on a ready button never send, while a trusted label/AT click
+    //    (detail: 1 with no pointerdown) sends once after the wait.
+    await act(async () => {
+      clickOn(sendBtn, false, 1)
+      clickOn(sendBtn, false, 0)
+    })
+    expect(sent).toEqual(['Request B', 'Request B', 'Request B'])
+    await act(async () => {
+      clickOn(sendBtn, true, 1)
+    })
+    expect(sent).toEqual(['Request B', 'Request B', 'Request B', 'Request E'])
+
+    // 8. An untrusted keyup does not use up the person's own held Space press.
+    await act(async () => {
+      keyEventOn(sendBtn, 'keydown', ' ', true)
+      keyEventOn(sendBtn, 'keyup', ' ', false)
+      trustedUp = keyEventOn(sendBtn, 'keyup', ' ', true)
+    })
+    expect(trustedUp.defaultPrevented).toBe(false)
+  } finally {
+    timers.restore()
+    bootSpy.mockRestore()
+    if (savedVisibility) {
+      Object.defineProperty(document, 'visibilityState', savedVisibility)
+    } else {
+      delete (document as { visibilityState?: unknown }).visibilityState
+    }
   }
 })

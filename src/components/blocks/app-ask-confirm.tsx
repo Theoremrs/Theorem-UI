@@ -4,8 +4,9 @@
 // posts only on a trusted person press of Send after 500 ms unchanged while
 // the page is visible.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { useVisibleSettle } from '@/components/assistant-ui/utils/use-visible-settle'
+import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react'
 import { Button } from '@/components/ui/button'
+import { useAllowSettle } from '@/components/ui/use-allow-settle'
 import { subscribeSessionOwner } from '@/lib/theorem/client'
 import type { MessageOrigin } from '@/lib/theorem/message-origin'
 import { quoteSafeName } from '@/lib/theorem/outside-origin'
@@ -22,14 +23,6 @@ export interface PendingAppAsk {
 function overflowsBelow(el: HTMLElement | null): boolean {
   return Boolean(el && el.scrollHeight - el.scrollTop - el.clientHeight > 1)
 }
-
-const freshPress = () => ({
-  keyHeld: false,
-  spaceArmed: false,
-  blockedKey: false,
-  pointerDown: false,
-  pointerReady: false,
-})
 
 /**
  * Host confirmation strip for a running App's request to send a chat message.
@@ -50,7 +43,6 @@ export function AppAskConfirm({
 }) {
   const headingId = useId()
   const textBoxRef = useRef<HTMLDivElement | null>(null)
-  const pressRef = useRef(freshPress())
   const [ownerEpoch, setOwnerEpoch] = useState(0)
   const [hasMoreBelow, setHasMoreBelow] = useState(false)
 
@@ -73,21 +65,32 @@ export function AppAskConfirm({
   const askKey = pending
     ? `${pending.id}\u0000${pending.documentId ?? ''}\u0000${pending.origin.name}\u0000${pending.text}\u0000${ownerEpoch}`
     : null
-  const ready = useVisibleSettle(askKey)
+  const { allowButtonProps } = useAllowSettle(askKey !== null, askKey ?? '')
+  const guardProps = allowButtonProps(onSend)
+  // Only the person's own events reach the guard, so a scripted event can
+  // neither send nor stand in for a press that is still held.
+  const sendButtonProps = {
+    ...guardProps,
+    onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
+      if (event.nativeEvent.isTrusted) guardProps.onPointerDown(event)
+    },
+    onPointerCancel: (event: PointerEvent<HTMLButtonElement>) => {
+      if (event.nativeEvent.isTrusted) guardProps.onPointerCancel(event)
+    },
+    onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
+      if (event.nativeEvent.isTrusted) guardProps.onKeyDown(event)
+    },
+    onKeyUp: (event: KeyboardEvent<HTMLButtonElement>) => {
+      if (event.nativeEvent.isTrusted) guardProps.onKeyUp(event)
+    },
+    onClick: (event: MouseEvent<HTMLButtonElement>) => {
+      if (event.nativeEvent.isTrusted) guardProps.onClick(event)
+    },
+  }
 
   useLayoutEffect(() => {
-    const held = pressRef.current.keyHeld
-    pressRef.current = { ...freshPress(), keyHeld: held, blockedKey: held }
     if (askKey && textBoxRef.current) textBoxRef.current.scrollTop = 0
   }, [askKey])
-
-  useLayoutEffect(() => {
-    if (!ready) {
-      pressRef.current.spaceArmed = false
-      pressRef.current.pointerReady = false
-      if (pressRef.current.keyHeld) pressRef.current.blockedKey = true
-    }
-  }, [ready])
 
   useLayoutEffect(() => {
     if (!askKey || !textBoxRef.current) return
@@ -184,59 +187,7 @@ export function AppAskConfirm({
               type="button"
               size="xs"
               variant="default"
-              aria-disabled={!ready || undefined}
-              className="aria-disabled:opacity-50"
-              onPointerDown={(event) => {
-                pressRef.current = {
-                  ...freshPress(),
-                  pointerDown: true,
-                  pointerReady: ready && event.nativeEvent.isTrusted,
-                }
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== 'Enter' && event.key !== ' ') return
-                pressRef.current.keyHeld = true
-                if (
-                  event.key === ' ' &&
-                  event.repeat &&
-                  pressRef.current.spaceArmed &&
-                  ready
-                )
-                  return
-                if (!ready || !event.nativeEvent.isTrusted || event.repeat) {
-                  event.preventDefault()
-                  pressRef.current.spaceArmed = false
-                  pressRef.current.blockedKey = true
-                  return
-                }
-                pressRef.current.blockedKey = false
-                pressRef.current.spaceArmed = event.key === ' '
-              }}
-              onKeyUp={(event) => {
-                if (event.key !== 'Enter' && event.key !== ' ') return
-                pressRef.current.keyHeld = false
-                if (pressRef.current.blockedKey) {
-                  if (event.key === ' ') event.preventDefault()
-                  setTimeout(() => {
-                    if (!pressRef.current.keyHeld)
-                      pressRef.current.blockedKey = false
-                  }, 0)
-                }
-              }}
-              onBlur={() => {
-                pressRef.current = freshPress()
-              }}
-              onClick={(event) => {
-                const state = pressRef.current
-                pressRef.current = freshPress()
-                if (!ready || !event.nativeEvent.isTrusted) return
-                if (
-                  state.blockedKey ||
-                  (state.pointerDown && !state.pointerReady)
-                )
-                  return
-                onSend()
-              }}
+              {...sendButtonProps}
             >
               Send
             </Button>
