@@ -64,6 +64,7 @@ import {
   retireRefusedOrigin,
   stageRefusedRetry,
   pendingOrigin,
+  pendingIsRetry,
   dismissPendingRetry,
   confirmCurrentSession,
   describeError,
@@ -93,7 +94,12 @@ import {
 } from './message-origin'
 import type { DisplayOrigin, MessageOrigin } from './message-origin'
 import { chatAttachments, turnUploads } from './chat-attachments'
-import { isModelSetupFailure, RefusedSend, REFUSED_LIMIT } from './send-recovery'
+import {
+  DismissedRetry,
+  isModelSetupFailure,
+  RefusedSend,
+  REFUSED_LIMIT,
+} from './send-recovery'
 import type { StoredRefusedOriginSend } from './send-recovery'
 import { generationTurnOptions, requestedEffort, useGenerationOverrides } from './generation'
 import { saveThreadGeneration, takeThreadGeneration } from './thread-generation'
@@ -986,7 +992,8 @@ export async function retrySavedSend(
 
     hydrateRefusedOriginSend(threadId)
     const head = useRefusedOriginSends.getState()[threadId]
-    retryingHead = head?.retryKey === savedKey
+    // An explicit recovery may outlive the dismissed card across reloads.
+    retryingHead = head?.retryKey === savedKey || pendingIsRetry(threadId)
     if (retry) {
       if (head !== retry || pendingSendKey(threadId) || !retry.outgoing) return
       const { selectedBranchId, revision } = history.snapshot.thread
@@ -1005,7 +1012,7 @@ export async function retrySavedSend(
     // another refusal. The person can dismiss an older item to make room.
     if (
       head &&
-      head.retryKey !== savedKey &&
+      !retryingHead &&
       (head.waiting?.length ?? 0) >= REFUSED_LIMIT - 1 &&
       readDisplayOrigin(pendingOrigin(threadId))
     ) {
@@ -1110,8 +1117,8 @@ export async function retrySavedSend(
     throw error
   } finally {
     retryingSends.delete(threadId)
-    if (accepted) noteSavedSend(threadId, undefined)
-    else reportSavedSend(threadId, history)
+    // A different journal may have arrived while this request was in flight.
+    reportSavedSend(threadId, accepted ? undefined : history)
   }
 }
 
@@ -1161,6 +1168,7 @@ export function useRetrySavedSend() {
         })
       }
     } catch (error) {
+      if (error instanceof DismissedRetry) return
       giveBackRefusedText(aui)
       toastManager.add({ type: 'error', title: 'Could not retry saved send', description: describeError(error) })
     }

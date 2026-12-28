@@ -60,7 +60,11 @@ interface RefusedOriginItem {
   readonly agent?: string
   readonly contextReferences?: ReadonlyArray<unknown>
 }
+// Only a retry still in preparation is known never to have reached the server.
+export class DismissedRetry extends Error {}
+
 type PendingSend = {
+  retryPhase?: 'preparing' | 'submitted'
   body: string
   key: string
   revision: string
@@ -403,7 +407,8 @@ export function createSendRecovery(
     }
     const existing = read(threadId)
     // Dismiss may have removed the journal while the request body was read.
-    if (replay && !existing) throw new Error('This saved send was dismissed.')
+    if (replay && !existing)
+      throw new DismissedRetry('This saved send was dismissed.')
     if (existing?.owner && (
       owner?.tenantId !== existing.owner.tenantId || owner.principalId !== existing.owner.principalId
     )) {
@@ -418,6 +423,9 @@ export function createSendRecovery(
         'A previous message is awaiting recovery. Reload this conversation to resume it.',
       )
     }
+    // Persist before transport. A lost answer still needs the exact key,
+    // even when the person has since dismissed the refusal card.
+    if (existing?.retryPhase === 'preparing') existing.retryPhase = 'submitted'
     storage.setItem(slot(threadId), JSON.stringify(existing ?? pending))
     // The SDK can retry its original request after the compatibility rewrite.
     // Keep the already-selected wire body paired with this idempotency key.
@@ -534,10 +542,14 @@ export function createSendRecovery(
     pendingKey(threadId: string) {
       return read(threadId)?.key
     },
+    pendingIsRetry(threadId: string) {
+      return read(threadId)?.retryPhase !== undefined
+    },
     dismissPending(threadId: string, key: string, owner: SendOwner) {
       const pending = read(threadId)
       if (
-        pending?.key !== key ||
+        pending?.retryPhase !== 'preparing' ||
+        pending.key !== key ||
         pending.owner?.tenantId !== owner.tenantId ||
         pending.owner.principalId !== owner.principalId
       )
@@ -589,7 +601,10 @@ export function createSendRecovery(
     // Use the existing journal and replay path, including its owner checks.
     stageRetry(threadId: string, pending: PendingSend) {
       if (read(threadId)) throw new Error('Finish the saved send first.')
-      storage.setItem(slot(threadId), JSON.stringify(pending))
+      storage.setItem(
+        slot(threadId),
+        JSON.stringify({ ...pending, retryPhase: 'preparing' }),
+      )
     },
     /** Keeps a refused originated send in session storage for its thread and account. */
     holdRefusedOrigin(threadId: string, record: StoredRefusedOriginSend) {

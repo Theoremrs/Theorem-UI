@@ -20,7 +20,9 @@ export function ComposerSavedSend() {
   if (running && refusedOrigin)
     return (
       <span role="status">
-        This message is waiting for the reply to finish. Retry it afterwards.
+        {refusedOrigin.checkHistory
+          ? 'This message may already have been sent. Check the conversation when the reply finishes.'
+          : 'This message is waiting for the reply to finish. Retry it afterwards.'}
       </span>
     )
   if ((!recovery && !refusedOrigin) || running) return null

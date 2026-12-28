@@ -207,6 +207,10 @@ export function dismissPendingRetry(
   return sendRecovery?.dismissPending(threadId, key, owner)
 }
 
+export function pendingIsRetry(threadId: string) {
+  return sendRecovery?.pendingIsRetry(threadId) ?? false
+}
+
 export function pendingOrigin(threadId: string) {
   return sendRecovery?.pendingOrigin(threadId)
 }

@@ -4022,10 +4022,15 @@ test.each(['refusal', 'lost', 'accepted'])(
         )
       else resolve(revisionConflict())
     })
-    await waitFor(() => ui.retry()?.disabled === false)
+    if (outcome === 'lost')
+      await waitFor(() =>
+        document.body.textContent.includes('Retry saved send'),
+      )
+    else await waitFor(() => ui.retry()?.disabled === false)
     expect(wireSends.length).toBe(1)
     expect(ui.stored()).not.toContain('Recalculate')
-    expect(pendingSendKey(id)).toBeUndefined()
+    if (outcome === 'lost') expect(pendingSendKey(id)).toBe(wireSends[0]!.key!)
+    else expect(pendingSendKey(id)).toBeUndefined()
     if (outcome === 'accepted')
       expect(eventRequests.some((event) => event.runId === 'accepted')).toBe(
         true,
@@ -4034,7 +4039,8 @@ test.each(['refusal', 'lost', 'accepted'])(
     clearRefusedOriginSends()
     const fresh = await showRefusal(id)
     expect(fresh.stored()).not.toContain('Recalculate')
-    expect(fresh.retry()?.disabled).toBe(false)
+    expect(fresh.retry()?.disabled).toBe(outcome === 'lost')
+    expect(wireSends.length).toBe(1)
   },
 )
 test('uncertain history after unrelated later identical text', async () => {
@@ -4109,7 +4115,7 @@ test('check history reload and dismissal promotes successor', async () => {
   expect(fresh.retry()?.textContent).toBe('Retry')
 })
 
-test('dismissal after a lost response drops only the matching pending journal', async () => {
+test('dismissal after a lost response keeps recovery without restoring a dismissed card', async () => {
   const id = crypto.randomUUID()
   const ui = await queueRefusals(id, 2)
   lostReplies = 1
@@ -4117,13 +4123,22 @@ test('dismissal after a lost response drops only the matching pending journal', 
   await waitFor(() => document.body.textContent.includes('Retry saved send'))
   expect(pendingSendKey(id)).toBe(JSON.parse(ui.stored()!).retryKey)
   await act(async () => dismissRefusedOriginSend(id))
-  expect(pendingSendKey(id)).toBeUndefined()
-  expect(ui.retry()?.disabled).toBe(false)
+  expect(pendingSendKey(id)).toBe(wireSends[0]!.key!)
+  expect(ui.retry()?.disabled).toBe(true)
   await cleanup()
   clearRefusedOriginSends()
   const fresh = await showRefusal(id)
   expect(fresh.stored()).not.toContain('Recalculate')
+  expect(fresh.retry()?.disabled).toBe(true)
+  expect(sends).toHaveLength(1)
+  answers = [revisionConflict()]
+  await act(async () => {
+    await retrySavedSend(id)
+  })
+  expect(pendingSendKey(id)).toBeUndefined()
+  expect(fresh.stored()).not.toContain('Recalculate')
   expect(fresh.retry()?.disabled).toBe(false)
+  expect(wireSends[1]!.key).toBe(wireSends[0]!.key)
   const pending = 'theorem.pending-send:' + id
   const unrelated = JSON.stringify({
     key: 'unrelated',
@@ -4134,4 +4149,221 @@ test('dismissal after a lost response drops only the matching pending journal', 
   await act(async () => dismissRefusedOriginSend(id))
   expect(window.sessionStorage.getItem(pending)).toBe(unrelated)
   expect(fresh.stored()).toBeNull()
+})
+test('dismiss after a committed pending retry preserves recovery after reload', async () => {
+  const id = crypto.randomUUID(),
+    ui = await openRefusedApp(id)
+  pendingTextOnSend = 'Recalculate'
+  answers = [
+    Response.json(
+      { code: 'chat_run_start_pending', receiptId: 'saved-receipt' },
+      { status: 503 },
+    ),
+  ]
+  await ui.pressRetry()
+  await waitFor(() => document.body.textContent.includes('Retry saved send'))
+  const key = pendingSendKey(id)
+  expect(key).toBeDefined()
+  const dismiss = [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      '[data-slot="refused-origin-send"] button',
+    ),
+  ].find((b) => b.textContent === 'Dismiss')!
+  await act(async () => dismiss.click())
+  await cleanup()
+  clearRefusedOriginSends()
+  const fresh = await openChat(id)
+  await waitFor(
+    () =>
+      fresh.pendingLabel() === 'A message was saved and is waiting to start.',
+  )
+  expect(sends).toHaveLength(1)
+  expect(ui.stored()).toBeNull()
+  expect(fresh.retryAvailable()).toBe(true)
+  expect(pendingSendKey(id)).toBe(key)
+  await fresh.retry()
+  await waitFor(() => sends.length === 2 && !pendingSendKey(id))
+  expect(wireSends[1]).toMatchObject({
+    key,
+    body: wireSends[0]!.body,
+    revision: wireSends[0]!.revision,
+  })
+  expect(ui.stored()).toBeNull()
+})
+test('history read fails after conflict', async () => {
+  const id = crypto.randomUUID(),
+    ui = await openRefusedApp(id)
+  let resolve!: (r: Response) => void
+  answers = [new Promise<Response>((r) => (resolve = r))]
+  await ui.pressRetry()
+  await waitFor(() => wireSends.length === 1)
+  threadRefusals = [Response.json({ code: 'forbidden' }, { status: 403 })]
+  await act(async () =>
+    resolve(
+      Response.json({ code: 'chat_idempotency_conflict' }, { status: 409 }),
+    ),
+  )
+  await waitFor(() => JSON.parse(ui.stored()!).checkHistory)
+  expect(ui.retry()?.textContent).toBe('Dismiss')
+  expect(document.body.textContent).toContain('may already have been sent')
+})
+test('late accepted retry leaves replacement journal accessible', async () => {
+  const id = crypto.randomUUID(),
+    ui = await queueRefusals(id, 2)
+  let resolve!: (r: Response) => void
+  answers = [new Promise<Response>((r) => (resolve = r))]
+  await ui.pressRetry()
+  await waitFor(() => wireSends.length === 1)
+  await act(async () => dismissRefusedOriginSend(id))
+  const key = 'theorem.pending-send:' + id
+  window.sessionStorage.setItem(
+    key,
+    JSON.stringify({
+      key: 'new',
+      owner: JSON.parse(ui.stored()!).owner,
+      body: '{"text":"other"}',
+      revision: '2',
+    }),
+  )
+  await act(async () =>
+    resolve(
+      Response.json(
+        { record: { messageId: 'm' }, run: { runId: 'accepted' } },
+        { status: 201 },
+      ),
+    ),
+  )
+  await waitFor(() => eventRequests.length > 0 && ui.retry())
+  expect(pendingSendKey(id)).toBe('new')
+  expect(document.body.textContent).toContain('Retry saved send')
+})
+test('switch account after dismiss before late refusal', async () => {
+  const id = crypto.randomUUID(),
+    ui = await queueRefusals(id, 2)
+  let resolve!: (r: Response) => void
+  answers = [new Promise<Response>((r) => (resolve = r))]
+  await ui.pressRetry()
+  await waitFor(() => wireSends.length === 1)
+  await act(async () => dismissRefusedOriginSend(id))
+  bootstrapPrincipal = 'other'
+  await act(async () => {
+    await bootstrap(true)
+    resolve(revisionConflict())
+  })
+  expect(ui.stored()).toBeNull()
+  expect(document.body.textContent).not.toContain('Recalculate')
+  expect(document.body.textContent).not.toContain('Next 1')
+})
+test('dismissal before replay body read is quiet', async () => {
+  const id = crypto.randomUUID(),
+    ui = await openRefusedApp(id)
+  const notify = spyOn(toastManager, 'add').mockReturnValue('probe')
+  const original = Request.prototype.text
+  let started = false
+  const spy = spyOn(Request.prototype, 'text').mockImplementation(
+    async function (this: Request) {
+      if (
+        !started &&
+        this.url.endsWith('/messages') &&
+        this.method === 'POST'
+      ) {
+        started = true
+        dismissRefusedOriginSend(id)
+      }
+      return original.call(this)
+    },
+  )
+  try {
+    await ui.pressRetry()
+    await waitFor(() => started && !pendingSendKey(id))
+    expect(wireSends.length).toBe(0)
+    expect(ui.stored()).toBeNull()
+    expect(notify).not.toHaveBeenCalled()
+  } finally {
+    spy.mockRestore()
+    notify.mockRestore()
+  }
+})
+test('quota late accepted retry leaves replacement journal accessible', async () => {
+  const id = crypto.randomUUID(),
+    ui = await queueRefusals(id, 2)
+  let resolve!: (r: Response) => void
+  answers = [new Promise<Response>((r) => (resolve = r))]
+  await ui.pressRetry()
+  await waitFor(() => wireSends.length === 1)
+  const set = window.sessionStorage.setItem.bind(window.sessionStorage)
+  Object.defineProperty(window.sessionStorage, 'setItem', {
+    configurable: true,
+    writable: true,
+    value: (k: string, v: string) => {
+      if (k.startsWith('theorem.refused-origin:'))
+        throw new DOMException('Full', 'QuotaExceededError')
+      set(k, v)
+    },
+  })
+  const owner = JSON.parse(ui.stored()!).owner
+  try {
+    await act(async () => dismissRefusedOriginSend(id))
+  } finally {
+    Object.defineProperty(window.sessionStorage, 'setItem', {
+      configurable: true,
+      writable: true,
+      value: set,
+    })
+  }
+  expect(document.body.textContent).toContain('Storage is full')
+  const key = 'theorem.pending-send:' + id
+  window.sessionStorage.setItem(
+    key,
+    JSON.stringify({
+      key: 'new',
+      owner,
+      body: '{"text":"other"}',
+      revision: '2',
+    }),
+  )
+  await act(async () =>
+    resolve(
+      Response.json(
+        { record: { messageId: 'm' }, run: { runId: 'accepted' } },
+        { status: 201 },
+      ),
+    ),
+  )
+  await waitFor(() => eventRequests.length > 0 && ui.retry())
+  expect(pendingSendKey(id)).toBe('new')
+  expect(document.body.textContent).toContain('Retry saved send')
+})
+
+test('a check-history card never promises Retry while a reply is running', async () => {
+  const id = crypto.randomUUID()
+  const ui = await openRefusedApp(id)
+  answers = [
+    Response.json({ code: 'chat_idempotency_conflict' }, { status: 409 }),
+  ]
+  await ui.pressRetry()
+  await waitFor(() => ui.retry()?.textContent === 'Dismiss')
+  await cleanup()
+  clearRefusedOriginSends()
+  let finish!: (response: Response) => void
+  runEventHandlers = [
+    () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve
+      }),
+  ]
+  liveRunId = 'other'
+  const chat = await openChat(id)
+  await waitFor(() => eventRequests.length > 0 && chat.pendingLabel())
+  expect(chat.pendingLabel()).not.toContain('Retry')
+  expect(chat.pendingLabel()).toContain('may already have been sent')
+  liveRunId = undefined
+  await act(async () =>
+    finish(
+      new Response(closedRun, {
+        headers: { 'content-type': 'text/event-stream' },
+      }),
+    ),
+  )
+  await waitFor(() => ui.retry()?.textContent === 'Dismiss')
 })
