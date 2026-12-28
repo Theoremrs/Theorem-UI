@@ -335,19 +335,22 @@ function revised(
     if (!artifact) return false
     if (progress.documentId) return artifact.documentId === progress.documentId
     if (progress.title === artifact.title) return true
-    // Without a matching title, only the App that follows this draft's own call is
-    // its: one a later script made is that script's. A draft cut off before it
-    // became a call takes none that another kind of call precedes.
+    // A script can make the write itself and share its provider call id.
+    // An unrelated later call cannot save an interrupted draft, even one
+    // that never received a title.
     const call = content
       .slice(0, from + 1 + offset)
       .findLast((one) => one.type === 'tool-call')
-    if (
-      (own || progress.title) &&
-      (own
-        ? call !== own
-        : call !== undefined && call.toolName !== progress.toolName)
-    )
-      return false
+    if (own && call !== own) return false
+    if (!own && call) {
+      const id = call.providerCallId ?? call.toolCallId
+      if (
+        progress.callId
+          ? id !== progress.callId
+          : call.toolName !== progress.toolName
+      )
+        return false
+    }
     return !others.some(
       (one) =>
         (one.documentId !== undefined &&

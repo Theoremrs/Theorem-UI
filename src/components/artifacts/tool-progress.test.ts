@@ -658,3 +658,27 @@ test('an untitled draft belongs to its own call even when another script saves a
   expect(stateOf([draft, own, later, saved], false)).toBe('unsaved')
   expect(stateOf([draft, own, saved], false)).toBe('settled')
 })
+
+test('an interrupted untitled draft cannot claim a later script’s saved App', () => {
+  const draft = data({
+    callId: 'write1',
+    streaming: false,
+    status: 'incomplete',
+  })
+  const saved = artifact('other', 'Tide table')
+  const later = script({
+    providerCallId: 'script2',
+    toolCallId: 'write1',
+    result: {},
+  })
+  expect(stateOf([draft, later, saved], false)).toBe('interrupted')
+  const same = script({ providerCallId: 'write1', result: {} })
+  expect(stateOf([draft, same, saved], false)).toBe('settled')
+  const byDocument = data({
+    callId: 'write1',
+    documentId: 'other',
+    streaming: false,
+    status: 'incomplete',
+  })
+  expect(stateOf([byDocument, later, saved], false)).toBe('settled')
+})

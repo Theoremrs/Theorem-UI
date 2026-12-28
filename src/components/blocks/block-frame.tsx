@@ -733,7 +733,15 @@ export function BlockFrame({
         }
         window.removeEventListener('resize', size)
         observer.disconnect()
-        mountedSlot.current?.presented.stop()
+        const slot = mountedSlot.current
+        if (slot && standbyPresenting.current === slot.presented)
+          standbyPresenting.current = undefined
+        if (slot && standbyResize.current === slot.resize)
+          standbyResize.current = () => {}
+        if (slot && presenting.current === slot.presented)
+          presenting.current = undefined
+        if (slot && resize.current === slot.resize) resize.current = () => {}
+        slot?.presented.stop()
         mountedSlot.current?.undo?.()
         if (mountedSlot.current) mountedSlot.current.undo = undefined
         mountedSlot.current?.connection.dispose()
@@ -895,6 +903,7 @@ export function BlockFrame({
         },
       )
       const slotResize = () => {
+        if (disposed) return
         observe()
         size()
       }
@@ -989,7 +998,7 @@ export function BlockFrame({
     }
     let singleExplicitOnly = Boolean(readinessPolicy?.explicitOnly)
     const emitSingleActivation = (signal?: FrameReadySignal) => {
-      if (activated || !onActivatedRef.current) return
+      if (!frame.isConnected || activated || !onActivatedRef.current) return
       if (singleExplicitOnly && !signal) return
       if (readinessPolicy?.requireSceneEvidence && signal) {
         if (
@@ -1094,6 +1103,7 @@ export function BlockFrame({
       () => {},
     )
     return () => {
+      presenting.current = undefined
       resize.current = () => {}
       window.removeEventListener('resize', size)
       observer.disconnect()

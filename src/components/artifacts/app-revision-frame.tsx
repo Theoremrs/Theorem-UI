@@ -19,8 +19,8 @@ import type {
   SwapStatusSnapshot,
   VisibleActivationReceipt,
 } from '@/components/blocks/block-frame'
-import { BlockMessage } from '@/components/blocks/block-status'
 import { RevisionNotReady } from '@/components/blocks/revision-not-ready'
+import { BlockMessage } from '@/components/blocks/block-status'
 import { appDeclarations } from '@/components/blocks/html-app-handler'
 import { SOURCE_TYPE } from '@/lib/blocks/app-source'
 import { digestBytes } from '@/lib/blocks/artifact-runtime'
@@ -180,7 +180,7 @@ export function PinnedAppFrame({
           state.state,
           databases,
           {
-            position: Number(artifact.documentPosition ?? artifact.revision ?? 1),
+            position: Number(artifact.documentPosition ?? artifact.revision),
             contentDigest: page.contentDigest,
           },
         ),
@@ -192,7 +192,6 @@ export function PinnedAppFrame({
       artifact.artifactId,
       artifact.documentPosition,
       artifact.revision,
-      declarations,
       page.contentDigest,
       state,
       databases,
@@ -217,9 +216,11 @@ export function PinnedAppFrame({
     [artifact.content],
   )
   const [stalled, setStalled] = useState<SwapStatusSnapshot['stalled']>()
+  const [failed, setFailed] = useState(false)
   const swapped = useCallback(
     (status: SwapStatusSnapshot) => {
       setStalled(status.stalled)
+      setFailed(status.failedReason !== undefined)
       onSwapStatus?.(status)
     },
     [onSwapStatus],
@@ -236,6 +237,11 @@ export function PinnedAppFrame({
   return (
     <div inert={!interactive} className={className}>
       {stalled && <RevisionNotReady stalled={stalled} />}
+      {useStandby && failed && !onStandbyFailed && (
+        <BlockMessage tone="error">
+          The new version couldn’t open. The current version is still running.
+        </BlockMessage>
+      )}
       <BlockFrame
         src={page.src}
         host={host}
@@ -245,7 +251,9 @@ export function PinnedAppFrame({
         readinessPolicy={readinessPolicy}
         documentId={documentId}
         artifactId={artifact.artifactId}
-        candidateRevision={Number(artifact.documentPosition ?? artifact.revision ?? 1)}
+        candidateRevision={Number(
+          artifact.documentPosition ?? artifact.revision,
+        )}
         onActivated={onActivated}
         onStandbyFailed={onStandbyFailed}
         onSwapStatus={swapped}
