@@ -5,7 +5,7 @@
 // lib/patch/result). Wiring is never refused; every gesture becomes PatchEdits, one
 // undo step each. The look is a TouchDesigner network's (network.css).
 import { useFloatingComposerInset } from '@/components/shell/composer-float'
-import { fitPadding, revealCenterY } from '@/lib/patch/fit'
+import { fitPadding, revealCenterY, revealZoom } from '@/lib/patch/fit'
 import { useReactFlow } from '@xyflow/react'
 import type {
   FinalConnectionState,
@@ -900,7 +900,12 @@ function Canvas({
         })
         const target = flow.getNode(nodeId)
         if (target) {
-          const zoom = Math.max(flow.getZoom(), 1)
+          const zoom = revealZoom(
+            flow.getZoom(),
+            target.measured?.height ?? NODE_HEIGHT,
+            wrapper.current?.getBoundingClientRect().height ?? 0,
+            reserveBottom,
+          )
           void flow.setCenter(
             target.position.x + (target.measured?.width ?? STEP_WIDTH) / 2,
             // Centred in the room above the message box, so a tall block's foot is not under it.

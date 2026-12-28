@@ -28,6 +28,25 @@ export function revealCenterY(y: number, reservePx: number, zoom: number) {
   return y + reservePx / (2 * Math.max(zoom, 0.01))
 }
 
+/**
+ * The zoom to reveal a block at: the current one but at least 1, brought down (never below the
+ * working tier's floor, where its controls still show) until a block taller than the room above
+ * the message box fits that room, with some air.
+ */
+const WORKING_FLOOR = 0.72
+const AIR_PX = 48
+export function revealZoom(
+  current: number,
+  blockHeight: number,
+  paneHeight: number,
+  reservePx: number,
+) {
+  const wanted = Math.max(current, 1)
+  const room = paneHeight - reservePx - AIR_PX
+  if (!(blockHeight > 0) || !(room > 0)) return wanted
+  return Math.min(wanted, Math.max(WORKING_FLOOR, room / blockHeight))
+}
+
 /** The size, in canvas pixels, a label is drawn at so it measures `READABLE_PX` on screen. */
 const READABLE_PX = 13
 const CEILING_PX = 72
