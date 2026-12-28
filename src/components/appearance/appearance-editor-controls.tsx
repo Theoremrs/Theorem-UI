@@ -2291,7 +2291,7 @@ export function AppearanceEditorControls({
                       scope={activeScope}
                     />
                     <RangeAndNumber
-                      id="reading-list-indent"
+                      id="reading-indent-lists"
                       label="List indentation"
                       value={appearance.readingMeasure.listIndentEm}
                       min={0.75}
