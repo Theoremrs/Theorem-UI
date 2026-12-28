@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test'
-import { toHistoryMessages } from '@/lib/theorem/message-history'
 import {
   byteCount,
   currentUpdate,
@@ -176,7 +175,7 @@ test('what became of a call is read from what follows it, never from "complete" 
   expect(stateOf([data(), artifact('doc')])).toBe('writing')
 })
 
-test('a call is matched by its id, or by the next call of its tool', () => {
+test('named calls match by id and unrelated tools do not claim drafts', () => {
   const other = call({ toolCallId: 'c0', result: {}, isError: true })
   expect(stateOf([data({ callId: 'c1' }), other])).toBe('writing')
   expect(stateOf([data(), call({ toolName: 'bash', result: {} })])).toBe(
@@ -299,11 +298,11 @@ test('a partId used again is read as the later call, not the finished one', () =
   expect(at([...sent, call({ toolCallId: 'c2' })])).toBe('checking')
   expect(
     at([...sent, call({ toolCallId: 'c2', result: {} }), artifact('doc')]),
-  ).toBe('settled')
-  // Read from history, the later call is the one that counts.
+  ).toBe('checking')
+  // Two calls cannot be paired with the one surviving draft.
   expect(
     stateOf([old(received), first, call({ toolCallId: 'c2', result: {} })]),
-  ).toBe('settled')
+  ).toBe('checking')
 })
 
 test('an App written before a patch is not proof that the patch saved', () => {
@@ -315,11 +314,11 @@ test('an App written before a patch is not proof that the patch saved', () => {
     ...write,
   ]
   expect(stateOf(patch(), false)).toBe('interrupted')
-  expect(stateOf(patch(received), false)).toBe('unsaved')
+  expect(stateOf(patch(received), false)).toBe('unmatched')
   expect(stateOf(patch(received))).toBe('checking')
 })
 
-test('calls that name nothing answer the parts of their tool in order', () => {
+test('without revisions unnamed calls make no refusal claim', () => {
   const content = [
     old({ ...received, partId: 'a' }),
     old({ ...received, partId: 'b', callIndex: 1 }),
@@ -333,7 +332,7 @@ test('calls that name nothing answer the parts of their tool in order', () => {
       index,
       false,
     )
-  expect(at(0)).toBe('refused')
+  expect(at(0)).toBe('unsaved')
   expect(at(1)).toBe('unsaved')
 })
 
@@ -545,7 +544,7 @@ test('an engine that numbers no step is judged from the failed call on', () => {
     patchCall('b', { result: { saved: true } }),
     artifact('doc'),
   ]
-  expect(superseded(retried, failedAt(retried, 0))).toBe(true)
+  expect(superseded(retried, failedAt(retried, 0))).toBe(false)
 })
 
 test('a draft still running when its run has ended was stopped', () => {
@@ -638,7 +637,7 @@ test('a later App under another title is the draft’s only if its own call made
 test('a draft cut off before its call takes no App a script made', () => {
   const cut = data({ title: 'Dune field', streaming: false })
   const later = artifact('other', 'Tide table')
-  expect(stateOf([cut, script({ result: {} }), later], false)).toBe('unsaved')
+  expect(stateOf([cut, script({ result: {} }), later], false)).toBe('unmatched')
   // With no call between them, the App that follows is still the draft's.
   expect(stateOf([cut, artifact('doc', 'Dune field 2')], false)).toBe('settled')
 })
@@ -728,11 +727,11 @@ for (const [mode, first, second, provider] of [
       artifact('doc2', 'Map'),
     ]
     expect(stateAt(content, 0)).toBe('interrupted')
-    expect(stateAt(content, 1)).toBe(first || second ? 'settled' : 'unsaved')
+    expect(stateAt(content, 1)).toBe(first || second ? 'settled' : 'unmatched')
   })
 }
 
-test('two older same-title drafts each settle from their own direct save', () => {
+test('two older same-title drafts cannot identify the saved App', () => {
   const draft = (i: number) =>
     data({
       title: 'Map',
@@ -754,10 +753,10 @@ test('two older same-title drafts each settle from their own direct save', () =>
     artifact('doc1', 'Map'),
   ]
   expect([stateAt(content, 0), stateAt(content, 1)]).toEqual([
-    'settled',
-    'settled',
+    'unmatched',
+    'unmatched',
   ])
-  expect(stateAt(content.slice(0, 5), 1)).toBe('unsaved')
+  expect(stateAt(content.slice(0, 5), 1)).toBe('unmatched')
 })
 
 test('a script with one identified draft leaves both ambiguous drafts interrupted', () => {
@@ -852,7 +851,7 @@ test('an explicitly named direct call is reserved before pairing completed draft
     appOf('doc2', 'Map'),
   ]
   expect([stateAt(content, 0), stateAt(content, 1)]).toEqual([
-    'unsaved',
+    'unmatched',
     'settled',
   ])
   const later = [
@@ -873,13 +872,13 @@ for (const toolName of ['patch_app', 'write_app'] as const) {
         appOf('doc', 'Map'),
       ]
       expect([stateAt(content, 0), stateAt(content, 1)]).toEqual(
-        interrupted ? ['interrupted', 'settled'] : ['settled', 'unsaved'],
+        interrupted ? ['interrupted', 'settled'] : ['unmatched', 'unmatched'],
       )
     })
   }
 }
 
-test('one reused patch part reports its last call and can receive several revisions', () => {
+test('a matching revision settles the document without attributing a retry', () => {
   const draft = old({ ...received, toolName: 'patch_app', documentId: 'doc' })
   const first = [
     draft,
@@ -887,7 +886,7 @@ test('one reused patch part reports its last call and can receive several revisi
     artifact('doc'),
     patchCall('b', { result: {} }),
   ]
-  expect(stateAt(first, 0)).toBe('unsaved')
+  expect(stateAt(first, 0)).toBe('settled')
   expect(
     stateAt(
       [...first, artifact('other'), artifact('doc'), appOf('doc', 'Map')],
@@ -914,8 +913,8 @@ test('ambiguous revision evidence cannot settle two drafts without a direct call
   for (const middle of [[], [script({ result: {} })]]) {
     const content = [...drafts, ...middle, artifact('doc')]
     expect([stateAt(content, 0), stateAt(content, 1)]).toEqual([
-      'unsaved',
-      'unsaved',
+      'unmatched',
+      'unmatched',
     ])
   }
   const identified = [
@@ -942,8 +941,8 @@ test('a revision without a call needs one owner even across steps or missing doc
   for (const parts of [drafts, rename]) {
     const content = [...parts, artifact('doc', 'Map')]
     expect([stateAt(content, 0), stateAt(content, 1)]).toEqual([
-      'unsaved',
-      'unsaved',
+      'unmatched',
+      'unmatched',
     ])
   }
   const noDocument = {
@@ -965,7 +964,7 @@ test('a revision without a call needs one owner even across steps or missing doc
   ]
   expect([stateAt(distinct, 0), stateAt(distinct, 1)]).toEqual([
     'settled',
-    'unsaved',
+    'unmatched',
   ])
 })
 
@@ -985,7 +984,7 @@ test('an unmatched direct call cannot assign separate revisions to different unf
 
 test('a draft that appears after a direct call cannot own its revision', () => {
   const content = [patchCall('a', { result: {} }), patchOf(), artifact('doc')]
-  expect(stateAt(content, 1)).toBe('unsaved')
+  expect(stateAt(content, 1)).toBe('unmatched')
 })
 
 test('calls sharing an id consume the named drafts in order', () => {
@@ -1021,136 +1020,30 @@ test('a stale saved revision does not settle a streaming replacement', () => {
   )
 })
 
-function retryHistory(slot: number, accepted: boolean, collapsed = false) {
-  const draft = (i: number) => ({
-    type: 'tool_progress',
-    partId: 'p' + i,
-    callIndex: i,
-    toolName: 'patch_app',
-    documentId: i === 0 ? 'Lake' : 'Map',
-    streaming: false,
-  })
-  const invoke = (id: string, ok: boolean) => [
-    {
-      type: 'tool_call',
-      partId: 'start' + id,
-      toolCallId: id,
-      toolName: 'patch_app',
-      providerCallId: 'provider' + id,
-    },
-    {
-      type: 'tool_result',
-      partId: 'result' + id,
-      toolName: 'patch_app',
-      toolCallId: id,
-      safeOutput: { saved: ok },
-      status: ok ? 'complete' : 'failed',
-    },
+test('write and patch count together even with only one call of each tool', () => {
+  const content = [
+    old({ ...received, title: 'Lake' }),
+    patchOf({ partId: 'p2', documentId: 'map' }),
+    call({ result: { saved: false } }),
+    patchCall('second', { result: { saved: true } }),
+    appOf('map', 'Map'),
   ]
-  const app = (documentId: string) => ({
-    type: 'artifact',
-    partId: documentId,
-    artifactId: documentId,
-    revision: '1',
-    kind: 'app',
-    payload: { title: documentId, documentId },
-  })
-  const parts = [
-    draft(0),
-    draft(1),
-    ...invoke('a', !accepted),
-    ...(!accepted ? [app('Lake')] : []),
-    ...invoke('b', true),
-    app('Map'),
-    ...(collapsed ? [] : [draft(slot)]),
-    ...invoke('c', accepted),
-    ...(accepted ? [app('Lake')] : []),
-  ].map((payload) => ({ partId: payload.partId, type: payload.type, payload }))
-  return toHistoryMessages([
-    {
-      schema: 'theorem.chat.message.v1',
-      messageId: 'm',
-      tenantId: 't',
-      threadId: 'thread',
-      originBranchId: 'branch',
-      role: 'assistant',
-      createdAtMs: 0,
-      parts,
-    },
-  ])[0]?.content as ReadonlyArray<ContentPart>
-}
-
-for (const slot of [0, 1]) {
-  test(`rejected retry of patch slot ${slot} leaves the other save alone`, () => {
-    const msg = retryHistory(slot, false)
-    expect([stateAt(msg, 0), stateAt(msg, 1)]).toEqual(
-      slot === 0 ? ['refused', 'settled'] : ['settled', 'refused'],
-    )
-  })
-}
-test('an accepted retry replaces the refusal for its own slot', () => {
-  const msg = retryHistory(0, true)
-  expect([stateAt(msg, 0), stateAt(msg, 1)]).toEqual(['settled', 'settled'])
-})
-test('collapsed history cannot identify which of two slots was retried', () => {
-  const msg = retryHistory(0, false, true)
-  expect(msg).toEqual(retryHistory(1, false, true))
-  expect([stateAt(msg, 0), stateAt(msg, 1)]).toEqual(['settled', 'settled'])
-})
-test('a lone draft can still be retried without a slot', () => {
-  const msg = [
-    patchOf(),
-    patchCall('a', { result: { saved: true } }),
-    artifact('doc'),
-    patchCall('b', { result: { saved: false } }),
-  ]
-  expect(stateAt(msg, 0)).toBe('refused')
+  expect([stateAt(content, 0), stateAt(content, 1)]).toEqual([
+    'unmatched',
+    'settled',
+  ])
 })
 
-test('an extra call can only reuse a slot from its own numbered step', () => {
-  const msg = [
-    patchOf({ step: 1, partId: 'a' }),
-    patchCall('a', { result: { saved: true } }),
-    artifact('doc'),
-    patchOf({ step: 2, partId: 'b' }),
-    patchCall('b', { result: { saved: true } }),
-    artifact('doc'),
-    patchCall('c', { result: { saved: false } }),
-  ]
-  expect([stateAt(msg, 0), stateAt(msg, 3)]).toEqual(['settled', 'refused'])
-})
-
-test('known slots take waiting drafts out of order and remove only their own entry', () => {
-  const drafts = [patchOf({ partId: 'lake' }), patchOf({ partId: 'map' })]
-  const map = patchCall('b', {
-    progressPartId: 'map',
-    result: { saved: false },
-  })
-  for (const progressPartId of ['lake', undefined]) {
-    const lake = patchCall('a', { progressPartId, result: { saved: true } })
-    const msg = [...drafts, map, lake, artifact('doc')]
-    expect([stateAt(msg, 0), stateAt(msg, 1)]).toEqual(['settled', 'refused'])
+test('a graph is not an App revision', () => {
+  const graph = {
+    ...artifact('doc'),
+    data: {
+      artifactId: 'graph',
+      artifactKind: 'graph',
+      payload: { title: 'Map' },
+    },
   }
-})
-
-test('a missing slot cannot consume a waiting draft or reuse an earlier step', () => {
-  const msg = [
-    patchOf({ partId: 'lake', step: 1 }),
-    patchCall('a', { result: { saved: true } }),
-    artifact('doc'),
-    patchOf({ partId: 'map', step: 2 }),
-    patchCall('b', { progressPartId: 'lake', result: { saved: false } }),
-  ]
-  expect([stateAt(msg, 0), stateAt(msg, 3)]).toEqual(['settled', 'unsaved'])
-})
-
-test('a missing slot consumes only the matching named reservation', () => {
-  const msg = [
-    patchOf({ partId: 'named', callId: 'a' }),
-    patchOf({ partId: 'waiting' }),
-    patchCall('a', { progressPartId: 'missing', result: { saved: false } }),
-    patchCall('a', { result: { saved: true } }),
-    artifact('doc'),
-  ]
-  expect([stateAt(msg, 0), stateAt(msg, 1)]).toEqual(['refused', 'unsaved'])
+  expect(stateOf([old({ ...received, title: 'Map' }), graph], false)).toBe(
+    'unsaved',
+  )
 })

@@ -21,7 +21,7 @@ import { act, createElement, useEffect, useState } from 'react'
 import { cleanup, render, waitFor } from '../../../test/workspace'
 import { ComposerSavedSend } from '@/components/chat/composer-saved-send'
 import { progressParts, progressState, recordStale } from '@/components/artifacts/tool-progress'
-import type { ContentPart, ProgressState } from '@/components/artifacts/tool-progress'
+import type { ContentPart } from '@/components/artifacts/tool-progress'
 import { toHistoryMessages } from './message-history'
 import { usePlanning, useWebSearch } from '@/components/chat/composer-tools'
 import { usePendingStyle } from './response-styles'
@@ -1101,43 +1101,22 @@ test("a run's tool calls keep the model's id for them, live and tailed", async (
   expect(tailed.at(-1)?.content).toContainEqual(joined)
 })
 
-test('live and tailed retries keep the repeated progress slot', async () => {
-  const slot = (callIndex: number) => ({
-    type: 'tool_progress', toolName: 'patch_app', partId: 'slot' + callIndex,
-    callIndex, streaming: false,
-  })
-  const invoke = (toolCallId: string) => ({
-    type: 'tool_call', toolName: 'patch_app', partId: toolCallId, toolCallId,
-  })
-  const parts = [slot(0), slot(1), invoke('a'), invoke('b'), slot(0), invoke('retry')]
-  const stream = [
-    ...parts.map((part, i) => ({
-      seq: i + 1, sourceEventType: 'CHAT.MESSAGE.PART', payload: { part },
-    })),
-    { seq: 7, sourceEventType: 'RUN.CLOSED', payload: {} },
-  ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')
-  runEvents.push(stream, stream)
-  for (const run of [
-    runTurn(`thread-${crypto.randomUUID()}`, options('Retry')),
-    tailRun('run-retry', new AbortController().signal),
-  ]) {
-    let last: ChatModelRunResult | undefined
-    for await (const step of run) last = step
-    expect(last?.content).toContainEqual(expect.objectContaining({
-      toolCallId: 'retry', progressPartId: 'slot0',
-    }))
-  }
-})
-
-for (const accepted of [false, true]) {
-  test(`a retry alongside a new patch keeps its slot through history, live and reconnect (accepted=${accepted})`, async () => {
-    const slot = (callIndex: number) => ({
+for (const named of [false, true]) {
+  test(`App outcomes across history, live and reconnect (named=${named})`, async () => {
+    const draft = (
+      id: string,
+      documentId: string,
+      callIndex = 0,
+      step = 1,
+    ) => ({
       type: 'tool_progress',
       toolName: 'patch_app',
-      partId: 'p' + callIndex,
+      partId: named ? id + '-draft' : 'p' + callIndex,
       callIndex,
-      documentId: callIndex ? 'Map' : 'Lake',
+      documentId,
+      title: documentId,
       streaming: false,
+      ...(named ? { step, callId: 'model-' + id, status: 'complete' } : {}),
     })
     const patch = (id: string, documentId: string, saved: boolean) => [
       {
@@ -1145,6 +1124,7 @@ for (const accepted of [false, true]) {
         toolName: 'patch_app',
         partId: 'start' + id,
         toolCallId: id,
+        providerCallId: 'model-' + id,
       },
       {
         type: 'tool_result',
@@ -1160,71 +1140,130 @@ for (const accepted of [false, true]) {
               type: 'artifact',
               partId: 'app' + id,
               artifactId: documentId,
-              revision: '1',
-              kind: 'app',
+              artifactKind: 'app',
               payload: { title: documentId, documentId },
             },
           ]
         : []),
     ]
-    const parts = [
-      slot(0),
-      ...patch('first', 'Lake', !accepted),
-      slot(0),
-      slot(1),
-      ...patch('retry', 'Lake', accepted),
-      ...patch('new', 'Map', true),
-    ]
-    const stream = [
-      ...parts.map((part, i) => ({
-        seq: i + 1,
-        sourceEventType: 'CHAT.MESSAGE.PART',
-        payload: { part },
-      })),
-      { seq: parts.length + 1, sourceEventType: 'RUN.CLOSED', payload: {} },
-    ]
-      .map((event) => `data: ${JSON.stringify(event)}\n\n`)
-      .join('')
-    const [history] = toHistoryMessages([
-      {
-        schema: 'theorem.chat.message.v1',
-        messageId: 'm',
-        tenantId: 't',
-        threadId: 'thread',
-        originBranchId: 'branch',
-        role: 'assistant',
-        createdAtMs: 0,
-        parts: [
-          ...new Map(parts.map((part) => [part.partId, part])).values(),
-        ].map((payload) => ({
-          type: payload.type,
-          partId: payload.partId,
-          payload,
+    const lake = draft('first', 'Lake')
+    const map = draft('new', 'Map', 1, 2)
+    const retry = draft('retry', 'Lake', 0, 2)
+    type Wire = { type: string; partId: string; [key: string]: unknown }
+    const check = async (parts: Wire[], expected: string[]) => {
+      const stream = [
+        ...parts.map((part, i) => ({
+          seq: i + 1,
+          sourceEventType: 'CHAT.MESSAGE.PART',
+          payload: { part },
         })),
-      },
-    ])
-    const projections: unknown[] = [history?.content]
-    runEvents.push(stream, stream)
-    for (const run of [
-      runTurn(`thread-${crypto.randomUUID()}`, options('Retry')),
-      tailRun('run-retry', new AbortController().signal),
-    ]) {
-      let last: ChatModelRunResult | undefined
-      for await (const step of run) if (step.content) last = step
-      projections.push(last?.content)
+        { seq: parts.length + 1, sourceEventType: 'RUN.CLOSED', payload: {} },
+      ]
+        .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+        .join('')
+      const [history] = toHistoryMessages([
+        {
+          schema: 'theorem.chat.message.v1',
+          messageId: 'm',
+          tenantId: 't',
+          threadId: 'thread',
+          originBranchId: 'branch',
+          role: 'assistant',
+          createdAtMs: 0,
+          parts: [
+            ...new Map(parts.map((part) => [part.partId, part])).values(),
+          ].map((payload) => ({
+            type: payload.type,
+            partId: payload.partId,
+            payload,
+          })),
+        },
+      ])
+      const projections: unknown[] = [history?.content]
+      runEvents.push(stream, stream)
+      for (const run of [
+        runTurn(`thread-${crypto.randomUUID()}`, options('Retry')),
+        tailRun('run-retry', new AbortController().signal),
+      ]) {
+        let last: ChatModelRunResult | undefined
+        for await (const step of run) if (step.content) last = step
+        projections.push(last?.content)
+      }
+      for (const reply of projections) {
+        const content = reply as ReadonlyArray<ContentPart>
+        const stale = recordStale(new Map(), content)
+        const states = progressParts(content).map(
+          ({ progress, index }) =>
+            progress.title +
+            ' ' +
+            progressState(content, progress, index, false, stale),
+        )
+        expect(states).toEqual(expected)
+      }
     }
-    const states = projections.map((reply) => {
-      const content = reply as ReadonlyArray<ContentPart>
-      const stale = recordStale(new Map(), content)
-      return progressParts(content).map(({ progress, index }) =>
-        progressState(content, progress, index, false, stale),
-      )
-    })
-    const expected: ProgressState[] = [
-      accepted ? 'settled' : 'refused',
-      'settled',
-    ]
-    expect(states).toEqual([expected, expected, expected])
+    await check([lake], ['Lake unsaved'])
+    await check(
+      [{ ...lake, streaming: true, status: 'incomplete' }],
+      ['Lake interrupted'],
+    )
+    const exact = (saved: boolean) => (saved ? 'Lake settled' : 'Lake refused')
+    for (const first of [false, true]) {
+      const start = [lake, ...patch('first', 'Lake', first)]
+      await check(start, [exact(first)])
+      for (const other of ['expression', 'search']) {
+        await check(
+          [
+            draft('first', 'Lake', 1),
+            other === 'search'
+              ? {
+                  type: 'tool_call',
+                  partId: 's',
+                  toolName: 'search',
+                  toolCallId: 's',
+                }
+              : { type: 'expression', partId: 'figure' },
+            { type: 'text', partId: 'comment', text: 'Checking' },
+            ...patch('first', 'Lake', first),
+          ],
+          [exact(first)],
+        )
+      }
+      for (const saved of [false, true]) {
+        const next = patch('retry', 'Lake', saved)
+        const outcomes = [exact(first), exact(saved)]
+        await check(
+          [...start, retry, ...next],
+          named ? outcomes : [first || saved ? 'Lake settled' : 'Lake unsaved'],
+        )
+        await check(
+          [...start, retry, map, ...next, ...patch('new', 'Map', true)],
+          [
+            ...(named
+              ? outcomes
+              : [first || saved ? 'Lake settled' : 'Lake unmatched']),
+            'Map settled',
+          ],
+        )
+        await check(
+          [
+            lake,
+            map,
+            ...patch('first', 'Lake', first),
+            ...patch('new', 'Map', saved),
+          ],
+          named
+            ? [exact(first), saved ? 'Map settled' : 'Map refused']
+            : [
+                first
+                  ? 'Lake settled'
+                  : saved
+                    ? 'Lake unmatched'
+                    : 'Lake unsaved',
+                saved ? 'Map settled' : first ? 'Map unmatched' : 'Map unsaved',
+              ],
+        )
+      }
+    }
   })
 }
 

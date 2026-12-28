@@ -10,7 +10,9 @@
 //
 // Engines send two shapes. The older one has no `status`, call id, line count,
 // colour, stack or preview, ends with `streaming: false`, and can reuse a
-// `partId` for a later call. Nothing here reads `stage`.
+// `partId` for a later call. New drafts name their calls. Legacy history can
+// collapse retries, so only a single finished draft and single unclaimed App
+// call can be paired. Otherwise report only what the revisions establish.
 import { useState } from 'react'
 import { readArtifact } from './artifact-model'
 import type { TheoremArtifact } from './artifact-model'
@@ -50,6 +52,7 @@ export type ToolProgress = {
  * - interrupted: it ended before it finished.
  * - unsaved: the source was sent, the reply ended, and no revision came of it.
  *   Nothing says why, so nothing says it was refused.
+ * - unmatched: no safe outcome or App name to show.
  * - unknown: the page lost the run before it ended; it may still save.
  *
  * The end of the run decides that a call is over: a part may say it is still
@@ -62,6 +65,7 @@ export type ProgressState =
   | 'refused'
   | 'interrupted'
   | 'unsaved'
+  | 'unmatched'
   | 'unknown'
 
 export const TOOL_PROGRESS_PART = 'theorem-tool_progress'
@@ -165,8 +169,6 @@ export type ContentPart = {
   name?: string
   data?: unknown
   toolCallId?: string
-  /** null means the provider position is uncertain. Never use draft order. */
-  progressPartId?: string | null
   /** The model's own id for a call, which is what a progress part names. */
   providerCallId?: string
   toolName?: string
@@ -242,71 +244,48 @@ export function useStaleCalls(
   return stale
 }
 
-/**
- * An explicit progress slot takes precedence. Named drafts claim their calls.
- * Otherwise answer finished drafts in order and reuse only a lone draft.
- */
-function directCalls(
-  content: ReadonlyArray<ContentPart>,
-  toolName: ToolProgress['toolName'],
-) {
-  // Use message positions: both provider ids and part ids can be reused.
-  const owners = new Map<number, { index: number; revisionOnly?: boolean }>()
-  const unfinished: number[] = []
-  const reserved = new Map<string, number[]>()
-  const slots: Array<{ index: number; partId: string; answered: boolean }> = []
-  let step = 0
-  for (const [at, part] of content.entries()) {
-    const draft = progressOf(part)
-    if (draft?.toolName === toolName) {
-      if (step && draft.step > step) {
-        slots.length = 0
-        unfinished.length = 0
-      }
-      step = Math.max(step, draft.step)
-      if (draft.callId) {
-        const queue = reserved.get(draft.callId) ?? []
-        queue.push(at)
-        reserved.set(draft.callId, queue)
-      } else if (!draft.streaming && draft.status !== 'incomplete') {
-        // Older history marks finished arguments with streaming: false alone.
-        slots.push({ index: at, partId: draft.partId, answered: false })
-      } else unfinished.push(at)
-    } else if (part.type === 'tool-call' && part.toolName === toolName) {
-      // A retry can arrive alongside a new draft. Its slot wins even if
-      // that draft has already answered. Never borrow a missing slot.
-      if (part.progressPartId !== undefined) {
-        const matching = slots.filter(
-          (slot) => slot.partId === part.progressPartId,
-        )
-        if (matching.length === 1) {
-          const slot = matching[0]!
-          slot.answered = true
-          owners.set(at, { index: slot.index })
-          continue
-        }
-      }
-      const id = callIdentity(part)
-      const queue = id && reserved.get(id)
-      if (queue) {
-        const owner = queue.shift()
-        if (owner !== undefined) owners.set(at, { index: owner })
-        continue
-      }
-      if (part.progressPartId !== undefined) continue
-      const next =
-        slots.find((slot) => !slot.answered) ??
-        (slots.length === 1 ? slots[0] : undefined)
-      if (next) {
-        next.answered = true
-        owners.set(at, { index: next.index })
-      } else if (!slots.length && unfinished.length === 1) {
-        // History can lose the final streaming update. A revision can still
-        // identify a lone draft, but a call result alone cannot settle it.
-        owners.set(at, { index: unfinished[0]!, revisionOnly: true })
-      }
-    }
+/** Match provider ids first, across the whole message. Never reconstruct
+ * batch positions from progress parts that may have been replaced in place. */
+function directCalls(content: ReadonlyArray<ContentPart>) {
+  const owners = new Map<number, number>()
+  const drafts = progressParts(content)
+  const unnamed = drafts.filter(
+    ({ progress: p }) => !p.callId && !p.streaming && p.status !== 'incomplete',
+  )
+  const unclaimed: number[] = []
+  const claimed = new Set<number>()
+  for (const [at, call] of content.entries()) {
+    if (
+      call.type !== 'tool-call' ||
+      (call.toolName !== 'write_app' && call.toolName !== 'patch_app')
+    )
+      continue
+    const id = callIdentity(call)
+    const named =
+      id &&
+      drafts.find(
+        ({ progress, index }) =>
+          index < at &&
+          progress.toolName === call.toolName &&
+          progress.callId === id &&
+          !claimed.has(index),
+      )
+    if (named) {
+      owners.set(at, named.index)
+      claimed.add(named.index)
+    } else unclaimed.push(at)
   }
+  const [draft] = unnamed
+  const [at] = unclaimed
+  if (
+    unnamed.length === 1 &&
+    unclaimed.length === 1 &&
+    draft &&
+    at !== undefined &&
+    draft.index < at &&
+    draft.progress.toolName === content[at]?.toolName
+  )
+    owners.set(at, draft.index)
   return owners
 }
 
@@ -316,13 +295,21 @@ function callOf(
   index: number,
   stale?: ReadonlySet<string>,
 ) {
-  let found: number | undefined
   for (const [at, owner] of owners) {
-    if (owner.index !== index || owner.revisionOnly) continue
     const id = content[at]?.toolCallId
-    if (!id || !stale?.has(id)) found = at
+    if (owner === index && (!id || !stale?.has(id))) return at
   }
-  return found
+  return undefined
+}
+
+// Older stored App parts may omit the kind. A known different artifact
+// (for example, a graph) is not evidence of an App save.
+function appRevision(part: ContentPart) {
+  if (part.type !== 'data' || part.name !== 'theorem-artifact') return
+  const artifact = readArtifact(part.data)
+  return artifact?.kind === 'app' || artifact?.kind === 'unknown'
+    ? artifact
+    : undefined
 }
 
 /** Whether the message holds a revision of the App in `documentId`. */
@@ -331,12 +318,7 @@ const named = (
   documentId: string | undefined,
 ) =>
   documentId !== undefined &&
-  content.some(
-    (part) =>
-      part.type === 'data' &&
-      part.name === 'theorem-artifact' &&
-      readArtifact(part.data)?.documentId === documentId,
-  )
+  content.some((part) => appRevision(part)?.documentId === documentId)
 
 /** A script or a message with missing calls can still identify a draft.
  * Never assign the same revision to several plausible drafts. */
@@ -385,13 +367,8 @@ function revised(
   let lastCall: number | undefined
   for (const [at, part] of content.entries()) {
     if (part.type === 'tool-call') lastCall = at
-    if (
-      at <= (own ?? index) ||
-      part.type !== 'data' ||
-      part.name !== 'theorem-artifact'
-    )
-      continue
-    const artifact = readArtifact(part.data)
+    if (at <= (own ?? index)) continue
+    const artifact = appRevision(part)
     if (
       !artifact ||
       (progress.documentId && progress.documentId !== artifact.documentId)
@@ -402,12 +379,28 @@ function revised(
       lastCall !== undefined &&
       (call?.toolName === 'write_app' || call?.toolName === 'patch_app')
     ) {
-      // The map contains only this tool's calls. All the revisions from
-      // one call have the same owner regardless of document or title.
-      const owner = owners.get(lastCall)
-      if (owner?.index === index && (owner.revisionOnly || lastCall === own))
-        return true
-      continue
+      if (lastCall === own) return true
+      if (owners.has(lastCall) || progress.callId || lastCall < index) continue
+      if (call.toolName !== progress.toolName) continue
+      if (progress.streaming) {
+        if (drafts.filter((d) => !d.progress.callId).length !== 1) continue
+        if (
+          drafts.length === 1 &&
+          content.filter(
+            (p) => p.type === 'tool-call' && p.toolName === progress.toolName,
+          ).length === 1
+        )
+          return true
+      }
+      // Unclaimed App calls cannot identify a draft by order or by a rename.
+      if (
+        !progress.documentId &&
+        (!progress.title ||
+          progress.title !== artifact.title ||
+          drafts.filter((d) => d.progress.title === progress.title).length !==
+            1)
+      )
+        continue
     }
     if (
       inferredOwner(
@@ -444,7 +437,8 @@ const saidSaved = (result: unknown): unknown =>
 
 const saved = (result: unknown) => saidSaved(result) === true
 
-const notSaved = (result: unknown) => saidSaved(result) === false
+export const appCallFailed = (call: { isError?: boolean; result?: unknown }) =>
+  call.isError === true || saidSaved(call.result) === false
 
 /**
  * `live` is whether the message's run is still going. `lost` is whether the
@@ -459,15 +453,21 @@ export function progressState(
   lost = false,
 ): ProgressState {
   const earlier = progress.callId ? undefined : stale.get(progress.partId)
-  const owners = directCalls(content, progress.toolName)
+  const owners = directCalls(content)
   const own = callOf(content, owners, index, earlier)
   const call = own === undefined ? undefined : content[own]
   // A patch that did not pass keeps the last good revision, and says so.
-  if (call?.isError || notSaved(call?.result)) return 'refused'
+  if (call && appCallFailed(call)) return 'refused'
   const produced = revised(content, progress, index, owners, own)
   // The run is over: an App that followed the call was saved, whatever the part
   // still says, since its last snapshot can be lost.
-  if (!live && produced && !reused(content, progress, earlier)) return 'settled'
+  if (
+    !live &&
+    produced &&
+    (progress.callId || progress.status !== 'incomplete') &&
+    !reused(content, progress, earlier)
+  )
+    return 'settled'
   if (progress.status === 'incomplete') return 'interrupted'
   // A revision already in the message when this part was still being written
   // belongs to an earlier call.
@@ -480,6 +480,13 @@ export function progressState(
   if (saved(call?.result) && named(content, progress.documentId))
     return 'settled'
   if (lost) return 'unknown'
+  if (
+    !progress.callId &&
+    !call &&
+    !progress.streaming &&
+    content.some(appRevision)
+  )
+    return 'unmatched'
   if (call?.result !== undefined) return 'unsaved'
   return progress.streaming ? 'interrupted' : 'unsaved'
 }
@@ -514,7 +521,7 @@ function retriedFrom(
     return parts.find(
       (later) => later.index > index && later.progress.step > progress.step,
     )?.index
-  const ran = callOf(content, directCalls(content, progress.toolName), index)
+  const ran = callOf(content, directCalls(content), index)
   if (ran === undefined) return undefined
   return parts.find((later) => later.index > ran)?.index
 }
@@ -532,8 +539,7 @@ export function superseded(
   const from = retriedFrom(content, progress, index)
   if (from === undefined) return false
   return content.slice(from + 1).some((part) => {
-    if (part.type !== 'data' || part.name !== 'theorem-artifact') return false
-    const artifact = readArtifact(part.data)
+    const artifact = appRevision(part)
     if (!artifact) return false
     if (progress.documentId) return artifact.documentId === progress.documentId
     return (

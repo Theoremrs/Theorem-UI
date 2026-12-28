@@ -3,7 +3,8 @@
 import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { describeRunFailure } from './client'
-import { noteProviderCall, ProviderCalls, withProviderCalls } from './provider-calls'
+import { noteProviderCall, withProviderCalls } from './provider-calls'
+import type { ProviderCalls } from './provider-calls'
 
 export function hasTheoremError(content: ThreadMessageLike['content'], message?: string): boolean {
   return Array.isArray(content) && content.some((part) => {
@@ -38,20 +39,12 @@ export function toHistoryMessages(
   ...args: Parameters<typeof toAssistantMessages>
 ): ReturnType<typeof toAssistantMessages> {
   const sent = sentReferences(args[0])
-  const byMessage = new Map<string, ProviderCalls>()
-  for (const message of args[0]) {
-    const calls = new ProviderCalls()
-    calls.stored = true
-    for (const { type, partId, payload } of message.parts) {
-      if (payload && typeof payload === 'object')
-        noteProviderCall(calls, { ...payload, type, partId })
-    }
-    byMessage.set(message.messageId, calls)
-  }
+  const calls: ProviderCalls = new Map()
+  for (const message of args[0])
+    for (const part of message.parts) noteProviderCall(calls, part.payload)
   return toAssistantMessages(...args).map((projected) => {
-    const calls = projected.id && byMessage.get(projected.id)
     const message =
-      calls && calls.size && projected.role === 'assistant' && Array.isArray(projected.content)
+      calls.size && projected.role === 'assistant' && Array.isArray(projected.content)
         ? { ...projected, content: withProviderCalls(projected.content, calls) }
         : projected
     const references = message.role === 'user' && message.id ? sent.get(message.id) : undefined

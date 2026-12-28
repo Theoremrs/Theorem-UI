@@ -7,6 +7,7 @@ import type { ThreadMessageLike } from '@assistant-ui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
 import { act, useState } from 'react'
+import { toHistoryMessages } from '@/lib/theorem/message-history'
 import type { Theorem } from '@/lib/theorem/client'
 import { useFollow } from '@/components/ide/follow'
 import { WorkspaceSurface } from '@/components/shell/workspace-surface'
@@ -85,7 +86,8 @@ function messagesOf({
   running = true,
   lost = false,
 }: Reply) {
-  const projected = toAssistantMessages([
+  const project = running ? toAssistantMessages : toHistoryMessages
+  const projected = project([
     {
       schema: 'theorem.chat.message.v1',
       messageId: id,
@@ -672,6 +674,7 @@ test('a later call under a finished partId drafts again and is not refused for t
           olderCall('c2'),
           olderResult('c2', 'failed'),
         ],
+        running: false,
       }}
     />,
   )
@@ -1087,3 +1090,65 @@ test('a see-through background is not used to cover the page', async () => {
     })?.backgroundColor,
   ).toBe('rgb(1, 2, 3)')
 })
+
+for (const running of [true, false]) {
+  for (const toolName of ['write_app', 'patch_app']) {
+    test(`Details shows failed and completed ${toolName} calls (live=${running})`, async () => {
+      const parts = [
+        older({ ...received, toolName }),
+        olderCall('first'),
+        olderResult('first', toolName === 'write_app' ? 'failed' : 'complete'),
+        olderCall('second'),
+        olderResult('second', 'complete'),
+      ].map((part, i) => ({
+        ...part,
+        payload: {
+          ...(part.payload as object),
+          toolName,
+          ...(i === 2 && toolName === 'patch_app'
+            ? { safeOutput: { saved: false } }
+            : {}),
+        },
+      }))
+      await render(
+        <App
+          reply={{
+            parts: [
+              ...parts,
+              {
+                partId: 'other',
+                type: 'artifact',
+                payload: {
+                  type: 'artifact',
+                  artifactId: 'other',
+                  artifactKind: 'app',
+                  payload: { title: 'Another App', documentId: 'other' },
+                },
+              },
+            ],
+            running,
+          }}
+          thread
+        />,
+      )
+      await click(
+        await waitFor(() =>
+          document.querySelector<HTMLElement>(
+            '[data-slot=activity] [aria-expanded]',
+          ),
+        ),
+      )
+      const label = toolName === 'write_app' ? 'Write app' : 'Patch app'
+      const failed = await waitFor(() =>
+        buttonNamed(document.body, 'Failed tool: ' + label),
+      )
+      expect(buttonNamed(document.body, 'Used tool: ' + label)).toBeTruthy()
+      failed.focus()
+      expect(document.activeElement).toBe(failed)
+      expect(failed.tabIndex).toBe(0)
+      expect(outcomes()).toEqual([])
+      if (!running)
+        expect(document.body.textContent).not.toContain('Dune field')
+    })
+  }
+}
