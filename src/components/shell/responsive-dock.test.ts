@@ -1,6 +1,7 @@
 // Real Dockview engine: resizing must move existing groups, never recreate drafts.
 import { afterEach, expect, test } from 'bun:test'
 import { DockviewComponent } from 'dockview-core'
+import type { WorkspaceAttentionMode } from '@/lib/theorem/xanadu-dock'
 import { adaptDock } from './responsive-dock'
 import { waitFor } from '../../../test/workspace'
 
@@ -215,4 +216,50 @@ test('saves while stacked keep each column in place, with closures and additions
   const links = reloaded.api.getPanel('links')!
   expect(links.api.location.type).toBe('grid')
   expect(links.group === reloaded.api.getPanel('thread')!.group).toBe(false)
+})
+
+test('instrument_led attention mode relaxes the conversation reading floor from 35rem to 20rem so the instrument can occupy ~72% width (Spec §3.3)', async () => {
+  document.documentElement.style.fontSize = '16px'
+  const host = document.createElement('div')
+  document.body.append(host)
+  const component = new DockviewComponent(host, {
+    createComponent: () => ({
+      element: document.createElement('div'),
+      init: () => undefined,
+    }),
+  })
+  component.layout(1200, 800)
+  const api = component.api
+  const thread = api.addPanel({
+    id: 'thread',
+    component: 'thread',
+    renderer: 'always',
+  })
+  const instrument = api.addPanel({
+    id: 'artifact:thermal',
+    component: 'artifact',
+    initialWidth: 600,
+    minimumWidth: 400,
+    position: { referencePanel: 'thread', direction: 'right' },
+  })
+  let mode: WorkspaceAttentionMode = 'balanced'
+  const adapter = adaptDock(api, host, { getAttentionMode: () => mode })
+  cleanups.push(
+    () => component.dispose(),
+    () => adapter.dispose(),
+  )
+
+  // Balanced keeps the 35rem (560px) floor.
+  await waitFor(() => thread.group.minimumWidth === 560)
+
+  // Switching to instrument_led relaxes the floor to 20rem (320px), allowing 72% instrument width (864px).
+  mode = 'instrument_led'
+  adapter.refresh()
+  expect(thread.group.minimumWidth).toBe(320)
+  instrument.group.api.setSize({ width: Math.round(1200 * 0.72) })
+  api.layout(1200, 800, true)
+  await frame()
+  expect(instrument.group === thread.group).toBe(false)
+  expect(instrument.group.api.width).toBeGreaterThanOrEqual(840)
+  expect(thread.api.width).toBeGreaterThanOrEqual(320)
 })

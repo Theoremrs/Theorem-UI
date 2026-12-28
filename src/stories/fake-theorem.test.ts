@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { bootstrap } from '@/lib/theorem/client'
 import { installFakeTheorem } from './fake-theorem'
 
 const platform = window.fetch
@@ -77,4 +78,24 @@ test('a second install answers over the platform, not over the first fake', asyn
   expect(calls).toEqual(['platform'])
   second()
   expect(window.fetch).toBe(before)
+})
+
+test('the next fake answers its own session bootstrap, not the one before it', async () => {
+  const page = (
+    window as unknown as { happyDOM: { setURL: (url: string) => void } }
+  ).happyDOM
+  page.setURL('http://localhost:3000/stories/a')
+  const session = (csrfToken: string) => ({
+    'GET /api/chat/v1/bootstrap': () => ({ csrfToken }),
+  })
+  try {
+    const first = installFakeTheorem(session('first'))
+    expect((await bootstrap()).csrfToken).toBe('first')
+    first()
+    const second = installFakeTheorem(session('second'))
+    expect((await bootstrap()).csrfToken).toBe('second')
+    second()
+  } finally {
+    page.setURL('about:blank')
+  }
 })

@@ -37,6 +37,7 @@ export class Collection {
     readonly name: string,
     private readonly rpc: Rpc,
     initial: Record<string, unknown>,
+    private readonly onMutate?: () => void,
   ) {
     this.value = initial
   }
@@ -50,6 +51,7 @@ export class Collection {
   toJSON = () => this.value
 
   set = async (key: string, value: unknown): Promise<void> => {
+    this.onMutate?.()
     this.replace({ ...this.value, [key]: value })
     await call<PageMethods, 'state.set'>(this.rpc, 'state.set', {
       name: this.name,
@@ -59,6 +61,7 @@ export class Collection {
   }
 
   delete = async (key: string): Promise<void> => {
+    this.onMutate?.()
     const { [key]: _removed, ...rest } = this.value
     this.replace(rest)
     await call<PageMethods, 'state.delete'>(this.rpc, 'state.delete', {
@@ -94,6 +97,7 @@ export class CellContext {
   constructor(
     readonly rpc: Rpc,
     readonly display: Display,
+    private readonly onStateMutate?: () => void,
   ) {}
 
   state = (name: string): Promise<Collection> => {
@@ -101,7 +105,7 @@ export class CellContext {
     if (!collection) {
       collection = call<PageMethods, 'state.open'>(this.rpc, 'state.open', {
         name,
-      }).then((initial) => new Collection(name, this.rpc, initial))
+      }).then((initial) => new Collection(name, this.rpc, initial, this.onStateMutate))
       this.collections.set(name, collection)
     }
     return collection
