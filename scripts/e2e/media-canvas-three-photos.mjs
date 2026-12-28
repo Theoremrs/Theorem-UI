@@ -227,19 +227,32 @@ async function renameNode(page, nodeLocator, newName) {
 }
 
 /**
- * The canvas as another window of the same browser sees it, at a given size, and optionally
- * after pressing Fit view. A new page, so the one under test keeps its view and its zoom.
+ * The canvas as another window of the same browser sees it, at a given size, after Fit view,
+ * zooming far out, or Focus block (the sidebar's reveal of the block that needs you). A new
+ * page, so the one under test keeps its view and its zoom.
  */
-async function shotOpenedAt(page, name, viewport, { fit = false } = {}) {
+async function shotOpenedAt(page, name, viewport, { fit = false, far = false, focus = false } = {}) {
   const other = await page.context().newPage()
   try {
     await other.setViewportSize(viewport)
     await other.goto(page.url(), { waitUntil: 'domcontentloaded' })
     await other.locator('[data-slot="patch-node"]').first().waitFor({ timeout: 60_000 })
     await settle(other, 1500)
-    if (fit) {
+    if (fit || far) {
       await other.getByRole('button', { name: /fit view/i }).first().click()
       await settle(other, 1000)
+    }
+    if (far) {
+      const probe = other.locator('[data-slot="patch-node"]').first()
+      for (let clicks = 0; clicks < 14 && (await probe.getAttribute('data-zoom-tier')) !== 'distant'; clicks += 1) {
+        await other.getByRole('button', { name: /Zoom Out/i }).first().click()
+        await settle(other, 150)
+      }
+      await settle(other, 600)
+    }
+    if (focus) {
+      await other.getByRole('button', { name: /Focus block/i }).first().click()
+      await settle(other, 1200)
     }
     await shot(other, name)
   } finally {
@@ -247,16 +260,18 @@ async function shotOpenedAt(page, name, viewport, { fit = false } = {}) {
   }
 }
 
-/** One screenshot of this page, and the same canvas at a phone's size. */
+const SMALL_WINDOW = { width: 1024, height: 640 }
+
+/** One screenshot of this page, and the same canvas zoomed far out in a smaller window. */
 async function shotAtTwoSizes(page, name) {
   await shot(page, name)
-  await shotOpenedAt(page, `${name}-390`, { width: 390, height: 844 })
+  await shotOpenedAt(page, `${name}-small`, SMALL_WINDOW, { far: true })
 }
 
-/** Fit view pressed at the desktop and the phone size: how blocks sit above the message box. */
-async function shotFitView(page, name) {
-  await shotOpenedAt(page, name, { width: 1440, height: 900 }, { fit: true })
-  await shotOpenedAt(page, `${name}-390`, { width: 390, height: 844 }, { fit: true })
+/** Focus block pressed in a desktop and a short window: where a tall block stands over the message box. */
+async function shotFocusBlock(page, name) {
+  await shotOpenedAt(page, name, { width: 1440, height: 900 }, { focus: true })
+  await shotOpenedAt(page, `${name}-small`, SMALL_WINDOW, { focus: true })
 }
 
 /** How many programs the "Saved graphs" list holds: the same read the sidebar makes. */
@@ -1887,7 +1902,7 @@ try {
   const partialHasDismiss = await partialCard.getByRole('button', { name: 'Dismiss' }).isVisible()
   const partialMarkedDone = await editFlow.locator('.td-text [data-mark="done"]').count()
   await shotAtTwoSizes(page, '14h-partial-batch-card')
-  await shotFitView(page, '14h-fit-view')
+  await shotFocusBlock(page, '14h-focus-block')
   await partialCard.getByRole('button', { name: 'Keep the 2 pictures' }).click()
   await page.waitForFunction(
     (before) => document.querySelectorAll('[data-slot="patch-node"][data-face="input"]').length === before + 1,
