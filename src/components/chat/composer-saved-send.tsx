@@ -1,14 +1,6 @@
 import { useAuiState } from '@assistant-ui/react'
 import { Button } from '@/components/ui/button'
-import { useSyncExternalStore } from 'react'
-import {
-  matchesCurrentSession,
-  pendingSendBody,
-  pendingSendKey,
-  pendingSendOwner,
-  pendingSendText,
-  subscribeSessionOwner,
-} from '@/lib/theorem/client'
+import { pendingSendBody } from '@/lib/theorem/client'
 import {
   PERMISSION_MODE_INFO,
   WEB_MODE_INFO,
@@ -16,7 +8,6 @@ import {
 } from '@/lib/theorem/access'
 import { originLabelParts } from '@/lib/theorem/message-origin'
 import {
-  dismissBlockedSend,
   dismissRefusedOriginSend,
   useRefusedOriginSend,
   useRetryRefusedOriginSend,
@@ -46,46 +37,6 @@ function RetryAccess({ body }: { body?: string }) {
   ) : null
 }
 
-const cannotRetry =
-  'This message cannot be sent again from here. Copy it before dismissing.'
-
-function BlockedSend({ threadId }: { threadId: string }) {
-  const verified = useSyncExternalStore(
-    subscribeSessionOwner,
-    () => {
-      const owner = pendingSendOwner(threadId)
-      return !!owner && matchesCurrentSession(owner)
-    },
-    () => false,
-  )
-  const key = pendingSendKey(threadId)
-  if (!verified || !key)
-    return (
-      <span role="status">
-        Sign in as the sender to review this saved message.
-      </span>
-    )
-  return (
-    <section data-slot="blocked-send">
-      <span role="status">
-        Check the conversation first. It may already have been sent.{' '}
-        {cannotRetry}
-      </span>
-      <div className="max-h-36 overflow-y-auto whitespace-pre-wrap break-words">
-        {pendingSendText(threadId)}
-      </div>
-      <Button
-        type="button"
-        variant="ghost"
-        size="xs"
-        onClick={() => dismissBlockedSend(threadId, key)}
-      >
-        Dismiss
-      </Button>
-    </section>
-  )
-}
-
 /** Shows an interrupted admission or a refused App/card send without pushing originated words into the composer. */
 export function ComposerSavedSend() {
   const recovery = useSavedSendStatus()
@@ -99,9 +50,7 @@ export function ComposerSavedSend() {
       <span role="status">
         {refusedOrigin.checkHistory
           ? 'This message may already have been sent. Check the conversation when the reply finishes.'
-          : refusedOrigin.outgoing
-            ? 'This message is waiting for the reply to finish. Retry it afterwards.'
-            : cannotRetry}
+          : 'This message is waiting for the reply to finish. Retry it afterwards.'}
       </span>
     )
   if ((!recovery && !refusedOrigin) || running) return null
@@ -112,10 +61,7 @@ export function ComposerSavedSend() {
     : undefined
   return (
     <div className="flex flex-col gap-2 px-2 pb-2 text-xs">
-      {recovery === 'blocked' && threadId && (
-        <BlockedSend threadId={threadId} />
-      )}
-      {recovery && recovery !== 'blocked' && (
+      {recovery && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span role="status">
             {saved
@@ -187,10 +133,8 @@ export function ComposerSavedSend() {
               ) : null}
             </>
           )}
-          {refusedOrigin.outgoing ? (
+          {refusedOrigin.outgoing && (
             <RetryAccess body={refusedOrigin.retryBody} />
-          ) : (
-            <span role="status">{cannotRetry}</span>
           )}
           {refusedOrigin.outgoing && recovery && (
             <span role="status">

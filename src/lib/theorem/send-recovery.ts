@@ -1,9 +1,8 @@
 import { TheoremError } from '@theoremharness/sdk'
-import { outgoingOrigin } from './message-origin'
 
 const PREFIX = 'theorem.pending-send:'
 const REFUSED_PREFIX = 'theorem.refused-send:'
-const REFUSED_ORIGIN_PREFIX = 'theorem.refused-origin:'
+const REFUSED_ORIGIN_PREFIX = 'theorem.refused-origin-v1:'
 /** The model a turn names cannot run, so replaying that turn fails the same way. */
 const MODEL_SETUP_FAILURES = new Set([
   'chat_model_credential_missing',
@@ -44,7 +43,7 @@ export type SendOwner = { tenantId: string; principalId: string }
 
 /** A refused App or card send retained in session storage for its account and thread. */
 export interface StoredRefusedOriginSend extends RefusedOriginItem {
-  readonly owner?: SendOwner
+  readonly owner: SendOwner
   readonly waiting?: ReadonlyArray<RefusedOriginItem>
 }
 export const REFUSED_LIMIT = 8
@@ -52,36 +51,15 @@ const REFUSED_BYTES = 1024 * 1024
 
 interface RefusedOriginItem {
   readonly checkHistory?: boolean
-  readonly retryBody?: string
+  readonly retryBody: string
   readonly retryRevision?: string
-  readonly retryKey?: string
+  readonly retryKey: string
   readonly text: string
   readonly reason: string
   readonly origin: unknown
-  readonly agent?: string
-  readonly contextReferences?: ReadonlyArray<unknown>
 }
 // Only a retry still in preparation is known never to have reached the server.
 export class DismissedRetry extends Error {}
-
-// Reuse the exact request or leave it for the person to copy and dismiss.
-// A confirmed App or card message never authorizes elevated access on retry.
-export function canReplaySend(body: string | undefined, origin?: unknown) {
-  if (!body) return false
-  try {
-    const request: unknown = JSON.parse(body)
-    if (!isRecord(request)) return false
-    if (!outgoingOrigin(origin) && !outgoingOrigin(request.origin)) return true
-    if (request.regime === 'acp') return true
-    return (
-      (request.permissionMode === 'ask' || request.permissionMode === 'auto') &&
-      (request.webMode === 'off' || request.webMode === 'auto') &&
-      request.webResearch !== true
-    )
-  } catch {
-    return false
-  }
-}
 
 type PendingSend = {
   retryPhase?: 'preparing' | 'submitted'
@@ -89,7 +67,6 @@ type PendingSend = {
   body: string
   key: string
   revision: string
-  text?: string
   originalBody?: string
   owner?: SendOwner
 }
@@ -239,11 +216,10 @@ export class RefusedSend extends TheoremError {
     readonly text: string,
     statusCode: number,
     body: unknown,
+    readonly retryBody: string,
     readonly agent?: string,
     readonly origin?: unknown,
-    readonly contextReferences?: ReadonlyArray<unknown>,
     readonly owner?: SendOwner,
-    readonly retryBody?: string,
   ) {
     super({ statusCode, body })
   }
@@ -326,33 +302,29 @@ export function createSendRecovery(
   const parseItem = (parsed: unknown): RefusedOriginItem | undefined => {
     if (
       !isRecord(parsed) ||
+      typeof parsed.retryKey !== 'string' ||
+      !parsed.retryKey ||
+      typeof parsed.retryBody !== 'string' ||
+      !isRecord(JSON.parse(parsed.retryBody)) ||
       typeof parsed.text !== 'string' ||
       typeof parsed.reason !== 'string'
     )
       return undefined
     return {
       ...(parsed.checkHistory === true ? { checkHistory: true } : {}),
-      ...(typeof parsed.retryBody === 'string'
-        ? { retryBody: parsed.retryBody }
-        : {}),
+      retryKey: parsed.retryKey,
+      retryBody: parsed.retryBody,
       ...(typeof parsed.retryRevision === 'string'
         ? { retryRevision: parsed.retryRevision }
-        : {}),
-      ...(typeof parsed.retryKey === 'string'
-        ? { retryKey: parsed.retryKey }
         : {}),
       text: parsed.text,
       reason: parsed.reason,
       origin: parsed.origin,
-      ...(typeof parsed.agent === 'string' ? { agent: parsed.agent } : {}),
-      ...(Array.isArray(parsed.contextReferences)
-        ? { contextReferences: parsed.contextReferences }
-        : {}),
     }
   }
   const parseRefusedOrigin = (
     raw: string,
-  ): (StoredRefusedOriginSend & { owner: SendOwner }) | undefined => {
+  ): StoredRefusedOriginSend | undefined => {
     try {
       const parsed = JSON.parse(raw) as unknown
       if (!isRecord(parsed)) return undefined
@@ -460,8 +432,6 @@ export function createSendRecovery(
         'A previous message is awaiting recovery. Reload this conversation to resume it.',
       )
     }
-    if (existing && !canReplaySend(existing.body))
-      throw new Error('This saved message cannot be sent again from here.')
     // Persist before transport. A lost answer still needs the exact key,
     // even when the person has since dismissed the refusal card.
     if (existing?.retryPhase === 'preparing') existing.retryPhase = 'submitted'
@@ -516,8 +486,6 @@ export function createSendRecovery(
     ) {
       const pending = read(threadId)
       if (!pending) return undefined
-      if (!canReplaySend(pending.body))
-        throw new Error('This saved message cannot be sent again from here.')
       if (text !== undefined && JSON.parse(pending.body).text !== text) {
         throw new Error(
           'Your previous message is awaiting recovery. Reload this conversation to resume it before sending another message.',
@@ -549,22 +517,19 @@ export function createSendRecovery(
             text: refused,
             agent,
             origin: refusedOrigin,
-            contextReferences,
           } = JSON.parse(pending.body) as {
             text: string
             agent?: string
             origin?: unknown
-            contextReferences?: ReadonlyArray<unknown>
           }
           throw new RefusedSend(
             refused,
             response.status,
             body,
+            pending.body,
             agent,
             refusedOrigin,
-            Array.isArray(contextReferences) ? contextReferences : undefined,
             pending.owner,
-            pending.body,
           )
         }
         throw new TheoremError({ statusCode: response.status, body })
@@ -597,7 +562,6 @@ export function createSendRecovery(
         return false
       // Only an unsent retry can be cancelled. Otherwise retain the exact
       // request for recovery and remember that its card was dismissed.
-      if (!canReplaySend(pending.body)) return false
       if (pending.retryPhase !== 'preparing') {
         storage.setItem(
           slot(threadId),
@@ -605,18 +569,6 @@ export function createSendRecovery(
         )
         return false
       }
-      storage.removeItem(slot(threadId))
-      return true
-    },
-    discardBlocked(threadId: string, key: string, owner: SendOwner) {
-      const pending = read(threadId)
-      if (
-        pending?.key !== key ||
-        pending.owner?.tenantId !== owner.tenantId ||
-        pending.owner.principalId !== owner.principalId ||
-        canReplaySend(pending.body)
-      )
-        return false
       storage.removeItem(slot(threadId))
       return true
     },
@@ -629,7 +581,6 @@ export function createSendRecovery(
     pendingResponseStyle(threadId: string) {
       const pending = read(threadId)
       if (!pending) return
-      if (!pending.body) return
       const { responseStyle } = JSON.parse(pending.body) as {
         responseStyle?: unknown
       }
@@ -639,8 +590,6 @@ export function createSendRecovery(
     pendingText(threadId: string) {
       const pending = read(threadId)
       if (!pending) return
-      if (!pending.body)
-        return typeof pending.text === 'string' ? pending.text : undefined
       try {
         const text = (JSON.parse(pending.body) as { text?: unknown }).text
         return typeof text === 'string' ? text : undefined
@@ -664,8 +613,7 @@ export function createSendRecovery(
     pendingOrigin(threadId: string) {
       const pending = read(threadId)
       return (
-        pending?.body &&
-        (JSON.parse(pending.body) as { origin?: unknown }).origin
+        pending && (JSON.parse(pending.body) as { origin?: unknown }).origin
       )
     },
     // Use the existing journal and replay path, including its owner checks.
@@ -678,7 +626,7 @@ export function createSendRecovery(
     },
     /** Keeps a refused originated send in session storage for its thread and account. */
     holdRefusedOrigin(threadId: string, record: StoredRefusedOriginSend) {
-      if (!record.owner?.tenantId || !record.owner.principalId) return false
+      if (!record.owner.tenantId || !record.owner.principalId) return false
       const raw = JSON.stringify(record)
       if (
         (record.waiting?.length ?? 0) >= REFUSED_LIMIT ||

@@ -518,7 +518,11 @@ test('a refused replay preserves the saved request’s origin, contextReferences
   expect(refused.text).toBe('App prompt')
   expect(refused.origin).toEqual(origin)
   expect(refused.agent).toBe('agent-1')
-  expect(refused.contextReferences).toEqual(contextReferences)
+  expect(JSON.parse(refused.retryBody)).toMatchObject({
+    agent: 'agent-1',
+    contextReferences,
+    origin,
+  })
   expect(refused.owner).toEqual({ tenantId: 't1', principalId: 'alice' })
 
   // Persisting and reading back across a reload requires matching account and thread.
@@ -526,9 +530,9 @@ test('a refused replay preserves the saved request’s origin, contextReferences
     text: refused.text,
     reason: 'Conflict',
     origin: refused.origin,
-    agent: refused.agent,
-    contextReferences: refused.contextReferences,
-    owner: refused.owner,
+    retryKey: 'key-origin-1',
+    retryBody: refused.retryBody,
+    owner: refused.owner!,
   })
   const reloaded = createSendRecovery(
     storage,
@@ -547,8 +551,8 @@ test('a refused replay preserves the saved request’s origin, contextReferences
     text: 'App prompt',
     reason: 'Conflict',
     origin,
-    agent: 'agent-1',
-    contextReferences,
+    retryKey: 'key-origin-1',
+    retryBody: refused.retryBody,
     owner: { tenantId: 't1', principalId: 'alice' },
   })
   reloaded.clearRefusedOrigin('thread-1')
@@ -972,51 +976,83 @@ test('refused origin storage never throws, skips ownerless writes, removes unrea
   const ownerA = { tenantId: 't1', principalId: 'alice' }
   const ownerB = { tenantId: 't1', principalId: 'bob' }
 
-  // Nothing is written without an owner.
-  recovery.holdRefusedOrigin('thread-ownerless', {
-    text: 'Do not store',
-    reason: 'Refused',
-    origin: { kind: 'app', name: 'App' },
-  })
+  const valid = {
+    owner: ownerA,
+    text: 'Message',
+    reason: 'Conflict',
+    origin: { kind: 'app', name: 'Budget' },
+    retryKey: 'key',
+    retryBody: '{}',
+  }
+  storage.setItem('theorem.refused-origin:old', JSON.stringify(valid))
+  expect(recovery.readRefusedOrigin('old', ownerA)).toBeUndefined()
+  storage.removeItem('theorem.refused-origin:old')
+  for (const invalid of [
+    { retryKey: '' },
+    { retryBody: undefined },
+    { retryBody: '{' },
+  ]) {
+    storage.setItem(
+      'theorem.refused-origin-v1:bad',
+      JSON.stringify({ ...valid, ...invalid }),
+    )
+    expect(recovery.readRefusedOrigin('bad', ownerA)).toBeUndefined()
+  }
+
+  const identity = { retryKey: 'one', retryBody: '{}' }
+  expect(
+    recovery.holdRefusedOrigin('thread-ownerless', {
+      ...identity,
+      owner: { tenantId: '', principalId: '' },
+      text: 'Do not store',
+      reason: 'Refused',
+      origin: { kind: 'app', name: 'App' },
+    }),
+  ).toBe(false)
   expect(storage.values.size).toBe(0)
 
   // Valid records for two owners plus an unreadable record and an unrelated key.
   recovery.holdRefusedOrigin('t-a', {
+    ...identity,
     text: 'Alice ask',
     reason: 'Conflict',
     origin: { kind: 'app', name: 'Budget' },
     owner: ownerA,
   })
   recovery.holdRefusedOrigin('t-b', {
+    ...identity,
     text: 'Bob ask',
     reason: 'Conflict',
     origin: { kind: 'card', name: 'Ops' },
     owner: ownerB,
   })
-  storage.setItem('theorem.refused-origin:t-corrupt', '{not-json')
-  storage.setItem('theorem.refused-origin:t-no-owner', JSON.stringify({
-    text: 'No owner',
-    reason: 'Conflict',
-    origin: { kind: 'app', name: 'X' },
-  }))
+  storage.setItem('theorem.refused-origin-v1:t-corrupt', '{not-json')
+  storage.setItem(
+    'theorem.refused-origin-v1:t-no-owner',
+    JSON.stringify({
+      text: 'No owner',
+      reason: 'Conflict',
+      origin: { kind: 'app', name: 'X' },
+    }),
+  )
   storage.setItem('unrelated.key', 'keep-me')
 
   // Reading an unreadable record removes it.
   expect(recovery.readRefusedOrigin('t-corrupt', ownerA)).toBeUndefined()
-  expect(storage.getItem('theorem.refused-origin:t-corrupt')).toBeNull()
+  expect(storage.getItem('theorem.refused-origin-v1:t-corrupt')).toBeNull()
 
   // Sweeping for ownerA removes ownerB and ownerless/unreadable records, keeping ownerA and unrelated keys.
-  storage.setItem('theorem.refused-origin:t-corrupt-2', 'bad')
+  storage.setItem('theorem.refused-origin-v1:t-corrupt-2', 'bad')
   recovery.sweepRefusedOrigins(ownerA)
   expect(recovery.readRefusedOrigin('t-a', ownerA)?.text).toBe('Alice ask')
-  expect(storage.getItem('theorem.refused-origin:t-b')).toBeNull()
-  expect(storage.getItem('theorem.refused-origin:t-no-owner')).toBeNull()
-  expect(storage.getItem('theorem.refused-origin:t-corrupt-2')).toBeNull()
+  expect(storage.getItem('theorem.refused-origin-v1:t-b')).toBeNull()
+  expect(storage.getItem('theorem.refused-origin-v1:t-no-owner')).toBeNull()
+  expect(storage.getItem('theorem.refused-origin-v1:t-corrupt-2')).toBeNull()
   expect(storage.getItem('unrelated.key')).toBe('keep-me')
 
   // Sweeping with null removes all refused-origin records but leaves unrelated keys.
   recovery.sweepRefusedOrigins(null)
-  expect(storage.getItem('theorem.refused-origin:t-a')).toBeNull()
+  expect(storage.getItem('theorem.refused-origin-v1:t-a')).toBeNull()
   expect(storage.getItem('unrelated.key')).toBe('keep-me')
 
   // A throwing storage (QuotaExceededError / SecurityError) never throws.
@@ -1040,6 +1076,7 @@ test('refused origin storage never throws, skips ownerless writes, removes unrea
   const safe = createSendRecovery(broken, noopTransport)
   expect(() =>
     safe.holdRefusedOrigin('t-a', {
+      ...identity,
       text: 'Hello',
       reason: 'Refused',
       origin: { kind: 'app', name: 'App' },
@@ -1057,6 +1094,8 @@ test('refusal storage bounds both queue length and UTF-8 size without overwritin
   const recovery = createSendRecovery(storage, fetch)
   const owner = { tenantId: 't', principalId: 'p' }
   const first = {
+    retryKey: 'key',
+    retryBody: '{}',
     text: 'First',
     reason: 'Failed',
     origin: { kind: 'app', name: 'Budget' },

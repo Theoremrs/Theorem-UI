@@ -206,7 +206,7 @@ test.each(['chat_store_unavailable', 'store_unavailable'] as const)(
 test('a hidden refusal retries the marker after a pending send releases storage', async () => {
   const id = crypto.randomUUID()
   const pending = 'theorem.pending-send:' + id
-  const slot = 'theorem.refused-origin:' + id
+  const slot = 'theorem.refused-origin-v1:' + id
   const key = 'theorem.session-sign-out'
   const marker = crypto.randomUUID()
   const owner = { tenantId: 't', principalId: 'alice' }
@@ -252,6 +252,7 @@ test('a hidden refusal retries the marker after a pending send releases storage'
     const record = {
       owner,
       retryKey: id,
+      retryBody: JSON.stringify({ text: 'New refusal' }),
       origin: { kind: 'app', name: 'Budget' },
       text: 'New refusal',
       reason: 'Refused',

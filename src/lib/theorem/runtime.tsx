@@ -60,7 +60,6 @@ import { documentThreadIds } from '@/lib/documents/ask-store'
 import { settleKitExpression, useKitClock, useKitSource } from '@/lib/kit/store'
 import {
   clearRefusedOriginSend,
-  currentSessionOwner,
   retireRefusedOrigin,
   stageRefusedRetry,
   pendingOrigin,
@@ -77,8 +76,6 @@ import {
   mutate,
   mutateThread,
   pendingSendKey,
-  pendingSendBody,
-  discardBlockedSend,
   pendingSendHasOwner,
   pendingSendOwner,
   pendingSendResponseStyle,
@@ -99,7 +96,6 @@ import {
 import type { DisplayOrigin, MessageOrigin } from './message-origin'
 import { chatAttachments, turnUploads } from './chat-attachments'
 import {
-  canReplaySend,
   DismissedRetry,
   isModelSetupFailure,
   RefusedSend,
@@ -979,7 +975,6 @@ async function durableHistory(threadId: string, signal?: AbortSignal) {
 type SavedSendState =
   | 'checking'
   | 'saved'
-  | 'blocked'
   | 'saved-readonly'
   | 'unconfirmed'
   | 'unconfirmed-readonly'
@@ -988,19 +983,17 @@ type SavedSendState =
 const useSavedSends = create<Partial<Record<string, SavedSendState>>>(() => ({}))
 type ActiveRetry = {
   key: string
-  owner: RefusedOriginSend['owner']
+  owner: RefusedOriginSend['owner'] | undefined
   dismissed: boolean
   interrupted?: boolean
 }
 const retryingSends = new Map<string, ActiveRetry>()
 
 /** A refused App/card send kept visible with its label, reason and Retry instead of entering the composer. */
-export interface RefusedOriginSend extends StoredRefusedOriginSend {
+interface RefusedOriginSend extends StoredRefusedOriginSend {
   readonly memoryOnly?: boolean
   readonly origin: DisplayOrigin
   readonly outgoing?: MessageOrigin
-  readonly agent?: string
-  readonly contextReferences?: ReadonlyArray<TheoremContextReference>
 }
 
 const useRefusedOriginSends = create<
@@ -1016,10 +1009,7 @@ export function currentRefusal(threadId: string) {
 function hydrateRefusedOriginSend(threadId: string) {
   if (useRefusedOriginSends.getState()[threadId]) return
   const stored = readRefusedOriginSend(threadId)
-  if (!stored) return
-  if (!stored.retryKey && canReplaySend(stored.retryBody, stored.origin))
-    keepRefusal(threadId, stored)
-  else displayRefusal(threadId, stored)
+  if (stored) displayRefusal(threadId, stored)
 }
 
 function displayRefusal(
@@ -1034,29 +1024,15 @@ function displayRefusal(
       ...stored,
       memoryOnly,
       origin,
-      outgoing:
-        stored.checkHistory || !canReplaySend(stored.retryBody, stored.origin)
-          ? undefined
-          : outgoingOrigin(stored.origin),
-      contextReferences: stored.contextReferences as
-        ReadonlyArray<TheoremContextReference> | undefined,
+      outgoing: stored.checkHistory ? undefined : outgoingOrigin(stored.origin),
     },
   })
 }
 
 function keepRefusal(threadId: string, record: StoredRefusedOriginSend) {
-  const owner = currentSessionOwner()
-  if (!owner || !matchesCurrentSession(record.owner)) return
-  const next = {
-    ...record,
-    owner,
-    retryKey: record.retryKey ?? crypto.randomUUID(),
-  }
-  const persisted = holdRefusedOriginSend(threadId, next)
-  // A failed append must leave the previously saved prefix intact.
-  if (!persisted && readRefusedOriginSend(threadId)?.retryKey !== next.retryKey)
-    clearRefusedOriginSend(threadId)
-  displayRefusal(threadId, next, !persisted)
+  if (!matchesCurrentSession(record.owner)) return
+  const persisted = holdRefusedOriginSend(threadId, record)
+  displayRefusal(threadId, record, !persisted)
 }
 
 export function useRefusedOriginSend(): RefusedOriginSend | undefined {
@@ -1082,8 +1058,7 @@ const hiddenRefusals = new Map<
 function ownedQueue(threadId: string, owner: StoredRefusedOriginSend['owner']) {
   const queue = currentRefusal(threadId) ?? hiddenRefusals.get(threadId)
   if (
-    !owner ||
-    queue?.owner?.tenantId !== owner.tenantId ||
+    queue?.owner.tenantId !== owner.tenantId ||
     queue.owner.principalId !== owner.principalId
   )
     return
@@ -1092,11 +1067,9 @@ function ownedQueue(threadId: string, owner: StoredRefusedOriginSend['owner']) {
 
 function advanceRefusal(threadId: string, current: StoredRefusedOriginSend) {
   const { owner, retryKey } = current
-  if (!owner) return
   const [next, ...waiting] = current.waiting ?? []
   const successor = next && {
     ...next,
-    retryKey: next.retryKey ?? crypto.randomUUID(),
     waiting,
     owner,
   }
@@ -1104,6 +1077,11 @@ function advanceRefusal(threadId: string, current: StoredRefusedOriginSend) {
   const persisted = retireRefusedOrigin(threadId, owner, retryKey, successor)
   hiddenRefusals.delete(threadId)
   useRefusedOriginSends.setState({ [threadId]: undefined })
+  if (!persisted) {
+    const replacement = readRefusedOriginSend(threadId)
+    if (replacement && replacement.retryKey !== successor?.retryKey)
+      return displayRefusal(threadId, replacement)
+  }
   if (!successor) return
   if (matchesCurrentSession(owner))
     displayRefusal(threadId, successor, !persisted)
@@ -1117,31 +1095,29 @@ export function dismissRefusedOriginSend(
 ) {
   const current = useRefusedOriginSends.getState()[threadId]
   if (shown && shown !== current) return
-  if (!current) return clearRefusedOriginSend(threadId)
-  if (current.retryKey && current.owner) {
-    const active = retryingSends.get(threadId)
-    try {
-      const cancelled = dismissPendingRetry(
-        threadId,
-        current.retryKey,
-        current.owner,
-      )
-      if (cancelled && !active) noteSavedSend(threadId, undefined)
-    } catch {
-      toastManager.add({
-        type: 'error',
-        title: 'Could not save dismissal. The message is still available.',
-      })
-      return
-    }
-    // The response can settle the journal before a session refresh finishes.
-    if (
-      active?.key === current.retryKey &&
-      active.owner?.tenantId === current.owner.tenantId &&
-      active.owner.principalId === current.owner.principalId
+  if (!current) return
+  const active = retryingSends.get(threadId)
+  try {
+    const cancelled = dismissPendingRetry(
+      threadId,
+      current.retryKey,
+      current.owner,
     )
-      active.dismissed = true
+    if (cancelled && !active) noteSavedSend(threadId, undefined)
+  } catch {
+    toastManager.add({
+      type: 'error',
+      title: 'Could not save dismissal. The message is still available.',
+    })
+    return
   }
+  // The response can settle the journal before a session refresh finishes.
+  if (
+    active?.key === current.retryKey &&
+    active.owner?.tenantId === current.owner.tenantId &&
+    active.owner.principalId === current.owner.principalId
+  )
+    active.dismissed = true
   advanceRefusal(threadId, current)
 }
 
@@ -1207,27 +1183,11 @@ export function useSavedSendStatus() {
 
 type DurableHistory = Awaited<ReturnType<typeof durableHistory>>
 
-export function dismissBlockedSend(threadId: string, key: string) {
-  try {
-    if (discardBlockedSend(threadId, key)) noteSavedSend(threadId, undefined)
-  } catch {
-    toastManager.add({
-      type: 'error',
-      title: 'Could not dismiss the saved message.',
-    })
-  }
-}
-
-function blockedSend(threadId: string) {
-  return pendingSendKey(threadId) && !canReplaySend(pendingSendBody(threadId))
-}
-
 function reportSavedSend(
   threadId: string,
   history?: DurableHistory,
   recorded = false,
 ) {
-  if (blockedSend(threadId)) return noteSavedSend(threadId, 'blocked')
   const canRetry = pendingSendHasOwner(threadId)
   if (recorded || history?.snapshot.thread.pendingTurn) {
     noteSavedSend(threadId, canRetry ? 'saved' : 'saved-readonly')
@@ -1270,8 +1230,6 @@ function settleRefusal(
       ? 'This message may already have been sent. Check the conversation before dismissing it.'
       : describeError(error),
     origin: outgoingOrigin(error.origin) ?? error.origin,
-    agent: error.agent,
-    contextReferences: error.contextReferences,
   }
   const queue =
     current && current.retryKey !== key
@@ -1652,8 +1610,6 @@ export async function* runTurn(
   if (pendingSendKey(threadId)) {
     const history = await durableHistory(threadId, signal).catch(() => undefined)
     reportSavedSend(threadId, history)
-    if (blockedSend(threadId))
-      throw new Error('Dismiss the saved message before sending another.')
     throw new Error('Use Retry saved send to finish the previous message.')
   }
   runFailures.delete(threadId)
@@ -1748,7 +1704,7 @@ export async function* runTurn(
         ? 'A message was saved and is waiting to start.'
         : 'The connection dropped before Theorem confirmed the send.'
     throw new Error(
-      pendingSendHasOwner(threadId) && !blockedSend(threadId)
+      pendingSendHasOwner(threadId)
         ? `${message} Use Retry saved send to continue.`
         : message,
       { cause: error },

@@ -2539,7 +2539,14 @@ test.each(['research', 'off'] as const)(
     })
     if (!(Symbol.asyncIterator in steps))
       throw new Error('Expected a streamed reply')
-    await drain(steps)
+    lostReplies = 1
+    await expect(drain(steps)).rejects.toThrow()
+    expect(
+      JSON.parse(window.sessionStorage.getItem('theorem.pending-send:' + id)!),
+    ).toMatchObject({
+      key: wireSends[0]!.key,
+      body: wireSends[0]!.body,
+    })
     const body = JSON.parse(wireSends[0]!.body)
     expect(body).toMatchObject({
       origin,
@@ -2634,106 +2641,18 @@ test.each(['override', 'reset'] as const)(
   },
 )
 
+const retryOwner = { tenantId: 't', principalId: 'person' }
 const retryOrigin = { kind: 'app', name: 'Budget' }
 const retryAccess = { permissionMode: 'ask', webMode: 'off' }
-function savedAppBody(text: string, origin = retryOrigin) {
+function savedAppBody(text: string, origin: unknown = retryOrigin) {
   return JSON.stringify({ text, origin, branchId: 'branch-1', ...retryAccess })
 }
 
 test.each([
-  undefined,
-  {},
-  { ...retryAccess, webResearch: true },
-  { ...retryAccess, webMode: 'research' },
-  { ...retryAccess, permissionMode: 'full_access' },
-])(
-  'refused App with unsupported saved access %p stays copyable after reload',
-  async (access) => {
-    const id = crypto.randomUUID()
-    const slot = 'theorem.refused-origin:' + id
-    const text = 'Check totals'
-    const stored = JSON.stringify({
-      owner: { tenantId: 't', principalId: 'person' },
-      origin: retryOrigin,
-      text,
-      reason: 'Not sent',
-      ...(access && {
-        retryKey: 'key',
-        retryBody: JSON.stringify({ text, origin: retryOrigin, ...access }),
-      }),
-    })
-    window.sessionStorage.setItem(slot, stored)
-    window.dispatchEvent(new Event('pagehide'))
-    await bootstrap(true)
-    const ui = await showRefusal(id)
-    expect(ui.retry()?.textContent).toBe('Dismiss')
-    const card = document.querySelector('[data-slot="refused-origin-send"]')
-    expect(card?.textContent).toContain('cannot be sent again')
-    expect(card?.textContent).toContain(text)
-    expect(ui.stored()).toBe(stored)
-    await act(async () => ui.retry()!.click())
-    expect(ui.stored()).toBeNull()
-    expect(wireSends).toHaveLength(0)
-  },
-)
-
-test.each([undefined, {}, { ...retryAccess, webResearch: true }])(
-  'pending card with unsupported saved access %p cannot replay after reload',
-  async (access) => {
-    const id = crypto.randomUUID()
-    const slot = 'theorem.pending-send:' + id
-    const body = JSON.stringify({
-      text: 'Card text',
-      origin: { kind: 'card', name: 'Budget' },
-      ...access,
-    })
-    const stored = JSON.stringify({
-      owner: { tenantId: 't', principalId: 'person' },
-      key: 'old',
-      revision: '1',
-      ...(access
-        ? { body }
-        : { text: 'Card text', origin: { kind: 'card', name: 'Budget' } }),
-    })
-    window.sessionStorage.setItem(slot, stored)
-    window.dispatchEvent(new Event('pagehide'))
-    await bootstrap(true)
-    const chat = await openChat(id)
-    const card = await waitFor(() =>
-      document.querySelector('[data-slot="blocked-send"]'),
-    )
-    expect(card.textContent).toContain('Card text')
-    expect(card.textContent).toContain('cannot be sent again')
-    expect(chat.retryAvailable()).toBe(false)
-    bootstrapPrincipal = 'another'
-    await act(async () => {
-      await bootstrap(true)
-    })
-    expect(document.body.textContent).not.toContain('Card text')
-    bootstrapPrincipal = 'person'
-    await act(async () => {
-      await bootstrap(true)
-    })
-    await act(async () => {
-      await expect(retrySavedSend(id)).rejects.toThrow('cannot be sent again')
-    })
-    expect(wireSends).toHaveLength(0)
-    expect(window.sessionStorage.getItem(slot)).toBe(stored)
-    await act(async () =>
-      document
-        .querySelector<HTMLButtonElement>('[data-slot="blocked-send"] button')!
-        .click(),
-    )
-    expect(window.sessionStorage.getItem(slot)).toBeNull()
-    await drain(runTurn(id, options('My new message')))
-    expect(wireSends).toHaveLength(1)
-    expect(JSON.parse(wireSends[0]!.body).text).toBe('My new message')
-  },
-)
-
-test.each([
   {},
   { webResearch: true },
+  { origin: retryOrigin },
+  { origin: retryOrigin, webResearch: true },
   { origin: retryOrigin, permissionMode: 'auto', webMode: 'auto' },
   {
     origin: retryOrigin,
@@ -2760,7 +2679,13 @@ test.each([
     )
     window.dispatchEvent(new Event('pagehide'))
     await bootstrap(true)
+    if ('webResearch' in fields && fields.webResearch)
+      storedPendingText = 'Review'
     const chat = await openChat(id)
+    await waitFor(chat.retryAvailable)
+    expect(wireSends).toHaveLength(0)
+    if ('webResearch' in fields && fields.webResearch)
+      expect(document.body.textContent).toContain('Web Research')
     await chat.retry()
     await waitFor(() => wireSends.length === 1)
     expect(wireSends[0]).toMatchObject({ key: 'same', body })
@@ -2809,46 +2734,67 @@ test('retrying a user message inherits an app or card origin from its metadata a
   expect(sends.at(-1)?.origin).toBeUndefined()
 })
 
-test.each(['app', 'card'] as const)('%s text does not request skills or inherit elevated access', async (kind) => {
-  const threadId = `thread-app-skill-${crypto.randomUUID()}`
-  let aui: ReturnType<typeof useAui>
-  function Chat() {
-    aui = useAui()
-    const open = useAuiState((s) => s.threadListItem.remoteId)
-    return createElement('output', { 'data-open': open })
-  }
-  const { container } = await render(
-    createElement(TheoremRuntimeProvider, {
-      projectId: 'project',
-      threadId,
-      onThreadIdChange: () => {},
-      children: createElement(Chat),
-    }),
-  )
-  await waitFor(() => container.querySelector('output')?.getAttribute('data-open') === threadId)
+test.each(['app', 'card', 'new App'] as const)(
+  '%s text does not request skills or inherit elevated access',
+  async (scenario) => {
+    const fresh = scenario === 'new App'
+    const kind = fresh ? 'app' : scenario
+    const threadId = `thread-app-skill-${crypto.randomUUID()}`
+    if (fresh) foregroundCreateId = threadId
+    let aui: ReturnType<typeof useAui>
+    function Chat() {
+      aui = useAui()
+      const open = useAuiState(
+        (s) => s.threadListItem.remoteId ?? s.threadListItem.id,
+      )
+      return createElement('output', { 'data-open': open })
+    }
+    const { container } = await render(
+      createElement(TheoremRuntimeProvider, {
+        projectId: 'project',
+        threadId: fresh ? undefined : threadId,
+        onThreadIdChange: () => {},
+        children: createElement(Chat),
+      }),
+    )
+    const open = () =>
+      container.querySelector('output')?.getAttribute('data-open')
+    await waitFor(() => (fresh ? open() : open() === threadId))
 
-  const directiveText = `${defaultDirectiveFormatter.serialize({
-    type: 'skill',
-    id: 'deploy-prod',
-    label: 'Deploy Prod',
-  })} run now`
-  const origin = { kind, name: 'Helper' }
-  useAccessOverrides.getState().change(threadId, { webMode: 'research', permissionMode: 'full_access' })
-  await act(async () => {
-    aui.thread.append({
-      role: 'user',
-      content: [{ type: 'text', text: directiveText }],
-      metadata: { custom: { [ORIGIN_METADATA]: origin } },
-      runConfig: { custom: { theoremTurnOptions: { origin } } },
+    const directiveText = `${defaultDirectiveFormatter.serialize({
+      type: 'skill',
+      id: 'deploy-prod',
+      label: 'Deploy Prod',
+    })} run now`
+    const origin = { kind, name: 'Helper' }
+    useAccessOverrides
+      .getState()
+      .change(open()!, { webMode: 'research', permissionMode: 'full_access' })
+    lostReplies = 1
+    await act(async () => {
+      aui.thread.append({
+        role: 'user',
+        content: [{ type: 'text', text: directiveText }],
+        metadata: { custom: { [ORIGIN_METADATA]: origin } },
+        runConfig: { custom: { theoremTurnOptions: { origin } } },
+      })
     })
-  })
-  await waitFor(() => sends.length === 1)
-  expect(sends[0]?.origin).toEqual(origin)
-  expect(sends[0]?.skills).toBeUndefined()
-  const body = JSON.parse(wireSends[0]!.body)
-  expect(body).toMatchObject({ webMode: 'auto', permissionMode: 'ask' })
-  expect(body.webResearch).toBeUndefined()
-})
+    await waitFor(() => sends.length === 1)
+    expect(sends[0]?.origin).toEqual(origin)
+    expect(sends[0]?.skills).toBeUndefined()
+    expect(
+      JSON.parse(
+        window.sessionStorage.getItem('theorem.pending-send:' + threadId)!,
+      ),
+    ).toMatchObject({
+      key: wireSends[0]!.key,
+      body: wireSends[0]!.body,
+    })
+    const body = JSON.parse(wireSends[0]!.body)
+    expect(body).toMatchObject({ webMode: 'auto', permissionMode: 'ask' })
+    expect(body.webResearch).toBeUndefined()
+  },
+)
 
 test('a saved send shows its original access after reload and replays its exact request', async () => {
   const id = crypto.randomUUID()
@@ -3035,7 +2981,7 @@ test('refused origin send survives throwing storage in memory, drops on conversa
     window.sessionStorage,
     'setItem',
     (key: string, value: string) => {
-      if (key.startsWith('theorem.refused-origin:')) {
+      if (key.startsWith('theorem.refused-origin-v1:')) {
         throw new DOMException('Quota exceeded', 'QuotaExceededError')
       }
       return realSet(key, value)
@@ -3048,7 +2994,7 @@ test('refused origin send survives throwing storage in memory, drops on conversa
     window.sessionStorage,
     'removeItem',
     (key: string) => {
-      if (key.startsWith('theorem.refused-origin:')) {
+      if (key.startsWith('theorem.refused-origin-v1:')) {
         throw new DOMException('Blocked', 'SecurityError')
       }
       return realRemove(key)
@@ -3077,7 +3023,7 @@ test('refused origin send survives throwing storage in memory, drops on conversa
   // 2. Deleting a conversation drops its refused message ONLY after delete succeeds.
   const delThread = `thread-delete-refused-${crypto.randomUUID()}`
   await stageRefused(delThread, 'Delete me with thread')
-  const storageKey = `theorem.refused-origin:${delThread}`
+  const storageKey = `theorem.refused-origin-v1:${delThread}`
   expect(window.sessionStorage.getItem(storageKey)).not.toBeNull()
   const listAdapter = createThreadListAdapter(() => 'project')
   deleteShouldFail = true
@@ -3093,7 +3039,7 @@ test('refused origin send survives throwing storage in memory, drops on conversa
   // 3. Failed session check (503) and pagehide only clear memory; BFCache pageshow restores for same account.
   const bfThread = `thread-bfcache-${crypto.randomUUID()}`
   await stageRefused(bfThread, 'Return after BFCache')
-  const bfKey = `theorem.refused-origin:${bfThread}`
+  const bfKey = `theorem.refused-origin-v1:${bfThread}`
   await openChat(bfThread)
   await waitFor(() =>
     document.body.querySelector('[data-slot="refused-origin-send"]'),
@@ -3160,7 +3106,7 @@ test('refused origin send survives throwing storage in memory, drops on conversa
   // 5. signOut sweeps refused-origin storage only after /auth/sign-out succeeds and notifies other tabs.
   const signOutThread = `thread-signout-${crypto.randomUUID()}`
   await stageRefused(signOutThread, 'Wipe on sign-out')
-  const signOutKey = `theorem.refused-origin:${signOutThread}`
+  const signOutKey = `theorem.refused-origin-v1:${signOutThread}`
   expect(window.sessionStorage.getItem(signOutKey)).not.toBeNull()
   const assigned: string[] = []
   const restoreLocation = saveProperty(window, 'location')
@@ -3221,6 +3167,8 @@ test('refused origin send survives throwing storage in memory, drops on conversa
     // Direct holdRefusedOriginSend refuses writes while signed out.
     expect(
       holdRefusedOriginSend(signOutThread, {
+        retryKey: crypto.randomUUID(),
+        retryBody: savedAppBody('Stale after sign-out'),
         text: 'Stale after sign-out',
         reason: 'Refused',
         origin: { kind: 'app', name: 'Budget App' },
@@ -3238,7 +3186,7 @@ test('refused origin send survives throwing storage in memory, drops on conversa
   await bootstrap(true)
   const tabThread = `thread-other-tab-${crypto.randomUUID()}`
   await stageRefused(tabThread, 'Wipe from other tab')
-  const tabKey = `theorem.refused-origin:${tabThread}`
+  const tabKey = `theorem.refused-origin-v1:${tabThread}`
   await openChat(tabThread)
   await waitFor(() =>
     document.body.querySelector('[data-slot="refused-origin-send"]'),
@@ -3265,7 +3213,7 @@ test('refused origin send survives throwing storage in memory, drops on conversa
   bootstrapPrincipal = 'person'
   await bootstrap(true)
   const lateThread = `thread-late-refusal-${crypto.randomUUID()}`
-  const lateKey = `theorem.refused-origin:${lateThread}`
+  const lateKey = `theorem.refused-origin-v1:${lateThread}`
   const lateOrigin = { kind: 'app', name: 'Budget App' }
   const lateOpts: ChatModelRunOptions = {
     ...options('Late refusal after sign-out'),
@@ -3325,6 +3273,8 @@ test('refused origin send survives throwing storage in memory, drops on conversa
     await bootstrap(true)
     expect(
       holdRefusedOriginSend(lateThread, {
+        retryKey: crypto.randomUUID(),
+        retryBody: savedAppBody('Account A refusal'),
         text: 'Account A refusal',
         reason: 'Refused',
         origin: { kind: 'app', name: 'Budget App' },
@@ -3341,7 +3291,7 @@ test('refused origin send survives throwing storage in memory, drops on conversa
   await bootstrap(true)
   const unauthThread = `thread-401-${crypto.randomUUID()}`
   await stageRefused(unauthThread, 'Wipe on 401')
-  const unauthKey = `theorem.refused-origin:${unauthThread}`
+  const unauthKey = `theorem.refused-origin-v1:${unauthThread}`
   expect(window.sessionStorage.getItem(unauthKey)).not.toBeNull()
   bootstrapStatus = 401
   await expect(bootstrap(true)).rejects.toThrow()
@@ -3356,7 +3306,7 @@ test('recoverPendingSend installs the session via bootstrap(true), avoids races 
   bootstrapPrincipal = 'person'
   await bootstrap(true)
   const coldThread = `thread-cold-rec-${crypto.randomUUID()}`
-  const coldKey = `theorem.refused-origin:${coldThread}`
+  const coldKey = `theorem.refused-origin-v1:${coldThread}`
   const coldOrigin = {
     from: 'hubot',
     place: 'a GitHub comment on مشروع/أ#12 (https://github.com/octo/app/issues/1)',
@@ -3518,6 +3468,8 @@ test('recoverPendingSend installs the session via bootstrap(true), avoids races 
   const bdiThread = `thread-bdi-${crypto.randomUUID()}`
   expect(
     holdRefusedOriginSend(bdiThread, {
+      retryKey: crypto.randomUUID(),
+      retryBody: savedAppBody('GitHub body', coldOrigin),
       text: 'GitHub body',
       reason: 'Refused',
       origin: coldOrigin,
@@ -3607,7 +3559,7 @@ test('RefusedSend during an in-flight bootstrap(true) waits for refresh, keeps f
     await refresh
     await expect(retryPromise).rejects.toThrow()
     expect(
-      window.sessionStorage.getItem(`theorem.refused-origin:${sameThread}`),
+      window.sessionStorage.getItem(`theorem.refused-origin-v1:${sameThread}`),
     ).not.toBeNull()
   } finally {
     globalThis.fetch = origFetch
@@ -3661,7 +3613,7 @@ test('RefusedSend during an in-flight bootstrap(true) waits for refresh, keeps f
     expect(err).toBeInstanceOf(TheoremError)
     expect((err as TheoremError).statusCode).toBe(409)
     expect(
-      window.sessionStorage.getItem(`theorem.refused-origin:${failThread}`),
+      window.sessionStorage.getItem(`theorem.refused-origin-v1:${failThread}`),
     ).toContain('Wait for my account')
     expect(currentRefusal(failThread)).toBeUndefined()
     globalThis.fetch = origFetch
@@ -3988,6 +3940,8 @@ async function openRefusedApp(threadId: string) {
   await bootstrap(true)
   expect(
     holdRefusedOriginSend(threadId, {
+      retryKey: crypto.randomUUID(),
+      owner: retryOwner,
       origin: { kind: 'app', name: 'Budget' },
       text: 'Recalculate',
       retryBody: savedAppBody('Recalculate'),
@@ -4011,7 +3965,7 @@ async function showRefusal(threadId: string) {
       retry()!.dispatchEvent(event)
     })
   const stored = () =>
-    window.sessionStorage.getItem(`theorem.refused-origin:${threadId}`)
+    window.sessionStorage.getItem(`theorem.refused-origin-v1:${threadId}`)
   return { retry, pressRetry, stored }
 }
 
@@ -4080,6 +4034,41 @@ test('refused Retry survives another refusal and a lost response until its own r
   expect(retry()).toBeNull()
 })
 
+test('stale dismissal preserves a replacement and its waiting successor', async () => {
+  const id = crypto.randomUUID()
+  const { stored } = await queueRefusals(id, 2)
+  const head = JSON.parse(stored()!)
+  const replacement = {
+    ...head,
+    retryKey: 'other',
+    text: 'Replacement',
+    retryBody: savedAppBody('Replacement'),
+    waiting: [{ ...head.waiting[0], retryKey: 'successor' }],
+  }
+  const pending = {
+    key: replacement.retryKey,
+    body: replacement.retryBody,
+    owner: retryOwner,
+    revision: '1',
+    retryPhase: 'preparing',
+  }
+  window.sessionStorage.setItem(
+    'theorem.refused-origin-v1:' + id,
+    JSON.stringify(replacement),
+  )
+  window.sessionStorage.setItem(
+    'theorem.pending-send:' + id,
+    JSON.stringify(pending),
+  )
+  await act(async () => dismissRefusedOriginSend(id))
+  expect(JSON.parse(stored()!)).toEqual(replacement)
+  expect(pendingSendKey(id)).toBe('other')
+  expect(currentRefusal(id)?.text).toBe('Replacement')
+  await act(async () => dismissRefusedOriginSend(id))
+  expect(JSON.parse(stored()!)).toMatchObject(replacement.waiting[0])
+  expect(pendingSendKey(id)).toBeUndefined()
+})
+
 test('a second refused App send waits behind the first across reload and dismissal', async () => {
   const threadId = crypto.randomUUID()
   const { retry, stored } = await openRefusedApp(threadId)
@@ -4088,7 +4077,12 @@ test('a second refused App send waits behind the first across reload and dismiss
     ...options('Second message'),
     runConfig: {
       custom: {
-        theoremTurnOptions: { origin: { kind: 'card', name: 'Totals' } },
+        theoremTurnOptions: {
+          origin: { kind: 'card', name: 'Totals' },
+          permissionMode: 'full_access',
+          webMode: 'research',
+          webResearch: true,
+        },
       },
     },
   }
@@ -4098,7 +4092,15 @@ test('a second refused App send waits behind the first across reload and dismiss
     await expect(retrySavedSend(threadId)).rejects.toThrow()
   })
   expect(stored()).toContain('Recalculate')
-  expect(stored()).toContain('Second message')
+  const next = JSON.parse(stored()!).waiting[0]
+  expect(next).toMatchObject({
+    text: 'Second message',
+    retryKey: wireSends[0]!.key,
+    retryBody: wireSends[0]!.body,
+  })
+  const body = JSON.parse(next.retryBody)
+  expect(body).toMatchObject({ permissionMode: 'ask', webMode: 'auto' })
+  expect(body).not.toHaveProperty('webResearch')
   await cleanup()
   clearRefusedOriginSends()
   await openChat(threadId)
@@ -4108,6 +4110,7 @@ test('a second refused App send waits behind the first across reload and dismiss
   expect(message()).toBe('Recalculate')
   await act(async () => dismissRefusedOriginSend(threadId))
   expect(message()).toBe('Second message')
+  expect(JSON.parse(stored()!)).toMatchObject(next)
   expect(document.body.textContent).toContain('From the card “Totals”')
   expect(stored()).not.toContain('Recalculate')
   await act(async () => dismissRefusedOriginSend(threadId))
@@ -4127,7 +4130,7 @@ async function queueRefusals(threadId: string, count: number) {
     retryKey: crypto.randomUUID(),
   }))
   window.sessionStorage.setItem(
-    `theorem.refused-origin:${threadId}`,
+    `theorem.refused-origin-v1:${threadId}`,
     JSON.stringify(first),
   )
   await openChat(threadId)
@@ -4172,8 +4175,8 @@ test.each(['full', 'saved', 'disconnected', 'disconnected first'])(
       window.sessionStorage,
       'setItem',
       (key: string, value: string) => {
-        if (key.startsWith('theorem.refused-origin:')) replaced = stored()
-        if (full && key.startsWith('theorem.refused-origin:'))
+        if (key.startsWith('theorem.refused-origin-v1:')) replaced = stored()
+        if (full && key.startsWith('theorem.refused-origin-v1:'))
           throw new DOMException('Full', 'QuotaExceededError')
         set(key, value)
       },
@@ -4240,7 +4243,7 @@ test('copied refusal replays its exact key, body and revision despite changed mo
   await expect(drain(runTurn(id, turn))).rejects.toThrow()
   answers = [revisionConflict()]
   await expect(retrySavedSend(id)).rejects.toThrow()
-  const slot = `theorem.refused-origin:${id}`
+  const slot = `theorem.refused-origin-v1:${id}`
   const copy = window.sessionStorage.getItem(slot)!
   const key = JSON.parse(copy).retryKey
   expect(typeof key).toBe('string')
@@ -4331,7 +4334,7 @@ test.each([true, false])(
   'first Retry after revision moves and copied stale retries (history matches %s)',
   async (matches) => {
     const id = crypto.randomUUID(),
-      slot = 'theorem.refused-origin:' + id
+      slot = 'theorem.refused-origin-v1:' + id
     await bootstrap(true)
     await refuseApp(id, 'hello')
     const copy = window.sessionStorage.getItem(slot)!
@@ -4431,7 +4434,7 @@ test('oversize tail leaves earlier persisted head intact', async () => {
   const id = crypto.randomUUID()
   const ui = await queueRefusals(id, 2)
   const before = ui.stored()
-  await act(async () => await refuseApp(id, 'other', 'a'.repeat(550000)))
+  await act(async () => await refuseApp(id, 'other', 'a'.repeat(1024 * 1024)))
   expect(document.body.textContent).toContain('Storage is full')
   expect(ui.stored()).toBe(before)
   await act(async () => dismissRefusedOriginSend(id))
@@ -4510,7 +4513,7 @@ test('revision movement during the POST gets one retry and an uncertain response
 test('copies made while still pending retain one identity after revision refusal', async () => {
   const id = crypto.randomUUID(),
     pending = 'theorem.pending-send:' + id,
-    slot = 'theorem.refused-origin:' + id
+    slot = 'theorem.refused-origin-v1:' + id
   await bootstrap(true)
   lostReplies = 1
   await expect(
@@ -4879,7 +4882,7 @@ test('quota late accepted retry leaves replacement journal accessible', async ()
     window.sessionStorage,
     'setItem',
     (k: string, v: string) => {
-      if (k.startsWith('theorem.refused-origin:'))
+      if (k.startsWith('theorem.refused-origin-v1:'))
         throw new DOMException('Full', 'QuotaExceededError')
       set(k, v)
     },
@@ -4972,7 +4975,7 @@ test('legacy journal remains recoverable and dismissed message stays dismissed',
 test('no dismissal: memory-only refusal reappears after submitted recovery fails', async () => {
   const id = crypto.randomUUID()
   await bootstrap(true)
-  await refuseApp(id, 'My unsent message', 'z'.repeat(550000))
+  await refuseApp(id, 'My unsent message', 'z'.repeat(1024 * 1024))
   const ui = await showRefusal(id)
   expect(ui.stored()).toBeNull()
   lostReplies = 1
@@ -5017,7 +5020,7 @@ test.each([true, false])(
       retryKey: crypto.randomUUID(),
       text: 'Independent',
     })
-    window.sessionStorage.setItem('theorem.refused-origin:' + id, full)
+    window.sessionStorage.setItem('theorem.refused-origin-v1:' + id, full)
     window.sessionStorage.setItem(slot, saved)
     await showRefusal(id)
     answers = [revisionConflict()]
@@ -5134,13 +5137,14 @@ test.each([
             key = crypto.randomUUID(),
             text = 'Budget ' + id
           const slot = 'theorem.pending-send:' + id
-          const cardSlot = 'theorem.refused-origin:' + id
+          const cardSlot = 'theorem.refused-origin-v1:' + id
           const revision = answer.startsWith('revision')
           const label = [session, timing, answer, depth].join('/')
           try {
             bootstrapPrincipal = 'person'
             await bootstrap(true)
             const waiting = Array.from({ length: depth }, (_, i) => ({
+              retryBody: savedAppBody('next ' + i, origin),
               text: 'next ' + i,
               origin,
               retryKey: crypto.randomUUID(),
@@ -5326,7 +5330,7 @@ test.each([true, false])(
     await bootstrap(true)
     await refuseApp(id, 'Saved message')
     const card = currentRefusal(id)!
-    const owner = card.owner!
+    const owner = card.owner
     const slot = 'theorem.pending-send:' + id
     window.sessionStorage.setItem(
       slot,
@@ -5341,6 +5345,7 @@ test.each([true, false])(
     const waiting = Array.from({ length: 7 }, (_, i) => ({
       retryKey: crypto.randomUUID(),
       text: 'next ' + i,
+      retryBody: savedAppBody('next ' + i, card.origin),
       origin: card.origin,
       reason: 'Failed',
     }))
@@ -5415,7 +5420,7 @@ test.each([
   const view = await openChat(id)
   await view.retry()
   await waitFor(() => sends.length === 2)
-  const slot = 'theorem.refused-origin:' + id
+  const slot = 'theorem.refused-origin-v1:' + id
   await act(async () => {
     if (mode === 'after outage') {
       bootstrapFailures = 1
@@ -5481,6 +5486,9 @@ test('a sign-out is observed once even when a subscriber bootstraps and old even
     expect(bootstrapRequests - before).toBe(1)
     expect(
       holdRefusedOriginSend(id, {
+        retryKey: crypto.randomUUID(),
+        retryBody: savedAppBody('New refusal'),
+        owner: retryOwner,
         text: 'New refusal',
         reason: 'Unavailable',
         origin: { kind: 'app', name: 'Budget' },
@@ -5525,13 +5533,16 @@ test.each([false, true])(
   async (full) => {
     await bootstrap(true)
     const id = crypto.randomUUID()
-    const slot = 'theorem.refused-origin:' + id
+    const slot = 'theorem.refused-origin-v1:' + id
     const key = 'theorem.session-sign-out'
     const marker = crypto.randomUUID()
     const storage = window.sessionStorage
     const set = storage.setItem.bind(storage)
     expect(
       holdRefusedOriginSend(id, {
+        retryKey: crypto.randomUUID(),
+        retryBody: savedAppBody('Old refusal'),
+        owner: retryOwner,
         text: 'Old refusal',
         origin: { kind: 'app', name: 'Budget' },
         reason: 'Refused',

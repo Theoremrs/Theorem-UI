@@ -3,7 +3,6 @@ import { Theorem, TheoremClient, TheoremError } from '@theoremharness/sdk'
 import {
   RefusedSend,
   createSendRecovery,
-  canReplaySend,
   modelCannotStart,
 } from './send-recovery'
 import type { SendOwner, StoredRefusedOriginSend } from './send-recovery'
@@ -147,7 +146,7 @@ export function subscribeRefusedOriginCleared(
   }
 }
 
-export function currentSessionOwner(): SendOwner | null {
+function currentSessionOwner(): SendOwner | null {
   const owner = authoritativeBootstrap ? sessionOwner(authoritativeBootstrap) : null
   return owner ? { tenantId: owner.tenantId, principalId: owner.principalId } : null
 }
@@ -174,15 +173,10 @@ export function holdRefusedOriginSend(
   threadId: string,
   record: StoredRefusedOriginSend,
 ): boolean {
-  const current = currentSessionOwner()
-  if (!current || !matchesCurrentSession(record.owner)) return false
+  if (!matchesCurrentSession(record.owner)) return false
   if (typeof window === 'undefined') return true
   theorem()
-  return persistRefusal(threadId, {
-    ...record,
-    retryKey: record.retryKey ?? crypto.randomUUID(),
-    owner: current,
-  })
+  return persistRefusal(threadId, record)
 }
 
 /** Save an already owner-bound reply across reload without exposing it.
@@ -191,7 +185,7 @@ export function saveHiddenRefusal(
   threadId: string,
   record: StoredRefusedOriginSend,
 ) {
-  if (currentSessionOwner() || !record.owner) return false
+  if (currentSessionOwner()) return false
   return persistRefusal(threadId, record)
 }
 
@@ -200,7 +194,7 @@ export function saveHiddenRefusal(
 export function retireRefusedOrigin(
   threadId: string,
   owner: SendOwner,
-  key: string | undefined,
+  key: string,
   successor?: StoredRefusedOriginSend,
 ) {
   const stored = sendRecovery?.readRefusedOrigin(threadId, owner)
@@ -242,11 +236,6 @@ export function pendingOrigin(threadId: string) {
   return sendRecovery?.pendingOrigin(threadId)
 }
 
-export function discardBlockedSend(threadId: string, key: string) {
-  const owner = currentSessionOwner()
-  return owner && sendRecovery?.discardBlocked(threadId, key, owner)
-}
-
 export function stageRefusedRetry(
   threadId: string,
   record: StoredRefusedOriginSend,
@@ -256,13 +245,10 @@ export function stageRefusedRetry(
   if (
     !owner ||
     !matchesCurrentSession(record.owner) ||
-    !record.retryKey ||
     !sendRecovery
   )
     throw new Error('The signed-in session changed before retry.')
   const body = record.retryBody
-  if (!body || !canReplaySend(body, record.origin))
-    throw new Error('This saved message cannot be sent again from here.')
   const payload = JSON.parse(body) as {
     text?: unknown
     origin?: unknown

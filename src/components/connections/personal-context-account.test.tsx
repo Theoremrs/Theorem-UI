@@ -200,7 +200,7 @@ const nothingOfAlices = (container: HTMLElement) => {
 
 function savedRefusal() {
   const id = crypto.randomUUID()
-  const slot = 'theorem.refused-origin:' + id
+  const slot = 'theorem.refused-origin-v1:' + id
   window.sessionStorage.setItem(
     slot,
     JSON.stringify({
@@ -209,6 +209,7 @@ function savedRefusal() {
       reason: 'Refused',
       origin: { kind: 'app', name: 'Budget' },
       retryKey: crypto.randomUUID(),
+      retryBody: JSON.stringify({ text: 'Earlier message' }),
     }),
   )
   return { id, slot }
