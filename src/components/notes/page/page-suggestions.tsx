@@ -2,10 +2,11 @@
 // Theorem's Files & Objects indexes (./page-link-api, lib/objects useEveryObject & useClassRegistry),
 // ./page-suggest-items (what a typed text offers) and ./page-suggest-write (what a pick writes).
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { fromElement, fromItems } from '@theorem/automerge-editorjs'
 import type { PageCapabilities, PageSession } from '@theorem/automerge-editorjs'
-import { useCallback, useDeferredValue, useMemo, useState } from 'react'
-import type { CaretTarget, ExecuteResult } from 'editorjs-cn/controller'
-import { InsertMenu } from 'editorjs-cn/react'
+import { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { CaretTarget, EditorController, ExecuteResult } from 'editorjs-cn/controller'
+import { InsertMenu, useEditorcn } from 'editorjs-cn/react'
 import type { InsertMenuItem, InsertTriggerRange } from 'editorjs-cn/react'
 import { useClassRegistry } from '@/lib/objects/register'
 import { useEveryObject } from '@/lib/objects/scoped'
@@ -14,7 +15,8 @@ import { linkQuery, lookUp, useNoteLinks } from './page-link-api'
 import { narrowTo, suggestionItems } from './page-suggest-items'
 import type { PageSuggestion } from './page-suggest-items'
 import { PageBlockRefs } from './page-block-refs'
-import { applyPlan, planSelection } from './page-suggest-write'
+import { commitSuggestion, planSelection } from './page-suggest-write'
+import type { TypedQuery } from './page-suggest-write'
 
 export { findTypedSpan } from './page-suggest-write'
 export {
@@ -36,6 +38,43 @@ const withoutClose = (text: string, closeSequence: string | undefined) =>
     ? text.slice(0, -closeSequence.length)
     : text
 
+/** Translate the menu's DOM offset using the same text readers that write the page, including list lines. */
+function queryAtCaret(
+  controller: EditorController,
+  caret: CaretTarget,
+  range: InsertTriggerRange,
+  trigger: string,
+  closeSequence: string | undefined,
+): TypedQuery | null {
+  const root = controller.root
+  const document = root?.ownerDocument
+  const selection = document?.getSelection()
+  const node = selection?.focusNode
+  if (!root || !document || !selection?.isCollapsed || !node) return null
+  const element = node instanceof Element ? node : node.parentElement
+  const editable = element?.closest('[contenteditable="true"]')
+  const block = editable?.closest<HTMLElement>('.ce-block')
+  if (!editable || !block || !root.contains(block) || block.dataset.id !== caret.at.blockId) return null
+  const current = controller.captureSelection()
+  if (
+    current?.kind !== 'caret' || current.documentId !== caret.documentId ||
+    current.at.blockId !== caret.at.blockId || current.at.offset !== caret.at.offset
+  ) return null
+  const prefix = document.createRange()
+  prefix.selectNodeContents(editable)
+  prefix.setEnd(node, selection.focusOffset)
+  const contents = prefix.cloneContents()
+  const list = editable.matches('ol, ul')
+  const text = list ? fromItems(contents, false).text : fromElement(contents).text
+  return {
+    blockId: caret.at.blockId,
+    range,
+    caret: text.length - (caret.at.offset - range.end),
+    trigger,
+    closeSequence,
+  }
+}
+
 export function PageSuggestions({
   source,
   edit,
@@ -45,6 +84,14 @@ export function PageSuggestions({
   edit: (label: string, run: (session: PageSession) => void) => ExecuteResult
   capabilities?: PageCapabilities
 }) {
+  const { controller, announce } = useEditorcn()
+  const mounted = useRef<EditorController | null>(null)
+  useLayoutEffect(() => {
+    mounted.current = controller
+    return () => {
+      mounted.current = null
+    }
+  }, [controller])
   const { api } = useNoteLinks()
   const queryClient = useQueryClient()
   const { registry } = useClassRegistry()
@@ -174,8 +221,13 @@ export function PageSuggestions({
       range: InsertTriggerRange,
       trigger: string,
       closeSequence: string | undefined,
-      live: () => { caret: CaretTarget; range: InsertTriggerRange } | null,
+      live?: () => { caret: CaretTarget; range: InsertTriggerRange } | null,
     ) => {
+      const at = queryAtCaret(controller, caret, range, trigger, closeSequence)
+      if (at === null) {
+        announce('The typed reference changed. Pick the suggestion again.')
+        return
+      }
       const typedQuery = withoutClose(
         range.before.slice(range.triggerStart + trigger.length),
         closeSequence,
@@ -184,28 +236,27 @@ export function PageSuggestions({
         trigger === '[[' &&
         range.triggerStart > 0 &&
         range.before[range.triggerStart - 1] === '!'
-      const plan = await planSelection(
-        item,
-        {
-          api,
-          queryClient,
-          classes: registry.workspace,
-          source,
-          trigger,
-          typedQuery,
+      const stillMounted = () => mounted.current === controller && controller.root?.isConnected === true
+      const result = await commitSuggestion(
+        edit,
+        capabilities,
+        at,
+        () => planSelection(
+          item,
+          { api, queryClient, classes: registry.workspace, source, trigger, typedQuery },
+          isEmbed,
+        ),
+        stillMounted,
+        () => {
+          const current = live?.()
+          return current ? queryAtCaret(controller, current.caret, current.range, trigger, closeSequence) : null
         },
-        isEmbed,
       )
-      // The lookups took time: write over the query where it is now, with whatever was typed meanwhile.
-      const now = live()
-      applyPlan(edit, capabilities, plan, {
-        blockId: (now?.caret ?? caret).at.blockId,
-        range: now?.range ?? range,
-        trigger,
-        closeSequence,
-      })
+      if (stillMounted() && (result.status === 'conflict' || result.status === 'refused')) {
+        announce(result.message)
+      }
     },
-    [api, capabilities, edit, queryClient, registry.workspace, source],
+    [announce, api, capabilities, controller, edit, queryClient, registry.workspace, source],
   )
 
   /** `[[Note]]` typed through its closing brackets becomes a link (an embed after `!`), resolved or not. */
@@ -223,14 +274,7 @@ export function PageSuggestions({
         label: target,
         value: target.trim(),
       }
-      await commitSelection(
-        item,
-        typed.caret,
-        typed.range,
-        '[[',
-        ']]',
-        () => null,
-      )
+      await commitSelection(item, typed.caret, typed.range, '[[', ']]')
     },
     [commitSelection],
   )
@@ -255,14 +299,7 @@ export function PageSuggestions({
         before: range.before.slice(0, -1),
         end: range.end - 1,
       }
-      await commitSelection(
-        item,
-        typed.caret,
-        withoutSpace,
-        '#',
-        undefined,
-        () => null,
-      )
+      await commitSelection(item, typed.caret, withoutSpace, '#', undefined)
     },
     [commitSelection],
   )

@@ -139,6 +139,12 @@ async function selectionToolbar(size, scheme) {
     return c
   })
   check(`1 it wears the app's popover colour (${tag})`, bg === popover, `${bg} vs ${popover}`)
+  if (size.width === 390) {
+    const bar = bubble.locator('[role="toolbar"]')
+    const fits = await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+    check(`1 the compact toolbar fits without sideways scrolling (${tag})`, fits)
+    check(`1 secondary commands are reachable through More (${tag})`, await bar.getByRole('button', { name: 'More actions' }).isVisible())
+  }
 
   // The keyboard: Alt+F10 enters the toolbar, Enter on Bold bolds the words, the caret comes back to the text.
   await page.keyboard.press('Alt+F10')
@@ -1324,20 +1330,34 @@ async function typingReachesTheServer() {
     await page.waitForTimeout(2500)
     check('caret a key typed after that went into no cell', !(await held(id)).includes('theirsQ') && !(await held(id)).includes('Qtheirs'))
   }
+}
 
-  // M1: a bare / opens the block menu at once.
-  {
-    const { editable } = await newNote()
-    await editable.click()
-    await page.keyboard.press('Slash')
-    const opened = await page.locator('.ec-popover [role="option"]').first().waitFor({ state: 'visible', timeout: 4000 }).then(() => true, () => false)
-    check('M1 a bare / opens the block menu with no second key', opened)
+// M1: a bare / opens the block menu at once.
+async function insertMenu() {
+  await page.goto(`${UI}/notes`, { waitUntil: 'domcontentloaded' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { editable } = await newNote()
+  await editable.click()
+  await page.keyboard.press('Slash')
+  const opened = await page.locator('.ec-popover [role="option"]').first().waitFor({ state: 'visible', timeout: 4000 }).then(() => true, () => false)
+  check('M1 a bare / opens the block menu with no second key', opened)
+  if (opened) {
+    const menu = page.locator('.note-page-editor:visible .ec-insert-menu:visible').first()
+    check('M1 the slash menu has named sections', await menu.getByRole('group', { name: 'Lists' }).isVisible())
+    check('M1 key hints stay outside the scrolling results', await menu.locator(':scope > .note-insert-keys [data-slot="kbd"]').count() >= 4)
+    await page.keyboard.type('checklist', { delay: 40 })
+    const active = menu.locator('[role="option"][data-active] .ec-menu-label')
+    await active.filter({ hasText: 'Checklist' }).waitFor({ timeout: 4000 })
+    check('M1 filtering keeps the intended list item active', (await active.textContent())?.trim() === 'Checklist')
+    check('M1 filtering removes empty groups', await menu.getByRole('group', { name: 'Text' }).count() === 0)
+    await page.keyboard.press('Escape')
   }
 }
 
 // The canvas first (it keeps its own pans and zooms), the phone width last.
 if (wanted('canvas')) await canvasCards()
 if (wanted('typing')) await typingReachesTheServer()
+if (wanted('insert') || wanted('typing')) await insertMenu()
 if (wanted('diagram')) await diagrams()
 if (wanted('slides')) {
   await page.goto(`${UI}/notes`, { waitUntil: 'domcontentloaded' })

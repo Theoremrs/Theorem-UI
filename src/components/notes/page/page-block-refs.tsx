@@ -7,10 +7,10 @@
 // block the link's `block` names.
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { Menu, MenuItem, MenuPopup } from '@/components/coss/menu'
 import { useEditorcn } from 'editorjs-cn/react'
-import { menuItem, useChromeMenuGlass } from '@/components/shell/chrome-menu'
 import type { NoteLink } from '@/lib/theorem/notes-index/links'
+import { buttonVariants } from '@/components/ui/button'
 import { useBlockDecorations } from './page-decorations'
 import { useNoteLinks } from './page-link-api'
 
@@ -35,6 +35,8 @@ function drawCounts(
   for (const stale of Array.from(
     root.querySelectorAll<HTMLElement>('button.note-block-count'),
   )) {
+    if (stale.closest('.codex-editor') !== root.querySelector('.codex-editor'))
+      continue
     const id = stale.dataset.blockRefs
     if (!id || !byBlock[id]) stale.remove()
   }
@@ -42,14 +44,22 @@ function drawCounts(
     const content = root.querySelector<HTMLElement>(
       `.ce-block[data-id="${CSS.escape(id)}"] .ce-block__content`,
     )
-    if (!content) continue
+    if (
+      !content ||
+      content.closest('.codex-editor') !== root.querySelector('.codex-editor')
+    )
+      continue
     let button = content.querySelector<HTMLButtonElement>(
-      'button.note-block-count',
+      ':scope > button.note-block-count',
     )
     if (!button) {
       button = document.createElement('button')
       button.type = 'button'
-      button.className = 'note-block-count'
+      button.className = buttonVariants({
+        variant: 'outline',
+        size: 'xs',
+        className: 'note-block-count',
+      })
       button.dataset.blockRefs = id
       button.dataset.pageAside = ''
       button.contentEditable = 'false'
@@ -73,47 +83,50 @@ function BlockRefsList({
   onClose,
 }: {
   links: readonly NoteLink[]
-  anchor: DOMRect
+  anchor: HTMLElement
   onClose: () => void
 }) {
   const { api } = useNoteLinks()
-  const { attach, className } = useChromeMenuGlass()
-  return createPortal(
-    <div
-      ref={attach}
-      role="listbox"
-      aria-label="Notes that link to this block"
-      data-slot="note-block-refs"
-      className={`fixed z-50 max-h-72 w-80 overflow-y-auto ${className}`}
-      style={{ left: anchor.left, top: anchor.bottom + 4 }}
-      onKeyDown={(event) => event.key === 'Escape' && onClose()}
+  return (
+    <Menu
+      open
+      modal={false}
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
     >
-      {links.map((link, index) => (
-        <div
-          key={`${link.from}:${link.line}:${index}`}
-          role="option"
-          aria-selected={false}
-          tabIndex={0}
-          className={menuItem}
-          onClick={() => {
-            onClose()
-            void api
-              .documentIdOf({ path: link.from, entryId: link.fromEntryId })
-              .then((documentId) => {
-                if (documentId) api.open(documentId)
-              })
-          }}
-        >
-          <span className="min-w-0 flex-1 truncate">{titleOf(link.from)}</span>
-          {link.context && (
-            <span className="max-w-[55%] shrink-0 truncate text-xs text-ink-faint">
-              {link.context.text}
+      <MenuPopup
+        anchor={anchor}
+        align="start"
+        finalFocus={() => (anchor.isConnected ? anchor : false)}
+        aria-label="Notes that link to this block"
+        data-slot="note-block-refs"
+        data-editorcn-chrome=""
+        className="w-80 max-w-[min(100vw-1rem,var(--available-width))]"
+      >
+        {links.map((link, index) => (
+          <MenuItem
+            key={`${link.from}:${link.line}:${index}`}
+            onClick={() => {
+              void api
+                .documentIdOf({ path: link.from, entryId: link.fromEntryId })
+                .then((documentId) => {
+                  if (documentId) api.open(documentId)
+                })
+            }}
+          >
+            <span className="min-w-0 flex-1 truncate">
+              {titleOf(link.from)}
             </span>
-          )}
-        </div>
-      ))}
-    </div>,
-    document.body,
+            {link.context && (
+              <span className="max-w-[55%] shrink-0 truncate text-xs text-ink-faint">
+                {link.context.text}
+              </span>
+            )}
+          </MenuItem>
+        ))}
+      </MenuPopup>
+    </Menu>
   )
 }
 
@@ -127,7 +140,7 @@ export function PageBlockRefs({ source }: { source: string }) {
     staleTime: 15_000,
   })
   const byBlock = useMemo(() => groupByBlock(links.data ?? []), [links.data])
-  const [opened, setOpened] = useState<{ id: string; anchor: DOMRect }>()
+  const [opened, setOpened] = useState<{ id: string; anchor: HTMLElement }>()
   // The editor's element, for the decorations hook, which takes a ref; set before it runs.
   const root = useRef<HTMLElement | null>(null)
   useEffect(() => {
@@ -145,11 +158,16 @@ export function PageBlockRefs({ source }: { source: string }) {
       const button = (event.target as Element | null)?.closest<HTMLElement>(
         'button.note-block-count[data-block-refs]',
       )
-      if (!button?.dataset.blockRefs) return
+      if (
+        !button?.dataset.blockRefs ||
+        button.closest('.codex-editor') !==
+          element.querySelector('.codex-editor')
+      )
+        return
       event.preventDefault()
       setOpened({
         id: button.dataset.blockRefs,
-        anchor: button.getBoundingClientRect(),
+        anchor: button,
       })
     }
     element.addEventListener('click', onClick)

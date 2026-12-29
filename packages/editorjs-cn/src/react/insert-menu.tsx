@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from 'react'
 
 import type { ActionDescriptor, CaretTarget } from '../controller/types.ts'
@@ -65,6 +66,10 @@ export interface InsertMenuProps {
   readonly onQueryChange?: (query: string | null, caret: CaretTarget | null) => void
   readonly label?: string
   readonly emptyLabel?: string
+  /** Labels contiguous runs of visible options without changing their order. */
+  readonly sectionFor?: (id: string) => string
+  /** Content below the listbox, shown when options are available. */
+  readonly footer?: ReactNode
   /** When true, hide the popover instead of showing `emptyLabel` when zero options match. */
   readonly hideWhenEmpty?: boolean
   readonly maxQuery?: number
@@ -214,6 +219,8 @@ export function InsertMenu({
   onQueryChange,
   label,
   emptyLabel,
+  sectionFor,
+  footer,
   hideWhenEmpty = false,
   maxQuery = 32,
   requiresMark,
@@ -230,6 +237,7 @@ export function InsertMenu({
   })
 
   const listId = useId()
+  const listbox = useRef<HTMLDivElement>(null)
   const optionId = (index: number) => `${listId}-option-${index}`
   const filter = useCallback(
     (action: ActionDescriptor) => groups.includes(action.group),
@@ -425,6 +433,27 @@ export function InsertMenu({
 
   const visible = shown !== null && (!hideWhenEmpty || options.length > 0)
 
+  useLayoutEffect(() => {
+    if (!visible || sectionFor === undefined) return
+    const list = listbox.current
+    const option = list?.querySelector('.ec-option[data-active]')
+    if (list === null || !option || list.clientHeight === 0) return
+    const heading = option.previousElementSibling
+    const bounds = option.getBoundingClientRect()
+    const top = heading?.classList.contains('ec-menu-heading')
+      ? heading.getBoundingClientRect().top
+      : bounds.top
+    const viewportTop = list.getBoundingClientRect().top + list.clientTop
+    const viewportBottom = viewportTop + list.clientHeight
+
+    // Scroll this list only. At the start of a section keep its label with the active option.
+    if (top < viewportTop) {
+      list.scrollTop += top - viewportTop
+    } else if (bounds.bottom > viewportBottom) {
+      list.scrollTop += Math.min(top - viewportTop, bounds.bottom - viewportBottom)
+    }
+  }, [active, options, sectionFor, visible])
+
   // The keys are read by one listener that stays on the editor: the menu is drawn again between two
   // listeners of one keydown (a host's handler flushes the page first), and a listener taken off and put
   // back in that gap is skipped for that key, so Enter would split the line instead of picking.
@@ -514,6 +543,43 @@ export function InsertMenu({
     [controller, shown],
   )
 
+  const sections: { label: string; start: number; end: number }[] = []
+  if (sectionFor !== undefined) {
+    for (const [index, option] of options.entries()) {
+      const label = sectionFor(option.id)
+      const previous = sections.at(-1)
+      if (previous?.label === label) previous.end = index + 1
+      else sections.push({ label, start: index, end: index + 1 })
+    }
+  }
+  const optionElements = options.map((option, index) => (
+    <div
+      key={option.id}
+      id={optionId(index)}
+      role="option"
+      aria-selected={index === active}
+      className="ec-option"
+      data-active={index === active ? '' : undefined}
+      data-icon={option.icon}
+      onMouseDown={(event) => event.preventDefault()}
+      onPointerMove={() => setActive(index)}
+      onClick={() => void pick(option)}
+    >
+      {option.icon !== undefined && (
+        <span className="ec-menu-icon" aria-hidden="true">
+          {icons[option.icon]}
+        </span>
+      )}
+      {option.icon === undefined && items === undefined && (
+        <span className="ec-menu-icon" aria-hidden="true" />
+      )}
+      <span className="ec-menu-label">{option.label}</span>
+      {option.detail !== undefined && (
+        <span className="ec-menu-detail">{option.detail}</span>
+      )}
+    </div>
+  ))
+
   return (
     <Popover.Root
       open={visible}
@@ -535,8 +601,10 @@ export function InsertMenu({
             role="presentation"
             className="ec-popover ec-insert-menu"
             data-editorcn-chrome=""
+            data-sectioned={sectionFor === undefined ? undefined : ''}
           >
             <div
+              ref={listbox}
               id={listId}
               role="listbox"
               aria-label={label ?? labels.insertMenu}
@@ -546,35 +614,23 @@ export function InsertMenu({
                 <p className="ec-empty" role="presentation">
                   {emptyLabel ?? labels.insertEmpty}
                 </p>
+              ) : sectionFor === undefined ? (
+                optionElements
               ) : (
-                options.map((option, index) => (
-                  <div
-                    key={option.id}
-                    id={optionId(index)}
-                    role="option"
-                    aria-selected={index === active}
-                    className="ec-option"
-                    data-active={index === active ? '' : undefined}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onPointerMove={() => setActive(index)}
-                    onClick={() => void pick(option)}
-                  >
-                    {option.icon !== undefined && (
-                      <span className="ec-menu-icon" aria-hidden="true">
-                        {icons[option.icon]}
-                      </span>
-                    )}
-                    {option.icon === undefined && items === undefined && (
-                      <span className="ec-menu-icon" aria-hidden="true" />
-                    )}
-                    <span className="ec-menu-label">{option.label}</span>
-                    {option.detail !== undefined && (
-                      <span className="ec-menu-detail">{option.detail}</span>
-                    )}
-                  </div>
-                ))
+                sections.map((section) => {
+                  const headingId = `${listId}-section-${section.start}`
+                  return (
+                    <div role="group" aria-labelledby={headingId} key={headingId}>
+                      <div id={headingId} className="ec-menu-heading">
+                        {section.label}
+                      </div>
+                      {optionElements.slice(section.start, section.end)}
+                    </div>
+                  )
+                })
               )}
             </div>
+            {options.length > 0 && footer}
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

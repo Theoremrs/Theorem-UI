@@ -2,6 +2,7 @@ import { Popover } from '@base-ui/react/popover'
 import {
   Fragment,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -17,13 +18,26 @@ import {
   useSelectionTarget,
 } from './context.tsx'
 import { LinkControl } from './link-control.tsx'
-import { BlockTypeMenu } from './menus.tsx'
-import { ToolbarSeparator, useRovingFocus } from './toolbar.tsx'
+import { BlockTypeMenu, OverflowMenu } from './menus.tsx'
+import { ToolbarRoot, ToolbarSeparator } from './toolbar.tsx'
+
+const primaryMarks = ['mark:bold', 'mark:italic']
 
 const coarsePointer = () =>
   typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
 
-const keyOf = (target: SelectionTarget | null) => JSON.stringify(target)
+function selectionKey(target: SelectionTarget | null): string | null {
+  if (target === null) return null
+  if (target.kind !== 'range') return target.kind
+  return JSON.stringify([
+    target.documentId,
+    target.unit,
+    target.start.blockId,
+    target.start.offset,
+    target.end.blockId,
+    target.end.offset,
+  ])
+}
 
 export interface BubbleMenuProps {
   /** Sections in order. Defaults to block type, marks, link and references. */
@@ -54,11 +68,13 @@ export function BubbleMenu({
   const selection = useSelectionTarget()
   const [dismissedFor, setDismissedFor] = useState<string | null>(null)
   const bar = useRef<HTMLDivElement>(null)
-  useRovingFocus(bar)
 
-  const key = keyOf(selection)
+  const key = selectionKey(selection)
   useEffect(() => {
-    if (dismissedFor !== null && dismissedFor !== key) setDismissedFor(null)
+    // Focus restoration can temporarily clear the live selection or change its revision.
+    if (key !== null && dismissedFor !== null && dismissedFor !== key) {
+      setDismissedFor(null)
+    }
   }, [dismissedFor, key])
 
   const open = editable && selection?.kind === 'range' && dismissedFor !== key
@@ -78,12 +94,12 @@ export function BubbleMenu({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing) return
       if (event.altKey && event.key === 'F10') {
-        const first = bar.current?.querySelector<HTMLElement>(
-          '[tabindex="0"], button',
-        )
-        if (first) {
+        const item =
+          bar.current?.querySelector<HTMLElement>('button[tabindex="0"], [role="button"][tabindex="0"]') ??
+          bar.current?.querySelector<HTMLElement>('button:not(:disabled)')
+        if (item) {
           event.preventDefault()
-          first.focus()
+          item.focus()
         }
       }
     }
@@ -92,10 +108,30 @@ export function BubbleMenu({
   }, [controller])
 
   const dismiss = () => {
-    const target = controller.getState().selection
-    setDismissedFor(keyOf(target))
-    controller.focus(target)
+    setDismissedFor(key)
+    controller.focus(controller.getState().selection ?? selection)
   }
+
+  // A docked pane can be much narrower than its window. Keep the common
+  // controls in reach and collect the remaining commands in one menu.
+  const [compact, setCompact] = useState(false)
+  useLayoutEffect(() => {
+    if (!open) return
+    const host = container ?? document.documentElement
+    const measure = () => {
+      const width = Math.min(host.clientWidth || window.innerWidth, window.innerWidth)
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+      setCompact(width < (coarsePointer() ? 46 : 36) * rem)
+    }
+    measure()
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null
+    observer?.observe(host)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [open, container])
 
   const offered = useActions()
   const present = (section: string) =>
@@ -105,7 +141,20 @@ export function BubbleMenu({
           (action) => action.group === section && action.id !== 'move:to',
         )
 
-  const rendered = sections.filter(present).map((section) => {
+  const secondary = compact
+    ? offered.filter((action) =>
+        sections.includes(action.group) &&
+        (action.group === 'reference' || (action.group === 'mark' && !primaryMarks.includes(action.id))) &&
+        action.id !== 'move:to',
+      )
+    : []
+  const visible = sections.filter((section) => {
+    if (!compact) return present(section)
+    if (section === 'reference') return false
+    if (section === 'mark') return offered.some((action) => primaryMarks.includes(action.id))
+    return present(section)
+  })
+  const rendered = visible.map((section) => {
     switch (section) {
       case 'block':
         return <BlockTypeMenu key="block" />
@@ -116,7 +165,7 @@ export function BubbleMenu({
           <ActionGroupControls
             key={section}
             group={section}
-            exclude={['move:to']}
+            exclude={['move:to', ...secondary.map((action) => action.id)]}
           />
         )
     }
@@ -146,18 +195,22 @@ export function BubbleMenu({
             className="ec-bubble"
             data-editorcn-chrome=""
           >
-            <div
+            <ToolbarRoot
               ref={bar}
-              role="toolbar"
               aria-label={labels.selectionToolbar}
               className={['ec-toolbar', 'ec-bubble-toolbar', className]
                 .filter(Boolean)
                 .join(' ')}
-              data-ec-roving=""
-              {...({ focusgroup: 'toolbar wrap' } as Record<string, string>)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape') {
+              onKeyDownCapture={(event) => {
+                if (
+                  event.key === 'Escape' &&
+                  !event.nativeEvent.isComposing &&
+                  event.target instanceof Element &&
+                  event.currentTarget.contains(event.target) &&
+                  !event.target.closest('[aria-haspopup][aria-expanded="true"]')
+                ) {
                   event.preventDefault()
+                  event.stopPropagation()
                   dismiss()
                 }
               }}
@@ -171,7 +224,16 @@ export function BubbleMenu({
                   {node}
                 </Fragment>
               ))}
-            </div>
+              {secondary.length > 0 && (
+                <>
+                  <ToolbarSeparator />
+                  <OverflowMenu
+                    groups={sections.filter((section) => secondary.some((action) => action.group === section))}
+                    exclude={primaryMarks}
+                  />
+                </>
+              )}
+            </ToolbarRoot>
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 
-import type { SelectionTarget } from '../src/controller/index.ts'
+import type { ActionContribution, RangeTarget, SelectionTarget } from '../src/controller/index.ts'
 import { mount, settle, type Mounted } from './mount.ts'
 
 let mounted: Mounted | null = null
@@ -10,6 +10,126 @@ afterEach(() => {
 })
 
 const paragraph = (text: string) => ({ type: 'paragraph', data: { text } })
+
+function selectAcross(mount: Mounted, from: number, to: number): RangeTarget {
+  const range = document.createRange()
+  range.setStart(mount.input(from).firstChild!, 1)
+  range.setEnd(mount.input(to).firstChild!, 2)
+  const selection = document.getSelection()!
+  selection.removeAllRanges()
+  selection.addRange(range)
+  const target = mount.controller.captureSelection()
+  if (target?.kind !== 'range') throw new Error('Expected a cross-block selection')
+  return target
+}
+
+describe('cross-block selection resolution', () => {
+  test('stale cross-block formatting and Ask cannot include an inserted block', async () => {
+    const askCalls: SelectionTarget[] = []
+    const ask: ActionContribution = {
+      describe: (target) => target?.kind === 'range' ? {
+        id: 'reference:ask',
+        label: 'Ask',
+        group: 'reference',
+        kind: 'command',
+        effect: 'reference',
+        applicability: 'range',
+        enabled: true,
+      } : null,
+      run: async ({ target }, { controller }) => {
+        const result = target === null ? null : controller.resolveSelection(target)
+        if (result?.status !== 'resolved') {
+          return { status: 'conflict', reason: 'stale-target', message: 'Select the passage again' }
+        }
+        askCalls.push(result.target)
+        return { status: 'accepted', revision: result.target.revision, selection: result.target }
+      },
+    }
+    mounted = await mount([paragraph('First'), paragraph('Last')], { contributions: [ask] })
+    const { controller, editor, input } = mounted
+    const target = selectAcross(mounted, 0, 1)
+    editor.blocks.insert('paragraph', { text: 'New content' }, {}, 1, false)
+    expect(controller.resolveSelection(target)).toMatchObject({
+      status: 'refused',
+      reason: 'stale-target',
+    })
+    await settle()
+    const format = await controller.execute({ action: 'mark:bold', target })
+    expect(format).toMatchObject({ status: 'conflict', reason: 'stale-target' })
+    expect([0, 1, 2].map((index) => input(index).innerHTML)).toEqual(
+      ['First', 'New content', 'Last'],
+    )
+    expect(await controller.execute({ action: 'reference:ask', target })).toMatchObject({
+      status: 'conflict',
+      reason: 'stale-target',
+    })
+    expect(askCalls).toEqual([])
+    expect(controller.geometry(target)).toBeNull()
+    expect(controller.focus(target)).toBe(true)
+    expect(document.getSelection()?.isCollapsed).toBe(true)
+    const currentTarget = selectAcross(mounted, 0, 2)
+    expect(await controller.execute({ action: 'reference:ask', target: currentTarget })).toMatchObject({
+      status: 'accepted',
+    })
+    expect(askCalls).toHaveLength(1)
+  })
+
+  test('stale cross-block formatting rejects reordered interior blocks with identical text', async () => {
+    mounted = await mount([
+      paragraph('First'), paragraph('Same'), paragraph('Same'), paragraph('Last'),
+    ])
+    const { controller, editor, input } = mounted
+    const target = selectAcross(mounted, 0, 3)
+    editor.blocks.move(2, 1)
+    await settle()
+    expect(controller.blockIds()).toEqual(['b0', 'b2', 'b1', 'b3'])
+    expect(await controller.execute({ action: 'mark:bold', target })).toMatchObject({
+      status: 'conflict',
+      reason: 'stale-target',
+    })
+    expect([0, 1, 2, 3].map((index) => input(index).innerHTML)).toEqual(
+      ['First', 'Same', 'Same', 'Last'],
+    )
+  })
+
+  test('stale cross-block formatting rejects a removed interior block and reversed endpoints', async () => {
+    mounted = await mount([paragraph('First'), paragraph('Middle'), paragraph('Last')])
+    const { controller, editor } = mounted
+    const original = selectAcross(mounted, 0, 2)
+    editor.blocks.delete(1)
+    await settle()
+    expect(controller.resolveSelection(original)).toMatchObject({
+      status: 'refused',
+      reason: 'stale-target',
+    })
+    const remaining = selectAcross(mounted, 0, 1)
+    editor.blocks.move(0, 1)
+    expect(controller.resolveSelection(remaining)).toMatchObject({
+      status: 'refused',
+      reason: 'stale-target',
+    })
+  })
+
+  test('a move outside the selected span preserves a cross-block formatting target', async () => {
+    mounted = await mount([paragraph('First'), paragraph('Last'), paragraph('Outside')])
+    const { controller, input, select } = mounted
+    const target = selectAcross(mounted, 0, 1)
+    select(2, 1)
+    expect(await controller.execute({
+      action: 'move:to',
+      target: controller.captureSelection(),
+      args: { before: 'b0' },
+    })).toMatchObject({ status: 'accepted' })
+    await settle()
+    expect(controller.blockIds()).toEqual(['b2', 'b0', 'b1'])
+    expect(await controller.execute({ action: 'mark:bold', target })).toMatchObject({
+      status: 'accepted',
+    })
+    expect([0, 1, 2].map((index) => input(index).innerHTML)).toEqual(
+      ['Outside', 'F<b>irst</b>', '<b>La</b>st'],
+    )
+  })
+})
 
 describe('reference Editor.js controller', () => {
   test('describing, placing and acting on a block that is gone logs nothing', async () => {

@@ -8,6 +8,7 @@ import type { RefObject } from 'react'
 import { create } from 'zustand'
 import type { EditorJsController } from 'editorjs-cn/controller'
 import { foldsOfPane, keepFolds } from '../commands/pane-view-state'
+import { buttonVariants } from '@/components/ui/button'
 import { useBlockDecorations } from './page-decorations'
 import { useFootnoteJumps } from './page-footnotes'
 import { headingAbove, headingsOf, sectionOf } from './page-headings'
@@ -229,7 +230,7 @@ export function usePageHeadingFolds({
         btn = document.createElement('button')
         btn.type = 'button'
         btn.dataset.pageAside = ''
-        btn.className = 'note-fold-chevron'
+        btn.className = buttonVariants({ variant: 'ghost', size: 'icon-xs', className: 'note-fold-chevron' })
         btn.dataset.noteFold = heading.id
         contentEl.prepend(btn)
       }

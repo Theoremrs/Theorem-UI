@@ -51,6 +51,8 @@ export interface RangeTarget extends TargetBase {
   readonly kind: 'range'
   readonly start: TextPoint
   readonly end: TextPoint
+  /** Ordered block ids spanned at capture. Required by Editor.js for cross-block resolution. */
+  readonly blockIds?: readonly string[]
 }
 
 export interface BlockSelectionTarget extends TargetBase {

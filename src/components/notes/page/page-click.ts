@@ -17,7 +17,7 @@ export interface ClickContext {
   readonly documentId: string
   readonly readOnly: boolean
   readonly binding: () => PageBinding | null
-  readonly pick: (choice: { candidates: LinkCandidate[]; anchor: DOMRect }) => void
+  readonly pick: (choice: { candidates: LinkCandidate[]; anchor: HTMLAnchorElement }) => void
 }
 
 const WEB = /^https?:|^mailto:/i
@@ -46,10 +46,9 @@ function followTarget(
   context: ClickContext,
 ): void {
   event.preventDefault()
-  const rect = anchor.getBoundingClientRect()
   void followLink(context.linkApi, context.documentId, target).then((followed) => {
     if (followed.kind === 'ambiguous') {
-      context.pick({ candidates: followed.candidates, anchor: rect })
+      if (anchor.isConnected) context.pick({ candidates: followed.candidates, anchor })
     } else if (followed.kind === 'created' && !context.readOnly && anchor.isConnected) {
       anchor.setAttribute('href', noteHrefForDocument(followed.documentId))
       context.binding()?.flush()

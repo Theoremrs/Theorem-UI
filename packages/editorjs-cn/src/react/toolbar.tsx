@@ -1,74 +1,17 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
+import { Separator } from '@base-ui/react/separator'
+import { Toolbar as BaseToolbar } from '@base-ui/react/toolbar'
+import {
+  createContext,
+  useContext,
+  type ComponentPropsWithRef,
+  type ReactNode,
+} from 'react'
 
 import { useEditorcn, useEditorState } from './context.tsx'
 
-const hasNativeFocusgroup = () =>
-  typeof HTMLElement !== 'undefined' && 'focusGroup' in HTMLElement.prototype
+const EditorcnToolbarContext = createContext(false)
 
-const ITEMS = 'button:not([hidden]), [role="button"]:not([hidden])'
-
-/**
- * One tab stop, arrow keys between controls.
- *
- * The toolbar carries `focusgroup="toolbar wrap"`; where the browser does not
- * implement focusgroup this installs the roving-tabindex equivalent (and only
- * then), following the Modern Web Guidance toolbar pattern.
- */
-export function useRovingFocus(
-  ref: RefObject<HTMLElement | null>,
-  orientation: 'horizontal' | 'vertical' = 'horizontal',
-) {
-  useEffect(() => {
-    const bar = ref.current
-    if (bar === null || hasNativeFocusgroup()) return
-    const items = () =>
-      Array.from(bar.querySelectorAll<HTMLElement>(ITEMS)).filter(
-        (item) => item.closest('[data-ec-roving]') === bar,
-      )
-    const reset = () => {
-      const all = items()
-      const current = all.find((item) => item.tabIndex === 0) ?? all[0]
-      for (const item of all) item.tabIndex = item === current ? 0 : -1
-    }
-    const onFocusIn = (event: FocusEvent) => {
-      const all = items()
-      const target = event.target as HTMLElement
-      if (!all.includes(target)) return
-      for (const item of all) item.tabIndex = item === target ? 0 : -1
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      const all = items()
-      const index = all.indexOf(event.target as HTMLElement)
-      if (index < 0) return
-      const rtl = getComputedStyle(bar).direction === 'rtl'
-      const steps: Record<string, number> =
-        orientation === 'vertical'
-          ? { ArrowDown: 1, ArrowUp: -1 }
-          : { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1 }
-      let next: number | null = null
-      if (event.key in steps) {
-        next = (index + steps[event.key]! + all.length) % all.length
-      } else if (event.key === 'Home') {
-        next = 0
-      } else if (event.key === 'End') {
-        next = all.length - 1
-      }
-      if (next === null) return
-      event.preventDefault()
-      all[next]!.focus()
-    }
-    reset()
-    const observer = new MutationObserver(reset)
-    observer.observe(bar, { childList: true, subtree: true })
-    bar.addEventListener('focusin', onFocusIn)
-    bar.addEventListener('keydown', onKeyDown)
-    return () => {
-      observer.disconnect()
-      bar.removeEventListener('focusin', onFocusIn)
-      bar.removeEventListener('keydown', onKeyDown)
-    }
-  }, [ref, orientation])
-}
+export const useInToolbar = () => useContext(EditorcnToolbarContext)
 
 export interface ToolbarProps {
   readonly children: ReactNode
@@ -90,24 +33,51 @@ export function Toolbar({
 }: ToolbarProps) {
   const { labels, variant } = useEditorcn()
   const editable = useEditorState((state) => state.editable)
-  const ref = useRef<HTMLDivElement>(null)
-  useRovingFocus(ref)
   if (!editable) return null
   return (
-    <div
-      ref={ref}
-      role="toolbar"
+    <ToolbarRoot
       aria-label={label ?? labels.toolbar}
-      aria-orientation="horizontal"
       className={['ec-toolbar', className].filter(Boolean).join(' ')}
       data-variant={variant}
       data-sticky={sticky ? '' : undefined}
       data-editorcn-chrome=""
-      data-ec-roving=""
-      {...({ focusgroup: 'toolbar wrap' } as Record<string, string>)}
     >
       {children}
-    </div>
+    </ToolbarRoot>
+  )
+}
+
+export function ToolbarRoot({
+  children,
+  onKeyDown,
+  ...props
+}: ComponentPropsWithRef<typeof BaseToolbar.Root>) {
+  return (
+    <BaseToolbar.Root
+      {...props}
+      onKeyDown={(event) => {
+        onKeyDown?.(event)
+        const { currentTarget, key, target } = event
+        if (
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          (key !== 'Home' && key !== 'End') ||
+          !(target instanceof HTMLButtonElement) ||
+          target.closest('[role="toolbar"]') !== currentTarget
+        ) return
+
+        // Base UI handles arrow keys. Retain Home and End for existing toolbar users.
+        const buttons = Array.from(
+          currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled):not([hidden])'),
+        ).filter((button) => button.closest('[role="toolbar"]') === currentTarget)
+        event.preventDefault()
+        buttons.at(key === 'Home' ? 0 : -1)?.focus()
+      }}
+    >
+      <EditorcnToolbarContext.Provider value={true}>
+        {children}
+      </EditorcnToolbarContext.Provider>
+    </BaseToolbar.Root>
   )
 }
 
@@ -120,23 +90,19 @@ export function ControlsGroup({
   readonly label: string
   readonly className?: string
 }) {
+  const Group = useInToolbar() ? BaseToolbar.Group : 'div'
   return (
-    <div
+    <Group
       role="group"
       aria-label={label}
       className={['ec-group', className].filter(Boolean).join(' ')}
     >
       {children}
-    </div>
+    </Group>
   )
 }
 
 export function ToolbarSeparator() {
-  return (
-    <span
-      role="separator"
-      aria-orientation="vertical"
-      className="ec-separator"
-    />
-  )
+  const SeparatorPrimitive = useInToolbar() ? BaseToolbar.Separator : Separator
+  return <SeparatorPrimitive orientation="vertical" className="ec-separator" />
 }

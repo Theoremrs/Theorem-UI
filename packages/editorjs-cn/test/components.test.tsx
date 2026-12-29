@@ -1,13 +1,15 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import type { ActionContribution } from '../src/controller/index.ts'
 import {
   ActionGroupControls,
+  BlockHandle,
   BlockTypeMenu,
   BoldControl,
   BubbleMenu,
+  ControlsGroup,
   Editorcn,
   InsertMenu,
   ItalicControl,
@@ -71,6 +73,7 @@ describe('components over a real Editor.js mount', () => {
     await selectAndSettle(0, 6, 11)
     const bold = button('Bold')!
     expect(bold.getAttribute('aria-pressed')).toBe('false')
+    expect(bold.querySelector('svg.lucide-bold.ec-icon')?.getAttribute('aria-hidden')).toBe('true')
     expect(bold.hasAttribute('aria-disabled')).toBe(false)
     await act(async () => {
       bold.click()
@@ -91,12 +94,28 @@ describe('components over a real Editor.js mount', () => {
     )
     await selectAndSettle(0, 2)
     const link = button('Link')!
-    expect(link.getAttribute('aria-disabled') === 'true' || link.disabled).toBe(true)
-    expect(link.title).toContain('Select text to link it')
+    expect(link.getAttribute('aria-disabled')).toBe('true')
+    expect(link.disabled).toBe(false)
+    expect(link.tabIndex).toBe(0)
+    expect(link.getAttribute('aria-description')).toBe('Select text to link it')
+    // happy-dom does not model the keyboard focus-visible heuristic.
+    const matches = link.matches.bind(link)
+    Object.defineProperty(link, 'matches', {
+      value: (selector: string) => selector === ':focus-visible' || matches(selector),
+    })
+    await act(async () => {
+      link.focus()
+      await settle()
+    })
+    expect(document.activeElement).toBe(link)
+    expect(document.querySelector('.ec-tooltip[data-open]')?.textContent).toBe(
+      'Link (Select text to link it)',
+    )
     await act(async () => {
       link.click()
       await settle()
     })
+    expect(document.querySelector('.ec-link-editor[data-open]')).toBeNull()
     expect(mounted.input(0).innerHTML).toBe('Hello')
   })
 
@@ -161,8 +180,10 @@ describe('components over a real Editor.js mount', () => {
     await render(
       <Editorcn controller={mounted.controller}>
         <Toolbar>
-          <BoldControl />
-          <ItalicControl />
+          <ControlsGroup label="Marks">
+            <BoldControl />
+            <ItalicControl />
+          </ControlsGroup>
           <LinkControl />
         </Toolbar>
       </Editorcn>,
@@ -180,6 +201,18 @@ describe('components over a real Editor.js mount', () => {
     })
     expect(document.activeElement).toBe(items[1]!)
     expect(items.map((item) => item.tabIndex)).toEqual([-1, 0, -1])
+    await act(async () => {
+      items[1]!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'End', bubbles: true }),
+      )
+    })
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Link')
+    await act(async () => {
+      items[2]!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }),
+      )
+    })
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Bold')
   })
 
   test('a contributed action appears in its group and runs through execute', async () => {
@@ -263,6 +296,128 @@ describe('components over a real Editor.js mount', () => {
       mounted.input(0).contains(document.activeElement) ||
         document.activeElement === mounted.input(0),
     ).toBe(true)
+  })
+
+  test('a narrow pane keeps marks reachable through More without repeating primary actions', async () => {
+    mounted = await mount([paragraph('Hello brave world')])
+    const pane = document.createElement('div')
+    Object.defineProperty(pane, 'clientWidth', { value: 340 })
+    document.body.append(pane)
+    await render(
+      <Editorcn controller={mounted.controller} container={pane}>
+        <BubbleMenu />
+      </Editorcn>,
+    )
+    await selectAndSettle(0, 6, 11)
+    expect(button('Bold')).not.toBeNull()
+    expect(button('Italic')).not.toBeNull()
+    expect(button('Link')).not.toBeNull()
+    await act(async () => {
+      button('More actions')!.click()
+      await settle()
+    })
+    const menu = pane.querySelector<HTMLElement>('[role="menu"]')!
+    expect(menu.textContent).not.toContain('Bold')
+    expect(menu.textContent).toContain('Clear formatting')
+    expect(document.getSelection()?.toString()).toBe('brave')
+  })
+
+  test('the selection bubble has one tab stop and Escape restores the selected range', async () => {
+    mounted = await mount([paragraph('Hello brave world'), paragraph('Second block')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <BubbleMenu sections={['mark', 'link']} />
+      </Editorcn>,
+    )
+    await selectAndSettle(0, 6, 11)
+    const bubble = document.querySelector('[aria-label="Selection formatting"]')!
+    const keys = [...bubble.querySelectorAll<HTMLButtonElement>('button')]
+    const press = (element: HTMLElement, key: string, altKey = false) =>
+      act(async () => {
+        element.dispatchEvent(new KeyboardEvent('keydown', { key, altKey, bubbles: true, cancelable: true }))
+        await settle()
+      })
+    expect(keys.map((key) => key.tabIndex)).toEqual([0, ...keys.slice(1).map(() => -1)])
+    await press(mounted.input(0), 'F10', true)
+    expect(document.activeElement?.getAttribute('aria-label')).toBe(keys[0]!.getAttribute('aria-label'))
+    await press(keys[0]!, 'ArrowRight')
+    expect(document.activeElement?.getAttribute('aria-label')).toBe(keys[1]!.getAttribute('aria-label'))
+    const focus = spyOn(mounted.controller, 'focus')
+    const revision = mounted.controller.getState().revision
+    await press(keys[1]!, 'Escape')
+    await act(async () => {
+      mounted!.input(1).textContent = 'Updated second block'
+      await settle()
+    })
+    expect(mounted.controller.getState().revision).not.toBe(revision)
+    expect(focus).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('.ec-bubble[data-open]') === null).toBe(true)
+    expect(document.activeElement === mounted.input(0)).toBe(true)
+    expect(document.getSelection()?.toString()).toBe('brave')
+    await selectAndSettle(0, 12, 17)
+    expect(document.querySelector('.ec-bubble[data-open]')).not.toBeNull()
+
+    const link = button('Link')!
+    await act(async () => {
+      link.focus()
+      link.click()
+      await settle()
+    })
+    const field = document.querySelector<HTMLInputElement>('.ec-link-editor[data-open] input')!
+    expect(document.activeElement === field).toBe(true)
+    await press(field, 'Escape')
+    expect(document.querySelector('.ec-link-editor[data-open]') === null).toBe(true)
+    expect(document.querySelector('.ec-bubble[data-open]') !== null).toBe(true)
+    expect(document.activeElement === link).toBe(true)
+  })
+
+  test('the block grip can open its menu and drag without activating the menu', async () => {
+    mounted = await mount([paragraph('one'), paragraph('two')])
+    mounted.controller.blockGeometry = (id) =>
+      new DOMRect(100, id === 'b0' ? 10 : 40, 200, 30)
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <BlockHandle />
+      </Editorcn>,
+    )
+    await selectAndSettle(0, 1)
+    const grip = button('Block actions')!
+    expect(grip.getAttribute('aria-haspopup')).toBe('menu')
+    await act(async () => {
+      grip.focus()
+      grip.click()
+      await settle()
+    })
+    const menu = document.querySelector<HTMLElement>('[role="menu"][aria-label="Block actions"]')!
+    expect(menu.hasAttribute('data-open')).toBe(true)
+    expect(menu.textContent).toContain('Move down')
+    await act(async () => {
+      menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      await settle()
+    })
+    expect(document.activeElement).toBe(grip)
+    expect(grip.getAttribute('aria-expanded')).toBe('false')
+    const pointer = (type: string, clientY: number) => new PointerEvent(type, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      clientY,
+      bubbles: true,
+      cancelable: true,
+    })
+    await act(async () => {
+      grip.dispatchEvent(pointer('pointerdown', 20))
+      grip.dispatchEvent(pointer('pointermove', 65))
+    })
+    expect(document.querySelector('.ec-drop-indicator')).not.toBeNull()
+    await act(async () => {
+      grip.dispatchEvent(pointer('pointerup', 65))
+      grip.dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true }))
+      await settle()
+    })
+    expect(mounted.editor.blocks.getBlockIndex('b0')).toBe(1)
+    expect(grip.getAttribute('aria-expanded')).toBe('false')
+    expect(document.querySelector('[role="status"]')?.textContent).toBe('Moved block to position 2 of 2')
   })
 
   test('keyboard reorder moves the block and announces where it landed', async () => {
@@ -582,6 +737,42 @@ describe('components over a real Editor.js mount', () => {
 })
 
 describe('link editor', () => {
+  test('Mod+K opens one address field and Escape returns to the editor', async () => {
+    mounted = await mount([paragraph('Read the docs')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <Toolbar>
+          <LinkControl />
+        </Toolbar>
+        <BubbleMenu sections={['link']} />
+        <KeyboardShortcuts />
+      </Editorcn>,
+    )
+    await selectAndSettle(0, 9, 13)
+    const editor = mounted.input(0)
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform)
+    await act(async () => {
+      editor.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'k',
+        metaKey: mac,
+        ctrlKey: !mac,
+        bubbles: true,
+        cancelable: true,
+      }))
+      await settle()
+    })
+    const fields = document.querySelectorAll<HTMLInputElement>('.ec-link-editor[data-open] input')
+    expect(fields).toHaveLength(1)
+    expect(document.activeElement).toBe(fields[0]!)
+    await act(async () => {
+      fields[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      await settle()
+    })
+    expect(document.querySelector('.ec-link-editor[data-open]')).toBeNull()
+    expect(document.activeElement).toBe(editor)
+    expect(document.getSelection()?.toString()).toBe('docs')
+  })
+
   test('refuses an unsafe address in place and applies a valid one to the captured range', async () => {
     mounted = await mount([paragraph('Read the docs')])
     await render(
@@ -628,6 +819,8 @@ describe('link editor', () => {
     expect(mounted.input(0).innerHTML).toBe(
       'Read the <a href="https://example.com/">docs</a>',
     )
+    expect(document.activeElement).toBe(mounted.input(0))
+    expect(document.getSelection()?.toString()).toBe('docs')
   })
 })
 
@@ -644,6 +837,104 @@ describe('typed menus on one line', () => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
       await settle()
     })
+
+  test('the sectioned insert menu preserves visible order, keyboard indices and the footer boundary', async () => {
+    const picked: string[] = []
+    mounted = await mount([paragraph('')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <InsertMenu
+          sectionFor={(id) => id === 'callout' ? 'Layout' : 'Basic'}
+          footer={<div data-test-menu-footer=""><kbd>Enter</kbd> to insert</div>}
+          items={[
+            { id: 'paragraph', label: 'Text paragraph', icon: 'paragraph', keywords: ['common'] },
+            { id: 'heading', label: 'Heading', icon: 'heading' },
+            { id: 'callout', label: 'Text callout', icon: 'plus' },
+            { id: 'quote', label: 'Text quote', icon: 'quote', keywords: ['common'] },
+          ].map((item) => ({
+            ...item,
+            onSelect: () => void picked.push(item.id),
+          }))}
+        />
+      </Editorcn>,
+    )
+    const input = mounted.input(0)
+    const popup = () => document.querySelector<HTMLElement>('.ec-insert-menu[data-open]')!
+    const sections = () => [...popup().querySelectorAll('[role="group"]')].map((group) => {
+      const heading = document.getElementById(group.getAttribute('aria-labelledby') ?? '')
+      expect(heading?.className).toBe('ec-menu-heading')
+      return [
+        heading?.textContent,
+        ...[...group.querySelectorAll('.ec-option')].map((option) => option.textContent),
+      ]
+    })
+    await typeInto(input, '/')
+    expect(popup().hasAttribute('data-sectioned')).toBe(true)
+    expect(sections()).toEqual([
+      ['Basic', 'Text paragraph', 'Heading'],
+      ['Layout', 'Text callout'],
+      ['Basic', 'Text quote'],
+    ])
+    expect(popup().querySelector('[role="listbox"]')?.nextElementSibling?.hasAttribute('data-test-menu-footer')).toBe(true)
+
+    await typeInto(input, '/unmatched')
+    expect(popup().querySelectorAll('[role="group"]')).toHaveLength(0)
+    expect(popup().querySelector('[data-test-menu-footer]')).toBeNull()
+
+    await typeInto(input, '/common')
+    expect(sections()).toEqual([['Basic', 'Text paragraph', 'Text quote']])
+
+    await typeInto(input, '/text')
+    expect(sections()).toEqual([
+      ['Basic', 'Text paragraph'],
+      ['Layout', 'Text callout'],
+      ['Basic', 'Text quote'],
+    ])
+    await act(async () => {
+      for (let step = 0; step < 2; step += 1) {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+      }
+      await settle()
+    })
+    const active = document.getElementById(input.getAttribute('aria-activedescendant') ?? '')
+    expect(active?.textContent).toBe('Text quote')
+    expect(active?.getAttribute('aria-selected')).toBe('true')
+    expect(active?.getAttribute('data-icon')).toBe('quote')
+    await enter(input)
+    expect(picked).toEqual(['quote'])
+  })
+
+  test('the sectioned insert menu scrolls the header into view for the first option in a group', async () => {
+    mounted = await mount([paragraph('')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <InsertMenu
+          sectionFor={(id) => id === 'first' ? 'Basic' : 'More'}
+          items={[
+            { id: 'first', label: 'First', onSelect: () => undefined },
+            { id: 'second', label: 'Second', onSelect: () => undefined },
+          ]}
+        />
+      </Editorcn>,
+    )
+    const input = mounted.input(0)
+    await typeInto(input, '/')
+    const list = document.querySelector<HTMLElement>('.ec-insert-menu[data-open] .ec-listbox')!
+    const [heading] = list.querySelectorAll<HTMLElement>('[role="group"]:last-child .ec-menu-heading')
+    const [option] = list.querySelectorAll<HTMLElement>('[role="group"]:last-child .ec-option')
+    Object.defineProperty(list, 'clientHeight', { value: 60 })
+    list.getBoundingClientRect = () => new DOMRect(0, 100, 160, 60)
+    heading!.getBoundingClientRect = () => new DOMRect(0, 170 - list.scrollTop, 160, 30)
+    option!.getBoundingClientRect = () => new DOMRect(0, 200 - list.scrollTop, 160, 30)
+    list.scrollTop = 90
+
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+      await settle()
+    })
+    expect(option!.getAttribute('aria-selected')).toBe('true')
+    expect(list.scrollTop).toBe(70)
+  })
 
   test('when two menus match one line only the one nearest the caret opens, and Enter picks once', async () => {
     const picked: string[] = []

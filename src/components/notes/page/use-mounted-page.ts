@@ -187,7 +187,7 @@ export function useMountedPage(input: MountedPageInput): MountedPage {
     }
     // The mount follows the document, the route it opens over, and a request to open again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [note.documentId, epoch, deps, attempt])
+  }, [note.documentId, note.editable, epoch, deps, attempt])
 
   const { mountOwnerRef } = input
   const edit = useCallback<PageOwner['edit']>(
@@ -468,7 +468,7 @@ function mountBinding(env: MountEnv, document: NoteEngineDocument, spec: PageSli
     readOnly,
     indent: 24,
     onRefuse: env.setters.setRefusal,
-    kindTools: noteKindTools(slots),
+    kindTools: noteKindTools(slots, document.kindTools),
     capabilities: document.capabilities,
     ...(spec !== undefined && { slice: spec }),
     tools: {
@@ -519,7 +519,7 @@ function makeController(
     documentId: note.documentId,
     marks: NOTE_MARKS,
     validateLink: noteValidateLink,
-    variants: noteVariants(document.capabilities),
+    variants: noteVariants(document.capabilities, document.kindTools),
     contributions: [...latest.current.features.current.contributions()],
     owner: owner.owner,
     capabilities: policyFor(owner, lockedRootId),
@@ -529,7 +529,14 @@ function makeController(
         ? { status: 'refused', reason: 'not-applicable', message: LOCKED_HEADING }
         : owner.changeKind(id, kind, { ...(data ?? {}) }),
     insertBlock: async (kind, data, at): Promise<BlockInsertResult> => {
-      const prepared = await latest.current.features.current.prepare(kind, data)
+      const prepare = latest.current.features.current.prepare
+      const operation = document.kindTools[kind]?.insert?.prepare
+      const prepared = operation === undefined
+        ? { status: 'ready' as const, attrs: { ...data } }
+        : await operation.run(prepare)
+      if (cancelled(env)) {
+        return { status: 'refused', reason: 'not-ready', message: 'This editor was closed.' }
+      }
       if (prepared.status === 'cancelled') {
         return { status: 'refused', reason: 'not-applicable', message: 'Nothing was added.', code: 'cancelled' }
       }

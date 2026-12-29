@@ -107,7 +107,7 @@ export function NoteProperties({ documentId }: { documentId: string }) {
     <section
       aria-label="Properties"
       data-note-properties=""
-      className="notes-page-aside flex flex-col gap-1"
+      className="flex min-w-0 flex-col gap-1"
     >
       {keys.map((key) => (
         <div

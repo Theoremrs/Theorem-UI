@@ -10,6 +10,15 @@ import { plugin } from 'bun'
 plugin({
   name: 'vite-query-imports',
   setup(build) {
+    // Like Vite's resolve.dedupe, keep the app's renderer, hooks, portals and
+    // patched Editor.js together even after an independent package install.
+    build.onResolve(
+      { filter: /^(react|react-dom|@base-ui\/react|@editorjs\/editorjs)(\/|$)/ },
+      (args) => {
+        if (!args.importer.includes('/packages/editorjs-cn/')) return
+        return { path: Bun.resolveSync(args.path, import.meta.dir) }
+      },
+    )
     build.onResolve({ filter: /\?(raw|url|react|bundled)$/ }, (args) => {
       const [specifier = '', query = ''] = args.path.split('?')
       const file = specifier.startsWith('.')

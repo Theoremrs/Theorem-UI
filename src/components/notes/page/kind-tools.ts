@@ -9,38 +9,29 @@
 // (queries, routing, theme) and writes through the page owner like everything else in the note.
 
 import type { ToolSettings } from '@theorem/automerge-editorjs'
+import type { BlockVariantSpec } from 'editorjs-cn/controller'
+import type { Prepared, useKindPrepare } from './kind-prepare'
 
-/** Kinds a person authors here: drawn and edited through their attributes. */
-export const NOTE_AUTHORED_KINDS = [
-  'image',
-  'embed',
-  'table',
-  'attachment',
-  'bookmark',
-] as const
+type Prepare = ReturnType<typeof useKindPrepare>['prepare']
 
-/**
- * Kinds whose content is read from elsewhere (the registry's projection class): drawn here, never edited.
- * A surface places them; the registry keeps them out of the toolbox.
- */
-export const NOTE_PROJECTION_KINDS = [
-  'record_table',
-  'encode_view',
-  'canvas',
-  'thread',
-  'transclusion',
-  'collection_view',
-  'artifact',
-] as const
+interface NoteKindPreparation {
+  /** The creation fields that the preparation operation supplies. */
+  readonly fields: readonly string[]
+  readonly run: (prepare: Prepare) => Promise<Prepared>
+}
 
-/**
- * Every kind Notes draws with its own tool. The page owner's capabilities are built with this same set
- * (`pageCapabilities(registration, NOTE_KINDS)`), so the owner and the binding name each block's tool alike.
- */
-export const NOTE_KINDS: ReadonlySet<string> = new Set<string>([
-  ...NOTE_AUTHORED_KINDS,
-  ...NOTE_PROJECTION_KINDS,
-])
+export type NoteKindInsert = Pick<BlockVariantSpec, 'label' | 'icon' | 'keywords'> & (
+  | { readonly attrs: Readonly<Record<string, unknown>>; readonly prepare?: never }
+  | { readonly attrs?: never; readonly prepare: NoteKindPreparation }
+)
+
+/** A mounted Editor.js tool and, where available, the operation that prepares its creation attributes. */
+export interface NoteKindTool {
+  readonly settings: (kind: string, slots: KindSlots) => ToolSettings
+  readonly insert?: NoteKindInsert
+}
+
+export type NoteKindToolRegistry = Readonly<Record<string, NoteKindTool>>
 
 /** One drawn block of a Notes kind: where its view goes, and what the page holds for it. */
 export interface KindSlot {
@@ -159,16 +150,59 @@ export class PageKindTool {
   }
 }
 
-/** `mountPage`'s `kindTools` for every Notes kind, drawing into `slots`. */
-export function noteKindTools(slots: KindSlots): Record<string, ToolSettings> {
+function portalTool(kind: string, slots: KindSlots): ToolSettings {
+  const config: KindToolConfig = {
+    kind,
+    mount: (slot) => slots.mount(slot),
+    unmount: (key) => slots.unmount(key),
+  }
+  return { class: PageKindTool, config }
+}
+
+const projection = { settings: portalTool }
+
+function prepareKind(kind: string, fields: readonly string[]): NoteKindPreparation {
+  return { fields, run: (prepare) => prepare(kind, undefined) }
+}
+
+export const NOTE_KIND_TOOLS: NoteKindToolRegistry = {
+  image: {
+    settings: portalTool,
+    insert: { label: 'Image', keywords: ['picture', 'photo', 'img'], prepare: prepareKind('image', ['upload_id']) },
+  },
+  embed: {
+    settings: portalTool,
+    insert: { label: 'Embed', keywords: ['link', 'url', 'video', 'youtube'], prepare: prepareKind('embed', ['url']) },
+  },
+  table: {
+    settings: portalTool,
+    insert: { label: 'Table', keywords: ['grid', 'rows', 'columns'], prepare: prepareKind('table', ['rows', 'with_headings']) },
+  },
+  attachment: {
+    settings: portalTool,
+    insert: {
+      label: 'File', keywords: ['attachment', 'upload', 'pdf', 'audio', 'video'],
+      prepare: prepareKind('attachment', ['upload_id', 'name']),
+    },
+  },
+  bookmark: {
+    settings: portalTool,
+    insert: { label: 'Bookmark', keywords: ['link', 'url', 'website', 'card'], prepare: prepareKind('bookmark', ['url']) },
+  },
+  record_table: projection,
+  encode_view: projection,
+  canvas: projection,
+  thread: projection,
+  transclusion: projection,
+  collection_view: projection,
+  artifact: projection,
+}
+
+export const NOTE_KINDS: ReadonlySet<string> = new Set(Object.keys(NOTE_KIND_TOOLS))
+
+/** Register the same tools that provide the insert menu. All creation goes through the page owner. */
+export function noteKindTools(slots: KindSlots, registry: NoteKindToolRegistry): Record<string, ToolSettings> {
   return Object.fromEntries(
-    [...NOTE_KINDS].map((kind): [string, ToolSettings] => {
-      const config: KindToolConfig = {
-        kind,
-        mount: (slot) => slots.mount(slot),
-        unmount: (key) => slots.unmount(key),
-      }
-      return [kind, { class: PageKindTool, config }]
-    }),
+    Object.entries(registry).map(([kind, tool]) => [kind, { ...tool.settings(kind, slots), toolbox: false }]),
   )
 }

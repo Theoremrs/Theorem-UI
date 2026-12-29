@@ -351,7 +351,7 @@ try {
     JSON.stringify({ emptyChrome, typedChrome }),
   )
   await page.keyboard.press('Shift+Home')
-  await page.locator('.composer-selection').waitFor({ state: 'visible' })
+  await page.locator('[data-composer-formatting] .ec-bubble').waitFor({ state: 'visible' })
   const selection = await mark.evaluate((element) => {
     const colors = (node) => {
       const style = getComputedStyle(node, '::selection')

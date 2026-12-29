@@ -22,10 +22,8 @@ function MenuItems({
       className="ec-menu-item"
       disabled={!action.enabled}
       onClick={() => onPick(action)}
-      {...(!action.enabled &&
-        action.disabledReason !== undefined && {
-          title: action.disabledReason,
-        })}
+      aria-description={!action.enabled ? action.disabledReason : undefined}
+      title={!action.enabled ? action.disabledReason : undefined}
     >
       <span className="ec-menu-icon" aria-hidden="true">
         {action.icon === undefined ? null : icons[action.icon]}
@@ -48,8 +46,8 @@ function MenuItems({
  * current type, or says the selection is mixed.
  */
 export function BlockTypeMenu({ className }: { readonly className?: string }) {
-  const { controller, labels, icons, container } = useEditorcn()
-  const { runFromMenu: run, onOpenChange, finalFocus } = useMenuRun()
+  const { labels, icons, container } = useEditorcn()
+  const { runFromMenu: run, onOpenChange, finalFocus, selection } = useMenuRun()
   const actions = useActions(useCallback(byGroup('block'), []))
   if (actions.length === 0) return null
   const current = actions.filter((action) => action.pressed === 'on')
@@ -63,7 +61,6 @@ export function BlockTypeMenu({ className }: { readonly className?: string }) {
   return (
     <Menu.Root modal={false} onOpenChange={onOpenChange}>
       <Menu.Trigger
-        disabled={!enabled}
         render={
           <ControlButton
             label={`${labels.blockType}: ${name}`}
@@ -103,7 +100,7 @@ export function BlockTypeMenu({ className }: { readonly className?: string }) {
             <MenuItems
               actions={actions}
               onPick={(action) =>
-                void run(action, controller.getState().selection)
+                void run(action, selection.current)
               }
             />
           </Menu.Popup>
@@ -119,19 +116,22 @@ export function BlockTypeMenu({ className }: { readonly className?: string }) {
  */
 export function OverflowMenu({
   groups,
+  exclude,
   label,
   trigger,
 }: {
   readonly groups: readonly string[]
+  /** Omit actions already visible on the toolbar. */
+  readonly exclude?: readonly string[]
   readonly label?: string
   readonly trigger?: ReactNode
 }) {
-  const { controller, labels, icons, container } = useEditorcn()
-  const { runFromMenu: run, onOpenChange, finalFocus } = useMenuRun()
+  const { labels, icons, container } = useEditorcn()
+  const { runFromMenu: run, onOpenChange, finalFocus, selection } = useMenuRun()
   const filter = useCallback(
     (action: ActionDescriptor) =>
-      groups.includes(action.group) && action.id !== 'move:to',
-    [groups],
+      groups.includes(action.group) && action.id !== 'move:to' && !exclude?.includes(action.id),
+    [groups, exclude],
   )
   const actions = useActions(filter)
   if (actions.length === 0) return null
@@ -172,7 +172,7 @@ export function OverflowMenu({
                   <MenuItems
                     actions={items}
                     onPick={(action) =>
-                      void run(action, controller.getState().selection)
+                      void run(action, selection.current)
                     }
                   />
                 </Menu.Group>

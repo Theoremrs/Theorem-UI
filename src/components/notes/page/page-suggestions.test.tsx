@@ -252,14 +252,10 @@ describe('suggestionItems pure matching', () => {
         triggerStart: 15,
       },
       '[[',
+      22,
       ']]',
     )
-    expect(span).toEqual({
-      from: 15,
-      to: 24,
-      isEmbed: true,
-      query: 'Plan',
-    })
+    expect(span).toEqual({ from: 15, to: 24 })
   })
 })
 
@@ -390,7 +386,10 @@ describe('PageSuggestions over a mounted NotePageEditor with Editorcn', () => {
     expect(opened).toEqual(['doc-roadmap', 'doc-created'])
   })
 
-  test('typing ![[Roadmap on an empty line replaces the line with a theorem-embed block', async () => {
+  test.each([
+    { typed: '![[Road', label: 'Roadmap', index: 0, section: {} },
+    { typed: '![[Roadmap#Set', label: 'Setup', index: 1, section: { heading: 'Setup', headingBlockId: 'h-later' } },
+  ])('$typed on an empty line writes one transclusion with the selected target', async ({ typed, label, index, section }) => {
     const server = pagesServer({
       documentId: DOCUMENT,
       page: seedPage('p1', ''),
@@ -412,7 +411,10 @@ describe('PageSuggestions over a mounted NotePageEditor with Editorcn', () => {
           : [],
       tags: async () => [],
       settings: async () => ({ dayFormat: 'YYYY-MM-DD' }),
-      outline: async () => [],
+      outline: async () => [
+        { blockId: 'h-setup', kind: 'heading', text: 'Setup', level: 2 },
+        { blockId: 'h-later', kind: 'heading', text: 'Setup', level: 2 },
+      ],
       searchBlocks: async () => [],
       referenceBlock: async () => 'b1',
       backlinks: async () => [],
@@ -429,23 +431,17 @@ describe('PageSuggestions over a mounted NotePageEditor with Editorcn', () => {
       container.querySelector<HTMLElement>('.ce-block [contenteditable="true"]'),
     )
     await act(async () => {
-      content.textContent = '![[Road'
+      content.textContent = typed
       placeCaretAtEnd(content)
       content.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    await waitFor(() =>
+    const option = await waitFor(() =>
       Array.from(
         container.querySelectorAll<HTMLElement>('[role="option"]'),
-      ).find((el) => el.textContent.includes('Roadmap')),
+      ).filter((el) => el.textContent.includes(label))[index],
     )
     await act(async () => {
-      content.dispatchEvent(
-        new KeyboardEvent('keydown', {
-          key: 'Enter',
-          bubbles: true,
-          cancelable: true,
-        }),
-      )
+      option.click()
     })
 
     await waitFor(
@@ -467,11 +463,11 @@ describe('PageSuggestions over a mounted NotePageEditor with Editorcn', () => {
       kind: 'document',
       id: 'doc-roadmap',
       title: 'Roadmap',
-      settings: { view: 'embed' },
+      settings: { view: 'embed', ...section },
     })
   })
 
-  test('inline [[Note#Heading]] and [[Note#^block]] write native typed fragment reference marks alongside links', async () => {
+  test('inline heading and block picks write stable fragment references alongside links', async () => {
     const server = pagesServer({
       documentId: DOCUMENT,
       page: seedPage('p1', ''),
@@ -495,6 +491,7 @@ describe('PageSuggestions over a mounted NotePageEditor with Editorcn', () => {
       outline: async () => [
         { blockId: 'h-setup', kind: 'heading', text: 'Setup', level: 2 },
         { blockId: 'b-step1', kind: 'paragraph', text: 'First step' },
+        { blockId: 'h-later', kind: 'heading', text: 'Setup', level: 2 },
       ],
       searchBlocks: async () => [
         {
@@ -528,19 +525,12 @@ describe('PageSuggestions over a mounted NotePageEditor with Editorcn', () => {
       placeCaretAtEnd(content)
       content.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    await waitFor(() =>
-      Array.from(container.querySelectorAll<HTMLElement>('[role="option"]')).find(
-        (el) => el.textContent.includes('Setup'),
-      ),
+    const secondHeading = await waitFor(() =>
+      Array.from(container.querySelectorAll<HTMLElement>('[role="option"]'))
+        .filter((el) => el.textContent.includes('Setup'))[1],
     )
     await act(async () => {
-      content.dispatchEvent(
-        new KeyboardEvent('keydown', {
-          key: 'Enter',
-          bubbles: true,
-          cancelable: true,
-        }),
-      )
+      secondHeading.click()
     })
     await waitFor(() =>
       marksOf(server.doc, 'p1').some((m) => m.name === 'reference'),
@@ -551,8 +541,10 @@ describe('PageSuggestions over a mounted NotePageEditor with Editorcn', () => {
     expect(JSON.parse(String(headingRef?.value))).toEqual({
       type: 'document',
       id: 'doc-roadmap',
-      heading: 'Setup',
+      block: 'h-later',
     })
+    expect(container.querySelector('a[href="/notes/doc-roadmap#%5Eh-later"]')?.textContent)
+      .toBe('Roadmap#Setup')
 
     // 2. Block fragment ((First
     const live = await waitFor(() =>

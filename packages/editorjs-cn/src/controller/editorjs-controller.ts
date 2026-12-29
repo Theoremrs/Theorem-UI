@@ -42,6 +42,7 @@ import type {
   ExecuteResult,
   HistoryState,
   MarkState,
+  RangeTarget,
   ResolveResult,
   SelectionTarget,
   StateListener,
@@ -696,9 +697,12 @@ export class EditorJsController implements EditorController {
     const forward = ai! < fi! || (ai === fi && ao! <= fo!)
     const start = forward ? anchor : focus
     const end = forward ? focus : anchor
+    const blockIds = this.#blockSpan(start.blockId, end.blockId)
+    if (blockIds.length === 0) return null
     return {
       ...base,
-      basis: this.#basis(this.#blockSpan(start.blockId, end.blockId)),
+      basis: this.#basis(blockIds),
+      ...(start.blockId !== end.blockId && { blockIds }),
       kind: 'range',
       start,
       end,
@@ -708,12 +712,22 @@ export class EditorJsController implements EditorController {
   #blockSpan(first: string, last: string): string[] {
     const from = this.#indexOf(first)
     const to = this.#indexOf(last)
+    if (from < 0 || to < from) return []
     const ids: string[] = []
     for (let index = from; index <= to; index += 1) {
       const block = this.#editor.blocks.getBlockByIndex(index)
       if (block !== undefined) ids.push(block.id)
     }
     return ids
+  }
+
+  #matchesBlockSpan(target: RangeTarget): boolean {
+    if (target.start.blockId === target.end.blockId) return true
+    const captured = target.blockIds
+    if (captured === undefined || captured.length < 2) return false
+    const current = this.#blockSpan(target.start.blockId, target.end.blockId)
+    return current.length === captured.length &&
+      current.every((id, index) => id === captured[index])
   }
 
   #basis(blockIds: readonly string[]): Record<string, string> {
@@ -725,10 +739,11 @@ export class EditorJsController implements EditorController {
     return basis
   }
 
-  #targetBlocks(target: SelectionTarget): string[] {
+  #targetBlocks(target: SelectionTarget): readonly string[] {
     if (target.kind === 'caret') return [target.at.blockId]
-    if (target.kind === 'block') return [...target.blockIds]
-    return this.#blockSpan(target.start.blockId, target.end.blockId)
+    if (target.kind === 'block') return target.blockIds
+    if (target.start.blockId === target.end.blockId) return [target.start.blockId]
+    return target.blockIds ?? []
   }
 
   resolveSelection(target: SelectionTarget): ResolveResult {
@@ -752,12 +767,23 @@ export class EditorJsController implements EditorController {
         }
       }
     }
-    if (target.revision !== this.#currentRevision()) {
+    // A rendered insertion or move can precede the owner's revision update.
+    if (
+      target.kind === 'range' && !this.#matchesBlockSpan(target)
+    ) {
+      return {
+        status: 'refused',
+        reason: 'stale-target',
+        message: 'The blocks in the selection changed',
+      }
+    }
+    const revision = this.#currentRevision()
+    if (target.revision !== revision) {
+      const blockIds = this.#targetBlocks(target)
       const basis = target.basis ?? {}
-      const current = this.#basis(Object.keys(basis))
-      const unchanged =
-        Object.keys(basis).length > 0 &&
-        Object.entries(basis).every(([id, print]) => current[id] === print)
+      const current = this.#basis(blockIds)
+      const unchanged = blockIds.length > 0 &&
+        blockIds.every((id) => Object.hasOwn(basis, id) && current[id] === basis[id])
       if (!unchanged) {
         return {
           status: 'refused',
@@ -785,7 +811,7 @@ export class EditorJsController implements EditorController {
     }
     return {
       status: 'resolved',
-      target: { ...target, revision: this.#currentRevision() },
+      target: { ...target, revision },
     }
   }
 
@@ -804,7 +830,7 @@ export class EditorJsController implements EditorController {
           : [{ block, start: 0, end: this.#blockText(block).length }]
       })
     }
-    return this.#blockSpan(target.start.blockId, target.end.blockId).flatMap(
+    return this.#targetBlocks(target).flatMap(
       (id) => {
         const block = this.#block(id)
         if (block === null) return []
@@ -1693,6 +1719,9 @@ export class EditorJsController implements EditorController {
   /* ── focus and geometry ── */
 
   #domRange(target: SelectionTarget): Range | null {
+    if (
+      target.kind === 'range' && !this.#matchesBlockSpan(target)
+    ) return null
     const points =
       target.kind === 'caret'
         ? [target.at, target.at]

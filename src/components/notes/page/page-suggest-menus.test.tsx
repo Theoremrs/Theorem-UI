@@ -215,6 +215,44 @@ describe('picking while the person keeps typing, and two menus on one line', () 
     )
   })
 
+  test.each([
+    {
+      name: 'a removed query leaves replacement prose and another copy of the query alone',
+      edited: 'Keep [[Road here. Pick something else.',
+      expected: 'Keep [[Road here. Pick something else.',
+      href: undefined,
+    },
+    {
+      name: 'an insertion before the query follows the original occurrence as it moves',
+      edited: 'New prose. Keep [[Road here. Pick [[Road',
+      expected: 'New prose. Keep [[Road here. Pick Roadmap',
+      href: '/notes/doc-roadmap',
+    },
+  ])('$name while the lookup is pending', async ({ edited, expected, href }) => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let lookingUp = false
+    const { content, container } = await mount(makeApi({
+      documentIdOf: async () => {
+        lookingUp = true
+        await gate
+        return 'doc-roadmap'
+      },
+    }))
+    await type(content, 'Keep [[Road here. Pick [[Road')
+    await waitFor(() => Array.from(container.querySelectorAll('[role="option"]'))
+      .some((option) => option.textContent.includes('Roadmap')))
+    await enter(content)
+    await waitFor(() => lookingUp)
+    await type(content, edited)
+    await act(async () => { release() })
+    const page = pageEditorIn(PANE)!.page()
+    expect(blockView(page, 'p1').text).toBe(expected)
+    expect(marksOf(page, 'p1').find((mark) => mark.name === 'link')?.value).toBe(href)
+  })
+
   test('with the @ menu and the slash menu both matching, one list is open and one Enter picks from it only', async () => {
     const api = makeApi({
       search: async () => [
@@ -556,7 +594,7 @@ describe('links to notes that are not one note', () => {
       document.querySelector('[data-slot="note-link-candidates"]'),
     )
     const rows = Array.from(
-      picker.querySelectorAll<HTMLElement>('[role="option"]'),
+      picker.querySelectorAll<HTMLElement>('[role="menuitem"]'),
     )
     expect(rows.map((row) => row.textContent)).toEqual([
       'RoadmapWork/Roadmap.md',
@@ -626,7 +664,7 @@ describe('a block other notes link to', () => {
     const rows = await waitFor(() => {
       const found = Array.from(
         document.querySelectorAll<HTMLElement>(
-          '[data-slot="note-block-refs"] [role="option"]',
+          '[data-slot="note-block-refs"] [role="menuitem"]',
         ),
       )
       return found.length ? found : undefined
@@ -655,8 +693,8 @@ describe('@Person/ creates the person', () => {
   test('naming a class and a new name offers to create it, creates it, and links the name', async () => {
     const made: Array<[string, string]> = []
     const api = makeApi({
-      createObject: async (type, title) =>
-        void made.push([type.object_type_id, title]),
+      createObject: async (objectType, title) =>
+        void made.push([objectType.object_type_id, title]),
     })
     const { content, container, queryClient } = await mount(api)
     queryClient.setQueryData(recordKeys.model, {

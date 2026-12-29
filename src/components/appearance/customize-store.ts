@@ -131,7 +131,7 @@ export const CUSTOMIZE_TARGETS: Readonly<
     defaultGroup: 'type',
     recommendedGroups: ['type', 'reading', 'color', 'geometry'],
     domSelector:
-      '[data-notes-workspace], .editorcn-root, .milkdown, [data-page-editor]',
+      '[data-notes-workspace], [data-note-page]',
   },
   'code-terminal': {
     id: 'code-terminal',
@@ -184,7 +184,7 @@ export function resolveCustomizeTargetFromElement(
       'code-terminal',
     ],
     [
-      '[data-notes-workspace], .editorcn-root, .milkdown, [data-page-editor]',
+      '[data-notes-workspace], [data-note-page]',
       'notes-editor',
     ],
     [
@@ -411,7 +411,7 @@ export const useCustomizeUi = create<CustomizeUiState>()((set, get) => ({
     const def = resolveCustomizeTargetFromElement(element)
     const matchedEl =
       element instanceof HTMLElement
-        ? ((element.closest(def.domSelector) as HTMLElement | null) ?? element)
+        ? (element.closest<HTMLElement>(def.domSelector) ?? element)
         : null
     const ids = extractScopeIdentities(matchedEl ?? element, def)
     const fallbackReturn =
@@ -436,7 +436,7 @@ export const useCustomizeUi = create<CustomizeUiState>()((set, get) => ({
     const def = CUSTOMIZE_TARGETS[targetId]
     const queried =
       typeof document !== 'undefined'
-        ? (document.querySelector(def.domSelector) as HTMLElement | null)
+        ? document.querySelector<HTMLElement>(def.domSelector)
         : null
     const ids = extractScopeIdentities(queried, def)
     const fallbackReturn =
@@ -461,7 +461,7 @@ export const useCustomizeUi = create<CustomizeUiState>()((set, get) => ({
     const def = CUSTOMIZE_TARGETS[targetId]
     const queried =
       typeof document !== 'undefined'
-        ? (document.querySelector(def.domSelector) as HTMLElement | null)
+        ? document.querySelector<HTMLElement>(def.domSelector)
         : null
     const ids = extractScopeIdentities(queried, def)
     set({

@@ -1,11 +1,13 @@
 // SOURCING: Editorcn's `ActionContribution` (`group: 'insert'` for `/` & InsertTab, `group: 'reference'`
 // for selection BubbleMenu), PageAskPopover (../ai/page-ask-popover), lib/documents/ask-store
 // (`useDocumentAsks`) & lib/documents/asks (`stopAsk`), and objects/object-actions (`useOpenObject`).
+import * as A from '@automerge/automerge'
 import { ArrowUpRight, X } from 'lucide-react'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import type {
   ActionContribution,
+  EditorController,
   ExecuteRequest,
   ExecuteResult,
   SelectionTarget,
@@ -18,6 +20,7 @@ import { stopAsk } from '@/lib/documents/asks'
 import { linkedRef } from '@/lib/documents/marks'
 import type { Mark, Quote } from '@/lib/documents/marks'
 import type { Excerpt } from '@/lib/documents/passage'
+import { settleNote } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import { PageAskPopover } from '../ai/page-ask-popover'
 import type { PageAsking } from '../ai/page-ask-popover'
@@ -25,15 +28,15 @@ import { useNoteView } from '../note-view'
 import { useNotesWorkspace } from '../notes-workspace-state'
 import type { NoteEngineDocument as NotePageDocument } from '../engine/document'
 import { applyEdits } from './page-ask-edits'
+import { askSelection, shownAskBlock } from './page-ask-selection'
 import {
-  anchorQuote,
+  askMarkKey,
   askTextOf,
-  markItems,
+  matchesAskSnapshot,
   markSummary,
   pendingEdits,
-  requotedAfterEdit,
 } from './page-ask-marks'
-import type { EditMark } from './page-ask-marks'
+import type { EditMark, PageAsk, PageAskSource } from './page-ask-marks'
 import { paintAskMarks, useAskRedraw } from './page-ask-draw'
 import { removeSlashTrigger } from './page-slash-trigger'
 import { useBlockDecorations } from './page-decorations'
@@ -53,54 +56,55 @@ function quoteForRange(fullText: string, start: number, end: number): Quote {
 function passageFromPage(
   doc: NotePageDocument,
   target: SelectionTarget | null,
-): { fullText: string; quote: Quote; excerpt: Excerpt } {
-  const { fullText, spans } = askTextOf(doc.session.doc)
-  const offsets = new Map(spans.map((span) => [span.blockId, span] as const))
-
+  holder: HTMLElement | null,
+): {
+  fullText: string
+  quote: Quote
+  excerpt: Excerpt
+  source: PageAskSource
+} | null {
+  const page = doc.session.doc
+  const { fullText, spans } = askTextOf(page)
+  const byId = new Map(
+    spans.map((span, index) => [span.blockId, { span, index }]),
+  )
+  let from = 0
+  let to = 0
+  let part = 'note'
   if (target?.kind === 'range') {
-    const startBlock = offsets.get(target.start.blockId)
-    const endBlock = offsets.get(target.end.blockId)
-    if (startBlock && endBlock) {
-      const from = Math.min(
-        startBlock.end,
-        startBlock.start + target.start.offset,
+    const start = byId.get(target.start.blockId)
+    const end = byId.get(target.end.blockId)
+    if (!start || !end || start.index > end.index) return null
+    const captured = target.blockIds ?? [target.start.blockId]
+    const spanned = spans.slice(start.index, end.index + 1)
+    if (
+      spanned.length !== captured.length ||
+      spanned.some(
+        ({ blockId }, index) =>
+          blockId !== captured[index] || !shownAskBlock(holder, blockId),
       )
-      const to = Math.min(endBlock.end, endBlock.start + target.end.offset)
-      const [lo, hi] = from <= to ? [from, to] : [to, from]
-      return {
-        fullText,
-        quote: quoteForRange(fullText, lo, hi),
-        excerpt: {
-          text: fullText.slice(lo, hi),
-          part: 'selected passage',
-          at: lo,
-        },
-      }
-    }
+    )
+      return null
+    from = start.span.start + target.start.offset
+    to = end.span.start + target.end.offset
+    if (from >= to || from > start.span.end || to > end.span.end) return null
+    part = 'selected passage'
+  } else if (target) {
+    const blockId =
+      target.kind === 'caret' ? target.at.blockId : target.blockIds[0]
+    if (!blockId || !shownAskBlock(holder, blockId)) return null
+    const match = byId.get(blockId)
+    if (!match) return null
+    from = match.span.start
+    to = match.span.end
+    part = 'paragraph'
   }
-
-  const blockId =
-    target?.kind === 'caret'
-      ? target.at.blockId
-      : target?.kind === 'block'
-        ? target.blockIds[0]
-        : spans[0]?.blockId
-  const blockSpan = blockId ? offsets.get(blockId) : undefined
-  if (blockSpan) {
-    return {
-      fullText,
-      quote: quoteForRange(fullText, blockSpan.start, blockSpan.end),
-      excerpt: {
-        text: fullText.slice(blockSpan.start, blockSpan.end),
-        part: 'paragraph',
-        at: blockSpan.start,
-      },
-    }
-  }
+  const quote = quoteForRange(fullText, from, to)
   return {
     fullText,
-    quote: { exact: '', prefix: '', suffix: '' },
-    excerpt: { text: '', part: 'note', at: 0 },
+    quote,
+    excerpt: { text: quote.exact, part, at: from },
+    source: { heads: A.getHeads(page), passage: { from, to } },
   }
 }
 
@@ -120,18 +124,21 @@ function MarkNotes({
   onApply,
   onDismiss,
 }: {
-  ask: Ask
+  ask: PageAsk
   found: ReadonlySet<string>
-  onApply: (ask: Ask, edits: readonly EditMark[]) => void
-  onDismiss: (ask: Ask, edit: EditMark) => void
+  onApply: (ask: PageAsk, edits: readonly EditMark[]) => void
+  onDismiss: (ask: PageAsk, edit: EditMark) => void
 }) {
   const summary = markSummary(ask, found)
   const comments = ask.marks.filter(
     (mark): mark is Extract<Mark, { kind: 'comment' | 'connection' }> =>
       (mark.kind === 'comment' || mark.kind === 'connection') &&
-      found.has(mark.markId),
+      found.has(askMarkKey(ask.id, mark.markId)),
   )
-  const edits = pendingEdits(ask).filter((edit) => found.has(edit.markId))
+  const edits = pendingEdits(ask)
+  const applicable = edits.filter((edit) =>
+    found.has(askMarkKey(ask.id, edit.markId)),
+  )
   if (!summary && comments.length === 0) return null
   return (
     <div data-ask-marks={ask.id} className="flex flex-col gap-1.5">
@@ -168,14 +175,16 @@ function MarkNotes({
             Replace <q>{edit.quote.exact}</q> with{' '}
             {edit.replacement ? <q>{edit.replacement}</q> : 'nothing'}
           </p>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={() => onApply(ask, [edit])}
-          >
-            Apply
-          </Button>
+          {found.has(askMarkKey(ask.id, edit.markId)) && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => onApply(ask, [edit])}
+            >
+              Apply
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost"
@@ -186,15 +195,15 @@ function MarkNotes({
           </Button>
         </div>
       ))}
-      {edits.length > 1 && (
+      {applicable.length > 1 && (
         <div>
           <Button
             type="button"
             variant="ghost"
             size="xs"
-            onClick={() => onApply(ask, edits)}
+            onClick={() => onApply(ask, applicable)}
           >
-            Apply all {edits.length} edits
+            Apply all {applicable.length} edits
           </Button>
         </div>
       )}
@@ -210,10 +219,10 @@ function PageMarginCards({
   onDismiss,
 }: {
   noteKey: string
-  asks: readonly Ask[]
+  asks: readonly PageAsk[]
   found: ReadonlySet<string>
-  onApply: (ask: Ask, edits: readonly EditMark[]) => void
-  onDismiss: (ask: Ask, edit: EditMark) => void
+  onApply: (ask: PageAsk, edits: readonly EditMark[]) => void
+  onDismiss: (ask: PageAsk, edit: EditMark) => void
 }) {
   if (asks.length === 0) return null
   return (
@@ -309,7 +318,7 @@ function PageMarginCards({
   )
 }
 
-const EMPTY_ASKS: readonly Ask[] = []
+const EMPTY_ASKS: readonly PageAsk[] = []
 const NOTHING_FOUND: ReadonlySet<string> = new Set()
 
 export function usePageAsks({
@@ -327,7 +336,10 @@ export function usePageAsks({
   const projectId = projectIdOverride ?? project?.projectId
   const key = pageAsksKey(note.documentId)
   const asks = useDocumentAsks((s) => s.asks[key] ?? EMPTY_ASKS)
-  const [asking, setAsking] = useState<PageAsking | null>(null)
+  const [openAsk, setAsking] = useState<
+    (PageAsking & { documentId: string; source: PageAskSource }) | null
+  >(null)
+  const asking = openAsk?.documentId === note.documentId ? openAsk : null
   const [found, setFound] = useState<ReadonlySet<string>>(NOTHING_FOUND)
   const [editError, setEditError] = useState<string>()
 
@@ -336,7 +348,7 @@ export function usePageAsks({
     const doc = documentRef.current
     const holder = holderRef.current
     if (!doc || !holder) return
-    const seen = paintAskMarks(holder, doc.session.doc, markItems(asks))
+    const seen = paintAskMarks(holder, doc.session, asks)
     setFound((was) =>
       was.size === seen.size && [...seen].every((id) => was.has(id))
         ? was
@@ -346,56 +358,68 @@ export function usePageAsks({
   useBlockDecorations(holderRef, drawMarks)
   useAskRedraw(holderRef, drawMarks, asks.length > 0)
 
-  const applyEditsOf = (ask: Ask, edits: readonly EditMark[]) => {
+  const applyEditsOf = (ask: PageAsk, edits: readonly EditMark[]) => {
     const doc = documentRef.current
-    if (!doc) return
+    const store = useDocumentAsks.getState()
+    const all = store.asks[key] ?? EMPTY_ASKS
+    const recorded: PageAsk | undefined = all.find(
+      (entry) => entry.id === ask.id,
+    )
+    if (!doc || doc.documentId !== note.documentId || !recorded) return
+    const pending = edits.filter(
+      (edit) => recorded.marks.includes(edit) && !recorded.edits[edit.markId],
+    )
+    if (pending.length === 0) return
     setEditError(undefined)
-    const text = askTextOf(doc.session.doc)
-    const near = anchorQuote(
-      text.fullText,
-      ask.quotes?.[ask.id] ?? ask.passage,
-    )?.from
     const outcome = applyEdits(
-      text,
-      edits,
+      recorded,
+      all,
+      pending,
       doc.capabilities,
       (run) => {
         const result = doc.owner.edit('apply agent edits', run)
         return result.status === 'refused' ? { refused: result.message } : {}
       },
-      near,
     )
     if (outcome.refused !== undefined) {
       setEditError(outcome.refused)
       return
     }
-    const store = useDocumentAsks.getState()
-    for (const id of outcome.applied) store.setEdit(key, ask.id, id, 'applied')
-    for (const id of outcome.missing) store.setEdit(key, ask.id, id, 'missing')
-    for (const edit of edits.filter((e) =>
-      outcome.applied.includes(e.markId),
-    )) {
-      const quotes = requotedAfterEdit(ask, edit.quote.exact, edit.replacement)
-      if (quotes) store.patch(key, ask.id, { quotes })
-    }
+    const statuses = { ...recorded.edits }
+    for (const id of outcome.applied) statuses[id] = 'applied'
+    for (const id of outcome.missing) statuses[id] = 'missing'
+    useDocumentAsks.setState((state) => ({
+      asks: {
+        ...state.asks,
+        [key]: (state.asks[key] ?? EMPTY_ASKS).map((entry) => {
+          const display = outcome.display?.get(entry.id)
+          if (entry.id === ask.id)
+            return { ...entry, ...display, edits: statuses }
+          return display ? { ...entry, ...display } : entry
+        }),
+      },
+    }))
   }
-  const dismissEdit = (ask: Ask, edit: EditMark) =>
+  const dismissEdit = (ask: PageAsk, edit: EditMark) =>
     useDocumentAsks.getState().setEdit(key, ask.id, edit.markId, 'dismissed')
 
   const openPopover = (
     mode: 'ask' | 'note',
     request: ExecuteRequest,
-    controllerGeometry: (t: SelectionTarget | null) => DOMRect | null,
+    controller: Pick<
+      EditorController,
+      'captureSelection' | 'geometry' | 'resolveSelection'
+    >,
   ): ExecuteResult => {
     const doc = documentRef.current
-    if (!doc) {
+    if (!doc || doc.documentId !== note.documentId) {
       return {
         status: 'refused',
         reason: 'not-ready',
         message: 'The page is still opening',
       }
     }
-    const target = request.target ?? null
+    let target = request.target
     const trigger = request.args?.trigger as
       { start: number; end: number } | undefined
     const caretBlock =
@@ -404,17 +428,37 @@ export function usePageAsks({
         : target?.kind === 'range'
           ? target.start.blockId
           : null
-    doc.owner.edit('remove slash trigger', (session) => {
+    const ready = doc.owner.edit('remove slash trigger', (session) => {
       removeSlashTrigger(session, caretBlock, trigger)
     })
-    const { fullText, quote, excerpt } = passageFromPage(doc, target)
+    if (ready.status === 'refused') return ready
+    const stale = {
+      status: 'conflict',
+      reason: 'stale-target',
+      message: 'Select the passage again to ask about it.',
+    } as const
+    if (target && trigger === undefined) {
+      const resolved = controller.resolveSelection(target)
+      if (resolved.status === 'refused') return stale
+      target = resolved.target
+    }
+    const canonical =
+      target?.kind === 'range'
+        ? askSelection(doc.session.doc, holderRef.current, target, controller)
+        : target
+    if (target !== null && canonical === null) return stale
+    const passage = passageFromPage(doc, canonical, holderRef.current)
+    if (!passage) return stale
+    const { fullText, quote, excerpt, source } = passage
     const rect =
-      controllerGeometry(target) ??
+      controller.geometry(target) ??
       holderRef.current?.getBoundingClientRect() ??
       new DOMRect(24, 24, 0, 0)
     setAsking({
       id: crypto.randomUUID(),
       mode,
+      documentId: note.documentId,
+      source,
       quote,
       excerpt,
       text: fullText,
@@ -459,7 +503,7 @@ export function usePageAsks({
           }
         },
         run: async (request, { controller }) =>
-          openRef.current('ask', request, (t) => controller.geometry(t)),
+          openRef.current('ask', request, controller),
       },
       {
         describe: (target, { state }) => {
@@ -480,7 +524,7 @@ export function usePageAsks({
           }
         },
         run: async (request, { controller }) =>
-          openRef.current('ask', request, (t) => controller.geometry(t)),
+          openRef.current('ask', request, controller),
       },
       {
         describe: (target, { state }) => {
@@ -500,7 +544,7 @@ export function usePageAsks({
           }
         },
         run: async (request, { controller }) =>
-          openRef.current('note', request, (t) => controller.geometry(t)),
+          openRef.current('note', request, controller),
       },
     ],
     [],
@@ -516,12 +560,23 @@ export function usePageAsks({
           workspaceId: '',
           path: note.title || note.documentId,
           title: note.title || 'Note',
-          documentSource: {
-            documentId: note.documentId,
-            matchesSaved: () => true,
-          },
+          ...(asking && {
+            documentSource: {
+              documentId: asking.documentId,
+              settle: () => settleNote(asking.documentId),
+              matchesSaved: (_body, snapshot) =>
+                matchesAskSnapshot(asking.documentId, asking.source, snapshot),
+            },
+          }),
         }}
         onClose={() => setAsking(null)}
+        onAsked={(id) => {
+          if (!asking) return
+          const change: Partial<Ask> & Pick<PageAsk, 'pageSource'> = {
+            pageSource: asking.source,
+          }
+          useDocumentAsks.getState().patch(key, id, change)
+        }}
       />
       <PageMarginCards
         noteKey={key}

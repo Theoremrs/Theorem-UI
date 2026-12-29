@@ -251,7 +251,7 @@ if (only === '' || only === 'spaces') {
   await scene('an edit in the middle of a line', async () => {
     await k.press('ControlOrMeta+b'); await type('bold'); await k.press('ControlOrMeta+b'); await type(' tail words here')
     for (let i = 0; i < 6; i += 1) await k.press('ArrowLeft')
-    await type('Z'); await type(' Y '); await k.press('End')
+    await type('Z'); await type(' Y '); await k.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End')
   }, 'bold tail wordZ Y s here', /^<b>bold<\/b> tail wordZ Y s here$/)
   // A heading and a list item, then the same page after a reload.
   await k.press('Enter'); await type('# '); await k.press('ControlOrMeta+b'); await type('Head'); await k.press('ControlOrMeta+b'); await type(' line of title')
@@ -328,7 +328,7 @@ if (only === '' || only === 'checklist') {
     await expectAt('Cmd+Left is the start of the text', '"ghi"@0')
     await k.press('ArrowRight')
     await expectAt('and one Right moves one character', '"ghi"@1')
-    const boxAt = await item(1).locator('.page-check').first().boundingBox().catch(() => null)
+    const boxAt = kind === 'checklist' ? await item(1).locator('.page-check').first().boundingBox() : null
     const row = await item(1).boundingBox()
     await page.mouse.click(boxAt === null ? row.x + 3 : boxAt.x + boxAt.width + 3, row.y + row.height / 2)
     await sleep(150)

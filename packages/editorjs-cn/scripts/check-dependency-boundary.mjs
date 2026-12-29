@@ -3,20 +3,22 @@
  *
  * The port is a generic library: no Theorem application imports, no document
  * substrate (Automerge, Loro), and no TipTap or ProseMirror anywhere in its
- * source or runtime dependency contract. Runtime packages are peers only:
- * React, React DOM, Base UI and Editor.js.
+ * source or runtime dependency contract. React, React DOM, Base UI and
+ * Editor.js stay peers. The icon set is a runtime dependency.
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const allowedRuntime = new Set([
+const allowedPeers = new Set([
   '@base-ui/react',
   '@editorjs/editorjs',
   'react',
   'react-dom',
 ])
+const allowedDependencies = new Set(['lucide-react'])
+const allowedRuntime = new Set([...allowedPeers, ...allowedDependencies])
 const devOnly = new Set([
   '@editorjs/header',
   '@happy-dom/global-registrator',
@@ -25,6 +27,7 @@ const devOnly = new Set([
   'happy-dom',
   'node:child_process',
   'node:fs',
+  'node:module',
   'node:path',
   'node:url',
   'typescript',
@@ -99,15 +102,15 @@ const manifest = JSON.parse(
   readFileSync(join(packageDir, 'package.json'), 'utf8'),
 )
 for (const name of Object.keys(manifest.dependencies ?? {})) {
-  problems.push(
-    `package.json: "${name}" must be a peer, not a bundled dependency`,
-  )
+  if (!allowedDependencies.has(name))
+    problems.push(`package.json: dependency "${name}" is outside the contract`)
 }
 for (const name of Object.keys(manifest.peerDependencies ?? {})) {
-  if (!allowedRuntime.has(name))
+  if (!allowedPeers.has(name))
     problems.push(`package.json: peer "${name}" is outside the contract`)
 }
 for (const name of Object.keys({
+  ...manifest.dependencies,
   ...manifest.devDependencies,
   ...manifest.peerDependencies,
 })) {

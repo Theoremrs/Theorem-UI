@@ -18,6 +18,7 @@ import type {
 import { useActions, useEditorcn, useEditorState, useMenuRun } from './context.tsx'
 import { ControlButton } from './control.tsx'
 import { format } from './labels.ts'
+import { EDIT_LINK_EVENT } from './link-control.tsx'
 import { MenuItems } from './menus.tsx'
 
 const byGroup = (group: string) => (action: ActionDescriptor) =>
@@ -92,7 +93,7 @@ export function KeyboardShortcuts() {
       event.stopPropagation()
       if (!action.enabled) return
       if (action.id === 'link:set') {
-        root.dispatchEvent(new CustomEvent('editorcn:edit-link'))
+        root.dispatchEvent(new CustomEvent(EDIT_LINK_EVENT, { cancelable: true }))
         return
       }
       const target = controller.getState().selection
@@ -131,13 +132,11 @@ export function BlockHandle() {
   const revision = useEditorState((state) => state.revision)
   const [hovered, setHovered] = useState<string | null>(null)
   const [placement, setPlacement] = useState<Placement | null>(null)
-  const [menuOpen, setMenuOpen] = useState(false)
+  const [openMenu, setOpenMenu] = useState<'add' | 'actions' | null>(null)
   const [drop, setDrop] = useState<{ index: number; top: number } | null>(null)
   const handle = useRef<HTMLDivElement>(null)
   const announceMove = useMoveAnnouncer()
-  const blockId = menuOpen ? (placement?.blockId ?? null) : (hovered ?? focused)
-
-  const insertActions = useActions(useCallback(byGroup('insert'), []))
+  const blockId = openMenu !== null ? (placement?.blockId ?? null) : (hovered ?? focused)
 
   useEffect(() => {
     const root = controller.root
@@ -215,8 +214,9 @@ export function BlockHandle() {
         : controller.describeActions(caretIn(placement.blockId)),
     // The revision and focus change whenever these descriptors can.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [controller, caretIn, placement?.blockId, revision, focused, menuOpen],
+    [controller, caretIn, placement?.blockId, revision, focused, openMenu],
   )
+  const insertActions = forBlock.filter(byGroup('insert'))
   const blockActions = forBlock.filter(byGroup('block'))
   const structure = forBlock.filter(
     (action) => action.group === 'structure' && action.id !== 'move:to',
@@ -232,21 +232,23 @@ export function BlockHandle() {
       const result = await run(action, caretIn(id), args)
       if (action.effect === 'move') announceMove(id, result)
     },
-    [placement, caretIn, controller, run, announceMove],
+    [placement, caretIn, run, announceMove],
   )
 
   /* Pointer drag on the grip: same move action, one gesture, one move. */
   const dragFrom = useRef<{ id: string; y: number; started: boolean } | null>(
     null,
   )
+  const suppressGripClick = useRef(false)
   const onGripDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (placement === null || event.button !== 0) return
+    suppressGripClick.current = false
     dragFrom.current = {
       id: placement.blockId,
       y: event.clientY,
       started: false,
     }
-    event.currentTarget.setPointerCapture(event.pointerId)
+    event.currentTarget.setPointerCapture?.(event.pointerId)
   }
   const dropIndexAt = (y: number) => {
     const ids = controller.blockIds?.() ?? []
@@ -265,15 +267,16 @@ export function BlockHandle() {
     if (drag === null) return
     if (!drag.started && Math.abs(event.clientY - drag.y) < 4) return
     drag.started = true
+    suppressGripClick.current = true
     setDrop(dropIndexAt(event.clientY))
   }
   const onGripUp = async (event: ReactPointerEvent<HTMLButtonElement>) => {
     const drag = dragFrom.current
     dragFrom.current = null
-    const target = drop
     setDrop(null)
-    if (drag === null || !drag.started || target === null) return
+    if (drag === null || !drag.started) return
     event.preventDefault()
+    const target = dropIndexAt(event.clientY)
     const ids = controller.blockIds?.() ?? []
     const from = ids.indexOf(drag.id)
     const to = target.index > from ? target.index - 1 : target.index
@@ -287,6 +290,11 @@ export function BlockHandle() {
   }
 
   if (!editable || placement === null) return null
+
+  const changeMenu = (kind: 'add' | 'actions', open: boolean) => {
+    onOpenChange(open)
+    setOpenMenu((current) => open ? kind : current === kind ? null : current)
+  }
 
   const layer = (
     <>
@@ -303,7 +311,11 @@ export function BlockHandle() {
         }}
       >
         {insertActions.length > 0 && (
-          <Menu.Root modal={false} onOpenChange={onOpenChange}>
+          <Menu.Root
+            modal={false}
+            open={openMenu === 'add'}
+            onOpenChange={(open) => changeMenu('add', open)}
+          >
             <Menu.Trigger
               render={
                 <ControlButton
@@ -338,12 +350,26 @@ export function BlockHandle() {
         )}
         <Menu.Root
           modal={false}
-          onOpenChange={(open) => {
-            onOpenChange(open)
-            setMenuOpen(open)
-          }}
+          open={openMenu === 'actions'}
+          onOpenChange={(open) => changeMenu('actions', open)}
         >
           <Menu.Trigger
+            onPointerDown={(event) => {
+              onGripDown(event)
+              if (dragFrom.current === null) return
+              // Defer pointer activation to click so a drag can finish without opening a menu.
+              event.preventDefault()
+              event.preventBaseUIHandler()
+            }}
+            onMouseDown={(event) => {
+              if (dragFrom.current !== null) event.preventBaseUIHandler()
+            }}
+            onClick={(event) => {
+              if (suppressGripClick.current && event.detail > 0) {
+                event.preventBaseUIHandler()
+              }
+              suppressGripClick.current = false
+            }}
             render={
               <ControlButton
                 label={labels.blockActions}
@@ -351,11 +377,11 @@ export function BlockHandle() {
                 className="ec-grip"
                 aria-haspopup="menu"
                 aria-description={labels.dragHandle}
-                onPointerDown={onGripDown}
                 onPointerMove={onGripMove}
                 onPointerUp={(event) => void onGripUp(event)}
                 onPointerCancel={() => {
                   dragFrom.current = null
+                  suppressGripClick.current = false
                   setDrop(null)
                 }}
               />

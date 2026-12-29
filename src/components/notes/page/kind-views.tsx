@@ -18,7 +18,9 @@ import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { ExecuteResult } from 'editorjs-cn/controller'
 import { Icon } from '@/components/icons'
+import { Toolbar } from '@base-ui/react/toolbar'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { useNote } from '@/lib/theorem/notes'
 import { imageSource } from '@/lib/theorem/uploads'
 import { cn } from '@/lib/utils'
@@ -307,13 +309,13 @@ function FieldInput({
     return () => clearTimeout(timer)
   }, [label])
   return (
-    <input
+    <Input
       ref={input}
       aria-label={label}
       placeholder={placeholder}
       defaultValue={value}
       className={cn(
-        'w-full bg-transparent text-sm outline-none placeholder:text-ink-muted',
+        'h-auto w-full rounded-sm border-0 bg-transparent p-0 text-sm shadow-none placeholder:text-ink-muted focus-visible:ring-1 md:text-sm dark:bg-transparent',
         className,
       )}
       onInput={(event) => {
@@ -645,7 +647,7 @@ function TableView({
         </table>
       </div>
       {slot.readOnly ? null : (
-        <div role="toolbar" aria-label="Table tools" className="page-table-tools">
+        <Toolbar.Root aria-label="Table tools" className="page-table-tools">
           <TableButton
             onClick={() =>
               change((grid) => [...grid, grid[0]!.map(() => '')])
@@ -684,7 +686,7 @@ function TableView({
           >
             Header row
           </TableButton>
-        </div>
+        </Toolbar.Root>
       )}
     </div>
   )
@@ -700,17 +702,14 @@ function TableButton({
   'aria-pressed'?: boolean
 }) {
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      className="h-6 px-1.5 text-xs"
+    <Toolbar.Button
+      render={<Button variant="ghost" size="sm" className="h-6 px-1.5 text-xs" />}
       // The click is the table's, not a reason for Editor.js to move the caret.
       onMouseDown={(event) => event.preventDefault()}
       {...props}
     >
       {children}
-    </Button>
+    </Toolbar.Button>
   )
 }
 

@@ -2,11 +2,13 @@
 // lib/documents/marks (`Quote`, `Mark`: the agent's SPEC-DOCUMENT-MARKUP-1.0 marks).
 //
 // What an Ask shows in the page. The agent quotes the text it was given, which is the page's blocks a blank
-// line apart; so a quote is found in that same text, and its offsets are mapped back to the blocks they
-// fall in. Pure: it reads a page and returns where things are, and draws and writes nothing.
-import { blockView, outline } from '@theorem/automerge-editorjs'
+// line apart. A new Ask resolves quotes in that historical text, then follows their block and text identities.
+import * as A from '@automerge/automerge'
+import { blockView, outline, PageSession } from '@theorem/automerge-editorjs'
 import type { PageDocument } from '@theorem/automerge-editorjs'
 import type { Ask } from '@/lib/documents/ask-store'
+import { fromBase64 } from '@/lib/sync/base64'
+import type { Theorem } from '@/lib/theorem/client'
 import type { Mark, Quote } from '@/lib/documents/marks'
 
 export type EditMark = Extract<Mark, { kind: 'edit' }>
@@ -90,18 +92,223 @@ export function anchorQuote(
   return best && { from: best.from, to: best.to }
 }
 
+/** The immutable Page state and exact UTF-16 range offered when the person opened Ask or Add note. */
+export interface PageAskSource {
+  readonly heads: A.Heads
+  readonly passage: TextRange
+}
+
+export interface PageAskDisplayPlacement {
+  readonly heads: A.Heads
+  readonly pieces: readonly BlockPiece[]
+}
+
+/** Display anchors after an approved edit, and their precise pre-edit positions for undo. */
+export interface PageAskDisplayTarget extends PageAskDisplayPlacement {
+  readonly previous?: readonly PageAskDisplayPlacement[]
+}
+
+export type PageAsk = Ask & {
+  readonly pageSource?: PageAskSource
+  readonly displayTargets?: Readonly<Record<string, PageAskDisplayTarget>>
+}
+
+/** Check the exact snapshot the runner will cite, including changes that project to identical Markdown. */
+export function matchesAskSnapshot(
+  documentId: string,
+  source: PageAskSource,
+  snapshot: Theorem.DocumentSnapshot,
+): boolean {
+  if (
+    snapshot.summary.documentId !== documentId ||
+    snapshot.canonical.placement !== 'inline'
+  )
+    return false
+  try {
+    const heads = A.getHeads(A.load(fromBase64(snapshot.canonical.bytesBase64)))
+    return (
+      heads.length === source.heads.length &&
+      heads.every((head) => source.heads.includes(head))
+    )
+  } catch {
+    return false
+  }
+}
+
+/** An edit's quote must denote one place in the original selection. Literal context can disambiguate. */
+function quoteWithin(
+  text: string,
+  quote: Quote,
+  passage: TextRange,
+): TextRange | undefined {
+  if (!quote.exact) return undefined
+  let first: TextRange | undefined
+  let contextual: TextRange | undefined
+  let count = 0
+  let contextMatches = 0
+  for (
+    let from = text.indexOf(quote.exact, passage.from);
+    from !== -1;
+    from = text.indexOf(quote.exact, from + 1)
+  ) {
+    const to = from + quote.exact.length
+    if (to > passage.to) break
+    const range = { from, to }
+    first ??= range
+    count++
+    if (
+      (!quote.prefix ||
+        (from >= quote.prefix.length &&
+          text.startsWith(quote.prefix, from - quote.prefix.length))) &&
+      (!quote.suffix || text.startsWith(quote.suffix, to))
+    ) {
+      contextual = range
+      contextMatches++
+    }
+  }
+  return count === 1 ? first : contextMatches === 1 ? contextual : undefined
+}
+
+function historicalSession(
+  session: PageSession,
+  heads: A.Heads,
+): PageSession | undefined {
+  return A.hasHeads(session.doc, heads)
+    ? new PageSession(A.view(session.doc, heads))
+    : undefined
+}
+
+/** Resolve the same surviving characters. Matching words elsewhere do not count as a match. */
+function pieceResolver(
+  session: PageSession,
+  original: PageSession,
+  current: AskText,
+) {
+  const byBlock = new Map(current.spans.map((span) => [span.blockId, span]))
+  return (piece: BlockPiece): TextRange | undefined => {
+    const span = byBlock.get(piece.blockId)
+    if (!span || !original.doc.blocks[piece.blockId]) return undefined
+    const block = blockView(original.doc, piece.blockId).text
+    const firstWidth = (block.codePointAt(piece.start) ?? 0) > 0xffff ? 2 : 1
+    if (piece.start + firstWidth > piece.end || piece.end > block.length)
+      return undefined
+    // Anchor after the first and last selected characters so typing just before the quote can shift it.
+    const first = original.captureCursor(
+      piece.blockId,
+      piece.start + firstWidth,
+    )
+    const last = original.captureCursor(piece.blockId, piece.end)
+    const start = session.resolveCursor(first)
+    const end = session.resolveCursor(last)
+    if (
+      !start ||
+      !end ||
+      start.index < firstWidth ||
+      start.index > end.index ||
+      session.captureCursor(piece.blockId, start.index).cursor !==
+        first.cursor ||
+      session.captureCursor(piece.blockId, end.index).cursor !== last.cursor
+    )
+      return undefined
+    const range = {
+      from: span.start + start.index - firstWidth,
+      to: span.start + end.index,
+    }
+    return current.fullText.slice(range.from, range.to) ===
+      block.slice(piece.start, piece.end)
+      ? range
+      : undefined
+  }
+}
+
+/** An insertion can shift a piece, but introducing or removing any character inside it invalidates it. */
+function survivingPiece(
+  page: PageDocument,
+  before: A.Heads,
+  after: A.Heads,
+  piece: BlockPiece,
+): BlockPiece | undefined {
+  let { start, end } = piece
+  const path = ['blocks', piece.blockId, 'richText']
+  for (const patch of A.diffPath(page, path, before, after)) {
+    // Formatting leaves text identities intact.
+    if (patch.action === 'mark' || patch.action === 'unmark') continue
+    const at = patch.path[path.length]
+    if (typeof at !== 'number') return undefined
+    if (patch.action === 'splice') {
+      if (at >= end) continue
+      if (at > start) return undefined
+      start += patch.value.length
+      end += patch.value.length
+    } else if (patch.action === 'del') {
+      const length = patch.length ?? 1
+      if (at >= end) continue
+      if (at + length > start) return undefined
+      start -= length
+      end -= length
+    } else return undefined
+  }
+  return { blockId: piece.blockId, start, end }
+}
+
+/** Maps a quote from the bound revision into the same surviving text, with its original block order. */
+export function askRangeResolver(
+  session: PageSession,
+  current: AskText,
+  source: PageAskSource,
+): ((quote: Quote) => TextRange | undefined) | undefined {
+  const original = historicalSession(session, source.heads)
+  if (!original) return undefined
+  const text = askTextOf(original.doc)
+  const resolve = pieceResolver(session, original, current)
+  const page = session.doc
+  const heads = A.getHeads(page)
+  return (quote) => {
+    const range = quoteWithin(text.fullText, quote, source.passage)
+    if (!range) return undefined
+    const pieces = piecesOf(text, range)
+    const first = pieces[0]
+    const last = pieces.at(-1)
+    if (!first || !last) return undefined
+    const start = resolve(first)
+    const end = first === last ? start : resolve(last)
+    if (
+      !start ||
+      !end ||
+      current.fullText.slice(start.from, end.to) !== quote.exact
+    )
+      return undefined
+    const currentPieces = piecesOf(current, { from: start.from, to: end.to })
+    if (currentPieces.length !== pieces.length) return undefined
+    for (const [index, piece] of pieces.entries()) {
+      const now = currentPieces[index]
+      const survives = survivingPiece(page, source.heads, heads, piece)
+      if (
+        !now ||
+        !survives ||
+        now.blockId !== survives.blockId ||
+        now.start !== survives.start ||
+        now.end !== survives.end ||
+        !resolve(piece)
+      )
+        return undefined
+    }
+    return { from: start.from, to: end.to }
+  }
+}
+
 /** What one ask puts on the page. */
 export interface MarkItem {
   readonly id: string
+  readonly askId: string
   /** The ask's passage, a mark the agent left, or an edit still to apply (drawn over the text it would replace). */
   readonly kind: 'passage' | 'comment' | 'highlight' | 'edit'
-  readonly quote: Quote
-  /** The ask whose passage a match nearest to is preferred. */
-  readonly near?: string
-  readonly label?: string
   /** A passage the person wrote a note on, not one they asked about. */
   readonly person?: boolean
 }
+
+export const askMarkKey = (askId: string, markId: string) =>
+  JSON.stringify([askId, markId])
 
 /** An edit the agent proposed that has not been applied, undone or dismissed. */
 export const pendingEdits = (ask: Ask): EditMark[] =>
@@ -109,52 +316,114 @@ export const pendingEdits = (ask: Ask): EditMark[] =>
     (mark): mark is EditMark => mark.kind === 'edit' && !ask.edits[mark.markId],
   )
 
-/** The passage of each ask and the marks and proposed edits it holds, as drawn on the page. */
-export function markItems(asks: readonly Ask[]): MarkItem[] {
-  return asks.flatMap((ask) => [
-    {
-      id: ask.id,
-      kind: 'passage' as const,
-      quote: ask.quotes?.[ask.id] ?? ask.passage,
-      ...(ask.author === 'person' ? { person: true } : {}),
-    },
-    ...ask.marks.flatMap((mark): MarkItem[] => {
-      if (mark.kind === 'edit') {
-        return ask.edits[mark.markId]
-          ? []
-          : [{ id: mark.markId, kind: 'edit', quote: mark.quote, near: ask.id }]
-      }
-      return [
-        {
-          id: mark.markId,
-          kind: mark.kind === 'connection' ? 'comment' : mark.kind,
-          quote: ask.quotes?.[mark.markId] ?? mark.quote,
-          near: ask.id,
-          label: mark.body,
-        },
-      ]
-    }),
-  ])
+/** Undo and redo create new characters. Restore display only in the same block,
+ * with its complete previous text and a surviving boundary if that text moved.
+ * This fallback is never available to a pending edit. */
+function restoredDisplay(
+  session: PageSession,
+  text: AskText,
+  target: PageAskDisplayPlacement,
+): TextRange[] | undefined {
+  const prior = historicalSession(session, target.heads)
+  const spans = new Map(text.spans.map((span) => [span.blockId, span]))
+  if (!prior || target.pieces.length === 0) return undefined
+  const locate = pieceResolver(session, prior, text)
+  const ranges: TextRange[] = []
+  for (const piece of target.pieces) {
+    const span = spans.get(piece.blockId)
+    if (!span || !prior.doc.blocks[piece.blockId]) return undefined
+    const block = blockView(prior.doc, piece.blockId)
+    if (block.kind !== blockView(session.doc, piece.blockId).kind || piece.end > block.text.length)
+      return undefined
+    let start = span.start
+    const current = text.fullText.slice(span.start, span.end)
+    if (current !== block.text) {
+      // A peer may have prepended or appended text while this edit was
+      // applied. Follow the unchanged context, never search for a quote.
+      const left = piece.start > 0 && locate({ ...piece, start: 0, end: piece.start })
+      const right = piece.end < block.text.length &&
+        locate({ ...piece, start: piece.end, end: block.text.length })
+      if (left) start = left.from
+      else if (right) start = right.from - piece.end
+      else return undefined
+      if (start < span.start || start + block.text.length > span.end ||
+          text.fullText.slice(start, start + block.text.length) !== block.text)
+        return undefined
+    }
+    ranges.push({ from: start + piece.start, to: start + piece.end })
+  }
+  return ranges
 }
 
-/** Where each item is found in `text`; passages first, so a mark prefers the place its ask was about. */
+/** The source-backed ranges that can still be drawn and reviewed. Old annotations retain their display. */
 export function resolveItems(
-  text: string,
-  items: readonly MarkItem[],
-): Map<string, TextRange> {
-  const found = new Map<string, TextRange>()
-  const ordered = [...items].sort(
-    (a, b) => Number(a.kind !== 'passage') - Number(b.kind !== 'passage'),
-  )
-  for (const item of ordered) {
-    const range = anchorQuote(
-      text,
-      item.quote,
-      item.near ? found.get(item.near)?.from : undefined,
-    )
-    if (range) found.set(item.id, range)
-  }
-  return found
+  session: PageSession,
+  text: AskText,
+  asks: readonly PageAsk[],
+): Array<MarkItem & { range: TextRange }> {
+  return asks.flatMap((ask) => {
+    const source = ask.pageSource
+    const resolve = source && askRangeResolver(session, text, source)
+    const display = (
+      id: string,
+      original: TextRange | undefined,
+    ): TextRange[] => {
+      const target = ask.displayTargets?.[id]
+      if (target) {
+        const revision = historicalSession(session, target.heads)
+        const resolvePiece = revision && pieceResolver(session, revision, text)
+        const surviving = target.pieces.flatMap(
+          (piece) => resolvePiece?.(piece) ?? [],
+        )
+        if (surviving.length > 0 && surviving.length === target.pieces.length)
+          return surviving
+        for (const previous of [target, ...[...(target.previous ?? [])].reverse()]) {
+          const restored = restoredDisplay(session, text, previous)
+          if (restored) return restored
+        }
+        return surviving
+      }
+      return original === undefined ? [] : [original]
+    }
+    const passage = source ? ask.passage : (ask.quotes?.[ask.id] ?? ask.passage)
+    const range = source
+      ? resolve?.(passage)
+      : anchorQuote(text.fullText, passage)
+    const items: Array<MarkItem & { range: TextRange }> = display(
+      ask.id,
+      range,
+    ).map((at) => ({
+      askId: ask.id,
+      id: ask.id,
+      kind: 'passage',
+      range: at,
+      person: ask.author === 'person',
+    }))
+    for (const mark of ask.marks) {
+      if (mark.kind === 'edit' && (ask.edits[mark.markId] || !source)) continue
+      const quote = source
+        ? mark.quote
+        : (ask.quotes?.[mark.markId] ?? mark.quote)
+      const found = source
+        ? resolve?.(quote)
+        : anchorQuote(text.fullText, quote, range?.from)
+      // Proposals always resolve against the original source. Only an accepted edit moves displayed marks.
+      const ranges =
+        mark.kind === 'edit'
+          ? found
+            ? [found]
+            : []
+          : display(mark.markId, found)
+      for (const at of ranges)
+        items.push({
+          askId: ask.id,
+          id: mark.markId,
+          kind: mark.kind === 'connection' ? 'comment' : mark.kind,
+          range: at,
+        })
+    }
+    return items
+  })
 }
 
 export interface BlockPiece {
@@ -185,19 +454,21 @@ export function markSummary(ask: Ask, found: ReadonlySet<string>): string {
   const lost = (mark: Mark) =>
     mark.kind === 'edit'
       ? ask.edits[mark.markId] === 'missing'
-      : !found.has(mark.markId)
+      : !found.has(askMarkKey(ask.id, mark.markId))
   const count = (kind: Mark['kind']) =>
     ask.marks.filter((mark) => mark.kind === kind && !lost(mark)).length
   const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`
   const waiting = pendingEdits(ask).filter((edit) =>
-    found.has(edit.markId),
+    found.has(askMarkKey(ask.id, edit.markId)),
   ).length
   const applied = ask.marks.filter(
     (m) => m.kind === 'edit' && ask.edits[m.markId] === 'applied',
   ).length
   const missing =
     ask.marks.filter(lost).length +
-    pendingEdits(ask).filter((edit) => !found.has(edit.markId)).length
+    pendingEdits(ask).filter(
+      (edit) => !found.has(askMarkKey(ask.id, edit.markId)),
+    ).length
   return [
     count('comment') && plural(count('comment'), 'comment'),
     count('connection') && plural(count('connection'), 'connection'),
@@ -208,30 +479,4 @@ export function markSummary(ask: Ask, found: ReadonlySet<string>): string {
   ]
     .filter(Boolean)
     .join(' · ')
-}
-
-/**
- * The quotes of `ask` after an edit replaced `exact` with `replacement`: a passage or mark that held the
- * replaced text now quotes the new text, so it is found again.
- */
-export function requotedAfterEdit(
-  ask: Ask,
-  exact: string,
-  replacement: string,
-): Record<string, Quote> | undefined {
-  const quotes: Record<string, Quote> = { ...ask.quotes }
-  const held: Array<[string, Quote]> = [
-    [ask.id, ask.passage],
-    ...ask.marks.flatMap((mark): Array<[string, Quote]> =>
-      mark.kind === 'edit' ? [] : [[mark.markId, mark.quote]],
-    ),
-  ]
-  const changed = held.filter(([id, quote]) =>
-    (quotes[id] ?? quote).exact.includes(exact),
-  )
-  for (const [id, quote] of changed) {
-    const current = quotes[id] ?? quote
-    quotes[id] = { ...current, exact: current.exact.replace(exact, replacement) }
-  }
-  return changed.length > 0 ? quotes : undefined
 }

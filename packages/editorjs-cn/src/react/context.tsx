@@ -1,3 +1,4 @@
+import { Tooltip } from '@base-ui/react/tooltip'
 import {
   createContext,
   useCallback,
@@ -111,12 +112,14 @@ export function Editorcn({
         className={['ec-root', className].filter(Boolean).join(' ')}
         data-variant={variant}
       >
-        {children}
+        <Tooltip.Provider>{children}</Tooltip.Provider>
         <p ref={status} role="status" className="ec-visually-hidden" />
       </div>
     </EditorcnContext.Provider>
   )
 }
+
+export const useEditorcnContainer = () => useContext(EditorcnContext)?.container
 
 export function useEditorcn(): EditorcnContextValue {
   const context = useContext(EditorcnContext)
@@ -167,10 +170,15 @@ export function useEditorState<T>(
 export function useMenuRun() {
   const { controller, run } = useEditorcn()
   const picked = useRef(false)
+  const selection = useRef<SelectionTarget | null>(null)
   const runFromMenu = useCallback<EditorcnContextValue['run']>(
     async (action, target, args) => {
       picked.current = true
       const result = await run(action, target, args)
+      // A reference command may open its own input (e.g. a margin note).
+      // Do not pull focus back out of the newly opened surface.
+      if (result.status === 'accepted' && typeof action !== 'string' && action.effect === 'reference')
+        return result
       if (controller.root?.isConnected === true) {
         try {
           // Where the owner says the selection is, else where the action was aimed (the block it changed).
@@ -184,10 +192,12 @@ export function useMenuRun() {
     [controller, run],
   )
   const onOpenChange = useCallback((open: boolean) => {
-    if (open) picked.current = false
-  }, [])
+    if (!open) return
+    picked.current = false
+    selection.current = controller.getState().selection
+  }, [controller])
   const finalFocus = useCallback(() => !picked.current, [])
-  return { runFromMenu, onOpenChange, finalFocus }
+  return { runFromMenu, onOpenChange, finalFocus, selection }
 }
 
 const actionsCache = new WeakMap<EditorState, readonly ActionDescriptor[]>()

@@ -2,11 +2,9 @@
 // lib/theorem/embeds (`EMBED_LANGUAGE`), ./page-link-api (the link addresses and the note lookup) and
 // ./page-suggest-items (`PageSuggestion`).
 //
-// What picking a suggestion writes. `planSelection` does the lookups a pick needs and says what to write;
-// `applyPlan` writes it where the typed query is when it writes, which is not where it was when the pick
-// began if the person kept typing.
+// A suggestion anchors the typed text before looking up its target, then writes through the page owner.
 import { blockView } from '@theorem/automerge-editorjs'
-import type { PageCapabilities, PageSession } from '@theorem/automerge-editorjs'
+import type { BlockView, CursorAnchor, PageCapabilities, PageSession } from '@theorem/automerge-editorjs'
 import type { QueryClient } from '@tanstack/react-query'
 import type { ExecuteResult } from 'editorjs-cn/controller'
 import type { InsertTriggerRange } from 'editorjs-cn/react'
@@ -29,52 +27,28 @@ import type { LinkApi, LinkView } from './page-link-api'
 import type { PageSuggestion } from './page-suggest-items'
 
 /**
- * Locates the exact UTF-16 span `[from, to)` of the typed trigger + query inside the canonical block text,
- * accounting for list/checklist `<li>` newlines and any trailing closing brackets (`]]` or `))`).
+ * Verify the typed token at its canonical UTF-16 caret position. A matching token elsewhere in the block
+ * may belong to a different reference.
  */
 export function findTypedSpan(
   blockText: string,
   range: InsertTriggerRange,
   trigger: string,
+  caret: number,
   closeSequence?: string,
-): { from: number; to: number; isEmbed: boolean; query: string } {
+): { from: number; to: number } | null {
   const isEmbed =
     trigger === '[[' &&
     range.triggerStart > 0 &&
     range.before[range.triggerStart - 1] === '!'
-  const query = range.before.slice(range.triggerStart + trigger.length)
-  const token = `${isEmbed ? '!' : ''}${trigger}${query}`
-  const expectedStart = isEmbed ? Math.max(0, range.start - 1) : range.start
-
-  let bestFrom = -1
-  let bestDistance = Number.POSITIVE_INFINITY
-  if (token.length > 0) {
-    let idx = blockText.indexOf(token)
-    while (idx !== -1) {
-      const distance = Math.abs(idx - expectedStart)
-      if (distance < bestDistance) {
-        bestDistance = distance
-        bestFrom = idx
-      }
-      idx = blockText.indexOf(token, idx + 1)
-    }
-  }
-
-  const from =
-    bestFrom >= 0
-      ? bestFrom
-      : Math.max(0, Math.min(expectedStart, blockText.length))
-  let to =
-    bestFrom >= 0
-      ? bestFrom + token.length
-      : Math.max(from, Math.min(range.end, blockText.length))
-  if (
+  const token = range.before.slice(range.triggerStart - Number(isEmbed)).replaceAll('\u00a0', ' ')
+  const from = caret - token.length
+  if (token.length === 0 || from < 0 || blockText.slice(from, caret) !== token) return null
+  const closes =
     closeSequence !== undefined &&
-    blockText.slice(to, to + closeSequence.length) === closeSequence
-  ) {
-    to += closeSequence.length
-  }
-  return { from, to, isEmbed, query }
+    !token.endsWith(closeSequence) &&
+    blockText.startsWith(closeSequence, caret)
+  return { from, to: closes ? caret + closeSequence.length : caret }
 }
 
 function blockAllowsReferenceMark(
@@ -122,6 +96,7 @@ function documentReferenceTarget(
 export interface TypedQuery {
   readonly blockId: string
   readonly range: InsertTriggerRange
+  readonly caret: number
   readonly trigger: string
   readonly closeSequence?: string
 }
@@ -141,81 +116,127 @@ type Edit = (
   run: (session: PageSession) => void,
 ) => ExecuteResult
 
+interface AnchoredQuery {
+  readonly blockId: string
+  readonly kind: string
+  readonly first: CursorAnchor
+  readonly last: CursorAnchor
+  readonly text: string
+}
+
+const staleQuery = {
+  status: 'conflict',
+  reason: 'stale-target',
+  message: 'The typed reference changed. Pick the suggestion again.',
+} as const
+
+function spanOf(text: string, at: TypedQuery) {
+  return findTypedSpan(text, at.range, at.trigger, at.caret, at.closeSequence)
+}
+
+function resolveQuery(
+  session: PageSession,
+  current: BlockView,
+  target: AnchoredQuery,
+  live: TypedQuery | null,
+): { from: number; to: number } | null {
+  if (current.kind !== target.kind) return null
+  const first = session.resolveCursor(target.first)
+  const last = session.resolveCursor(target.last)
+  if (first === null || last === null) return null
+  const from = first.index - 1 // Every supported trigger starts with one ASCII character.
+  const to = last.index
+  // A deleted Automerge character can resolve to a neighbour. Verify the surviving endpoints and text.
+  if (
+    from < 0 ||
+    current.text.slice(from, to) !== target.text ||
+    session.captureCursor(current.id, first.index).cursor !== target.first.cursor ||
+    session.captureCursor(current.id, to).cursor !== target.last.cursor
+  ) return null
+  const continuation = live?.blockId === current.id ? spanOf(current.text, live) : null
+  return { from, to: continuation?.from === from ? Math.max(to, continuation.to) : to }
+}
+
 function writeLink(
-  edit: Edit,
+  session: PageSession,
   capabilities: PageCapabilities | undefined,
-  at: TypedQuery,
+  current: BlockView,
+  { from, to }: { from: number; to: number },
   plan: Extract<WritePlan, { type: 'link' }>,
-): ExecuteResult {
-  const { blockId } = at
-  return edit('insert link', (session) => {
-    const current = blockView(session.doc, blockId)
-    const { from, to } = findTypedSpan(
-      current.text,
-      at.range,
-      at.trigger,
-      at.closeSequence,
-    )
-    if (to > from) session.deleteText(blockId, from, to - from)
-    const end = from + plan.display.length
-    if (plan.display.length === 0) return
-    session.insertText(blockId, from, plan.display)
-    session.setMark(blockId, from, end, 'link', plan.href, 'none')
-    if (
-      plan.reference !== undefined &&
-      blockAllowsReferenceMark(capabilities, current.kind)
-    ) {
-      session.setMark(
-        blockId,
-        from,
-        end,
-        'reference',
-        JSON.stringify(plan.reference),
-        'none',
-      )
-    }
-  })
+): void {
+  const blockId = current.id
+  session.deleteText(blockId, from, to - from)
+  if (plan.display.length === 0) return
+  const end = from + plan.display.length
+  session.insertText(blockId, from, plan.display)
+  session.setMark(blockId, from, end, 'link', plan.href, 'none')
+  if (plan.reference !== undefined && blockAllowsReferenceMark(capabilities, current.kind)) {
+    session.setMark(blockId, from, end, 'reference', JSON.stringify(plan.reference), 'none')
+  }
 }
 
 function writeEmbed(
-  edit: Edit,
-  at: TypedQuery,
+  session: PageSession,
+  current: BlockView,
+  { from, to }: { from: number; to: number },
   plan: Extract<WritePlan, { type: 'embed' }>,
-): ExecuteResult {
-  const { blockId } = at
-  return edit('insert note embed', (session) => {
-    const current = blockView(session.doc, blockId)
-    const { from, to } = findTypedSpan(
-      current.text,
-      at.range,
-      at.trigger,
-      at.closeSequence,
-    )
-    const remaining = `${current.text.slice(0, from)}${current.text.slice(to)}`
-    if (remaining.trim() !== '' && to > from)
-      session.deleteText(blockId, from, to - from)
-    const embedId = newBlockId()
-    session.createBlock(
-      embedId,
-      { kind: 'code', text: plan.json, attrs: { language: EMBED_LANGUAGE } },
-      current.parent,
-      { at: 'after', block: blockId },
-    )
-    // A line that held nothing but the typed query is replaced by the embed, not left empty above it.
-    if (remaining.trim() === '') takeOut(session, [blockId], embedId, [embedId])
-  })
+): void {
+  const blockId = current.id
+  const empty = `${current.text.slice(0, from)}${current.text.slice(to)}`.trim() === ''
+  if (!empty) session.deleteText(blockId, from, to - from)
+  const embedId = newBlockId()
+  session.createBlock(
+    embedId,
+    { kind: 'code', text: plan.json, attrs: { language: EMBED_LANGUAGE } },
+    current.parent,
+    { at: 'after', block: blockId },
+  )
+  // Replace a line that held only the typed query with the embed.
+  if (empty) takeOut(session, [blockId], embedId, [embedId])
 }
 
-/** Writes `plan` over the typed query `at`, as one undo step. */
-export function applyPlan(
+/** Capture before awaiting lookup. Only the original, still-present query can be replaced. */
+export async function commitSuggestion(
   edit: Edit,
   capabilities: PageCapabilities | undefined,
-  plan: WritePlan,
   at: TypedQuery,
-): ExecuteResult {
-  return plan.type === 'link'
-    ? writeLink(edit, capabilities, at, plan)
-    : writeEmbed(edit, at, plan)
+  prepare: () => Promise<WritePlan>,
+  isMounted: () => boolean,
+  readLive: () => TypedQuery | null,
+): Promise<ExecuteResult> {
+  const { blockId } = at
+  let target: AnchoredQuery | undefined
+  const captured = edit('capture typed reference', (session) => {
+    if (session.doc.blocks[blockId] === undefined) return
+    const { kind, text, trashed } = blockView(session.doc, blockId)
+    const span = trashed ? null : spanOf(text, at)
+    if (span === null) return
+    target = {
+      blockId,
+      kind,
+      first: session.captureCursor(blockId, span.from + 1),
+      last: session.captureCursor(blockId, span.to),
+      text: text.slice(span.from, span.to),
+    }
+  })
+  if (captured.status !== 'accepted') return captured
+  const anchored = target
+  if (anchored === undefined) return staleQuery
+
+  const plan = await prepare()
+  if (!isMounted()) return staleQuery
+  const live = readLive()
+  const write = { applied: false }
+  const result = edit(plan.type === 'link' ? 'insert link' : 'insert note embed', (session) => {
+    if (session.doc.blocks[anchored.blockId] === undefined) return
+    const current = blockView(session.doc, anchored.blockId)
+    const span = resolveQuery(session, current, anchored, live)
+    if (span === null) return
+    if (plan.type === 'link') writeLink(session, capabilities, current, span, plan)
+    else writeEmbed(session, current, span, plan)
+    write.applied = true
+  })
+  return result.status === 'accepted' && !write.applied ? staleQuery : result
 }
 
 export interface PlanContext {
@@ -276,28 +297,32 @@ async function planFragment(
   }
   if (isEmbed && docId) {
     const parsed = parseWikiTarget(item.value)
+    const block = !item.headingBlockId && fragment?.startsWith('^') ? fragment.slice(1) : undefined
     const target = {
       documentId: docId,
       title: parsed.target || item.detail || 'Note',
-      ...(fragment && !fragment.startsWith('^') ? { heading: fragment } : {}),
-      ...(fragment?.startsWith('^') ? { block: fragment.slice(1) } : {}),
+      ...(fragment && block === undefined ? { heading: fragment } : {}),
+      ...(block === undefined ? {} : { block }),
     }
-    return {
-      type: 'embed',
-      json: JSON.stringify(linkBlockRef(target, 'embed')),
-    }
+    const ref = linkBlockRef(target, 'embed')
+    if (item.headingBlockId) ref.settings = { ...ref.settings, headingBlockId: item.headingBlockId }
+    return { type: 'embed', json: JSON.stringify(ref) }
   }
   const display =
     explicitAlias ??
     item.alias ??
     (ctx.trigger === '((' ? item.label : item.value)
+  const anchor = item.headingBlockId ? `^${item.headingBlockId}` : fragment
+  const unresolvedTarget = item.headingBlockId
+    ? `${parseWikiTarget(item.value).target}#${anchor}`
+    : item.value
   return docId
     ? link(
         display,
-        noteHrefForDocument(docId, fragment),
-        documentReferenceTarget(docId, fragment),
+        noteHrefForDocument(docId, anchor),
+        documentReferenceTarget(docId, anchor),
       )
-    : unresolved(display, item.value)
+    : unresolved(display, unresolvedTarget)
 }
 
 /**

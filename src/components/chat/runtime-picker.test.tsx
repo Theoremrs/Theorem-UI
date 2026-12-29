@@ -11,7 +11,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { Thread } from '../assistant-ui/elements/thread.aui'
 import { click, cleanup, render, waitFor } from '../../../test/blocks/render'
-import { useChosenRuntime } from '@/lib/theorem/agent-runtime'
+import { acpAgentsQuery, useChosenRuntime } from '@/lib/theorem/agent-runtime'
 import { useRuntimeKeys } from './runtime-picker'
 
 const page = (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM
@@ -81,7 +81,9 @@ async function mount(harness: React.ReactNode) {
   })
   await router.load()
   const view = await render(<RouterProvider router={router} />)
-  await waitFor(() => view.container.querySelector('.ProseMirror'))
+  await waitFor(() =>
+    view.container.querySelector('.theorem-composer-engine [data-block-id][contenteditable="true"]'),
+  )
   await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
   return view
 }
@@ -140,12 +142,17 @@ test('an unavailable runtime cannot be sent to, and the draft stays', async () =
 test('a ready runtime does not block the send', async () => {
   const sent: AppendMessage[] = []
   const { container } = await mount(<Harness text="Hello" runtime="codex" sent={sent} />)
-  await waitFor(() => !trigger(container).getAttribute('aria-label')?.includes('unavailable'))
-  await waitFor(() => requests.some(({ pathname }) => pathname.endsWith('/acp/agents')))
-  await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
-  const input = container.querySelector<HTMLElement>('[aria-label="Message input"]')!
   await act(async () => {
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))
+    await client.fetchQuery(acpAgentsQuery())
+    await Bun.sleep(0)
+  })
+  const input = container.querySelector<HTMLElement>(
+    '.theorem-composer-engine [data-block-id][contenteditable="true"]',
+  )!
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true,
+    }))
   })
   await waitFor(() => sent.length)
   expect(sent).toHaveLength(1)

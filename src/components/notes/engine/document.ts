@@ -42,7 +42,8 @@ import type {
 import { capturedRegistration } from '@/lib/pages/registry/captured'
 import { pageOwner } from '@/lib/pages/editorcn-owner'
 import type { PageOwner, SyncReport } from '@/lib/pages/editorcn-owner'
-import { NOTE_KINDS } from '../page/kind-tools'
+import { NOTE_KIND_TOOLS } from '../page/kind-tools'
+import type { NoteKindToolRegistry } from '../page/kind-tools'
 import {
   createSync,
   decodeHead,
@@ -163,6 +164,8 @@ export interface EngineDocumentDeps {
   readonly csrfToken: () => Promise<string>
   /** Optional block registration provider (`GET /api/documents/v2/blocks`); defaults to capturedRegistration when omitted in unit tests. */
   readonly registration?: () => Promise<RegistrationLike>
+  /** Hosted Editor.js tools shared by every mounted view of this document. */
+  readonly kindTools?: NoteKindToolRegistry
   /** Reports the note's save status where the Notes surface shows it. */
   readonly status?: (documentId: string, status: SaveStatus) => void
   /**
@@ -185,6 +188,7 @@ export class NoteEngineDocument {
   readonly documentId: string
   readonly session: PageSession
   readonly capabilities: PageCapabilities
+  readonly kindTools: NoteKindToolRegistry
   readonly owner: PageOwner
 
   private readonly deps: EngineDocumentDeps
@@ -250,6 +254,7 @@ export class NoteEngineDocument {
     documentId: string,
     session: PageSession,
     capabilities: PageCapabilities,
+    kindTools: NoteKindToolRegistry,
     owner: PageOwner,
     sync: Sync,
     deps: EngineDocumentDeps,
@@ -260,6 +265,7 @@ export class NoteEngineDocument {
     this.documentId = documentId
     this.session = session
     this.capabilities = capabilities
+    this.kindTools = kindTools
     this.owner = owner
     this.sync = sync
     this.deps = deps
@@ -276,7 +282,11 @@ export class NoteEngineDocument {
         ? deps.registration()
         : Promise.resolve(capturedRegistration() as unknown as RegistrationLike),
     ])
-    const capabilities = pageCapabilities(registration, NOTE_KINDS)
+    const registeredKinds = new Set(registration.blocks.map(({ kind }) => kind))
+    const kindTools = Object.fromEntries(
+      Object.entries(deps.kindTools ?? NOTE_KIND_TOOLS).filter(([kind]) => registeredKinds.has(kind)),
+    )
+    const capabilities = pageCapabilities(registration, new Set(Object.keys(kindTools)))
     // One account's records: the store, and the copy this device may have kept.
     const store = borrowed(deps.sync.store(scope.account))
     const transport = createDocumentTransport({
@@ -309,6 +319,7 @@ export class NoteEngineDocument {
       documentId,
       session,
       capabilities,
+      kindTools,
       owner,
       sync,
       deps,

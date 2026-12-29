@@ -2637,7 +2637,7 @@
   line-height: 1.6;
 }
 [data-notes-workspace] .theorem-note.note-page.note-engine .ce-block + .ce-block {
-  margin-block-start: var(--cdf-paragraph-gap, 0.5rem);
+  margin-block-start: max(0.625em, var(--cdf-paragraph-gap, 0.5rem));
 }
 /* Paper's faces (artboards 01 and 02): Inter body, Manrope titles. */
 [data-notes-workspace] .theorem-note.note-page.note-engine {
@@ -2929,17 +2929,16 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding-top: 24px;
   color: var(--notes-muted);
   font-size: 12px;
   line-height: 16px;
 }
 .notes-page-chip {
-  padding: 4px 8px;
-  border-radius: 4px;
-  background: var(--notes-class-chip);
-  color: var(--notes-chip-ink);
-  font-weight: 600;
+  padding: 0.1875rem 0.4375rem;
+  border-radius: var(--appearance-radius-control, 6px);
+  background: var(--notes-chip);
+  color: var(--notes-ink);
+  font-weight: 500;
 }
 /* The meta row stands where the page's top padding was. */
 [data-note-scroll]:has(.notes-page-meta) .theorem-note.note-page {
@@ -3036,7 +3035,12 @@
 }
 /* Use the app's palette for both text selection and Editor.js's
    whole-block selection (select all on an already selected block). */
-.theorem-composer-engine .codex-editor ::selection,
+.theorem-note.note-engine .codex-editor ::selection {
+  /* Editor.js ships a light selection background. Set both colors together
+     so selected words remain legible in the active app palette. */
+  background: color-mix(in oklab, var(--focus) 28%, var(--background));
+  color: var(--foreground);
+}
 .theorem-composer-engine .ce-block--selected .ce-block__content {
   background: var(--redwood-container);
   color: var(--redwood-ink);
@@ -3199,6 +3203,105 @@
 /* The selection toolbar is never wider than the pane it belongs to; what does not fit scrolls inside it. */
 .theorem-note.note-engine .ec-bubble {
   max-inline-size: calc(100cqi - 1rem);
+}
+
+/* The slash menu shares Editorcn's selection, scroll and keyboard model.
+   Give the eye a consistent icon column and keep key hints outside the list. */
+.note-page-editor .ec-insert-menu[data-sectioned] {
+  --ec-radius: var(--appearance-radius-panel, 0.75rem);
+  --ec-control-radius: var(--appearance-radius-control, 0.375rem);
+  inline-size: min(20rem, calc(100vw - 1.5rem), calc(100cqi - 1rem));
+  padding: 0;
+  overflow: hidden;
+  background: linear-gradient(var(--ec-surface-raised), var(--ec-surface-raised)), var(--background);
+  border-color: var(--line-control);
+}
+.note-page-editor .ec-insert-menu[data-sectioned] .ec-listbox {
+  min-inline-size: 0;
+  max-block-size: min(20rem, 42dvh, calc(var(--available-height, 24rem) - 2.25rem));
+  padding: 0.375rem;
+  overscroll-behavior: contain;
+}
+.note-page-editor .ec-insert-menu[data-sectioned] .ec-menu-heading {
+  font-weight: 500;
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+  padding: 0.5rem 0.5rem 0.25rem;
+}
+.note-page-editor .ec-insert-menu[data-sectioned] .ec-option {
+  font-weight: 500;
+  min-block-size: 2.125rem;
+}
+.note-page-editor .ec-insert-menu[data-sectioned] .ec-option[data-active] {
+  background: color-mix(in oklab, var(--ink) 10%, var(--ec-surface-raised));
+}
+.note-page-editor .ec-insert-menu[data-sectioned] .ec-menu-icon {
+  --tone: var(--notes-tone-neutral);
+  align-items: center;
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  flex-shrink: 0;
+  border-radius: var(--ec-control-radius);
+  background: color-mix(in oklab, var(--tone) 18%, var(--ec-surface-raised));
+  color: color-mix(in oklab, var(--tone) 65%, var(--ink));
+}
+.note-page-editor .ec-option:is([data-icon='ask'], [data-icon='artifact'], [data-icon='image']) .ec-menu-icon {
+  --tone: var(--notes-tone-insight);
+}
+.note-page-editor .ec-option:is([data-icon='math'], [data-icon='table'], [data-icon^='collection-']) .ec-menu-icon {
+  --tone: var(--notes-tone-teal);
+}
+.note-page-editor .ec-option:is([data-icon='callout'], [data-icon='bookmark'], [data-icon='checklist']) .ec-menu-icon {
+  --tone: var(--notes-tone-ochre);
+}
+.note-page-editor .ec-option:is([data-icon='embed'], [data-icon='conversation'], [data-icon='note-embed']) .ec-menu-icon {
+  --tone: var(--notes-tone-action);
+}
+.note-insert-keys {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.375rem 0.75rem;
+  border-top: 1px solid var(--line-separator);
+  color: var(--ink-muted);
+  font: var(--recipe-metadata);
+}
+.note-insert-keys > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.note-insert-keys [data-slot='kbd'] {
+  height: 1.125rem;
+  min-width: 1.125rem;
+  border: 1px solid var(--line-control);
+  padding-inline: 0.1875rem;
+}
+@media (pointer: coarse) {
+  .note-insert-keys {
+    display: none;
+  }
+  .note-page-editor .ec-insert-menu[data-sectioned] .ec-option {
+    min-block-size: 2.75rem;
+  }
+}
+@container (max-width: 21rem) {
+  .note-insert-keys {
+    display: none;
+  }
+}
+/* At the end of a narrow page the menu fits in the writing space below
+   the caret. Keep its surface opaque even with a translucent app theme. */
+@container (max-width: 36rem) {
+  .note-page-editor .ec-insert-menu[data-sectioned] .ec-listbox {
+    max-block-size: min(13rem, 32dvh, calc(var(--available-height, 16rem) - 2.25rem));
+  }
+}
+@media (pointer: coarse), (max-width: 30rem) {
+  .theorem-note.note-engine .ec-block-handle {
+    margin-block-start: -0.5rem;
+  }
 }
 
 /* A heading's fold chevron sits against its text: the handle pair steps left of it, so the mouse reaches both. */
@@ -3934,38 +4037,60 @@
   padding-block-start: var(--cdf-group);
 }
 [data-notes-workspace] [data-note-scroll] {
-  --note-gutter: clamp(var(--cdf-group), 6cqi, calc(3 * var(--cdf-group)));
-  --note-column: calc(var(--cdf-note-measure, 35.75rem) + 2 * var(--note-gutter));
+  --note-scroll-gutter: clamp(2.25rem, 7cqi, 4rem);
+  --note-column: calc(var(--cdf-note-measure, 35.75rem) + 2 * var(--note-scroll-gutter));
+}
+/* Allow a little more space for long-form writing on roomy panes.
+   Custom measures and explicit wide/full page settings keep their own widths. */
+[data-reading-width='comfortable'] [data-notes-workspace] [data-note-scroll]:not([data-page-width='wide'], [data-page-width='full']) {
+  --note-column: calc(max(42rem, var(--cdf-note-measure, 35.75rem)) + 2 * var(--note-scroll-gutter));
 }
 [data-notes-workspace] [data-page-width='wide'] {
-  --note-column: calc(56rem + 2 * var(--note-gutter));
+  --note-column: calc(56rem + 2 * var(--note-scroll-gutter));
 }
 [data-notes-workspace] [data-page-width='full'] {
-  --note-column: none;
+  --note-column: 100%;
 }
 [data-notes-workspace] [data-note-scroll]:not(:has(.is-notes.has-margin))
-  :is(
-    .notes-page-aside,
-    .note-page:not(.record-page) .ce-block__content,
-    .note-page:not(.record-page) .ce-toolbar__content
-  ) {
+  .note-page.note-engine:not(.record-page) {
+  --note-gutter: var(--note-scroll-gutter);
+  --note-measure: var(--note-column);
+}
+[data-notes-workspace] [data-note-scroll]:not(:has(.is-notes.has-margin))
+  .notes-page-aside {
   max-width: var(--note-column);
-  padding-inline: var(--note-gutter);
+  padding-inline-start: max(3.5rem, var(--note-scroll-gutter));
+  padding-inline-end: max(0.5rem, min(var(--note-scroll-gutter), calc(2 * var(--note-scroll-gutter) - 3.5rem)));
+}
+.notes-page-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--cdf-related, 8px);
+  padding-block: clamp(2rem, 8cqi, 5rem) 0.875rem;
+}
+.notes-page-header:empty {
+  display: none;
 }
 [data-notes-workspace] .notes-page-meta {
   flex-wrap: wrap;
+  min-width: 0;
   gap: var(--cdf-step) var(--cdf-group);
-  padding-block-start: var(--cdf-section);
   font: var(--recipe-metadata);
   overflow-wrap: anywhere;
 }
-[data-notes-workspace] [data-note-properties] {
-  margin-block: var(--cdf-related) var(--cdf-group);
+.notes-page-header [data-note-properties] {
+  color: var(--notes-muted);
 }
-[data-notes-workspace] [data-note-properties]:first-child {
-  margin-block-start: var(--cdf-section);
+.notes-page-header [data-note-properties]:has([data-property], [role='status']) {
+  flex-basis: 100%;
 }
-[data-notes-workspace] [data-note-properties] + .note-page {
+@container (max-width: 36rem) {
+  .notes-page-edited {
+    display: none;
+  }
+}
+[data-notes-workspace] .notes-page-header:not(:empty) + .note-page {
   padding-top: 0;
 }
 [data-notes-workspace] .theorem-note.note-page.note-engine {
@@ -3979,13 +4104,26 @@
 }
 [data-notes-workspace] .note-page.note-engine .ce-header[data-level] {
   font: var(--recipe-notes-heading, var(--recipe-heading-medium));
-  color: var(--notes-ink);
-  letter-spacing: -0.015em;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--notes-strong);
+  letter-spacing: -0.02em;
   padding: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 [data-notes-workspace] .note-page.note-engine .ce-header[data-level='1'] {
   font: var(--recipe-heading-large);
+  font-weight: 700;
   letter-spacing: -0.025em;
+}
+[data-notes-workspace] .note-page.note-engine .ce-block:first-child .ce-header[data-level='1'] {
+  font-family: var(--font-notes-display);
+  font-size: clamp(1.75em, 4.4cqi, 2.125em);
+  line-height: 1.12;
+  font-weight: 750;
+  letter-spacing: -0.033em;
+  text-wrap: balance;
 }
 [data-notes-workspace] .theorem-note.note-page.note-engine .ce-block + .ce-block:has(.ce-header) {
   margin-block-start: var(--cdf-section-before-gap);

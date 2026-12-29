@@ -39,7 +39,11 @@ export type AskedNote = {
   /** Immutable editor state captured at Ask, checked against the saved canonical source before pinning. */
   documentSource?: {
     documentId: string
-    matchesSaved: (savedBody: string) => boolean
+    settle?: () => Promise<void>
+    matchesSaved: (
+      savedBody: string,
+      snapshot: Theorem.DocumentSnapshot,
+    ) => boolean
   }
 }
 
@@ -170,13 +174,15 @@ async function recoverSend(key: string) {
 async function canonicalSource(note: AskedNote, signal: AbortSignal) {
   const source = note.documentSource
   if (!source) return undefined
+  await source.settle?.()
+  if (signal.aborted) throw signal.reason
   const snapshot = await theorem().documents.snapshot(
     { documentId: source.documentId, schema: 'theorem-document/2' },
     { abortSignal: signal },
   )
   // The server's reading of the saved document (a page's Markdown projection), not the canonical bytes.
   const markdown = snapshot.markdownProjection
-  if (!source.matchesSaved(splitFrontmatter(markdown).body))
+  if (!source.matchesSaved(splitFrontmatter(markdown).body, snapshot))
     throw new Error(
       'The selected note differs from its saved document. Save or refresh the note, then select the passage again.',
     )

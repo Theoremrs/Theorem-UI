@@ -45,6 +45,10 @@ import type {
 } from 'react'
 import { mountPage } from '@theorem/automerge-editorjs'
 import type { PageBinding } from '@theorem/automerge-editorjs'
+import { createPortal } from 'react-dom'
+import { BubbleMenu, Editorcn } from 'editorjs-cn/react'
+import 'editorjs-cn/style.css'
+import { useCdfPortalAttributes } from '@/components/ui/cdf-profile-scope'
 import { cn } from '@/lib/utils'
 import { codeSurfaceOf } from './composer-code-block'
 import { fenceLine, pastedCode } from './composer-code-mirror'
@@ -69,7 +73,7 @@ import { capturedRegistration } from '@/lib/pages/registry/captured'
 import { markDefinitions } from '@/lib/pages/registry/registry'
 import type { BlockRegistration } from '@/lib/pages/registry/registry'
 import { rememberCaret } from './composer-caret-memory'
-import { installComposerSelection } from './composer-selection'
+import { createComposerSelection } from './composer-selection'
 import { isLongPaste, pastedTextFile, takesPastedText } from './pasted-text'
 
 /** The draft's registration: the roster as this build captured it. */
@@ -131,6 +135,10 @@ export function ComposerEngine({
   const draftRef = useRef<ComposerDraft | null>(null)
   const bridgeRef = useRef<PageBinding | null>(null)
   const sentFromHere = useRef(false)
+  const [formatting, setFormatting] = useState<ReturnType<typeof createComposerSelection>>()
+  const [chrome, setChrome] = useState<HTMLDivElement | null>(null)
+  const chromeRef = useRef<HTMLDivElement | null>(null)
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes()
   // Each time the composer puts the caret somewhere itself (./composer-caret-memory).
   const placements = useRef(0)
   const [failure, setFailure] = useState<string>()
@@ -138,6 +146,10 @@ export function ComposerEngine({
   useLayoutEffect(() => {
     live.current = { setText, isDisabled, value, placeholder, autoFocus }
   })
+  useLayoutEffect(() => {
+    chromeRef.current = chrome
+    formatting?.refresh()
+  }, [chrome, formatting, isDisabled, className])
 
   /**
    * Tell the `/` and `@` menus where the caret is, in the composer's own text.
@@ -247,7 +259,7 @@ export function ComposerEngine({
     let lease: HTMLElement | null = null
     let stopDraft: (() => void) | null = null
     let stopSession: (() => void) | null = null
-    let stopSelection: (() => void) | null = null
+    let selection: ReturnType<typeof createComposerSelection> | undefined
     let stopMemory: (() => void) | null = null
 
     // The holder can outlive an effect (including StrictMode cleanup/replay).
@@ -344,16 +356,15 @@ export function ComposerEngine({
         live.current.setText(text)
       })
       stopSession = draft.session.onChange(() => callbacks.current.place())
-      // The marks over a selection and the address a link is given are the
-      // draft's own operations (./composer-selection). The tools offered are the
-      // roster's inline tools narrowed to the ones the composer already had over
-      // a selection, so the profile changes where a mark is written, not which
-      // marks exist.
-      stopSelection = installComposerSelection(where, {
-        session: draft.session,
+      selection = createComposerSelection(where, {
+        draft,
         marks: markDefinitions(roster),
-        open: () => !live.current.isDisabled,
+        editable: () => !live.current.isDisabled,
+        chrome: () => chromeRef.current,
+        flush: () => binding?.flush(),
+        placingSelection: () => { placements.current += 1 },
       })
+      setFormatting(selection)
       stopMemory = rememberCaret(where, {
         placements: () => placements.current,
       })
@@ -367,7 +378,7 @@ export function ComposerEngine({
       state.cancelled = true
       stopDraft?.()
       stopSession?.()
-      stopSelection?.()
+      selection?.dispose()
       stopMemory?.()
       retire()
       bridgeRef.current = null
@@ -819,13 +830,13 @@ export function ComposerEngine({
     // The composer's keys are the keys of its text. A control a block carries
     // (the code block's language search, its copy button) is not the text: its
     // keys are its own, and Enter in one must not implicitly submit the form.
-    const target = event.target as Element | null
-    const typing =
-      target === host
-        ? host
-        : (target?.closest('[contenteditable="true"]') ?? null)
+    const target = event.target
+    // React delivers capture events from portaled controls to this component.
+    // The link address has its own form and needs the browser's Enter action.
+    if (!(target instanceof Element) || !host.contains(target)) return
+    const typing = target === host ? host : target.closest('[contenteditable="true"]')
     if (typing === null || !host.contains(typing)) {
-      if (event.key === 'Enter' && target?.matches('input, textarea') === true)
+      if (event.key === 'Enter' && target.matches('input, textarea'))
         event.preventDefault()
       return
     }
@@ -951,6 +962,9 @@ export function ComposerEngine({
   }
 
   const onPasteCapture = (event: ReactClipboardEvent<HTMLDivElement>) => {
+    const target = event.target
+    if (!(target instanceof Element) || !event.currentTarget.contains(target))
+      return
     const takes = aui.thread.getState().capabilities.attachments
     const files = Array.from(event.clipboardData.files)
     if (files.length) {
@@ -965,7 +979,6 @@ export function ComposerEngine({
     // as code, keep their paste.
     const text = event.clipboardData.getData('text/plain')
     const composer = aui.composer.getState()
-    const target = event.target as Element
     if (
       live.current.isDisabled ||
       target.closest('input, textarea, select, [data-kind="code"]') !== null
@@ -999,7 +1012,7 @@ export function ComposerEngine({
     const on =
       target === host
         ? host.querySelector('[data-block-id]')
-        : (event.target as Element).closest('[data-block-id]')
+        : target.closest('[data-block-id]')
     if (on === null) {
       // Not over a block (the shell's padding): the text goes to the draft.
       write(text)
@@ -1062,6 +1075,23 @@ export function ComposerEngine({
         data-placeholder={placeholder ?? ''}
         data-note-engine=""
       />
+      {formatting && createPortal(
+        <div
+          ref={setChrome}
+          data-composer-formatting=""
+          {...dataAttributes}
+          style={scopeStyle}
+          // A link form is portaled out of the message form. Keep its React
+          // submit and key events in the popup as well.
+          onSubmit={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          <Editorcn controller={formatting.controller} container={chrome} variant="compact">
+            <BubbleMenu sections={['mark', 'link']} />
+          </Editorcn>
+        </div>,
+        document.body,
+      )}
     </div>
   )
 }

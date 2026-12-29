@@ -38,6 +38,7 @@ document.body.appendChild(holder)
 const editor = new EditorJS({
   holder,
   minHeight: 0,
+  inlineToolbar: false,
   tools: { header: { class: Header as never, inlineToolbar: false } },
   data: {
     blocks: [

@@ -962,21 +962,6 @@
 }
 .theorem-composer.theorem-note
   :is(.theorem-composer-engine .composer-code-block)
-  .expand-icon {
-  inline-size: 0.875rem;
-  block-size: 0.875rem;
-  color: currentColor;
-}
-.theorem-composer.theorem-note
-  :is(.theorem-composer-engine .composer-code-block)
-  .expand-icon
-  svg {
-  inline-size: 0.75rem;
-  block-size: 0.75rem;
-  color: currentColor;
-}
-.theorem-composer.theorem-note
-  :is(.theorem-composer-engine .composer-code-block)
   .tools-button-group
   button {
   padding: 0.125rem 0.375rem;
@@ -1039,141 +1024,26 @@
   .cm-activeLine {
   box-shadow: none;
 }
-/* The fence-word picker hangs under the header that opens it. */
-.theorem-composer-engine .composer-code-block {
-  position: relative;
-}
-.theorem-composer-engine .composer-code-block .language-picker {
-  position: absolute;
-  z-index: 20;
-  inset-block-start: 100%;
-  inset-inline-start: 0.375rem;
-  inline-size: max-content;
-  min-inline-size: 12rem;
-  padding: 0.25rem;
-  border: 1px solid var(--line-control);
-  border-radius: var(--appearance-radius-field);
-  background: var(--surface-raised, var(--surface-code));
-  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
-}
-.theorem-composer-engine .composer-code-block .search-input {
-  inline-size: 100%;
-  padding: 0.25rem 0.375rem;
-  border: 0;
-  border-radius: calc(var(--appearance-radius-field) - 0.25rem);
-  background: var(--surface-hover);
-  color: var(--ink);
-  font: 400 0.75rem / 1rem var(--font-sans);
-}
-.theorem-composer-engine .composer-code-block .language-list {
-  max-block-size: 14rem;
-  margin: 0.25rem 0 0;
-  padding: 0;
-  overflow-y: auto;
-  list-style: none;
-}
-.theorem-composer-engine .composer-code-block .language-list-item {
-  padding: 0.25rem 0.375rem;
-  border-radius: calc(var(--appearance-radius-field) - 0.25rem);
-  color: var(--ink-muted);
-  font: 400 0.75rem / 1rem var(--font-sans);
-}
-.theorem-composer-engine .composer-code-block .language-list-item:hover,
-.theorem-composer-engine
-  .composer-code-block
-  .language-list-item[aria-selected='true'] {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-/* The selection's own controls (chat/composer-selection): the toolbar a
-   selected range raises, and the address a link is given. Both are a floating
-   layer in the document body -- the composer's shell clips -- so they stand on
-   what the composer's existing floating tool already stands on: the popover
-   ground, the popover shadow and the field radius its selection toolbar is
-   themed with above, a 32px item, a 24px icon. Their place is set where they
-   are shown; only the skin is here, and nothing about the composer's shell
-   changes. */
-.composer-selection,
-.composer-link {
-  z-index: 30;
-  border-radius: var(--appearance-radius-field);
-  background: var(--popover);
-  box-shadow: var(--shadow-popover);
-  color: var(--ink);
-  font: 500 0.8125rem / 1 var(--font-sans);
-}
-.composer-selection[hidden],
-.composer-link[hidden] {
-  display: none;
-}
-.composer-selection {
-  display: flex;
-  gap: 0.125rem;
-  padding: 0.375rem;
-}
-.composer-selection__item {
-  display: grid;
-  place-items: center;
-  inline-size: 2rem;
-  block-size: 2rem;
-  padding: 0.25rem;
-  border: 0;
-  border-radius: calc(var(--appearance-radius-field) / 2);
-  background: transparent;
-  color: var(--ink-muted);
-  font: inherit;
-  cursor: pointer;
-}
-.composer-selection__item:hover,
-.composer-selection__item:focus-visible {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-.composer-selection__item[data-toolbar-item='bold'] {
-  font-weight: 700;
-}
-.composer-selection__item[data-toolbar-item='italic'] {
-  font-style: italic;
-}
-.composer-selection__item[data-toolbar-item='strike'] {
-  text-decoration: line-through;
-}
-.composer-selection__item[data-toolbar-item='code'] {
-  font: 400 0.75rem / 1 var(--font-mono);
-}
-.composer-selection__item svg {
-  inline-size: 1.5rem;
-  block-size: 1.5rem;
-}
-.composer-link {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  inline-size: min(20rem, calc(100vw - 1rem));
-  padding: 0.375rem 0.625rem;
-}
-.composer-link__address {
-  inline-size: 100%;
-  padding: 0.25rem 0;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  font: 400 0.875rem / 1.25 var(--font-sans);
-}
-.composer-link__address:focus-visible {
-  outline: 2px solid var(--link);
-  outline-offset: 2px;
-}
-.composer-link[data-invalid='true'] .composer-link__address {
-  color: var(--error-ink);
-}
-.composer-link__error {
-  margin: 0;
-  color: var(--error-ink);
-  font: 400 0.75rem / 1.25 var(--font-sans);
-}
-.composer-link__error[hidden] {
-  display: none;
+/* The shared formatting popovers inherit the composer's scoped appearance
+   from their portal, above the glass and the workspace scroller. */
+[data-composer-formatting] {
+  --editorcn-font: var(--font-sans);
+  --editorcn-surface: var(--popover);
+  --editorcn-surface-raised: var(--popover);
+  --editorcn-foreground: var(--popover-foreground);
+  --editorcn-muted: var(--ink-muted);
+  --editorcn-border: var(--line-separator);
+  --editorcn-hover: var(--surface-hover);
+  --editorcn-pressed: var(--accent);
+  --editorcn-pressed-edge: var(--line-control);
+  --editorcn-accent: var(--primary);
+  --editorcn-accent-foreground: var(--primary-foreground);
+  --editorcn-ring: var(--focus);
+  --editorcn-danger: var(--error-ink);
+  --editorcn-radius: var(--appearance-radius-field);
+  --editorcn-control-radius: var(--appearance-radius-control);
+  --editorcn-control-size: var(--appearance-control-min);
+  --editorcn-shadow: var(--shadow-popover);
 }
 
 /* Document rhythm, in fractions of the voice's own line (H): the reply's

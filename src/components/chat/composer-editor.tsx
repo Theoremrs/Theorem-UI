@@ -7,6 +7,7 @@
 // the server (the /login route).
 import { createElement } from 'react'
 import type { ComponentType } from 'react'
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { loadOnceUntilFailure, useLoaded } from './composer-engine-loader'
 import type { ComposerEngineProps } from './composer-engine'
@@ -45,13 +46,22 @@ export function ComposerEditor(props: ComposerEditorProps) {
   if (loaded.status === 'failed') {
     return (
       <div
-        className={cn('theorem-note note-engine theorem-composer', props.className)}
+        className={cn(
+          'theorem-note note-engine theorem-composer',
+          props.className,
+        )}
       >
         <p role="alert" className="px-1 text-xs text-error-ink">
           The message input failed to open.{' '}
-          <button type="button" className="underline" onClick={retry}>
+          <Button
+            type="button"
+            variant="link"
+            size="xs"
+            className="h-auto px-0 underline"
+            onClick={retry}
+          >
             Try again
-          </button>
+          </Button>
         </p>
       </div>
     )

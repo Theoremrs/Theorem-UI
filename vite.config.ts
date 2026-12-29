@@ -500,30 +500,6 @@ const config = defineConfig({
         ),
       },
       {
-        find: /^editorjs-cn\/style\.css$/,
-        replacement: fileURLToPath(
-          new URL('./packages/editorjs-cn/src/style.css', import.meta.url),
-        ),
-      },
-      {
-        find: /^editorjs-cn\/controller$/,
-        replacement: fileURLToPath(
-          new URL('./packages/editorjs-cn/src/controller/index.ts', import.meta.url),
-        ),
-      },
-      {
-        find: /^editorjs-cn\/react$/,
-        replacement: fileURLToPath(
-          new URL('./packages/editorjs-cn/src/react/index.ts', import.meta.url),
-        ),
-      },
-      {
-        find: /^editorjs-cn$/,
-        replacement: fileURLToPath(
-          new URL('./packages/editorjs-cn/src/index.ts', import.meta.url),
-        ),
-      },
-      {
         find: /^@theorem\/automerge-editorjs\/tools$/,
         replacement: fileURLToPath(
           new URL(

@@ -3,7 +3,7 @@
 // Documents index routes (lib/theorem/notes-index/*), records/api createRecord, and editorjs-cn's
 // defaultValidateLink.
 import { createContext, use, useMemo } from 'react'
-import { createPortal } from 'react-dom'
+import { Menu, MenuItem, MenuPopup } from '@/components/coss/menu'
 import { blockView, outline } from '@theorem/automerge-editorjs'
 import { defaultValidateLink } from 'editorjs-cn/controller'
 import type { LinkCheck } from 'editorjs-cn/controller'
@@ -15,14 +15,10 @@ import {
 import { createRecord } from '@/components/records/api'
 import type { ObjectType } from '@/components/records/contract'
 import { titleField } from '@/components/records/model'
-import { menuItem, useChromeMenuGlass } from '@/components/shell/chrome-menu'
 import { notesExtension } from '@/lib/objects/classes'
 import type { ObjectClass } from '@/lib/objects/classes'
 import type { EmbedRef } from '@/lib/theorem/embeds'
-import {
-  fetchOutline,
-  searchBlocks,
-} from '@/lib/theorem/notes-index/blocks'
+import { fetchOutline, searchBlocks } from '@/lib/theorem/notes-index/blocks'
 import type { BlockMatch, OutlineEntry } from '@/lib/theorem/notes-index/blocks'
 import { fetchBacklinks } from '@/lib/theorem/notes-index/links'
 import type { NoteLink } from '@/lib/theorem/notes-index/links'
@@ -312,39 +308,36 @@ export function CandidatePicker({
   onClose,
 }: {
   candidates: LinkCandidate[]
-  anchor: DOMRect
+  anchor: HTMLAnchorElement
   onPick: (candidate: LinkCandidate) => void
   onClose: () => void
 }) {
-  const { attach, className } = useChromeMenuGlass()
-  return createPortal(
-    <div
-      ref={attach}
-      role="listbox"
-      aria-label="Which note"
-      data-slot="note-link-candidates"
-      className={`fixed z-50 max-h-72 w-72 overflow-y-auto ${className}`}
-      style={{ left: anchor.left, top: anchor.bottom + 4 }}
-      onMouseDown={(event) => event.preventDefault()}
-      onKeyDown={(event) => event.key === 'Escape' && onClose()}
+  return (
+    <Menu
+      open
+      modal={false}
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
     >
-      {candidates.map((candidate) => (
-        <div
-          key={candidate.path}
-          role="option"
-          aria-selected={false}
-          tabIndex={0}
-          className={menuItem}
-          onClick={() => onPick(candidate)}
-          onKeyDown={(event) => event.key === 'Enter' && onPick(candidate)}
-        >
-          <span className="min-w-0 flex-1 truncate">{candidate.title}</span>
-          <span className="max-w-[60%] shrink-0 truncate text-xs text-ink-faint">
-            {candidate.path}
-          </span>
-        </div>
-      ))}
-    </div>,
-    document.body,
+      <MenuPopup
+        anchor={anchor}
+        align="start"
+        finalFocus={() => (anchor.isConnected ? anchor : false)}
+        aria-label="Which note"
+        data-slot="note-link-candidates"
+        data-editorcn-chrome=""
+        className="w-80 max-w-[min(100vw-1rem,var(--available-width))]"
+      >
+        {candidates.map((candidate) => (
+          <MenuItem key={candidate.path} onClick={() => onPick(candidate)}>
+            <span className="min-w-0 flex-1 truncate">{candidate.title}</span>
+            <span className="max-w-[60%] shrink-0 truncate text-xs text-ink-faint">
+              {candidate.path}
+            </span>
+          </MenuItem>
+        ))}
+      </MenuPopup>
+    </Menu>
   )
 }

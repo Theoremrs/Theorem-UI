@@ -511,7 +511,7 @@ try {
       selection.addRange(range)
     })
   }
-  const addressField = () => page.locator('.composer-link__address')
+  const addressField = () => page.getByRole('textbox', { name: 'Link address' })
 
   // A control a composer does not put on screen fails its case with that as
   // the reason; it does not end the run before the cases after it.
@@ -528,7 +528,7 @@ try {
   await page.waitForFunction(
     () => window.getSelection()?.toString() === 'Select this text',
   )
-  const bold = page.locator('[data-toolbar-item="bold"]')
+  const bold = page.locator('[data-composer-formatting] [data-ec-action="mark:bold"]')
   const toolbar = await onScreen(bold)
   if (toolbar) await bold.click()
   check(
@@ -540,11 +540,18 @@ try {
     { draft: await draft(), toolbar },
   )
 
+  if (toolbar) await bold.click()
+  check(
+    'pressing Bold again removes the mark from the same selection',
+    toolbar && (await draft()) === 'Select this text' && (await sent()) === '0',
+    { draft: await draft() },
+  )
+
   await selectMessageText()
   await page.waitForFunction(
     () => window.getSelection()?.toString() === 'Select this text',
   )
-  const link = page.locator('[data-toolbar-item="link"]')
+  const link = page.locator('[data-composer-formatting] .ec-bubble').getByRole('button', { name: 'Link', exact: true })
   const offered = await onScreen(link)
   if (offered) await link.click()
   const address = addressField()

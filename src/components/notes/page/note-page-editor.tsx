@@ -9,6 +9,9 @@
 // that the page owner gates. A pane remembers its caret and scroll place (`paneOnScreen`), and a `#heading` /
 // `#^block` / slide slice resolves exclusively from CRDT block IDs without mount-local sets or silent
 // duplicate-heading retargeting.
+import { ArrowDown, ArrowUp, CornerDownLeft } from 'lucide-react'
+import { Kbd, KbdGroup } from '@/components/coss/kbd'
+import { Button } from '@/components/ui/button'
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { PageBinding } from '@theorem/automerge-editorjs'
@@ -20,7 +23,6 @@ import type { Note } from '@/lib/theorem/notes'
 import type { AgentBlockEdit } from '@/lib/theorem/notes-index/ai'
 import type { LinkCandidate } from '@/lib/theorem/notes-index/resolve'
 import { cn } from '@/lib/utils'
-import { HostObjectContext } from '../queries/query-block'
 import type { EngineDocumentDeps, NoteEngineDocument } from '../engine/document'
 import { NOTE_ICONS } from './block-icons'
 import { EmbedPortals, EmbedPreviews, writeEmbedSource } from './embed-preview'
@@ -46,6 +48,51 @@ import type { TaskDeps } from './page-tasks'
 import { SliceNotice } from './slice-notice'
 import { useMountedPage } from './use-mounted-page'
 import type { MountFeatures } from './use-mounted-page'
+
+// Group only commands the mounted controller actually offers. New hosted
+// kinds keep their registered icon and order, including inside a page slice.
+function insertSection(id: string): string {
+  switch (id) {
+    case 'insert:paragraph':
+    case 'insert:heading-1':
+    case 'insert:heading-2':
+    case 'insert:heading-3':
+      return 'Text'
+    case 'insert:list':
+    case 'insert:numbered-list':
+    case 'insert:checklist':
+      return 'Lists'
+    case 'insert:quote':
+    case 'insert:callout':
+    case 'insert:toggle':
+    case 'insert:code':
+    case 'insert:math':
+    case 'insert:diagram':
+    case 'insert:divider':
+      return 'Blocks'
+    case 'insert:ask':
+      return 'Assistant'
+    case 'insert:collection-table':
+    case 'insert:collection-kanban':
+    case 'insert:collection-gallery':
+    case 'insert:saved-query':
+      return 'Views'
+    case 'insert:note-embed':
+    case 'insert:conversation':
+    case 'insert:artifact':
+      return 'From your workspace'
+    default:
+      return 'Media and objects'
+  }
+}
+
+const insertShortcuts = (
+  <div className="note-insert-keys" aria-hidden="true">
+    <span><KbdGroup><Kbd><ArrowUp /></Kbd><Kbd><ArrowDown /></Kbd></KbdGroup> Navigate</span>
+    <span><Kbd>Esc</Kbd> Close</span>
+    <span><Kbd><CornerDownLeft /></Kbd> Select</span>
+  </div>
+)
 
 export { NOTE_MARKS, NOTE_VARIANTS, noteVariants } from './note-page-config'
 export { paneOnScreen } from './pane-place'
@@ -100,7 +147,7 @@ export function NotePageEditor({
   const { api: linkApi } = useNoteLinks()
   const [pickingCandidates, setPickingCandidates] = useState<{
     candidates: LinkCandidate[]
-    anchor: DOMRect
+    anchor: HTMLAnchorElement
   }>()
   const [slots] = useState(() => new KindSlots())
   const [embeds] = useState(() => new EmbedPreviews())
@@ -220,9 +267,9 @@ export function NotePageEditor({
       {failure !== undefined && (
         <div role="alert" className="px-3 py-1 text-xs text-error-ink">
           {failure} This note is read-only until the editor opens.{' '}
-          <button type="button" className="underline" onClick={mounted.retry}>
+          <Button type="button" variant="link" size="xs" className="h-auto p-0 underline" onClick={mounted.retry}>
             Try again
-          </button>
+          </Button>
         </div>
       )}
       {failure !== undefined && fallback}
@@ -235,16 +282,14 @@ export function NotePageEditor({
         </p>
       )}
       {writes !== undefined && <KindPortals slots={slots} writes={writes} />}
-      <HostObjectContext.Provider value={note.documentId}>
-        <EmbedPortals
-          previews={embeds}
-          onWriteCode={(blockId, nextSource) => {
-            mountOwnerRef.current?.edit('update embed settings', (session) => {
-              writeEmbedSource(session, blockId, nextSource)
-            })
-          }}
-        />
-      </HostObjectContext.Provider>
+      <EmbedPortals
+        previews={embeds}
+        onWriteCode={(blockId, nextSource) => {
+          mountOwnerRef.current?.edit('update embed settings', (session) => {
+            writeEmbedSource(session, blockId, nextSource)
+          })
+        }}
+      />
       {kinds.element}
       {embedInserts.element}
       {pasteDrop.element}
@@ -271,7 +316,25 @@ export function NotePageEditor({
       {controller !== undefined && (
         <Editorcn controller={controller} container={chrome} icons={NOTE_ICONS}>
           <BubbleMenu />
-          <InsertMenu />
+          <InsertMenu
+            sectionFor={insertSection}
+            footer={insertShortcuts}
+            onQueryChange={(query) => {
+              if (query !== '' || !chrome) return
+              const pane = chrome.closest<HTMLElement>('[data-note-scroll]')
+              const caret = document.getSelection()
+              const block = caret?.anchorNode?.parentElement?.closest('.ce-block')
+              if (!pane || !block || !chrome.contains(block) || block.nextElementSibling) return
+              const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+              if (pane.clientWidth > 36 * rem || !caret?.rangeCount) return
+              // Use the page’s existing trailing writing space for the slash
+              // menu without moving the caret or scrolling the whole window.
+              const bottom = caret.getRangeAt(0).getBoundingClientRect().bottom
+              const edge = Math.min(pane.getBoundingClientRect().bottom, window.innerHeight)
+              const room = Math.min(14 * rem, window.innerHeight * 0.35) + 48
+              if (bottom + room > edge) pane.scrollTop += bottom + room - edge
+            }}
+          />
           <PageSuggestions
             source={note.documentId}
             capabilities={mounted.capabilities}

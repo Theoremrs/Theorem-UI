@@ -39,7 +39,9 @@
     "example": "node scripts/prepare-example.mjs",
     "gallery": "bun gallery/index.html"
   },
-  "dependencies": {},
+  "dependencies": {
+    "lucide-react": "^1.59.0"
+  },
   "peerDependencies": {
     "@base-ui/react": "^1.9.0",
     "@editorjs/editorjs": "^2.31.0",

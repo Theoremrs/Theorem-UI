@@ -34,7 +34,6 @@ export {
   ControlsGroup,
   Toolbar,
   ToolbarSeparator,
-  useRovingFocus,
   type ToolbarProps,
 } from './toolbar.tsx'
 export { EDIT_LINK_EVENT, LinkControl } from './link-control.tsx'

@@ -102,19 +102,8 @@ export function caretOffsets(
   return start <= end ? { start, end } : { start: end, end: start }
 }
 
-/** Place the caret at a UTF-16 offset inside `root` (nearest valid position). */
-export function setCaretOffset(root: HTMLElement, offset: number): void {
-  const doc = root.ownerDocument
-  const selection = doc.getSelection()
-  if (selection === null) return
-  const range = doc.createRange()
+function placeEdge(range: Range, root: HTMLElement, offset: number): void {
   const all = units(root)
-  const place = (at: () => void) => {
-    at()
-    range.collapse(true)
-    selection.removeAllRanges()
-    selection.addRange(range)
-  }
   let remaining = Math.max(0, offset)
   for (const [index, unit] of all.entries()) {
     if (unit.nodeType === 3) {
@@ -123,18 +112,35 @@ export function setCaretOffset(root: HTMLElement, offset: number): void {
         remaining -= length
         continue
       }
-      return place(() => range.setStart(unit, remaining))
+      return range.setStart(unit, remaining)
     }
-    if (remaining === 0) return place(() => range.setStartBefore(unit))
+    if (remaining === 0) return range.setStartBefore(unit)
     remaining -= 1
     if (remaining === 0 && index === all.length - 1)
-      return place(() => range.setStartAfter(unit))
+      return range.setStartAfter(unit)
   }
   const last = all.at(-1)
-  if (last === undefined) return place(() => range.setStart(root, 0))
-  if (last.nodeType === 3)
-    return place(() => range.setStart(last, (last as Text).data.length))
-  place(() => range.setStartAfter(last))
+  if (last === undefined) return range.setStart(root, 0)
+  if (last.nodeType === 3) return range.setStart(last, (last as Text).data.length)
+  range.setStartAfter(last)
+}
+
+/** Resolve UTF-16 offsets to geometry without moving the live selection. */
+export function rangeAtOffsets(root: HTMLElement, start: number, end: number): Range {
+  const range = root.ownerDocument.createRange()
+  placeEdge(range, root, end)
+  range.collapse(true)
+  placeEdge(range, root, start)
+  return range
+}
+
+/** Place the caret at a UTF-16 offset inside `root` (nearest valid position). */
+export function setCaretOffset(root: HTMLElement, offset: number): void {
+  const selection = root.ownerDocument.getSelection()
+  if (selection === null) return
+  const range = rangeAtOffsets(root, offset, offset)
+  selection.removeAllRanges()
+  selection.addRange(range)
 }
 
 /**
@@ -149,16 +155,10 @@ export function setSelectionOffsets(
 ): void {
   const selection = root.ownerDocument.getSelection()
   if (selection === null) return
-  const edge = (offset: number) => {
-    setCaretOffset(root, offset)
-    const range = selection.getRangeAt(0)
-    return { node: range.startContainer, offset: range.startOffset }
-  }
-  const to = edge(end)
-  const from = edge(start)
+  const { startContainer, startOffset, endContainer, endOffset } = rangeAtOffsets(root, start, end)
   if (backward)
-    selection.setBaseAndExtent(to.node, to.offset, from.node, from.offset)
-  else selection.setBaseAndExtent(from.node, from.offset, to.node, to.offset)
+    selection.setBaseAndExtent(endContainer, endOffset, startContainer, startOffset)
+  else selection.setBaseAndExtent(startContainer, startOffset, endContainer, endOffset)
 }
 
 /** The one replaced range between two strings, in the code surface's terms. */

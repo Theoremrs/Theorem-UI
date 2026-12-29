@@ -62,6 +62,7 @@ export type PageSuggestion = {
   kind: 'note' | 'fragment' | 'date' | 'object' | 'create-object' | 'tag'
   documentId?: string
   fragment?: string
+  headingBlockId?: string
   entryRef?: { path?: string; entryId?: string }
   blockMatch?: BlockMatch
   objectRef?: string
@@ -107,6 +108,7 @@ export function fragmentItems({
           value: `${query.note}#${entry.text}`,
           documentId: outline?.documentId,
           fragment: entry.text,
+          headingBlockId: entry.blockId,
         }))
     case 'block':
       return (outline?.entries ?? [])
@@ -129,6 +131,7 @@ export function fragmentItems({
         detail: hit.title,
         value: `${hit.title}#${hit.heading || hit.text}`,
         fragment: hit.heading || hit.text,
+        headingBlockId: hit.blockId,
         entryRef: { path: hit.path, entryId: hit.entryId },
       }))
     default:

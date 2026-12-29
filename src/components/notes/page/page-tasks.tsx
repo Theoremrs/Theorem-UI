@@ -5,6 +5,7 @@
 // (`useOpenObject`).
 import { blockView, checkedFlags, outline } from '@theorem/automerge-editorjs'
 import type { PageDocument } from '@theorem/automerge-editorjs'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import type {
@@ -181,7 +182,7 @@ function drawChips(holder: HTMLElement, byBlock: ReadonlyMap<string, TaskView>):
       chip = document.createElement('button')
       chip.type = 'button'
       chip.dataset.pageAside = ''
-      chip.className = 'note-task-chip'
+      chip.className = buttonVariants({ variant: 'outline', size: 'xs', className: 'note-task-chip' })
       chip.dataset.taskBlock = blockId
       contentEl.append(chip)
     }
@@ -271,9 +272,9 @@ export function usePageTasks({
         {orphans.map((task) => (
           <p key={task.id} role="status" className="text-xs text-ink-muted">
             The task “{task.title}” no longer has its line in this note.{' '}
-            <button type="button" className="underline" onClick={() => openTask(task)}>
+            <Button type="button" variant="link" size="xs" className="h-auto p-0 underline" onClick={() => openTask(task)}>
               Open task
-            </button>
+            </Button>
           </p>
         ))}
       </>

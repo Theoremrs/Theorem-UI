@@ -5,7 +5,7 @@
 //
 // Asking about a passage or writing a margin note on an Editor.js page.
 import { Popover } from '@base-ui/react/popover'
-import { useDeferredValue, useState } from 'react'
+import { useDeferredValue, useRef, useState } from 'react'
 import { Icon } from '@/components/icons'
 import { ItemSearch } from '@/components/notes/note-picker'
 import { Button } from '@/components/ui/button'
@@ -290,6 +290,7 @@ export function PageAskPopover({
   onClose: () => void
   onAsked?: (id: string) => void
 }) {
+  const popup = useRef<HTMLDivElement>(null)
   const noting = asking?.mode === 'note'
   const send = (question: string, mentions: ObjectEntry[]) => {
     if (!asking || !file.projectId) return
@@ -348,7 +349,10 @@ export function PageAskPopover({
           collisionPadding={12}
           className="z-50"
         >
-          <Popover.Popup className="w-[min(360px,calc(100vw-24px))] rounded-xl bg-popover p-2 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/10 outline-none data-closed:animate-out data-closed:fade-out-0 data-open:animate-in data-open:fade-in-0">
+          <Popover.Popup
+            ref={popup}
+            initialFocus={() => popup.current?.querySelector<HTMLElement>('textarea, input') ?? true}
+            className="w-[min(360px,calc(100vw-24px))] rounded-xl bg-popover p-2 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/10 outline-none data-closed:animate-out data-closed:fade-out-0 data-open:animate-in data-open:fade-in-0">
             <Popover.Title className="sr-only">
               {noting ? 'Add a note' : 'Ask Theorem'}
             </Popover.Title>

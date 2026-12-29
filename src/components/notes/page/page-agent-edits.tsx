@@ -10,7 +10,7 @@ import type {
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { RefObject } from 'react'
 import { actorName } from '@/components/crm/model'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { TextDiff } from '@/components/ui/text-diff'
 import { markExpand } from '@/lib/pages/markdown-blocks'
@@ -226,7 +226,7 @@ export function usePageAgentEdits({
         badge = document.createElement('button')
         badge.type = 'button'
         badge.dataset.pageAside = ''
-        badge.className = 'note-agent-badge'
+        badge.className = buttonVariants({ variant: 'outline', size: 'xs', className: 'note-agent-badge' })
         badge.dataset.agentBlock = blockId
         badge.textContent = 'Agent edit'
         badge.setAttribute('aria-label', 'Review agent edit')

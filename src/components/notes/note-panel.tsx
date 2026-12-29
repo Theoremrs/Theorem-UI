@@ -305,8 +305,12 @@ export function NotePanel({
                 open={(period, date) => void openPeriodic(period, date)}
               />
             )}
-            {page && <PageMeta documentId={documentId} />}
-            {page && <NoteProperties documentId={documentId} />}
+            {page && (
+              <header className="notes-page-aside notes-page-header">
+                <PageMeta documentId={documentId} />
+                <NoteProperties documentId={documentId} />
+              </header>
+            )}
             <NoteEditor
               note={note.data}
               notice={false}

@@ -1,10 +1,14 @@
 import {
+  hashKey,
   useInfiniteQuery,
   useMutation,
   useQueryClient,
 } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
 import { commentOnPin, pinnedComments } from '@/lib/theorem/xanadu'
+import type { ResourceLocationRecord } from '@/lib/theorem/xanadu'
 import type { MarginPlacement } from './xanadu-surface'
 
 export function PinnedComments({
@@ -14,11 +18,7 @@ export function PinnedComments({
   placement: MarginPlacement
   principal: string
 }) {
-  const [open, setOpen] = useState(false)
-  const [draft, setDraft] = useState('')
-  const textareaId = useId()
-  const client = useQueryClient()
-  const location = {
+  const location: ResourceLocationRecord = placement.resourceLocation ?? {
     resource: {
       kind: 'message',
       threadId: placement.sourceThreadId,
@@ -27,7 +27,31 @@ export function PinnedComments({
     anchor: { kind: 'block', id: placement.blockId },
     revision: placement.revisionId,
   }
+
+  return (
+    <PinnedCommentThread
+      key={hashKey([principal, placement.placementId, location])}
+      principal={principal}
+      location={location}
+    />
+  )
+}
+
+function PinnedCommentThread({
+  principal,
+  location,
+}: {
+  principal: string
+  location: ResourceLocationRecord
+}) {
+  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState('')
+  const submitting = useRef(false)
+  const textareaId = useId()
+  const errorId = useId()
+  const client = useQueryClient()
   const key = ['xanadu', 'comments', principal, location] as const
+  const pin = hashKey([location])
   const notes = useInfiniteQuery({
     queryKey: key,
     enabled: open,
@@ -39,19 +63,19 @@ export function PinnedComments({
     mutationFn: (text: string) => commentOnPin(location, text),
     onSuccess: async () => {
       setDraft('')
-      await client.invalidateQueries({ queryKey: key })
+      await client.invalidateQueries({ queryKey: key, exact: true })
+    },
+    onSettled: () => {
+      submitting.current = false
     },
   })
   const matchingNotes =
     notes.data?.pages
       .flatMap((page) => page.items)
       .filter((note) =>
-        note.targets.some(
-          (t) =>
-            t.location.anchor?.id === placement.blockId &&
-            t.location.revision === placement.revisionId,
-        ),
+        note.targets.some((target) => hashKey([target.location]) === pin),
       ) ?? []
+  const text = draft.trim()
 
   return (
     <details
@@ -86,13 +110,15 @@ export function PinnedComments({
         </div>
       ))}
       {notes.hasNextPage && (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="xs"
           onClick={() => void notes.fetchNextPage()}
-          className="mt-2 inline-flex min-h-6 min-w-6 items-center rounded px-1.5 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+          className="mt-2 min-w-6 text-ink-muted [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
         >
           More comments
-        </button>
+        </Button>
       )}
       {notes.isError && (
         <p role="alert" className="mt-2 text-error-ink">
@@ -103,16 +129,21 @@ export function PinnedComments({
         className="mt-2.5 flex flex-col items-start gap-2"
         onSubmit={(event) => {
           event.preventDefault()
-          if (draft.trim() && !save.isPending) save.mutate(draft.trim())
+          if (!text || save.isPending || submitting.current) return
+          submitting.current = true
+          save.mutate(text)
         }}
       >
         <label htmlFor={textareaId} className="sr-only">
           Comment on this passage
         </label>
-        <textarea
+        <Textarea
           id={textareaId}
           name="comment"
           data-slot="xanadu-auto-textarea"
+          rows={2}
+          aria-describedby={save.isError ? errorId : undefined}
+          aria-keyshortcuts="Meta+Enter Control+Enter"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(event) => {
@@ -122,23 +153,25 @@ export function PinnedComments({
               !(event.nativeEvent.isComposing || event.keyCode === 229)
             ) {
               event.preventDefault()
-              if (draft.trim() && !save.isPending) save.mutate(draft.trim())
+              if (!event.repeat) event.currentTarget.form?.requestSubmit()
             }
           }}
-          disabled={save.isPending}
+          readOnly={save.isPending}
           placeholder="Comment on this passage…"
-          className="w-full resize-y rounded-md border border-separator bg-surface-raised/60 p-2 text-ink placeholder:text-ink-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          className="resize-y rounded-md border-separator bg-surface-raised/60 text-ink placeholder:text-ink-muted md:text-xs dark:bg-surface-raised/60"
         />
-        <button
+        <Button
           type="submit"
+          variant="ghost"
+          size="xs"
           data-appearance-recipe="ui.label"
-          disabled={!draft.trim() || save.isPending}
-          className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-2 py-1 font-medium text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:font-normal disabled:text-ink-faint disabled:opacity-100 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+          disabled={!text || save.isPending}
+          className="min-w-6 text-ochre-ink [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
         >
-          Post comment
-        </button>
+          {save.isPending ? 'Posting…' : 'Post comment'}
+        </Button>
         {save.isError && (
-          <p role="alert" className="text-error-ink">
+          <p id={errorId} role="alert" className="text-error-ink">
             Your comment could not be posted.
           </p>
         )}
