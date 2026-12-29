@@ -611,3 +611,62 @@ describe('X4: a picture that could not be filed is tried again, a refusal is not
     expect(adopts()).toBe(1)
   })
 })
+
+describe('X2: an adoption the engine says was superseded is done', () => {
+  async function mountAdopting(adoption: object | undefined) {
+    fakeFinishedRun()
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed(PATCH)
+    const send = async (request: PatchRequest): Promise<PatchResponse> => {
+      const answer = await host.send(request)
+      return request.action === 'adopt_program_run' && adoption
+        ? ({ ...answer, adoption } as PatchResponse)
+        : answer
+    }
+    const store = createPatchStore({ send, pollMs: 0 })
+    stores.push(store)
+    await store.getState().load('p-follow')
+    store.getState().setPendingProgram('gen', RUNNING)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    await render(
+      <QueryClientProvider client={client}>
+        <PatchStoreContext.Provider value={store}>
+          <ProgramRunFollowers />
+        </PatchStoreContext.Provider>
+      </QueryClientProvider>,
+    )
+    return { host, store }
+  }
+
+  test('superseded: the pending run is cleared, no error, no retry, and nothing continues downstream', async () => {
+    const { host, store } = await mountAdopting({
+      programRunId: 'run-101',
+      outcome: 'superseded',
+      currentRunId: 'run-newer',
+    })
+    await waitFor(() => store.getState().pendingPrograms.gen === undefined)
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(adoptions(host)).toHaveLength(1)
+    expect(store.getState().adoptErrors.gen).toBeUndefined()
+    expect(store.getState().error).toBeUndefined()
+    // RUNNING asked to continue with `down`: a superseded run does not.
+    expect(
+      host.requests.filter(
+        (r) => r.action === 'run' && r.target?.target === 'node' && r.target.node_id === 'down',
+      ),
+    ).toHaveLength(0)
+    // The picture on the block is not this run's, so it is not added to its history either.
+    expect(store.getState().outputHistory.gen ?? []).toHaveLength(0)
+  })
+
+  test('adopted, and an engine that says nothing, continue as before', async () => {
+    for (const adoption of [{ programRunId: 'run-101', outcome: 'adopted' }, undefined]) {
+      const { host, store } = await mountAdopting(adoption)
+      await waitFor(() => store.getState().view?.status.down?.freshness === 'current')
+      expect(adoptions(host)).toHaveLength(1)
+      expect(store.getState().outputHistory.gen).toHaveLength(1)
+      await cleanup()
+      fake?.restore()
+    }
+  })
+})

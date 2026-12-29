@@ -300,7 +300,19 @@ export type PatchResponse =
   | { result: 'catalog'; operators: Array<OperatorSpec>; total: number }
   | { result: 'operator'; spec: OperatorSpec }
   | { result: 'patches'; patches: Array<PatchSummary> }
-  | { result: 'patch'; view: PatchView }
+  | {
+      result: 'patch'
+      view: PatchView
+      /**
+       * What `adopt_program_run` did. `superseded`: a newer run's picture (`currentRunId`) is
+       * already on the block and stays. An engine that says nothing adopted the run.
+       */
+      adoption?: {
+        programRunId: string
+        outcome: 'adopted' | 'superseded'
+        currentRunId?: string
+      }
+    }
   | { result: 'deleted'; patch_id: string }
   | { result: 'run'; run: RunView }
   | { result: 'refused'; code: string; message: string }

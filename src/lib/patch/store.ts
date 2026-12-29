@@ -979,7 +979,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       try {
         await get().waitForSave()
         if (!current(opened)) return undefined
-        const view = answerOf(
+        const answer = answerOf(
           await canvasTransport({
             action: 'adopt_program_run',
             patch_id: patchId,
@@ -988,7 +988,11 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
             ...(programNodeId ? { program_node_id: programNodeId } : {}),
           }),
           'patch',
-        ).view
+        )
+        const view = answer.view
+        // A newer run's picture is on the block already (another tab): this one is done, it
+        // changes nothing, and the chain it was part of is not carried on from it.
+        const superseded = answer.adoption?.outcome === 'superseded'
         if (!current(opened)) return undefined
         const nextPending = { ...get().pendingPrograms }
         delete nextPending[nodeId]
@@ -1000,12 +1004,9 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           typeof node?.params?.model === 'string'
             ? node.params.model
             : undefined
-        const outputHistory = appendHistory(
-          get().outputHistory,
-          nodeId,
-          adoptedItems,
-          modelId,
-        )
+        const outputHistory = superseded
+          ? get().outputHistory
+          : appendHistory(get().outputHistory, nodeId, adoptedItems, modelId)
         set({
           pendingPrograms: nextPending,
           lastRun: nextLastRun,
@@ -1016,6 +1017,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         })
         adopt(view, 'write')
         if (
+          !superseded &&
           // Only a picture that matches the block as it is now moves the chain on.
           view.status[nodeId]?.freshness === 'current' &&
           continuationTargetId &&
