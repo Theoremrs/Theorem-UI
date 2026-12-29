@@ -10,7 +10,7 @@ import {
 } from '@assistant-ui/react'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { cleanup, render } from '../../../test/blocks/render'
-import { caretScrollDelta, useWritingView } from './use-writing-view'
+import { caretScrollDelta, grewByWriting, useWritingView } from './use-writing-view'
 
 const LINE = 24
 
@@ -50,8 +50,10 @@ afterEach(async () => {
 
 /** The block's height is what the test says it is, and every read is counted. */
 let heightReads = 0
+let written = 0
 function block(lines: number) {
   const element = document.createElement('p')
+  element.textContent = `written ${++written}`
   Object.defineProperty(element, 'offsetHeight', {
     configurable: true,
     get: () => {
@@ -207,4 +209,36 @@ test('the page scrolls only as far as the caret needs', () => {
   expect(caretScrollDelta({ top: 300, bottom: 324 }, page)).toBe(0)
   expect(caretScrollDelta({ top: 1476, bottom: 1500 }, page)).toBe(700)
   expect(caretScrollDelta({ top: 10, bottom: 34 }, page)).toBe(-40)
+})
+
+test('only writing opens the writing view, not a change of width around the same words', async () => {
+  const at = (text: string, width: number) => ({ text, width })
+  expect(grewByWriting(null, at('long', 700))).toBe(true)
+  expect(grewByWriting(at('a', 700), at('a b', 700))).toBe(true)
+  // The page's scrollbar arrived with the new line.
+  expect(grewByWriting(at('a', 700), at('a b', 685))).toBe(true)
+  expect(grewByWriting(at('a', 700), at('a', 120))).toBe(false)
+  // Typed since the last reading, but it is the resize that rewrapped it.
+  expect(grewByWriting(at('', 700), at('a', 120))).toBe(false)
+
+  const { container } = await render(<Harness />)
+  const line = document.createElement('p')
+  line.textContent = 'One short line.'
+  let lines = 1
+  Object.defineProperty(line, 'offsetHeight', { get: () => lines * LINE })
+  const surface = editor(container)
+  surface.append(line)
+  await act(async () => live.composer!.setText('One short line.'))
+  await act(async () => observer().fire())
+  expect(live.writing!.view).toBe('compact')
+  // A pane squeezed for a frame wraps it far past the budget.
+  lines = 30
+  await act(async () => observer().fire())
+  expect(live.writing!.view).toBe('compact')
+  lines = 1
+  await act(async () => observer().fire())
+  line.textContent = 'Now a long draft.'
+  lines = 9
+  await act(async () => observer().fire())
+  expect(live.writing!.view).toBe('full')
 })

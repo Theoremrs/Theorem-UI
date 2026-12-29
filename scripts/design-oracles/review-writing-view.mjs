@@ -103,7 +103,37 @@ async function review(story, width, height, lines) {
   console.log(`PASS ${name}: ${lines} lines, returned and continued`)
 }
 
+/** A short draft stays in the chat however the window is resized around it. */
+async function resize() {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
+  await page.goto(`${base}/story/shell-compare`, { timeout: 60_000 })
+  await page
+    .locator('[data-story-ready]')
+    .waitFor({ state: 'attached', timeout: 60_000 })
+  const input = page
+    .getByRole('textbox', { name: 'Message input', exact: true })
+    .filter({ visible: true })
+    .first()
+  await input.fill('A short draft that a narrow window must not open.')
+  for (const width of [390, 1440, 320, 1920, 390, 700, 390]) {
+    await page.setViewportSize({ width, height: 1000 })
+    await page.waitForTimeout(350)
+    const views = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-writing-view]')].map(
+        (e) => e.dataset.writingView,
+      ),
+    )
+    assert(
+      views.every((view) => view === 'compact'),
+      `${width}px opened the writing view: ${views}`,
+    )
+  }
+  await page.close()
+  console.log('PASS a short draft stays in the chat through seven resizes')
+}
+
 try {
+  await resize()
   await Promise.all([
     review('new-chat', 1440, 900, 10),
     review('new-chat', 390, 844, 10),

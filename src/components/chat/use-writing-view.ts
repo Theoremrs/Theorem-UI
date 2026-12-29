@@ -21,6 +21,23 @@ function focusEditor(track: HTMLElement | null, then?: () => void) {
   })
 }
 
+/** A page scrollbar coming or going, and no more, may pass for the same width. */
+const SAME_WIDTH_PX = 24
+
+type Reading = { text: string; width: number }
+
+/**
+ * Whether the draft grew because someone wrote in it. A window, sidebar or
+ * pane changing size rewraps the same words, often through widths no one sees,
+ * and must never take a person from their conversation into the writing view.
+ */
+export function grewByWriting(last: Reading | null, now: Reading): boolean {
+  if (!last) return true
+  return (
+    now.text !== last.text && Math.abs(now.width - last.width) <= SAME_WIDTH_PX
+  )
+}
+
 /**
  * How far to scroll so the caret sits between the pinned header and toolbar:
  * 0 while it already does, so a short draft stays at the top of the page.
@@ -76,6 +93,7 @@ export function useWritingView({
   const [lines, setLines] = useState(0)
   const [budget, setBudget] = useState(lineBudget)
   const composingRef = useRef(false)
+  const lastReading = useRef<Reading | null>(null)
   const draftText = useAuiState((s) => s.composer.text)
   const empty = draftText.trim().length === 0
 
@@ -117,12 +135,18 @@ export function useWritingView({
         viewport?.clientHeight ?? window.innerHeight,
         lineHeight,
       )
+      const reading = {
+        text: editable.textContent,
+        width: track.clientWidth,
+      }
+      const written = grewByWriting(lastReading.current, reading)
+      lastReading.current = reading
       const commit = () => {
         setLines(contentLines)
         setBudget(nextBudget)
         dispatch({
           type: 'measured',
-          overBudget: contentLines > nextBudget,
+          overBudget: written && contentLines > nextBudget,
           empty,
           composing: composingRef.current,
         })

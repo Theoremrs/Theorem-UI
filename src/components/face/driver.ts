@@ -428,6 +428,22 @@ export class FaceDriver {
     return rect
   }
 
+  /**
+   * The composer Theo rests on fills the page as a writing view, and no live
+   * message is on screen: its top edge is the page's, where he would cover the
+   * header's buttons. He is put away until the person returns to the chat.
+   */
+  private writingOver() {
+    return (
+      this.place === 'home' &&
+      !this.free &&
+      !this.livePerch() &&
+      this.rectOf(
+        '[data-writing-view="full"] [data-face-perch="composer"]',
+      ) !== undefined
+    )
+  }
+
   /** The artifact the conversation is about: the selected card, or the newest, when any of it is on screen. */
   private artifact() {
     const cards = [
@@ -986,7 +1002,8 @@ export class FaceDriver {
     const grains = face.frame(now)
     // With a plate, an orb is the face's light on a ball of its dark: the plate draws in round it, and what is left outside is ink on a light page.
     const perched = this.terminalPerch()
-    this.passThrough(perched?.pass ?? false, perched?.hide ?? false)
+    const away = !perched && this.writingOver()
+    this.passThrough(perched?.pass ?? away, perched?.hide ?? away)
     const inverse = perched?.appearance
     this.dress(inverse)
     const look = inverse?.look ?? this.look
