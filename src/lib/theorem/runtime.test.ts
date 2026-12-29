@@ -51,6 +51,8 @@ import {
   matchesCurrentSession,
   mutateThread,
   pendingSendKey,
+  pendingSendText,
+  pendingSendRequest,
   recoverPendingSend,
   subscribeSessionOwner,
   takeRefusedText,
@@ -5641,3 +5643,78 @@ test.each([false, true])(
     }
   },
 )
+
+test.each(['retired', 'next page'])('pending journal follows its verified author (%s)', async (mode) => {
+  const id = await threadWithLostSend('Private question')
+  const key = pendingSendKey(id)
+  const slot = 'theorem.pending-send:' + id
+  const record = JSON.parse(window.sessionStorage.getItem(slot)!)
+  record.body = JSON.stringify({ ...JSON.parse(record.body), webResearch: true, webMode: 'research' })
+  window.sessionStorage.setItem(slot, JSON.stringify(record))
+  const ui = await openChat(id)
+  await waitFor(() => ui.retryAvailable())
+  expect(document.body.textContent).toContain('Retry uses the original settings')
+  expect(pendingSendText(id)).toBe('Private question')
+  if (mode === 'next page') startSessionPage(() => {})
+  bootstrapPrincipal = 'another'
+  await act(async () => {
+    if (mode === 'retired') await expect(bootstrap(true)).rejects.toThrow('Reload this page')
+    else await bootstrap(true)
+  })
+  expect(ui.retryAvailable()).toBe(false)
+  expect(document.body.textContent).not.toMatch(
+    /Theorem has not confirmed this send|A message was saved|Checking the saved send|Retry uses the original settings|Private question/,
+  )
+  expect(pendingSendRequest(id)).toBeUndefined()
+  expect(pendingSendText(id)).toBeUndefined()
+  expect(pendingSendKey(id)).toBe(key)
+  startSessionPage(() => {})
+  bootstrapPrincipal = 'person'
+  await act(async () => { await bootstrap(true) })
+  await waitFor(() => ui.retryAvailable())
+  expect(pendingSendRequest(id)?.key).toBe(key)
+})
+
+test('ownerless journal shows only the legacy read-only status', async () => {
+  const id = await threadWithLostSend('Legacy words')
+  const slot = 'theorem.pending-send:' + id
+  const record = JSON.parse(window.sessionStorage.getItem(slot)!)
+  delete record.owner
+  window.sessionStorage.setItem(slot, JSON.stringify(record))
+  const ui = await openChat(id)
+  await waitFor(() => ui.pendingLabel() === 'Theorem has not confirmed this send.')
+  expect(ui.retryAvailable()).toBe(false)
+  expect(pendingSendRequest(id)).toBeUndefined()
+  expect(pendingSendText(id)).toBeUndefined()
+  expect(pendingSendKey(id)).toBe(record.key)
+})
+
+test('a newly opened chat conceals another account’s journal through an outage', async () => {
+  const id = await threadWithLostSend('Private saved text')
+  const key = pendingSendKey(id)
+  startSessionPage(() => {})
+  bootstrapPrincipal = 'another'
+  await bootstrap(true)
+  await loaded(id)
+  const ui = await openChat(id)
+  await waitFor(() => ui.composer()?.dataset.open === id)
+  const hidden = () => {
+    expect(ui.retryAvailable()).toBe(false)
+    expect(document.body.textContent).not.toMatch(
+      /Theorem has not confirmed this send|A message was saved|Checking the saved send|Private saved text/,
+    )
+    expect(pendingSendText(id)).toBeUndefined()
+    expect(pendingSendKey(id)).toBe(key)
+  }
+  hidden()
+  bootstrapStatus = 503
+  await act(async () => {
+    await expect(bootstrap(true)).rejects.toThrow()
+  })
+  hidden()
+  startSessionPage(() => {})
+  bootstrapPrincipal = 'person'
+  await act(async () => { await bootstrap(true) })
+  await waitFor(ui.retryAvailable)
+  expect(pendingSendText(id)).toBe('Private saved text')
+})

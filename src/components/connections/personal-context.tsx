@@ -2,7 +2,8 @@
 // personal-context-* parts for status, history and held conflicts. The server
 // supplies every state shown.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Dispatch, RefObject, SetStateAction } from 'react'
 import {
   SettingsBox,
@@ -69,17 +70,61 @@ export function PersonalContextSection() {
           ? 'Your sign-in changed. What was on screen under the earlier sign-in has been cleared.'
           : ''}
       </p>
-      {session.owner !== undefined ? (
-        // Nothing on screen outlives the person it was read for.
-        <OwnerContext.Provider key={session.owner} value={session.owner}>
-          <Selection />
-        </OwnerContext.Provider>
-      ) : session.error ? (
-        <Failed error={session.error} onRetry={session.retry} />
-      ) : (
-        <p role="status">Checking your selection…</p>
+      {session.retainedOwner !== undefined && (
+        <RetainedSelection
+          key={session.retainedOwner}
+          owner={session.retainedOwner}
+          visible={session.owner !== undefined}
+        />
       )}
+      {session.owner === undefined &&
+        (session.error ? (
+          <Failed error={session.error} onRetry={session.retry} />
+        ) : (
+          <p role="status">Checking your selection…</p>
+        ))}
     </SettingsSection>
+  )
+}
+
+// Keep React state and file inputs, but remove private DOM from the document
+// until this page has verified its owner again. A detached control can still
+// receive a scripted click, so stop it before React dispatches to the form.
+function RetainedSelection({
+  owner,
+  visible,
+}: {
+  owner: string
+  visible: boolean
+}) {
+  const slot = useRef<HTMLDivElement>(null)
+  const [screen] = useState(() => document.createElement('div'))
+  // A browser can freeze the page before React commits the suspension.
+  useLayoutEffect(() => {
+    const detach = () => screen.remove()
+    window.addEventListener('pagehide', detach)
+    return () => window.removeEventListener('pagehide', detach)
+  }, [screen])
+  // Even if React batches suspension and verification into one commit,
+  // reattach the very same controls once verification has succeeded.
+  useLayoutEffect(() => {
+    if (!visible) screen.remove()
+    else if (!screen.parentNode) slot.current!.append(screen)
+  })
+  return (
+    <div
+      ref={slot}
+      onClickCapture={(event) => {
+        if (!screen.isConnected) event.stopPropagation()
+      }}
+    >
+      {createPortal(
+        <OwnerContext.Provider value={owner}>
+          <Selection />
+        </OwnerContext.Provider>,
+        screen,
+      )}
+    </div>
   )
 }
 

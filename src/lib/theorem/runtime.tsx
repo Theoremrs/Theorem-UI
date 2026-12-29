@@ -32,7 +32,7 @@ import { TheoremError } from '@theoremharness/sdk'
 import type { TheoremContextReference } from '@theoremharness/sdk'
 import { QueryClientContext } from '@tanstack/react-query'
 import { createAssistantStream } from 'assistant-stream'
-import { useCallback, useContext, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import { refreshConversation } from './conversation-refresh'
 import type { RefreshCursor } from './conversation-refresh'
@@ -59,6 +59,7 @@ import {
 import { documentThreadIds } from '@/lib/documents/ask-store'
 import { settleKitExpression, useKitClock, useKitSource } from '@/lib/kit/store'
 import {
+  bootstrap,
   clearRefusedOriginSend,
   retireRefusedOrigin,
   stageRefusedRetry,
@@ -76,7 +77,7 @@ import {
   mutate,
   mutateThread,
   pendingSendKey,
-  pendingSendHasOwner,
+  pendingSendAccess,
   pendingSendOwner,
   pendingSendResponseStyle,
   readRefusedOriginSend,
@@ -1180,7 +1181,13 @@ function noteSavedSend(threadId: string, state: SavedSendState | undefined) {
 
 export function useSavedSendStatus() {
   const threadId = useAuiState((state) => state.threadListItem.remoteId)
-  return useSavedSends((state) => (threadId ? state[threadId] : undefined))
+  const status = useSavedSends((state) => (threadId ? state[threadId] : undefined))
+  const access = useSyncExternalStore(
+    subscribeSessionOwner,
+    () => threadId && status ? pendingSendAccess(threadId) : 'readonly',
+    () => 'readonly',
+  )
+  return access === 'hidden' ? undefined : status
 }
 
 type DurableHistory = Awaited<ReturnType<typeof durableHistory>>
@@ -1190,7 +1197,7 @@ function reportSavedSend(
   history?: DurableHistory,
   recorded = false,
 ) {
-  const canRetry = pendingSendHasOwner(threadId)
+  const canRetry = pendingSendOwner(threadId) !== undefined
   if (recorded || history?.snapshot.thread.pendingTurn) {
     noteSavedSend(threadId, canRetry ? 'saved' : 'saved-readonly')
   } else if (pendingSendKey(threadId)) {
@@ -1511,7 +1518,11 @@ export function createHistoryAdapter(
       if (!remoteId) return { messages: [] }
       const signal = new AbortController().signal
       const saved = pendingSendKey(remoteId) !== undefined
-      if (saved) noteSavedSend(remoteId, 'checking')
+      if (saved) {
+        noteSavedSend(remoteId, 'checking')
+        if (pendingSendOwner(remoteId) && !matchesCurrentSession())
+          void bootstrap().catch(() => undefined)
+      }
       // Opening a conversation is read-only, even if this tab holds its
       // previous request. Keep it available for an intentional retry.
       let history: DurableHistory
@@ -1613,6 +1624,7 @@ export async function* runTurn(
   if (pendingSendKey(threadId)) {
     const history = await durableHistory(threadId, signal).catch(() => undefined)
     reportSavedSend(threadId, history)
+    if (pendingSendAccess(threadId) === 'hidden') throw new Error('This conversation is unavailable.')
     throw new Error('Use Retry saved send to finish the previous message.')
   }
   runFailures.delete(threadId)
@@ -1707,7 +1719,7 @@ export async function* runTurn(
         ? 'A message was saved and is waiting to start.'
         : 'The connection dropped before Theorem confirmed the send.'
     throw new Error(
-      pendingSendHasOwner(threadId)
+      pendingSendAccess(threadId) === 'owned'
         ? `${message} Use Retry saved send to continue.`
         : message,
       { cause: error },

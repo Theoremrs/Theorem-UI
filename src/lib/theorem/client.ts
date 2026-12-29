@@ -101,7 +101,7 @@ export function pendingSendKey(threadId: string) {
 
 /** The text of the send saved for recovery on this thread, once that write has happened. */
 export function pendingSendText(threadId: string) {
-  theorem()
+  if (pendingSendAccess(threadId) !== 'owned') return
   return sendRecovery?.pendingText(threadId)
 }
 
@@ -110,17 +110,21 @@ export function pendingSendOwner(threadId: string) {
   return sendRecovery?.pendingOwner(threadId)
 }
 
-export function pendingSendHasOwner(threadId: string) {
-  return pendingSendOwner(threadId) !== undefined
+// Keep the journal and its collision guard even when the current page cannot
+// present it. Legacy ownerless journals have only a read-only status.
+export function pendingSendAccess(threadId: string) {
+  const owner = pendingSendOwner(threadId)
+  if (!owner) return 'readonly'
+  return matchesCurrentSession(owner) ? 'owned' : 'hidden'
 }
 
 export function pendingSendRequest(threadId: string) {
-  theorem()
+  if (pendingSendAccess(threadId) !== 'owned') return
   return sendRecovery?.pendingRequest(threadId)
 }
 
 export function pendingSendResponseStyle(threadId: string) {
-  theorem()
+  if (pendingSendAccess(threadId) !== 'owned') return
   return sendRecovery?.pendingResponseStyle(threadId)
 }
 
@@ -233,6 +237,7 @@ export function pendingDismissed(threadId: string, key: string) {
 }
 
 export function pendingOrigin(threadId: string) {
+  if (pendingSendAccess(threadId) !== 'owned') return
   return sendRecovery?.pendingOrigin(threadId)
 }
 

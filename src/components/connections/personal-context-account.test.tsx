@@ -652,7 +652,13 @@ test.each([200, 401, 503])(
     if (status === 401)
       expect(container.textContent).toContain('Sign in to continue.')
     await click(buttonNamed(container, 'Retry')!)
-    await waitFor(() => container.textContent.includes('Selection saved'))
+    if (status === 503) {
+      await waitFor(() => container.textContent.includes('Selection not saved'))
+      expect(
+        container.querySelectorAll<HTMLInputElement>('label input')[1]?.checked,
+      ).toBe(true)
+    } else
+      await waitFor(() => container.textContent.includes('Selection saved'))
   },
 )
 
@@ -793,3 +799,62 @@ for (const latest of ['alice', 'bob', 'unavailable']) {
     },
   )
 }
+
+test.each(['same', 'outage', 'signed out', 'other'])(
+  'suspended review returns only for its owner (%s)',
+  async (mode) => {
+    const { state, writes } = serve()
+    const container = await settings()
+    await reviewAnEdit(container)
+    const apply = buttonNamed(container, 'Apply reviewed changes')!
+    const before = [...writes]
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'))
+      nothingOfAlices(container)
+      apply.click()
+    })
+    nothingOfAlices(container)
+    await act(async () => apply.click())
+    expect(writes).toEqual(before)
+    if (mode === 'other') state.signedIn = 'bob'
+    if (mode === 'outage' || mode === 'signed out')
+      state.nextCheck = Promise.resolve(
+        Response.json({}, { status: mode === 'outage' ? 503 : 401 }),
+      )
+    await act(async () => {
+      window.dispatchEvent(
+        Object.assign(new Event('pageshow'), { persisted: true }),
+      )
+      await bootstrap().catch(() => undefined)
+    })
+    if (mode === 'outage' || mode === 'signed out') {
+      nothingOfAlices(container)
+      await click(buttonNamed(container, 'Retry')!)
+    }
+    await waitFor(() => container.textContent.includes('Selection saved'))
+    if (mode === 'same' || mode === 'outage')
+      expect(buttonNamed(container, 'Apply reviewed changes') === apply).toBe(
+        true,
+      )
+    else nothingOfAlices(container)
+    expect(writes).toEqual(before)
+  },
+)
+
+test('a suspended selection keeps unsaved ticks after a verified return', async () => {
+  serve()
+  const container = await settings()
+  await tickSecondNote(container)
+  await act(async () => window.dispatchEvent(new Event('pagehide')))
+  nothingOfAlices(container)
+  await act(async () => {
+    window.dispatchEvent(
+      Object.assign(new Event('pageshow'), { persisted: true }),
+    )
+    await bootstrap()
+  })
+  expect(container.textContent).toContain('Selection not saved')
+  expect(
+    container.querySelectorAll<HTMLInputElement>('label input')[1]?.checked,
+  ).toBe(true)
+})

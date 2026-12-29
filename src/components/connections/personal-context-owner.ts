@@ -16,6 +16,7 @@ export const useOwner = () => useContext(OwnerContext)
 const PERSONAL_CACHE_ROOTS: ReadonlyArray<string> = ['personal-context']
 
 interface OwnerState {
+  suspended?: boolean
   owner?: string
   last?: string
   error?: unknown
@@ -24,6 +25,7 @@ interface OwnerState {
 
 type OwnerEvent =
   | { kind: 'verified'; owner: string }
+  | { kind: 'suspend' }
   | { kind: 'temporary'; error: unknown }
   | { kind: 'hidden'; error?: unknown }
 
@@ -40,6 +42,10 @@ export function ownerTransition(
         state.switched || (state.last !== undefined && state.last !== owner),
     }
   }
+  if (event.kind === 'suspend')
+    return { ...state, suspended: true, error: undefined }
+  if (event.kind === 'temporary' && state.suspended)
+    return { ...state, error: event.error }
   if (event.kind === 'temporary' && state.owner !== undefined) return state
   return { ...state, owner: undefined, error: event.error }
 }
@@ -49,9 +55,12 @@ export function ownerTransition(
 const check = () => refreshSessionOwner().catch(() => undefined)
 
 export function useSessionOwner(cacheRoots = PERSONAL_CACHE_ROOTS) {
-  const [{ owner, error, switched }, dispatch] = useReducer(ownerTransition, {
-    switched: false,
-  })
+  const [{ owner, suspended, error, switched }, dispatch] = useReducer(
+    ownerTransition,
+    {
+      switched: false,
+    },
+  )
   // Runs after the earlier person's screen is gone, so nothing asks for it again.
   const client = useQueryClient()
   const held = useRef<string>(undefined)
@@ -65,7 +74,7 @@ export function useSessionOwner(cacheRoots = PERSONAL_CACHE_ROOTS) {
     void check()
     const unsubscribe = subscribeSessionOwner((next, unverified, issue) => {
       if (next) dispatch({ kind: 'verified', owner: ownerOf(next) })
-      else if (issue === 'pagehide') dispatch({ kind: 'hidden' })
+      else if (issue === 'pagehide') dispatch({ kind: 'suspend' })
       else if (unverified && issue)
         dispatch({ kind: 'temporary', error: issue.error })
       else
@@ -86,5 +95,12 @@ export function useSessionOwner(cacheRoots = PERSONAL_CACHE_ROOTS) {
     }
   }, [])
   const tenantId = owner ? (JSON.parse(owner) as [string])[0] : undefined
-  return { owner, tenantId, error, switched, retry: check }
+  return {
+    owner: suspended ? undefined : owner,
+    retainedOwner: owner,
+    tenantId,
+    error,
+    switched,
+    retry: check,
+  }
 }
