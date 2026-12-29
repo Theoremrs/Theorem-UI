@@ -1059,3 +1059,47 @@ test.each(['before', 'after', 'newer answer', 'delayed read'])(
     expect(state.attempts).toEqual([2, expected.revision])
   },
 )
+
+test.each([2, 4])(
+  'a late save leaves the first profile read after a 401 and Retry running (revision %i)',
+  async (revision) => {
+    const { state } = serve(undefined, { stay: true })
+    const container = await settings()
+    const client = clients.at(-1)!
+    await tickSecondNote(container)
+    const save = Promise.withResolvers<Response>()
+    state.nextSave = save.promise
+    await click(buttonNamed(container, 'Save selection')!)
+    await waitFor(() => state.attempts.length === 1)
+
+    state.nextCheck = Promise.resolve(new Response(null, { status: 401 }))
+    await act(async () => {
+      await bootstrap(true).catch(() => undefined)
+    })
+    const read = Promise.withResolvers<Response>()
+    state.profileReply = read.promise
+    await click(await waitFor(() => buttonNamed(container, 'Retry')))
+    await waitFor(() => state.profileReads === 2)
+    await act(async () => {
+      save.resolve(
+        Response.json({ revision: 3, documentIds: ['alice-one', 'alice-two'] }),
+      )
+      await waitFor(() => client.isMutating() === 0)
+      read.resolve(Response.json({ revision, documentIds: ['alice-one'] }))
+      await waitFor(() => client.isFetching() === 0)
+    })
+    expect(container.textContent).not.toContain('Checking your selection')
+    await waitFor(() => container.textContent.includes('Selection saved'))
+    expect(container.textContent).toContain('1 note selected')
+
+    if (revision === 2) {
+      await tickSecondNote(container)
+      state.nextSave = Promise.resolve(Response.json({}, { status: 412 }))
+      await click(buttonNamed(container, 'Save selection')!)
+      await waitFor(() =>
+        container.textContent.includes('Reload this page, then choose again.'),
+      )
+      expect(state.attempts).toEqual([2, 2])
+    }
+  },
+)

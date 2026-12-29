@@ -247,6 +247,7 @@ function Journey({
     },
     // The save can outlive Settings. Stop an older read before publishing it.
     onSuccess: async (saved) => {
+      if (client.getQueryData(keys.profile) === undefined) return
       await client.cancelQueries({ queryKey: keys.profile, exact: true })
       client.setQueryData<ProfileState>(keys.profile, (current) => {
         // An ended owner has already cleared this query.
