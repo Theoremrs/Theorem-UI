@@ -31,17 +31,17 @@ export function ResponsesSection() {
   return (
     <SettingsSection
       title="Output styles and settings"
-      description={`Choose how replies are written and set optional output limits. Use /output-style or /output-settings in a conversation. ${
+      description={
         onServer === false
-          ? 'This Theorem does not keep them for the account yet, so they are saved on this browser.'
+          ? 'This Theorem does not keep defaults for the account yet, so they are saved on this browser.'
           : 'Saved with your account.'
-      }`}
+      }
     >
       <SettingsBox>
-        <SettingsRow title="Default output style" description="Instructions for how Theorem writes, independent of token limits.">
+        <SettingsRow title="Default output style">
           <OutputStyleSelect />
         </SettingsRow>
-        <SettingsRow title="Response detail" description="How much a reply says.">
+        <SettingsRow title="Response detail">
           <DetailControl
             value={defaults.responseDetail}
             onChange={(responseDetail) => change({ responseDetail })}
@@ -49,7 +49,7 @@ export function ResponsesSection() {
         </SettingsRow>
         <SettingsRow
           title="Reasoning effort"
-          description="How hard the model thinks before it answers. A model that does not offer a level runs at the nearest it does."
+          description="Models without the chosen level use the nearest supported level."
         >
           <Select
             items={EFFORT_ITEMS}
@@ -70,10 +70,7 @@ export function ResponsesSection() {
             </SelectPopup>
           </Select>
         </SettingsRow>
-        <SettingsRow
-          title="Maximum output per call"
-          description="Tokens one model call may write. Empty uses the model's own maximum."
-        >
+        <SettingsRow title="Maximum output per call">
           <div className="w-40">
             <CountControl
               label="Maximum output per call"
@@ -83,10 +80,7 @@ export function ResponsesSection() {
             />
           </div>
         </SettingsRow>
-        <SettingsRow
-          title="Run budget: output tokens"
-          description="Tokens a whole run may write across all its steps. Empty is no cap."
-        >
+        <SettingsRow title="Run budget: output tokens">
           <div className="w-40">
             <CountControl
               label="Run budget output tokens"
@@ -100,7 +94,7 @@ export function ResponsesSection() {
         </SettingsRow>
         <SettingsRow
           title="Run budget: steps"
-          description="Steps a run may take before it stops and asks. Empty is no cap."
+          description="Stops and asks when a run reaches this step limit."
         >
           <div className="w-40">
             <CountControl

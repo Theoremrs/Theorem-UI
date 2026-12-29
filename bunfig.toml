@@ -29,6 +29,6 @@ minimumReleaseAgeExcludes = [
 ]
 
 [test]
-preload = ["./test/happy-dom.ts", "./test/vite-imports.ts"]
+preload = ["./test/happy-dom.ts", "./test/vite-imports.ts", "./test/session-page.ts"]
 # The iOS app is its own workspace with its own runner (cd mobile && bun test src).
 pathIgnorePatterns = ["mobile/**"]

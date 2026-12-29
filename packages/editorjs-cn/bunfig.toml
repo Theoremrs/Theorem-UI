@@ -1,0 +1,4 @@
+[test]
+# Controller and component tests mount a real Editor.js instance, so they need
+# a DOM. The preload registers happy-dom globals before any test imports it.
+preload = ["./test/setup-dom.ts"]

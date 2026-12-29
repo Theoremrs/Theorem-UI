@@ -1,6 +1,7 @@
 // SOURCING: @tanstack/react-query (server state for Theorem projects and the session tenant via @theoremharness/sdk)
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { bootstrap, isSignedOut, mutate, theorem } from '@/lib/theorem/client'
+import { takeProjectsAccess } from '@/lib/theorem/access'
 import type { Theorem } from '@/lib/theorem/client'
 import { inboxOf, organizationKey } from '@/lib/theorem/organization'
 import type { OrganizationRead } from '@/lib/theorem/organization'
@@ -30,10 +31,14 @@ export function useProjects() {
         cursor = page.nextCursor
         if (!cursor) break
       }
-      if (items.length) return items
+      if (items.length) {
+        takeProjectsAccess(items)
+        return items
+      }
       const { record } = await mutate((headers) =>
         theorem().chat.projects.create({ title: DEFAULT_PROJECT, ...headers }),
       )
+      takeProjectsAccess([record])
       return [record]
     },
     staleTime: 60_000,

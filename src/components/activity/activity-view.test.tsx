@@ -365,6 +365,37 @@ test('compact status reports waiting without adding an approval counter', async 
   expect(preview.textContent).not.toContain('waiting for you')
 })
 
+test('the compact preview steps aside while a composer fills the page, and returns after', async () => {
+  const sheet = document.createElement('div')
+  sheet.dataset.appearancePart = 'sheet-frame'
+  sheet.innerHTML =
+    '<form data-writing-view="full"><div data-appearance-part="composer"></div></form>'
+  document.body.append(sheet)
+  const visibility = spyOn(
+    Element.prototype,
+    'checkVisibility',
+  ).mockReturnValue(true)
+  try {
+    const { container } = await mount([thread('working')])
+    const preview = () =>
+      container.querySelector('[aria-label="Agent activity preview"]')
+    await waitFor(() => container.querySelector('[data-testid="origin"]'))
+    expect(preview()).toBeNull()
+    sheet.firstElementChild!.setAttribute('data-writing-view', 'compact')
+    await act(async () => {
+      window.visualViewport?.dispatchEvent(new Event('resize'))
+      // The frame the view watches changes, as a route change does.
+      container
+        .querySelector('[data-testid="origin"]')!
+        .parentElement!.append(sheet)
+    })
+    expect(await waitFor(preview)).toBeTruthy()
+  } finally {
+    visibility.mockRestore()
+    sheet.remove()
+  }
+})
+
 test('compact Activity lists a running host terminal before opening the drawer', async () => {
   spyOn(globalThis, 'fetch').mockImplementation((async (
     input: RequestInfo | URL,

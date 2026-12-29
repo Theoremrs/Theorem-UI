@@ -92,3 +92,26 @@ test('the Outline tab is for a note that has a page', () => {
     false,
   )
 })
+
+test('the Automerge outline follows headings in its own pane across edits', async () => {
+  const pane = document.createElement('div')
+  pane.dataset.notePane = 'note:page'
+  pane.innerHTML =
+    '<div data-note-engine><h1 class="ce-header" data-level="1">Plan</h1></div>'
+  document.body.append(pane)
+  try {
+    const { container } = await render(
+      <OutlineTool
+        subject={{ kind: 'note', key: 'page', paneId: 'note:page' }}
+      />,
+    )
+    expect(container.querySelector('button')?.textContent).toBe('Plan')
+    await act(async () => {
+      pane.querySelector('h1')!.textContent = 'Schedule'
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    })
+    expect(container.querySelector('button')?.textContent).toBe('Schedule')
+  } finally {
+    pane.remove()
+  }
+})

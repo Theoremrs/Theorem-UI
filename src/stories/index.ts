@@ -1,5 +1,5 @@
 // SOURCING: none: the list /stories.json serves and the story route looks up, kept free of components so the server route can read it. Each story's lane and reference are the license ledger's, docs/plans/evidence/ledger.md.
-import { ACTIVITY_STATES } from './fixtures/activity'
+import { ACTIVITY_STATES, TRANSCRIPT_STATES } from './fixtures/activity'
 import { ARTIFACT_STORIES } from './fixtures/artifacts'
 import { SCENE_STORIES } from './fixtures/scenes'
 import type { StoryRouteOptions } from './routes'
@@ -432,6 +432,86 @@ export const STORIES: readonly StoryMeta[] = [
     routes: { populated: true, reviewless: true },
   },
   {
+    id: 'reading-strategy',
+    title: 'Reading reference: Repository integration strategy with reconstructed Mermaid flowchart and follow-up draft',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+    threadId: 'thread-repo-integration',
+    routes: { calmOrganization: true, reviewless: true },
+  },
+  {
+    id: 'reading-strategy-narrow',
+    title: 'Reading reference: Repository integration strategy at narrow desktop width',
+    lane: 'original',
+    viewport: { width: 920, height: 900 },
+    threadId: 'thread-repo-integration',
+    routes: { calmOrganization: true, reviewless: true },
+  },
+  {
+    id: 'reading-strategy-placeholder',
+    title: 'Reading reference: Repository integration strategy with resting empty composer placeholder',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+    threadId: 'thread-repo-integration',
+    routes: { calmOrganization: true, reviewless: true },
+  },
+  {
+    id: 'reading-explanatory-ui',
+    title: 'Reading reference: Why explanatory UI happens — prose, historical table, JSX example and inline link',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+    threadId: 'thread-explanatory-ui',
+    routes: { calmOrganization: true, reviewless: true },
+  },
+  {
+    id: 'reading-citations',
+    title: 'Reading reference: Citation-heavy research reply in calm ChatShell',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+    threadId: 'thread-citations',
+    routes: { calmOrganization: true, reviewless: true },
+  },
+  {
+    id: 'reading-code-math',
+    title: 'Reading reference: Superellipse math and 2D optical veil diff in calm ChatShell',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+    threadId: 'thread-code-math',
+    routes: { calmOrganization: true, reviewless: true },
+  },
+  {
+    id: 'reading-long-draft',
+    title: 'Reading reference: Long multi-section formatted draft growing naturally in ChatShell',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+    threadId: 'thread-repo-integration',
+    routes: { calmOrganization: true, reviewless: true },
+  },
+  {
+    id: 'reading-narrated-long',
+    title: 'Reading reference: Over-4,000-character reply with inline Mermaid diagram for queued Read Aloud narration',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+    threadId: 'thread-narrated-long',
+    routes: { calmOrganization: true, reviewless: true },
+  },
+  {
+    id: 'reading-busy-agents',
+    title: 'Reading reference: Busy multi-agent workspace with active background runs',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+    threadId: 'thread-python-sdk',
+    routes: { projectInventory: true, reviewless: true },
+  },
+  {
+    id: 'reading-casual',
+    title: 'Reading reference: Short everyday casual conversation in calm ChatShell',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+    threadId: 'thread-casual',
+    routes: { calmOrganization: true, reviewless: true },
+  },
+  {
     id: 'new-chat',
     title: 'New chat: the composer with its three most recent artifacts under it',
     lane: 'original',
@@ -746,6 +826,24 @@ export const STORIES: readonly StoryMeta[] = [
     lane: 'original',
     viewport: { width: 760, height: 560 },
   })),
+  ...TRANSCRIPT_STATES.map((state): StoryMeta => ({
+    id: `activity-transcript-${state}`,
+    title: `Activity: a long run of commands, ${state}`,
+    lane: 'original',
+    viewport: { width: 1000, height: 820 },
+  })),
+  {
+    id: 'activity-transcript-streaming',
+    title: 'Activity: a long run of commands, arriving',
+    lane: 'original',
+    viewport: { width: 1000, height: 820 },
+  },
+  {
+    id: 'activity-library-reads',
+    title: 'Activity: 45 recorded steps that read 9 library files',
+    lane: 'original',
+    viewport: { width: 1000, height: 820 },
+  },
   {
     id: 'activity-approval-high',
     title: 'Activity line: an approval Theorem marks high risk',

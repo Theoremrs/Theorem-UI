@@ -1,5 +1,6 @@
+import { pageForCredential } from '../../../test/session-page'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { bootstrap } from '@/lib/theorem/client'
+import { bootstrap, startSessionPage } from '@/lib/theorem/client'
 import { createSavedCanvas, mutateCanvasLifecycle } from './scoped-views'
 
 const originalFetch = window.fetch
@@ -28,13 +29,16 @@ function transport(
   write: (index: number) => Response | Promise<Response>,
   refreshed = { tenantId: 'tenant', principalId: 'alice' },
 ) {
+  const visit = pageForCredential()
   let bootstraps = 0
   const writes: Request[] = []
   const fetcher = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(typeof input === 'string' ? new URL(input, window.location.href) : input, init)
     if (new URL(request.url).pathname === '/api/chat/v1/bootstrap') {
+      const owner = bootstraps ? refreshed : { tenantId: 'tenant', principalId: 'alice' }
+      visit(JSON.stringify(owner))
       return Response.json({
-        ...(bootstraps ? refreshed : { tenantId: 'tenant', principalId: 'alice' }),
+        ...owner,
         csrfToken: String(++bootstraps),
       })
     }
@@ -164,6 +168,7 @@ for (const replacement of [
       if (oldFirst) {
         initial.resolve(oldReply)
         expect(await refused).toBeInstanceOf(Error)
+        startSessionPage(() => {})
         next.resolve(newReply)
         await refreshed
       } else {
@@ -235,6 +240,7 @@ test('return to the original account does not restore an earlier epoch', async (
   window.fetch = globalThis.fetch = Object.assign(async () =>
     Response.json({ tenantId: 'tenant', principalId: 'alice', csrfToken: 'new' }),
   { preconnect: originalFetch.preconnect })
+  startSessionPage(() => {})
   await bootstrap(true)
   reply.resolve(Response.json(created))
   await expect(pending).rejects.toThrow('no longer current')

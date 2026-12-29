@@ -196,6 +196,10 @@ export class KitDriver {
         ? undefined
         : new ResizeObserver(() => this.track())
     window.addEventListener('resize', this.onWindowResize)
+    window.addEventListener('scroll', this.onWindowResize, {
+      capture: true,
+      passive: true,
+    })
     window.addEventListener('pointermove', this.onPointer, { passive: true })
     this.timer = setInterval(() => this.track(), TRACK_MS)
     // Hidden until it first stands somewhere, so it never shows at the corner.
@@ -212,6 +216,7 @@ export class KitDriver {
     clearInterval(this.timer)
     this.observer?.disconnect()
     window.removeEventListener('resize', this.onWindowResize)
+    window.removeEventListener('scroll', this.onWindowResize, { capture: true })
     window.removeEventListener('pointermove', this.onPointer)
     this.draggable.revert()
     if (this.physics) {

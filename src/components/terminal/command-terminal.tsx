@@ -29,6 +29,18 @@ const TIME_COLS = 8
 /** Escape sequences, which take no columns on the screen. */
 // eslint-disable-next-line no-control-regex
 const ESCAPES = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g
+
+/** What a command printed as a reader sees it: no escape codes, and a line a progress bar kept redrawing as it was last drawn. */
+export const plainText = (text: string) =>
+  text
+    .replace(ESCAPES, '')
+    .split('\n')
+    .map((line) => {
+      const drawn = line.replace(/\r$/, '')
+      return drawn.slice(drawn.lastIndexOf('\r') + 1)
+    })
+    .join('\n')
+
 /** More rows than the scrollback keeps (workbench-vt's SCROLLBACK_LINES), for the first or last. */
 const ALL_ROWS = 1 << 16
 /** Keys that scroll the output once it has focus, and by how many rows: towards newer is positive. */
