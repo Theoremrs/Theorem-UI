@@ -1,4 +1,5 @@
 import { TheoremError } from '@theoremharness/sdk'
+import { outgoingOrigin } from './message-origin'
 
 const PREFIX = 'theorem.pending-send:'
 const REFUSED_PREFIX = 'theorem.refused-send:'
@@ -63,12 +64,32 @@ interface RefusedOriginItem {
 // Only a retry still in preparation is known never to have reached the server.
 export class DismissedRetry extends Error {}
 
+// Reuse the exact request or leave it for the person to copy and dismiss.
+// A confirmed App or card message never authorizes elevated access on retry.
+export function canReplaySend(body: string | undefined, origin?: unknown) {
+  if (!body) return false
+  try {
+    const request: unknown = JSON.parse(body)
+    if (!isRecord(request)) return false
+    if (!outgoingOrigin(origin) && !outgoingOrigin(request.origin)) return true
+    if (request.regime === 'acp') return true
+    return (
+      (request.permissionMode === 'ask' || request.permissionMode === 'auto') &&
+      (request.webMode === 'off' || request.webMode === 'auto') &&
+      request.webResearch !== true
+    )
+  } catch {
+    return false
+  }
+}
+
 type PendingSend = {
   retryPhase?: 'preparing' | 'submitted'
   dismissed?: true
   body: string
   key: string
   revision: string
+  text?: string
   originalBody?: string
   owner?: SendOwner
 }
@@ -439,6 +460,8 @@ export function createSendRecovery(
         'A previous message is awaiting recovery. Reload this conversation to resume it.',
       )
     }
+    if (existing && !canReplaySend(existing.body))
+      throw new Error('This saved message cannot be sent again from here.')
     // Persist before transport. A lost answer still needs the exact key,
     // even when the person has since dismissed the refusal card.
     if (existing?.retryPhase === 'preparing') existing.retryPhase = 'submitted'
@@ -493,6 +516,8 @@ export function createSendRecovery(
     ) {
       const pending = read(threadId)
       if (!pending) return undefined
+      if (!canReplaySend(pending.body))
+        throw new Error('This saved message cannot be sent again from here.')
       if (text !== undefined && JSON.parse(pending.body).text !== text) {
         throw new Error(
           'Your previous message is awaiting recovery. Reload this conversation to resume it before sending another message.',
@@ -572,6 +597,7 @@ export function createSendRecovery(
         return false
       // Only an unsent retry can be cancelled. Otherwise retain the exact
       // request for recovery and remember that its card was dismissed.
+      if (!canReplaySend(pending.body)) return false
       if (pending.retryPhase !== 'preparing') {
         storage.setItem(
           slot(threadId),
@@ -579,6 +605,18 @@ export function createSendRecovery(
         )
         return false
       }
+      storage.removeItem(slot(threadId))
+      return true
+    },
+    discardBlocked(threadId: string, key: string, owner: SendOwner) {
+      const pending = read(threadId)
+      if (
+        pending?.key !== key ||
+        pending.owner?.tenantId !== owner.tenantId ||
+        pending.owner.principalId !== owner.principalId ||
+        canReplaySend(pending.body)
+      )
+        return false
       storage.removeItem(slot(threadId))
       return true
     },
@@ -591,6 +629,7 @@ export function createSendRecovery(
     pendingResponseStyle(threadId: string) {
       const pending = read(threadId)
       if (!pending) return
+      if (!pending.body) return
       const { responseStyle } = JSON.parse(pending.body) as {
         responseStyle?: unknown
       }
@@ -600,6 +639,8 @@ export function createSendRecovery(
     pendingText(threadId: string) {
       const pending = read(threadId)
       if (!pending) return
+      if (!pending.body)
+        return typeof pending.text === 'string' ? pending.text : undefined
       try {
         const text = (JSON.parse(pending.body) as { text?: unknown }).text
         return typeof text === 'string' ? text : undefined
@@ -623,7 +664,8 @@ export function createSendRecovery(
     pendingOrigin(threadId: string) {
       const pending = read(threadId)
       return (
-        pending && (JSON.parse(pending.body) as { origin?: unknown }).origin
+        pending?.body &&
+        (JSON.parse(pending.body) as { origin?: unknown }).origin
       )
     },
     // Use the existing journal and replay path, including its owner checks.

@@ -3,6 +3,7 @@ import { Theorem, TheoremClient, TheoremError } from '@theoremharness/sdk'
 import {
   RefusedSend,
   createSendRecovery,
+  canReplaySend,
   modelCannotStart,
 } from './send-recovery'
 import type { SendOwner, StoredRefusedOriginSend } from './send-recovery'
@@ -199,7 +200,7 @@ export function saveHiddenRefusal(
 export function retireRefusedOrigin(
   threadId: string,
   owner: SendOwner,
-  key: string,
+  key: string | undefined,
   successor?: StoredRefusedOriginSend,
 ) {
   const stored = sendRecovery?.readRefusedOrigin(threadId, owner)
@@ -241,16 +242,14 @@ export function pendingOrigin(threadId: string) {
   return sendRecovery?.pendingOrigin(threadId)
 }
 
-// Older refused messages predate the saved request and its access settings.
-export const legacyRetryAccess = {
-  permissionMode: 'ask',
-  webMode: 'off',
-} as const
+export function discardBlockedSend(threadId: string, key: string) {
+  const owner = currentSessionOwner()
+  return owner && sendRecovery?.discardBlocked(threadId, key, owner)
+}
 
 export function stageRefusedRetry(
   threadId: string,
   record: StoredRefusedOriginSend,
-  branchId: string,
   revision: number,
 ) {
   const owner = currentSessionOwner()
@@ -261,18 +260,9 @@ export function stageRefusedRetry(
     !sendRecovery
   )
     throw new Error('The signed-in session changed before retry.')
-  // Older records contain just the message and references. Never mix in
-  // the current tab's model, tools, recipient or composer settings.
-  const body =
-    record.retryBody ??
-    JSON.stringify({
-      branchId,
-      ...legacyRetryAccess,
-      text: record.text,
-      origin: record.origin,
-      agent: record.agent,
-      contextReferences: record.contextReferences,
-    })
+  const body = record.retryBody
+  if (!body || !canReplaySend(body, record.origin))
+    throw new Error('This saved message cannot be sent again from here.')
   const payload = JSON.parse(body) as {
     text?: unknown
     origin?: unknown

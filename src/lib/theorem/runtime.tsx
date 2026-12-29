@@ -77,6 +77,8 @@ import {
   mutate,
   mutateThread,
   pendingSendKey,
+  pendingSendBody,
+  discardBlockedSend,
   pendingSendHasOwner,
   pendingSendOwner,
   pendingSendResponseStyle,
@@ -97,6 +99,7 @@ import {
 import type { DisplayOrigin, MessageOrigin } from './message-origin'
 import { chatAttachments, turnUploads } from './chat-attachments'
 import {
+  canReplaySend,
   DismissedRetry,
   isModelSetupFailure,
   RefusedSend,
@@ -976,6 +979,7 @@ async function durableHistory(threadId: string, signal?: AbortSignal) {
 type SavedSendState =
   | 'checking'
   | 'saved'
+  | 'blocked'
   | 'saved-readonly'
   | 'unconfirmed'
   | 'unconfirmed-readonly'
@@ -1013,7 +1017,8 @@ function hydrateRefusedOriginSend(threadId: string) {
   if (useRefusedOriginSends.getState()[threadId]) return
   const stored = readRefusedOriginSend(threadId)
   if (!stored) return
-  if (!stored.retryKey) keepRefusal(threadId, stored)
+  if (!stored.retryKey && canReplaySend(stored.retryBody, stored.origin))
+    keepRefusal(threadId, stored)
   else displayRefusal(threadId, stored)
 }
 
@@ -1029,7 +1034,10 @@ function displayRefusal(
       ...stored,
       memoryOnly,
       origin,
-      outgoing: stored.checkHistory ? undefined : outgoingOrigin(stored.origin),
+      outgoing:
+        stored.checkHistory || !canReplaySend(stored.retryBody, stored.origin)
+          ? undefined
+          : outgoingOrigin(stored.origin),
       contextReferences: stored.contextReferences as
         ReadonlyArray<TheoremContextReference> | undefined,
     },
@@ -1084,7 +1092,7 @@ function ownedQueue(threadId: string, owner: StoredRefusedOriginSend['owner']) {
 
 function advanceRefusal(threadId: string, current: StoredRefusedOriginSend) {
   const { owner, retryKey } = current
-  if (!owner || !retryKey) return
+  if (!owner) return
   const [next, ...waiting] = current.waiting ?? []
   const successor = next && {
     ...next,
@@ -1199,11 +1207,27 @@ export function useSavedSendStatus() {
 
 type DurableHistory = Awaited<ReturnType<typeof durableHistory>>
 
+export function dismissBlockedSend(threadId: string, key: string) {
+  try {
+    if (discardBlockedSend(threadId, key)) noteSavedSend(threadId, undefined)
+  } catch {
+    toastManager.add({
+      type: 'error',
+      title: 'Could not dismiss the saved message.',
+    })
+  }
+}
+
+function blockedSend(threadId: string) {
+  return pendingSendKey(threadId) && !canReplaySend(pendingSendBody(threadId))
+}
+
 function reportSavedSend(
   threadId: string,
   history?: DurableHistory,
   recorded = false,
 ) {
+  if (blockedSend(threadId)) return noteSavedSend(threadId, 'blocked')
   const canRetry = pendingSendHasOwner(threadId)
   if (recorded || history?.snapshot.thread.pendingTurn) {
     noteSavedSend(threadId, canRetry ? 'saved' : 'saved-readonly')
@@ -1297,14 +1321,13 @@ export async function retrySavedSend(
         !retry.outgoing
       )
         return
-      const { selectedBranchId, revision } = history.snapshot.thread
+      const { revision } = history.snapshot.thread
       stageRefusedRetry(
         threadId,
         {
           ...retry,
           origin: retry.outgoing,
         },
-        selectedBranchId,
         revision,
       )
     }
@@ -1345,7 +1368,7 @@ export async function retrySavedSend(
       const previous =
         retry.retryRevision ?? String(history.snapshot.thread.revision)
       history = await durableHistory(threadId, signal)
-      const { selectedBranchId, revision } = history.snapshot.thread
+      const { revision } = history.snapshot.thread
       if (
         history.snapshot.liveRun ||
         String(revision) === previous ||
@@ -1357,7 +1380,6 @@ export async function retrySavedSend(
       stageRefusedRetry(
         threadId,
         { ...retry, origin: retry.outgoing, retryRevision: String(revision) },
-        selectedBranchId,
         revision,
       )
       runId = await recoverPendingSend(
@@ -1630,6 +1652,8 @@ export async function* runTurn(
   if (pendingSendKey(threadId)) {
     const history = await durableHistory(threadId, signal).catch(() => undefined)
     reportSavedSend(threadId, history)
+    if (blockedSend(threadId))
+      throw new Error('Dismiss the saved message before sending another.')
     throw new Error('Use Retry saved send to finish the previous message.')
   }
   runFailures.delete(threadId)
@@ -1723,9 +1747,10 @@ export async function* runTurn(
       : history?.snapshot.thread.pendingTurn
         ? 'A message was saved and is waiting to start.'
         : 'The connection dropped before Theorem confirmed the send.'
-    throw new Error(pendingSendHasOwner(threadId)
-      ? `${message} Use Retry saved send to continue.`
-      : message,
+    throw new Error(
+      pendingSendHasOwner(threadId) && !blockedSend(threadId)
+        ? `${message} Use Retry saved send to continue.`
+        : message,
       { cause: error },
     )
   } finally {
@@ -1884,7 +1909,8 @@ function useTheoremThreadRuntime() {
       const { id, remoteId } = aui.threadListItem.getState()
       if (remoteId && remoteId !== id) {
         const access = useAccessOverrides.getState()
-        if (access.byThread[id]) access.adopt(remoteId, id)
+        if (access.byThread[id] || access.unsaved[id])
+          access.adopt(remoteId, id)
         useChosenAgent.getState().adopt(id, remoteId)
         useChosenRuntime.getState().adopt(id, remoteId)
         usePlanning.getState().adopt(id, remoteId)

@@ -2634,24 +2634,161 @@ test.each(['override', 'reset'] as const)(
   },
 )
 
-test('legacy retry shows and sends Ask and Web Off', async () => {
+const retryOrigin = { kind: 'app', name: 'Budget' }
+const retryAccess = { permissionMode: 'ask', webMode: 'off' }
+function savedAppBody(text: string, origin = retryOrigin) {
+  return JSON.stringify({ text, origin, branchId: 'branch-1', ...retryAccess })
+}
+
+test.each([
+  undefined,
+  {},
+  { ...retryAccess, webResearch: true },
+  { ...retryAccess, webMode: 'research' },
+  { ...retryAccess, permissionMode: 'full_access' },
+])(
+  'refused App with unsupported saved access %p stays copyable after reload',
+  async (access) => {
+    const id = crypto.randomUUID()
+    const slot = 'theorem.refused-origin:' + id
+    const text = 'Check totals'
+    const stored = JSON.stringify({
+      owner: { tenantId: 't', principalId: 'person' },
+      origin: retryOrigin,
+      text,
+      reason: 'Not sent',
+      ...(access && {
+        retryKey: 'key',
+        retryBody: JSON.stringify({ text, origin: retryOrigin, ...access }),
+      }),
+    })
+    window.sessionStorage.setItem(slot, stored)
+    window.dispatchEvent(new Event('pagehide'))
+    await bootstrap(true)
+    const ui = await showRefusal(id)
+    expect(ui.retry()?.textContent).toBe('Dismiss')
+    const card = document.querySelector('[data-slot="refused-origin-send"]')
+    expect(card?.textContent).toContain('cannot be sent again')
+    expect(card?.textContent).toContain(text)
+    expect(ui.stored()).toBe(stored)
+    await act(async () => ui.retry()!.click())
+    expect(ui.stored()).toBeNull()
+    expect(wireSends).toHaveLength(0)
+  },
+)
+
+test.each([undefined, {}, { ...retryAccess, webResearch: true }])(
+  'pending card with unsupported saved access %p cannot replay after reload',
+  async (access) => {
+    const id = crypto.randomUUID()
+    const slot = 'theorem.pending-send:' + id
+    const body = JSON.stringify({
+      text: 'Card text',
+      origin: { kind: 'card', name: 'Budget' },
+      ...access,
+    })
+    const stored = JSON.stringify({
+      owner: { tenantId: 't', principalId: 'person' },
+      key: 'old',
+      revision: '1',
+      ...(access
+        ? { body }
+        : { text: 'Card text', origin: { kind: 'card', name: 'Budget' } }),
+    })
+    window.sessionStorage.setItem(slot, stored)
+    window.dispatchEvent(new Event('pagehide'))
+    await bootstrap(true)
+    const chat = await openChat(id)
+    const card = await waitFor(() =>
+      document.querySelector('[data-slot="blocked-send"]'),
+    )
+    expect(card.textContent).toContain('Card text')
+    expect(card.textContent).toContain('cannot be sent again')
+    expect(chat.retryAvailable()).toBe(false)
+    bootstrapPrincipal = 'another'
+    await act(async () => {
+      await bootstrap(true)
+    })
+    expect(document.body.textContent).not.toContain('Card text')
+    bootstrapPrincipal = 'person'
+    await act(async () => {
+      await bootstrap(true)
+    })
+    await act(async () => {
+      await expect(retrySavedSend(id)).rejects.toThrow('cannot be sent again')
+    })
+    expect(wireSends).toHaveLength(0)
+    expect(window.sessionStorage.getItem(slot)).toBe(stored)
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('[data-slot="blocked-send"] button')!
+        .click(),
+    )
+    expect(window.sessionStorage.getItem(slot)).toBeNull()
+    await drain(runTurn(id, options('My new message')))
+    expect(wireSends).toHaveLength(1)
+    expect(JSON.parse(wireSends[0]!.body).text).toBe('My new message')
+  },
+)
+
+test.each([
+  {},
+  { webResearch: true },
+  { origin: retryOrigin, permissionMode: 'auto', webMode: 'auto' },
+  {
+    origin: retryOrigin,
+    regime: 'acp',
+    acpBinding: { agentId: 'codex', sessionId: 'session' },
+  },
+])(
+  'supported saved access %p replays unchanged after reload',
+  async (fields) => {
+    const id = crypto.randomUUID()
+    const body = JSON.stringify({
+      text: 'Review',
+      branchId: 'branch-1',
+      ...fields,
+    })
+    window.sessionStorage.setItem(
+      'theorem.pending-send:' + id,
+      JSON.stringify({
+        owner: { tenantId: 't', principalId: 'person' },
+        key: 'same',
+        revision: '1',
+        body,
+      }),
+    )
+    window.dispatchEvent(new Event('pagehide'))
+    await bootstrap(true)
+    const chat = await openChat(id)
+    await chat.retry()
+    await waitFor(() => wireSends.length === 1)
+    expect(wireSends[0]).toMatchObject({ key: 'same', body })
+  },
+)
+
+test('initializing a chat retires a draft reset even without an override', async () => {
   const id = crypto.randomUUID()
-  useAccessOverrides
-    .getState()
-    .change(id, { permissionMode: 'full_access', webMode: 'research' })
-  const ui = await openRefusedApp(id)
-  const card = document.querySelector('[data-slot="refused-origin-send"]')
-  expect(card?.textContent).toContain('Ask · Web Off')
-  await ui.pressRetry()
-  await waitFor(() => wireSends.length > 0)
-  const body = JSON.parse(wireSends[0]!.body)
-  expect(body).toMatchObject({
-    text: 'Recalculate',
-    origin: { kind: 'app', name: 'Budget' },
-    permissionMode: 'ask',
-    webMode: 'off',
-  })
-  expect(body).not.toHaveProperty('webResearch')
+  const create = spyOn(theorem().chat.threads, 'create').mockResolvedValue({
+    record: { threadId: id },
+  } as Awaited<
+    ReturnType<ReturnType<typeof theorem>['chat']['threads']['create']>
+  >)
+  titleThreads.set(id, { revision: 1, title: 'Example', text: '' })
+  try {
+    const chat = await chatWithPlanChip(undefined)
+    const local = chat.localId()
+    useAccessOverrides.getState().reset(local)
+    useAccessOverrides
+      .getState()
+      .take(id, { permissionMode: 'ask', webMode: 'off' })
+    await chat.initialize()
+    await waitFor(() => !useAccessOverrides.getState().unsaved[local])
+    await chat.send('Review')
+    expect(JSON.parse(wireSends[0]!.body)).toMatchObject(retryAccess)
+  } finally {
+    create.mockRestore()
+  }
 })
 
 test('retrying a user message inherits an app or card origin from its metadata and sends no origin for other stored origins', async () => {
@@ -3853,6 +3990,7 @@ async function openRefusedApp(threadId: string) {
     holdRefusedOriginSend(threadId, {
       origin: { kind: 'app', name: 'Budget' },
       text: 'Recalculate',
+      retryBody: savedAppBody('Recalculate'),
       reason: 'Not sent',
     }),
   ).toBe(true)
@@ -3983,6 +4121,7 @@ async function queueRefusals(threadId: string, count: number) {
   const first = JSON.parse(ui.stored()!)
   first.waiting = Array.from({ length: count - 1 }, (_, i) => ({
     text: `Next ${i + 1}`,
+    retryBody: savedAppBody(`Next ${i + 1}`, first.origin),
     origin: first.origin,
     reason: 'Not sent',
     retryKey: crypto.randomUUID(),
@@ -5016,6 +5155,7 @@ test.each([
                   text,
                   origin,
                   retryKey: key,
+                  retryBody: savedAppBody(text, origin),
                   reason: 'Failed',
                   waiting,
                 }),
@@ -5032,7 +5172,7 @@ test.each([
                   key,
                   revision: '1',
                   retryPhase: 'submitted',
-                  body: JSON.stringify({ text, origin, branchId: 'branch-1' }),
+                  body: savedAppBody(text, origin),
                 }),
               )
             titleThreads.set(id, { revision: 1, title: 'Budget', text: '' })

@@ -503,6 +503,8 @@ test('a refused replay preserves the saved request’s origin, contextReferences
       },
       body: JSON.stringify({
         text: 'App prompt',
+        permissionMode: 'ask',
+        webMode: 'off',
         origin,
         agent: 'agent-1',
         contextReferences,
