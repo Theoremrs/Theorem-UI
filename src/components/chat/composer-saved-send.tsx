@@ -1,5 +1,11 @@
 import { useAuiState } from '@assistant-ui/react'
 import { Button } from '@/components/ui/button'
+import { pendingSendBody } from '@/lib/theorem/client'
+import {
+  PERMISSION_MODE_INFO,
+  WEB_MODE_INFO,
+  readAccessPolicy,
+} from '@/lib/theorem/access'
 import { originLabelParts } from '@/lib/theorem/message-origin'
 import {
   dismissRefusedOriginSend,
@@ -8,6 +14,28 @@ import {
   useRetrySavedSend,
   useSavedSendStatus,
 } from '@/lib/theorem/runtime'
+
+/** Describe the exact request that Retry will replay, including after reload. */
+function RetryAccess({ body }: { body?: string }) {
+  if (!body) return null
+  let access: ReturnType<typeof readAccessPolicy>
+  try {
+    const payload = JSON.parse(body) as { webResearch?: boolean }
+    access = readAccessPolicy(payload)
+    if (access && payload.webResearch === true) access.webMode = 'research'
+  } catch {
+    return null
+  }
+  const labels = [
+    access?.permissionMode && PERMISSION_MODE_INFO[access.permissionMode].label,
+    access?.webMode && `Web ${WEB_MODE_INFO[access.webMode].label}`,
+  ].filter(Boolean)
+  return labels.length ? (
+    <span className="text-ink">
+      Retry uses the original settings · {labels.join(' · ')}
+    </span>
+  ) : null
+}
 
 /** Shows an interrupted admission or a refused App/card send without pushing originated words into the composer. */
 export function ComposerSavedSend() {
@@ -42,6 +70,9 @@ export function ComposerSavedSend() {
                 ? 'Checking the saved send…'
                 : 'Theorem has not confirmed this send.'}
           </span>
+          {canRetry && threadId && (
+            <RetryAccess body={pendingSendBody(threadId)} />
+          )}
           {canRetry && (
             <Button
               type="button"
@@ -101,6 +132,9 @@ export function ComposerSavedSend() {
                 </details>
               ) : null}
             </>
+          )}
+          {refusedOrigin.outgoing && (
+            <RetryAccess body={refusedOrigin.retryBody} />
           )}
           {refusedOrigin.outgoing && recovery && (
             <span role="status">

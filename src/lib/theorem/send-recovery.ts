@@ -570,6 +570,9 @@ export function createSendRecovery(
     pendingOwner(threadId: string) {
       return read(threadId)?.owner
     },
+    pendingBody(threadId: string) {
+      return read(threadId)?.body
+    },
     pendingResponseStyle(threadId: string) {
       const pending = read(threadId)
       if (!pending) return

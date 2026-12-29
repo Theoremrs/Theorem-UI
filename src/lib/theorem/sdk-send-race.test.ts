@@ -92,6 +92,9 @@ const options = (): ChatModelRunOptions =>
       custom: {
         theoremTurnOptions: {
           model: 'selected-model',
+          webMode: 'research',
+          webResearch: true,
+          permissionMode: 'full_access',
           contextReferences: [
             { resource: { kind: 'document', id: 'selected-app' } },
           ],
@@ -196,6 +199,9 @@ test('the shipped adapter retries one refused send after an exact background-com
   expect(f.requests[0]!.body).toEqual(f.requests[1]!.body)
   expect(f.requests[1]!.body).toMatchObject({
     text: 'What was my priority?',
+    webMode: 'research',
+    webResearch: true,
+    permissionMode: 'full_access',
     branchId: 'branch',
     model: 'selected-model',
     contextReferences: [{ resource: { kind: 'document', id: 'selected-app' } }],

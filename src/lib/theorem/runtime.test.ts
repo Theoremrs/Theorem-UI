@@ -25,7 +25,12 @@ import { act, createElement, useEffect, useState } from 'react'
 import { cleanup, render, waitFor } from '../../../test/workspace'
 import { ComposerSavedSend } from '@/components/chat/composer-saved-send'
 import { useComposerReferences } from '@/components/chat/composer-references'
-import { usePlanning, useWebSearch } from '@/components/chat/composer-tools'
+import { usePlanning } from '@/components/chat/composer-tools'
+import {
+  useAccessDefaults,
+  useAccessOverrides,
+  useProjectAccess,
+} from './access'
 import { usePendingStyle } from './response-styles'
 import {
   acpTurnOptions,
@@ -466,7 +471,9 @@ beforeEach(() => {
   runSnapshotHandlers = []
   eventRequests = []
   cancels = []
-  useWebSearch.setState({ on: false })
+  useAccessDefaults.setState({ defaults: {}, onServer: undefined, saved: undefined })
+  useProjectAccess.setState({ byProject: {} })
+  useAccessOverrides.setState({ byThread: {}, unsaved: {} })
   usePlanning.setState({ byThread: {} })
   useToolSelections.setState({ byThread: {} })
   usePendingStyle.setState({ drafts: {}, held: {} })
@@ -771,6 +778,18 @@ test('the mounted composer keeps independent addressed drafts and sends to the v
   await waitFor(() => sends.length === 1)
   expect(sends[0]).toMatchObject({ text: 'Ada draft in A', agent: 'agent:ada' })
   await waitFor(() => !!recipient?.canChoose)
+  const origin = { kind: 'card', name: 'Budget' }
+  await act(async () => {
+    aui.thread.append({
+      role: 'user',
+      content: [{ type: 'text', text: 'Refresh the budget' }],
+      metadata: { custom: { [ORIGIN_METADATA]: origin } },
+      runConfig: { custom: { theoremTurnOptions: { agent: 'agent:budget' } } },
+    })
+  })
+  await waitFor(() => sends.length === 2)
+  expect(sends[1]).toMatchObject({ agent: 'agent:budget', origin })
+  await waitFor(() => !!recipient?.canChoose)
   await act(async () => { expect(recipient?.choose(null)).toBe(true) })
   expect(current()?.textContent).toBe('Primary draft in A')
   await act(async () => switchTo(threadB))
@@ -824,8 +843,8 @@ test.each<[boolean, boolean]>([
   [false, true],
   [false, false],
 ])('a send with Web %p and Plan %p keeps research additive', async (on, planning) => {
-  useWebSearch.setState({ on })
   const threadId = `thread-${crypto.randomUUID()}`
+  if (on) useAccessOverrides.getState().change(threadId, { webMode: 'research' })
   usePlanning.getState().set(threadId, planning)
   function Sender() {
     const aui = useAui()
@@ -926,6 +945,44 @@ async function chatWithPlanChip(threadId: string | undefined) {
     },
   }
 }
+
+test.each([false, true])('access follows a new thread and saves before admission (initialized early %p)', async (early) => {
+  const id = crypto.randomUUID()
+  const create = spyOn(theorem().chat.threads, 'create').mockResolvedValue(
+    { record: { threadId: id } } as Awaited<ReturnType<ReturnType<typeof theorem>['chat']['threads']['create']>>,
+  )
+  titleThreads.set(id, { revision: 1, title: 'Example', text: '' })
+  const original = globalThis.fetch
+  const patches: Request[] = []
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init)
+    if (request.method === 'PATCH' && request.url.endsWith('/threads/' + id)) {
+      patches.push(request.clone())
+      titleThreads.get(id)!.revision++
+      return Response.json({ record: titleSnapshot(id).thread })
+    }
+    return original(request)
+  }) as typeof fetch
+  try {
+    const chat = await chatWithPlanChip(undefined)
+    const settings = { webMode: 'off', permissionMode: 'ask' } as const
+    useAccessOverrides.getState().change(chat.localId(), settings)
+    if (early) await chat.initialize()
+    await chat.send('Review the changes')
+    expect(patches).toHaveLength(1)
+    expect(await patches[0]!.json()).toMatchObject({ access: settings })
+    expect(patches[0]!.headers.get('If-Match')).toBe('1')
+    const patchKey = patches[0]!.headers.get('Idempotency-Key')
+    expect(patchKey).toBeTruthy()
+    expect(wireSends).toHaveLength(1)
+    expect(wireSends[0]!.key).not.toBe(patchKey)
+    expect(wireSends[0]!.revision).toBe('2')
+    expect(JSON.parse(wireSends[0]!.body)).toMatchObject(settings)
+  } finally {
+    globalThis.fetch = original
+    create.mockRestore()
+  }
+})
 
 test("Plan pressed in one conversation is not on in another, and that one's sends carry no planning", async () => {
   const first = `thread-${crypto.randomUUID()}`
@@ -1988,6 +2045,194 @@ test('a model setup error is definitive even when reported as 503', async () => 
   expect(eventRequests).toEqual([])
 })
 
+test('tailRun settles tool_approval on CHAT.APPROVAL.DECIDED during live SSE and snapshot reconciliation', async () => {
+  const sseBody = [
+    {
+      seq: 1,
+      sourceEventType: 'CHAT.MESSAGE.PART',
+      payload: {
+        part: {
+          partId: 'call-1',
+          type: 'tool_call',
+          toolCallId: 'tc-1',
+          toolName: 'terminal',
+          safeArguments: { command: 'git status' },
+          status: 'requires_action',
+        },
+      },
+    },
+    {
+      seq: 2,
+      sourceEventType: 'CHAT.MESSAGE.PART',
+      payload: {
+        part: {
+          partId: 'appr-1',
+          type: 'tool_approval',
+          approvalId: 'approval-1',
+          toolCallId: 'tc-1',
+          toolName: 'terminal',
+          summary: 'Allow terminal to run git status?',
+          risk: 'provider_declared',
+          status: 'requires_action',
+          options: [
+            { optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' },
+          ],
+          acpPermission: { requestId: 'req-42' },
+        },
+      },
+    },
+    {
+      seq: 3,
+      sourceEventType: 'CHAT.APPROVAL.DECIDED',
+      payload: {
+        approvalId: 'approval-1',
+        toolCallId: 'tc-1',
+        decision: 'allow',
+        part: {
+          type: 'tool_approval',
+          partId: 'appr-1',
+          approvalId: 'approval-1',
+          toolCallId: 'tc-1',
+          risk: 'provider_declared',
+          status: 'complete',
+          approved: true,
+          selectedOptionId: 'allow_once',
+          reason: null,
+        },
+      },
+    },
+  ]
+    .map((e) => `data: ${JSON.stringify(e)}\n\n`)
+    .join('')
+
+  runEventHandlers = [
+    () =>
+      new Response(sseBody, {
+        headers: { 'content-type': 'text/event-stream' },
+      }),
+  ]
+  // Stream drops before terminal event; runs.get reconciles a second minimal CHAT.APPROVAL.DECIDED + RUN.CLOSED.
+  runSnapshotHandlers = [
+    () =>
+      Response.json({
+        runId: 'run-appr',
+        status: 'closed',
+        terminal: true,
+        hasMore: false,
+        events: [
+          {
+            seq: 4,
+            sourceEventType: 'CHAT.MESSAGE.PART',
+            payload: {
+              part: {
+                partId: 'appr-2',
+                type: 'tool_approval',
+                approvalId: 'approval-2',
+                toolCallId: 'tc-2',
+                toolName: 'terminal',
+                summary: 'Allow git push?',
+                status: 'requires_action',
+              },
+            },
+          },
+          {
+            seq: 5,
+            sourceEventType: 'CHAT.APPROVAL.DECIDED',
+            payload: {
+              approvalId: 'approval-2',
+              toolCallId: 'tc-2',
+              decision: 'reject',
+              reason: 'User declined',
+            },
+          },
+          { seq: 6, sourceEventType: 'RUN.CLOSED', payload: {} },
+        ],
+      }),
+  ]
+
+  const steps: ChatModelRunResult[] = []
+  for await (const step of tailRun('run-appr', new AbortController().signal, {
+    sleep: async () => {},
+  })) {
+    steps.push(step)
+  }
+  const afterDecided1 = steps.find(
+    (s) =>
+      (s.metadata?.custom as { theoremCursor?: number } | undefined)
+        ?.theoremCursor === 3,
+  )
+  expect(afterDecided1).toBeDefined()
+  const tool1 = afterDecided1?.content?.find(
+    (p) => p.type === 'tool-call' && p.toolCallId === 'tc-1',
+  )
+  expect(tool1?.type).toBe('tool-call')
+  if (tool1?.type === 'tool-call') {
+    expect(tool1.interrupt).toBeUndefined()
+    const appr = (
+      tool1.artifact as { theoremApproval?: Record<string, unknown> } | undefined
+    )?.theoremApproval
+    expect(appr?.status).toBe('complete')
+    expect(appr?.approved).toBe(true)
+    expect(appr?.selectedOptionId).toBe('allow_once')
+    expect(appr?.summary).toBe('Allow terminal to run git status?')
+    expect(appr?.acpPermission).toEqual({ requestId: 'req-42' })
+  }
+
+  const finalStep = steps.at(-1)
+  const tool2 = finalStep?.content?.find(
+    (p) => p.type === 'tool-call' && p.toolCallId === 'tc-2',
+  )
+  expect(tool2?.type).toBe('tool-call')
+  if (tool2?.type === 'tool-call') {
+    expect(tool2.interrupt).toBeUndefined()
+    const appr = (
+      tool2.artifact as { theoremApproval?: Record<string, unknown> } | undefined
+    )?.theoremApproval
+    expect(appr?.status).toBe('complete')
+    expect(appr?.approved).toBe(false)
+    expect(appr?.reason).toBe('User declined')
+  }
+})
+
+test('what one conversation chose is not what another sends', async () => {
+  for (const mode of ['off', 'auto', undefined] as const) {
+    sends = []
+    wireSends = []
+    // Another conversation, and a new one not sent yet, both opened wide.
+    for (const other of ['thread-other', '__LOCALID_draft', ''])
+      useAccessOverrides.getState().change(other, {
+        webMode: 'research',
+        permissionMode: 'full_access',
+      })
+    const threadId = `thread-${crypto.randomUUID()}`
+    if (mode) useAccessOverrides.getState().change(threadId, { webMode: mode })
+
+    function Sender() {
+      const aui = useAui()
+      useEffect(() => {
+        aui.composer.setText(`Check offline behavior (${mode})`)
+        aui.composer.send()
+      }, [aui])
+      return null
+    }
+
+    await render(
+      createElement(TheoremRuntimeProvider, {
+        projectId: 'project',
+        threadId,
+        onThreadIdChange: () => {},
+        children: createElement(Sender),
+      }),
+    )
+    await waitFor(() => wireSends.length === 1)
+    const payload = JSON.parse(wireSends[0]!.body) as Record<string, unknown>
+    expect(payload.webMode).toBe(mode ?? 'auto')
+    expect(payload.permissionMode).toBe('auto')
+    expect(payload.webResearch).toBeUndefined()
+    await cleanup()
+  }
+})
+
 // ── agent runtimes (Claude Code, Codex) ─────────────────────────────────────
 
 /** A mounted conversation whose composer can be driven; the runtime is the one the conversation chose. */
@@ -2056,6 +2301,21 @@ test('a Codex send leaves out the picked model, which the bound session owns', a
   } finally {
     usePickedModels.setState({ selected: undefined })
   }
+})
+
+test('a Codex send leaves out web and permission choices, which the bound session owns', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  useChosenRuntime.getState().choose(threadId, 'codex')
+  useAccessOverrides.getState().change(threadId, { webMode: 'research', permissionMode: 'full_access' })
+  const chat = await mountedConversation(threadId)
+  await chat.send('First')
+  await waitFor(() => wireSends.length === 1)
+  // live: chat_web_research_regime_unsupported when an ACP run asks for research
+  const payload = JSON.parse(wireSends[0]!.body) as Record<string, unknown>
+  expect(payload.regime).toBe('acp')
+  for (const field of ['webMode', 'webResearch', 'permissionMode'])
+    expect(payload[field]).toBeUndefined()
+  chat.queryClient.clear()
 })
 
 test('the second send reuses the conversation session instead of starting another', async () => {
@@ -2278,7 +2538,7 @@ test('retrying a user message inherits an app or card origin from its metadata a
   expect(sends.at(-1)?.origin).toBeUndefined()
 })
 
-test('skill directives inside App or card message text are not sent as skill requests', async () => {
+test.each(['app', 'card'] as const)('%s text does not request skills or inherit elevated access', async (kind) => {
   const threadId = `thread-app-skill-${crypto.randomUUID()}`
   let aui: ReturnType<typeof useAui>
   function Chat() {
@@ -2301,7 +2561,8 @@ test('skill directives inside App or card message text are not sent as skill req
     id: 'deploy-prod',
     label: 'Deploy Prod',
   })} run now`
-  const origin = { kind: 'app', name: 'Helper' }
+  const origin = { kind, name: 'Helper' }
+  useAccessOverrides.getState().change(threadId, { webMode: 'research', permissionMode: 'full_access' })
   await act(async () => {
     aui.thread.append({
       role: 'user',
@@ -2313,6 +2574,37 @@ test('skill directives inside App or card message text are not sent as skill req
   await waitFor(() => sends.length === 1)
   expect(sends[0]?.origin).toEqual(origin)
   expect(sends[0]?.skills).toBeUndefined()
+  const body = JSON.parse(wireSends[0]!.body)
+  expect(body).toMatchObject({ webMode: 'off', permissionMode: 'ask' })
+  expect(body.webResearch).toBeUndefined()
+})
+
+test('a saved send shows its original access after reload and replays its exact request', async () => {
+  const id = crypto.randomUUID()
+  lostReplies = 1
+  const request = {
+    ...options('Review the changes'),
+    runConfig: {
+      custom: {
+        theoremTurnOptions: {
+          permissionMode: 'full_access',
+          webMode: 'research',
+          webResearch: true,
+        },
+      },
+    },
+  }
+  await expect(drain(runTurn(id, request))).rejects.toThrow()
+  const first = wireSends[0]!
+  window.dispatchEvent(new Event('pagehide'))
+  useAccessOverrides.getState().change(id, { permissionMode: 'ask', webMode: 'off' })
+  const chat = await openChat(id)
+  await waitFor(chat.retryAvailable)
+  expect(document.body.textContent).toContain('Full access')
+  expect(document.body.textContent).toContain('Research')
+  await chat.retry()
+  await waitFor(() => wireSends.length === 2)
+  expect(wireSends[1]).toMatchObject({ key: first.key, body: first.body })
 })
 
 test('a refused send with an origin survives reload for its account and thread, never enters the composer, and retries with its own references and agent', async () => {
@@ -2339,6 +2631,8 @@ test('a refused send with an origin survives reload for its account and thread, 
         theoremTurnOptions: {
           origin,
           agent: 'agent-finance',
+          permissionMode: 'ask',
+          webMode: 'off',
           contextReferences: [appRef],
         },
       },
@@ -2406,6 +2700,8 @@ test('a refused send with an origin survives reload for its account and thread, 
   const draftKey = recipientDraftKey(threadId, null)
   useComposerReferences.getState().addForDraft(draftKey, draftRef)
 
+  expect(reloadedCard.textContent).toContain('Ask')
+  expect(reloadedCard.textContent).toContain('Off')
   const retryButton = [...reloadedCard.querySelectorAll('button')].find(
     (b) => b.textContent === 'Retry',
   )!
@@ -2419,6 +2715,7 @@ test('a refused send with an origin survives reload for its account and thread, 
   expect(sends.at(-1)?.origin).toEqual(origin)
   expect(sends.at(-1)?.agent).toBe('agent-finance')
   expect(sends.at(-1)?.contextReferences).toEqual([appRef])
+  expect(wireSends.at(-1)).toMatchObject({ key: wireSends[0]!.key, body: wireSends[0]!.body })
   // The person's draft references were left untouched.
   expect(useComposerReferences.getState().forDraft(draftKey)).toEqual([draftRef])
 
@@ -3739,7 +4036,7 @@ test('a full refusal queue leaves the next App request in the journal until dism
   expect(JSON.parse(stored()!).waiting.at(-1).text).toBe('Ninth')
   expect(JSON.parse(stored()!).waiting).toHaveLength(7)
 })
-async function refuseApp(id: string, text: string, extra = '') {
+async function refuseApp(id: string, text: string, extra = '', access = {}) {
   lostReplies = 1
   const turn = {
     ...options(text),
@@ -3748,6 +4045,7 @@ async function refuseApp(id: string, text: string, extra = '') {
         theoremTurnOptions: {
           origin: { kind: 'app', name: 'Budget' },
           contextReferences: [{ label: 'x', excerpt: extra }],
+          ...access,
         },
       },
     },
@@ -3904,7 +4202,8 @@ test('busy thread leaves refusal and reports no new send', async () => {
 test('revision movement during the POST gets one retry and an uncertain response keeps its key', async () => {
   const id = crypto.randomUUID()
   await bootstrap(true)
-  await refuseApp(id, 'hello')
+  await refuseApp(id, 'hello', '', { webMode: 'off', permissionMode: 'ask' })
+  useAccessOverrides.getState().change(id, { webMode: 'research', permissionMode: 'full_access' })
   const ui = await showRefusal(id)
   let resolve!: (response: Response) => void
   answers = [
@@ -3920,6 +4219,8 @@ test('revision movement during the POST gets one retry and an uncertain response
   await waitFor(() => wireSends.length === 4 && ui.retry()?.disabled)
   const successor = wireSends[3]!
   expect(successor.key).toBe(wireSends[2]!.key)
+  expect(successor.body).toBe(wireSends[0]!.body)
+  expect(JSON.parse(successor.body)).toMatchObject({ webMode: 'off', permissionMode: 'ask' })
   expect(successor.revision).toBe('4')
   expect(pendingSendKey(id)).toBe(successor.key!)
   expect(JSON.parse(ui.stored()!).retryKey).toBe(successor.key)
