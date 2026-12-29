@@ -238,6 +238,8 @@ export function SearchResults({
   status,
   catalog,
   onAccessLost,
+  onRefresh,
+  refreshDisabled,
   onBroaden,
 }: {
   rows: SearchResult[]
@@ -251,6 +253,8 @@ export function SearchResults({
   catalog: ReadonlySet<string>
   onAccessLost: () => void
   onBroaden?: () => void
+  onRefresh?: () => void
+  refreshDisabled: boolean
 }) {
   const id = useId()
   const { runId, run, intent, resume } = result
@@ -513,7 +517,7 @@ export function SearchResults({
               ))}
             </ol>
           )}
-          {(shown < filtered.length || onBroaden) && (
+          {(shown < filtered.length || onBroaden || onRefresh) && (
             <div className="flex flex-wrap gap-2">
               {shown < filtered.length && (
                 <Button
@@ -523,6 +527,19 @@ export function SearchResults({
                   onClick={() => setShown(shown + pageSize)}
                 >
                   Show more loaded results
+                </Button>
+              )}
+              {onRefresh && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  className="max-sm:min-h-11"
+                  disabled={refreshDisabled}
+                  focusableWhenDisabled
+                  onClick={onRefresh}
+                >
+                  Refresh results
                 </Button>
               )}
               {onBroaden && (
@@ -538,7 +555,15 @@ export function SearchResults({
             </div>
           )}
           {run && catalog.has('explain') && (
-            <MissingSource runId={runId} onAccessLost={onAccessLost} />
+            <MissingSource
+              runId={runId}
+              onAccessLost={onAccessLost}
+              onApply={
+                canRank
+                  ? (prefer) => rerank({ operation: 'rerank', prefer })
+                  : undefined
+              }
+            />
           )}
         </>
       )}

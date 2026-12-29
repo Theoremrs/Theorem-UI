@@ -31,6 +31,12 @@ function SearchWorkspace({
   const canPreview = search.catalog.has('preview')
   const canSearch = canPreview && search.catalog.has('run')
   const pending = search.pending !== null
+  const pendingText = {
+    preview: 'Checking search sources…',
+    run: 'Searching…',
+    inspect: 'Reopening results…',
+    refresh: 'Refreshing results…',
+  }
   const activePreview =
     search.preview?.intent.query === query &&
     search.preview.intent.scope === scope
@@ -194,19 +200,15 @@ function SearchWorkspace({
           aria-atomic="true"
           className="text-sm text-muted-foreground empty:hidden"
         >
-          {search.pending === 'preview'
-            ? 'Checking search sources…'
-            : search.pending === 'run'
-              ? 'Searching…'
-              : search.pending === 'inspect'
-                ? 'Reopening results…'
-                : !search.catalogError && !search.catalogReady
-                  ? 'Checking search availability…'
-                  : search.catalogReady && !canSearch
-                    ? 'Search is unavailable on this server.'
-                    : search.error
-                      ? issueText(search.error.code, search.error.intent.scope)
-                      : null}
+          {search.pending
+            ? pendingText[search.pending]
+            : !search.catalogError && !search.catalogReady
+              ? 'Checking search availability…'
+              : search.catalogReady && !canSearch
+                ? 'Search is unavailable on this server.'
+                : search.error
+                  ? issueText(search.error.code, search.error.intent.scope)
+                  : null}
         </div>
         {search.progress && search.catalog.has('cancel') && (
           <div className="flex flex-wrap items-center gap-2">
@@ -232,6 +234,16 @@ function SearchWorkspace({
             result={visibleRun}
             catalog={search.catalog}
             onAccessLost={search.accessLost}
+            refreshDisabled={pending}
+            onRefresh={
+              finished && !preview && search.catalog.has('refresh')
+                ? () => {
+                    setQuery(finished.intent.query)
+                    setScope(finished.intent.scope)
+                    void search.refresh()
+                  }
+                : undefined
+            }
             status={
               preview
                 ? 'Preview from saved sources. Search is still running.'

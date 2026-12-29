@@ -86,10 +86,33 @@ const ranking = z.object({
   }),
 })
 
+const preference = z.union([
+  z.object({ domain: z.string() }),
+  z.object({ sourceClass: z.string() }),
+  z.object({ documentKind: z.string() }),
+])
 const responses = {
   verify: evidence,
   explain: z.object({
-    reason: z.enum(['displayed', 'below_display_cutoff', 'no_observation']),
+    reason: z.enum([
+      'displayed',
+      'below_display_cutoff',
+      'outside_scope',
+      'unresolved',
+      'verification_budget_exhausted',
+      'no_observation',
+    ]),
+    coverage: z
+      .object({
+        provider_failed: z.boolean(),
+        provider_budget_limited: z.boolean(),
+        qualification_incomplete: z.boolean(),
+      })
+      .optional(),
+    tested_preferences: z.array(preference).optional(),
+    suggested_change: z
+      .object({ prefer: z.array(preference), position: z.number().int() })
+      .optional(),
     position: z.number().int().optional(),
     lane_ranks: z.record(z.string(), z.number().int()).optional(),
   }),
@@ -105,9 +128,8 @@ const responses = {
   rerank: ranking,
 }
 
-export type ReplayResult<TOperation extends ReplayCommand['operation']> = z.infer<
-  (typeof responses)[TOperation]
->
+export type ReplayResult<TOperation extends ReplayCommand['operation']> =
+  z.infer<(typeof responses)[TOperation]>
 export type VerifiedExcerpt = z.infer<typeof excerpt>
 
 async function readReplay(

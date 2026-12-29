@@ -175,6 +175,7 @@ type Operation =
   | ({ operation: 'preview' } & Request)
   | ({ operation: 'run'; plan: SearchPlan; idempotency_key: string } & Request)
   | { operation: 'inspect' | 'cancel'; run_id: string }
+  | { operation: 'refresh'; run_id: string; idempotency_key: string }
   | {
       operation: 'subscribe'
       run_id: string
@@ -331,6 +332,21 @@ export async function cancelSearch(runId: string, signal: AbortSignal) {
     )
   if (answer.run_id !== runId) throw new SearchUnavailable('progress_mismatch')
   return answer.status
+}
+
+export async function refreshSearch(parentRunId: string, signal: AbortSignal) {
+  const payload = await sendSearchOperation(signal, {
+    operation: 'refresh',
+    run_id: parentRunId,
+    idempotency_key: crypto.randomUUID(),
+  })
+  const link = z
+    .object({ schema: z.literal(schema), parent_run_id: z.string() })
+    .parse(payload)
+  const run = runSchema.parse(payload)
+  if (link.parent_run_id !== parentRunId || run.run_id === parentRunId)
+    throw new SearchUnavailable('replay_mismatch')
+  return run
 }
 
 /** Refusal codes are diagnostic; the view translates them into ordinary copy. */

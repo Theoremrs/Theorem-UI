@@ -669,3 +669,87 @@ test('an unidentified session sends no search operation', async () => {
   )
   expect(ui.server.sent(operationsPath, 'POST')).toHaveLength(0)
 })
+
+test('missing-source evidence and explicit refresh preserve the pinned search identity', async () => {
+  const refresh = Promise.withResolvers<Response>()
+  const ui = await open(
+    (body) => {
+      switch (body.operation) {
+        case 'preview':
+          return Response.json(plan)
+        case 'run':
+          return runResult()
+        case 'explain':
+          expect(body.target).toEqual({ domain: 'records.example.test' })
+          return Response.json({
+            schema: 'rustyweb.operations/3',
+            run_id: 'run-01',
+            reason: 'verification_budget_exhausted',
+            coverage: {
+              provider_failed: false,
+              provider_budget_limited: true,
+              qualification_incomplete: true,
+            },
+          })
+        case 'refresh':
+          expect(body.run_id).toBe('run-01')
+          expect(body.idempotency_key).toBeString()
+          return refresh.promise
+        default:
+          return Response.json({ error: 'invalid_operation' }, { status: 400 })
+      }
+    },
+    true,
+    false,
+    ['explain', 'refresh'],
+  )
+  await ui.type('refreshed sources')
+  await ui.submit()
+  const disclosure = await waitFor(() =>
+    [...ui.container.querySelectorAll('summary')].find(
+      (element) => element.textContent === 'Check a missing source',
+    ),
+  )
+  await act(() => disclosure.click())
+  const field = disclosure.parentElement!.querySelector('input')!
+  await act(() => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )!.set!.call(field, 'records.example.test')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(() => ui.button('Check this run').click())
+  await waitFor(() =>
+    ui.container.textContent.includes(
+      'Verification ended before this source could be checked.',
+    ),
+  )
+  await act(() => ui.button('Refresh results').click())
+  expect(ui.container.textContent).toContain('Refreshing results…')
+  expect(ui.container.querySelector('ol')).toBeTruthy()
+  expect(ui.button('Refresh results').getAttribute('aria-disabled')).toBe(
+    'true',
+  )
+  await act(() =>
+    refresh.resolve(
+      Response.json({
+        schema: 'rustyweb.operations/3',
+        run_id: 'run-02',
+        parent_run_id: 'run-01',
+        plan,
+        rows: [],
+        hits: [],
+        observation: { reason: 'complete_empty' },
+      }),
+    ),
+  )
+  await waitFor(() =>
+    ui.container.textContent.includes('No matches in saved sources.'),
+  )
+  expect(
+    ui.server
+      .sent(operationsPath, 'POST')
+      .map(({ text }) => JSON.parse(text).operation),
+  ).toEqual(['preview', 'run', 'explain', 'refresh'])
+})

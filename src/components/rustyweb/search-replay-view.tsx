@@ -7,6 +7,7 @@ import {
   verifySearch,
 } from '@/lib/theorem/rustyweb-replay'
 import type {
+  ReplayPreference,
   ReplayResult,
   VerifiedExcerpt,
 } from '@/lib/theorem/rustyweb-replay'
@@ -26,6 +27,12 @@ function explanationOf(info: Explanation) {
         : 'This source appeared in the original results.'
     case 'below_display_cutoff':
       return 'The search found this source below the display cutoff.'
+    case 'outside_scope':
+      return 'The search scope excluded this location.'
+    case 'unresolved':
+      return 'This run could not verify the required source details.'
+    case 'verification_budget_exhausted':
+      return 'Verification ended before this source could be checked.'
     case 'no_observation':
       return 'This run has no recorded observation for that source.'
   }
@@ -155,10 +162,17 @@ export function SourceReplay({
   )
 }
 
-export function MissingSource({ runId, onAccessLost }: RunAccess) {
+export function MissingSource({
+  runId,
+  onAccessLost,
+  onApply,
+}: RunAccess & {
+  onApply?: (preferences: ReplayPreference[]) => void
+}) {
   const field = useId()
   const [value, setValue] = useState('')
   const explanation = useReplayAction<Explanation>(onAccessLost)
+  const suggestion = explanation.data?.suggested_change
   return (
     <details className="min-w-0 text-sm">
       <summary className="w-full cursor-pointer rounded-sm py-2 max-sm:min-h-11 max-sm:leading-7 focus-visible:outline-2 focus-visible:outline-ring">
@@ -200,7 +214,32 @@ export function MissingSource({ runId, onAccessLost }: RunAccess) {
           pending={explanation.pending}
         />
         {explanation.data && (
-          <p role="status">{explanationOf(explanation.data)}</p>
+          <div className="grid gap-2" role="status">
+            <p>{explanationOf(explanation.data)}</p>
+            {explanation.data.coverage?.provider_failed && (
+              <p>Some providers could not finish this run.</p>
+            )}
+            {explanation.data.coverage?.provider_budget_limited && (
+              <p>The run reached its provider limits.</p>
+            )}
+            {explanation.data.tested_preferences?.length ? (
+              <p>
+                Tested {explanation.data.tested_preferences.length} ranking
+                preferences.
+              </p>
+            ) : null}
+            {onApply && suggestion && (
+              <div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => onApply(suggestion.prefer)}
+                >
+                  Apply tested preference
+                </Button>
+              </div>
+            )}
+          </div>
         )}
       </form>
     </details>

@@ -9,6 +9,7 @@ import {
   cancelSearch,
   coversScope,
   inspectSearch,
+  refreshSearch,
   SearchUnavailable,
   searchCapabilities,
   searchIssue,
@@ -32,7 +33,7 @@ type SearchState = {
   progress?: { runId: string; intent: SearchIntent; hits: PreviewHit[] }
   stopping?: boolean
   stopFailed?: boolean
-  pending: 'preview' | 'run' | 'inspect' | null
+  pending: 'preview' | 'run' | 'inspect' | 'refresh' | null
   error?: { code: string; intent: SearchIntent }
   preview?: { plan: SearchPlan; intent: SearchIntent }
   result?: { run: SearchRun; intent: SearchIntent; resume?: SearchBookmark }
@@ -303,6 +304,38 @@ export function useWebSearch() {
     }
   }
 
+  async function refresh() {
+    const prior = state.result
+    if (!prior || request.current || !catalog?.has('refresh')) return
+    const work = new AbortController()
+    request.current = work
+    setState((current) => ({
+      ...current,
+      pending: 'refresh',
+      error: undefined,
+    }))
+    const { intent } = prior
+    try {
+      const run = await refreshSearch(prior.run.run_id, work.signal)
+      work.signal.throwIfAborted()
+      if (!coversScope(run.plan, intent.scope))
+        throw new SearchUnavailable('scope_unavailable')
+      forgetSearch()
+      setState({ pending: null, result: { run, intent } })
+    } catch (error) {
+      if (work.signal.aborted) return
+      const code = searchIssue(error)
+      if (accessChanged.has(code)) forgetSearch()
+      setState({
+        pending: null,
+        result: accessChanged.has(code) ? undefined : prior,
+        error: { code, intent },
+      })
+    } finally {
+      if (request.current === work) request.current = undefined
+    }
+  }
+
   function accessLost() {
     const intent = state.result?.intent ?? {
       query: '',
@@ -319,6 +352,7 @@ export function useWebSearch() {
   return {
     ...state,
     accessLost,
+    refresh,
     history,
     ownerVersion,
     execute,

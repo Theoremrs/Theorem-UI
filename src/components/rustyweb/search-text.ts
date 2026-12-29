@@ -32,6 +32,8 @@ export function issueText(code: string, scope: SearchScope): string {
       return 'Search access changed. Check your sign-in and try again.'
     case 'source_expired':
       return 'Access to a source expired. Start a new search to see what is available now.'
+    case 'refresh_plan_required':
+      return 'This server needs a new search plan. Select Search to run this query again.'
     case 'plan_changed':
       return 'Search sources changed before the search started. Try again.'
     case 'search_run_not_found':
