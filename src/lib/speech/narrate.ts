@@ -2,9 +2,11 @@
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { useAppearance } from '@/lib/appearance'
 import type { Playback, Stream } from '@/lib/sound/graph'
 import { claimVoice, pageSound, useVoice } from './adapter'
 import type { Sound } from './adapter'
+import { useSpeechHighlightStore } from './highlight-store'
 import type { SpeechProvider } from './provider'
 import { speakable } from './speakable'
 
@@ -77,12 +79,30 @@ export function narrate(
   let playback: Playback | undefined
   const release = claimVoice(() => stop())
 
+  const readSettings = () => {
+    try {
+      return useAppearance.getState().appearance.readingAloud
+    } catch {
+      return {
+        speed: 1,
+        diagramPolicy: 'explain' as const,
+        codePolicy: 'summarize' as const,
+      }
+    }
+  }
+
   const make = (piece: string): Promise<Stream> | undefined => {
-    const words = speakable(piece)
+    const settings = readSettings()
+    const words = speakable(piece, {
+      maxChars: Number.POSITIVE_INFINITY,
+      diagramPolicy: settings.diagramPolicy,
+      codePolicy: settings.codePolicy,
+    })
     if (words === '') return undefined
     return provider().speak(words, {
       signal: abort.signal,
       onFetching: (fetching) => useVoice.setState({ fetching }),
+      playbackRate: settings.speed,
     })
   }
 
@@ -122,8 +142,13 @@ export function narrate(
     try {
       const first = await nextStream()
       if (!first || abort.signal.aborted) return
+      const speed = readSettings().speed
+      const sampleRate =
+        speed === 1 || !Number.isFinite(speed)
+          ? first.sampleRate
+          : Math.min(96_000, Math.max(8_000, Math.round(first.sampleRate * speed)))
       playback = sound.play(
-        { sampleRate: first.sampleRate, blocks: blocks(first) },
+        { sampleRate, blocks: blocks(first) },
         { signal: abort.signal },
       )
       await playback.done
@@ -149,6 +174,7 @@ export function narrate(
     if (abort.signal.aborted) return
     abort.abort()
     playback?.cancel()
+    useSpeechHighlightStore.getState().stop()
     wake()
     release()
   }

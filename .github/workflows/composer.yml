@@ -158,6 +158,7 @@ jobs:
           bun run oracle:runtime
           bun run oracle:expressive
           bun run oracle:theme-glass
+          bun run oracle:writing-view
           bun run oracle:custom-background
           bun run oracle:composition
           bun run oracle:code

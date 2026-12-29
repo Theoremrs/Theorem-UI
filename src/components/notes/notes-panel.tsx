@@ -356,7 +356,7 @@ export function NotesPanel({ switcher }: { switcher?: ReactNode }) {
       )}
       <SidebarSelection order={order} />
       <TypeChangeDialogs />
-      <div className="shrink-0 border-t border-separator px-2 py-2">
+      <div className="shrink-0 border-t border-separator px-3 py-2">
         <button
           type="button"
           className={row}
@@ -1101,12 +1101,12 @@ function NoteSectionBlock({
         position: isDragging ? 'relative' : undefined,
       }}
       className={cn(
-        'rounded-md pt-3.5 first:pt-0',
+        'rounded-md pt-4 first:pt-0',
         dropping && 'bg-hover',
         isDragging && 'bg-sheet shadow-pill',
       )}
     >
-      <h3 data-slot="notes-section" className="flex h-6 items-center px-2">
+      <h3 data-slot="notes-section" className="flex items-center">
         {renaming ? (
           <input
             // The person asked to rename the section a moment ago.
@@ -1137,7 +1137,7 @@ function NoteSectionBlock({
             {...listeners}
             aria-expanded={open}
             title={open ? 'Fold this section away' : 'Open this section'}
-            className={`group/section flex min-w-0 flex-1 items-center gap-1 rounded-sm text-start ${headingText} outline-hidden focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus`}
+            className={`group/section flex min-h-(--appearance-navigation-min) min-w-0 flex-1 items-center gap-1 rounded-sm px-2 text-start ${headingText} outline-hidden focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus`}
             onClick={() => edit(refold(section.id))}
             onDoubleClick={() => onRename(section.id)}
           >
@@ -1654,7 +1654,10 @@ function NoteIcon({ entry }: { entry: NoteEntry }) {
 function NoteTitle({ entry }: { entry: NoteEntry }) {
   const { said } = MARKS[useMark(entry)]
   return (
-    <span className="min-w-0 flex-1 truncate">
+    <span
+      title={entry.title}
+      className="min-w-0 flex-1 truncate group-data-active:whitespace-normal group-data-active:wrap-anywhere"
+    >
       {entry.title}
       {said && <span className="sr-only"> ({said})</span>}
     </span>

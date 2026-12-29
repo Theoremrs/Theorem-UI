@@ -14,9 +14,11 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
+import { SurfaceOpticalLayer } from '@/components/appearance/surface-optical-veil'
 import { Icon } from '@/components/icons'
 import { useLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass'
-import { useSurfaceMaterial } from '@/lib/appearance'
+import { CdfProfileScope } from '@/components/ui/cdf-profile-scope'
+import { useScopedAppearance, useSurfaceMaterial } from '@/lib/appearance'
 import { cn } from '@/lib/utils'
 import { safeHref } from '../utils/href'
 import { useIsomorphicLayoutEffect } from '../utils/useIsomorphicLayoutEffect'
@@ -129,7 +131,21 @@ type ChartFrameProps = {
 }
 
 /** A material perimeter around an opaque, stable reading panel. */
-function ChartFrame({
+function ChartFrame(frameProps: ChartFrameProps) {
+  const chartInstanceId = useId()
+  return (
+    <CdfProfileScope
+      asContents
+      surfaceFamily="chart"
+      surfaceFamilyLabel="All charts & diagrams"
+      instanceId={`chart:${chartInstanceId}`}
+    >
+      <ChartFrameBody {...frameProps} />
+    </CdfProfileScope>
+  )
+}
+
+function ChartFrameBody({
   props,
   chart,
   view,
@@ -139,8 +155,12 @@ function ChartFrame({
   expanded = false,
   expand,
 }: ChartFrameProps) {
+  const appearance = useScopedAppearance()
   const material = useSurfaceMaterial('chart')
-  const liquid = material === 'glass' || material === 'liquid'
+  // Both glass choices run the WebGL liquid renderer, as the composer's do.
+  const liquid = material === 'liquid' || material === 'glass'
+  const paper = material === 'paper'
+  const artifactCorner = appearance.corners.resolvedRoles.artifact
   const frameRef = useRef<HTMLElement>(null)
   useLiquidGlass(frameRef, liquid)
   const sourceHref = safeHref(props.sourceUrl)
@@ -150,13 +170,26 @@ function ChartFrame({
     <figure
       ref={frameRef}
       data-slot="evidence-chart"
+      data-appearance-part="chart"
       data-surface-role="chart"
+      data-material={material}
       data-expanded={expanded || undefined}
       className={cn(
-        'response-frame evidence-chart my-2',
+        'appearance-surface response-frame evidence-chart relative my-2',
         liquid && 'surface-liquid',
+        paper && 'surface-paper',
       )}
     >
+      <SurfaceOpticalLayer
+        hostRef={frameRef}
+        material={liquid ? 'liquid' : material}
+        cornerRecipe={{
+          shape: artifactCorner.shape,
+          radiusPx: artifactCorner.radiusPx,
+          exponent: artifactCorner.exponent,
+        }}
+        borderPx={artifactCorner.borderPx}
+      />
       <div className={responseToolbar}>
         <span
           data-appearance-recipe="ui.section"

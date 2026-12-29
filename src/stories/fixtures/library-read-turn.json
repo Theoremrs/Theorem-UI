@@ -1,0 +1,1464 @@
+[
+  {
+    "partId": "chatpart_349ebe6d241c055145a9d8be",
+    "type": "response_style",
+    "payload": {
+      "suggestions": {
+        "state": "skipped_no_credential",
+        "model": "openrouter/typesafe/jev-1.14"
+      },
+      "frameworks": [],
+      "style": {
+        "id": "theorem.style.default",
+        "name": "Default",
+        "revision": 0,
+        "revisionId": "sha256:6dca243b4b1162f4d4071a2a40783bdeccd69971faf17f554bd4851df0c76a41",
+        "source": "builtin"
+      }
+    }
+  },
+  {
+    "partId": "chatpart_32fc563cdd316fe3b29f5f74",
+    "type": "progress",
+    "payload": {
+      "status": "complete",
+      "laneLabel": "Native agent",
+      "label": "Working",
+      "laneId": "native-turn"
+    }
+  },
+  {
+    "partId": "chatpart_b418e2a087d82e569dd44ef4",
+    "type": "limits",
+    "payload": {
+      "limits": {
+        "maxOutputTokensPerCall": {
+          "value": 4096,
+          "source": "model",
+          "clamped": false
+        },
+        "modelMaxOutputTokens": 4096,
+        "runBudget": {
+          "maxOutputTokens": null,
+          "usedOutputTokens": 14,
+          "maxSteps": null,
+          "usedSteps": 2
+        },
+        "effort": {
+          "requested": null,
+          "effective": null,
+          "reason": "not_requested"
+        },
+        "responseDetail": null
+      },
+      "status": "complete"
+    }
+  },
+  {
+    "partId": "chatpart_75fff974408a3e5acaf59847",
+    "type": "program",
+    "payload": {
+      "streaming": false,
+      "language": "monty",
+      "source": "codemode(language=\"python\", code=\"search_tools(query='check app')\\nsearch_tools(query='scene')\\nsearch_tools(query='3d')\\nsearch_tools(query='check app')\\ndescribe_tool(target='app__check')\\ncheck = describe_tool(target='app__check')['binding_id']\\nseen = []\\nseen.append(invoke(binding_id=check, arguments={\\\"library\\\":\\\"@theorem/scenery\\\",\\\"file\\\":\\\"index.d.ts\\\"})['result'])\\nseen.append(invoke(binding_id=check, arguments={\\\"library\\\":\\\"@theorem/sdk\\\",\\\"file\\\":\\\"index.d.ts\\\"})['result'])\\nseen.append(invoke(binding_id=check, arguments={\\\"library\\\":\\\"@theorem/scenery\\\",\\\"file\\\":\\\"stage.d.ts\\\"})['result'])\\nseen.append(invoke(binding_id=check, arguments={\\\"library\\\":\\\"@theorem/scenery\\\",\\\"file\\\":\\\"actors.d.ts\\\"})['result'])\\nseen.append(invoke(binding_id=check, arguments={\\\"library\\\":\\\"@theorem/scenery\\\",\\\"file\\\":\\\"index.d.ts\\\"})['result'])\\nseen.append(invoke(binding_id=check, arguments={\\\"library\\\":\\\"@theorem/scenery\\\",\\\"file\\\":\\\"lights.d.ts\\\"})['result'])\\nseen.append(invoke(binding_id=check, arguments={\\\"library\\\":\\\"@theorem/scenery\\\",\\\"file\\\":\\\"components/grab.d.ts\\\"})['result'])\\nseen.append(invoke(binding_id=check, arguments={\\\"library\\\":\\\"@theorem/sdk\\\",\\\"file\\\":\\\"construction.d.ts\\\"})['result'])\\nseen.append(invoke(binding_id=check, arguments={\\\"library\\\":\\\"@theorem/sdk\\\",\\\"file\\\":\\\"index.d.ts\\\"})['result'])\\nseen.append(invoke(binding_id=check, arguments={\\\"library\\\":\\\"@theorem/scenery\\\",\\\"file\\\":\\\"stage.d.ts\\\"})['result'])\\nseen.append(invoke(binding_id=check, arguments={\\\"library\\\":\\\"@theorem/sdk\\\",\\\"file\\\":\\\"run.d.ts\\\"})['result'])\\nseen.append(invoke(binding_id=check, arguments={\\\"library\\\":\\\"@theorem/scenery\\\",\\\"file\\\":\\\"camera.d.ts\\\"})['result'])\\nseen.append(invoke(binding_id=check, arguments={\\\"library\\\":\\\"@theorem/scenery\\\",\\\"file\\\":\\\"actors.d.ts\\\"})['result'])\\n[[one['outcome'], one['result'].get('text') if one.get('result') else one['reason']] for one in seen]\")"
+    }
+  },
+  {
+    "partId": "chatpart_8e2f936f92b14f4741b9d1c1",
+    "type": "tool_call",
+    "payload": {
+      "attempt": 1,
+      "operationRole": "logical_action",
+      "toolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "invocationId": "invocation-1",
+      "attemptId": "invocation-1/attempt-1",
+      "providerCallId": "call-01MAZEXCPR3HSHPF29RG3R4FRP",
+      "toolName": "codemode",
+      "status": "running",
+      "safeArguments": {
+        "argumentsHash": "cc069b610320db632dd91623672ddce9711443ad4f3b01a4888a9fd5eea69c0a",
+        "redacted": true
+      },
+      "argumentsText": ""
+    }
+  },
+  {
+    "partId": "chatpart_45a4ff731c743bbba7c8834e",
+    "type": "host_call",
+    "payload": {
+      "operationRole": "discovery",
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "name": "search_tools",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-2",
+      "attemptId": "invocation-2/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "dad8de3caac3b1f371b0fc3dbfea13007d321302b6dda7223bfd0dd3c3375028",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "search_tools"
+      },
+      "attempt": 1
+    }
+  },
+  {
+    "partId": "chatpart_b18979be66f487d0e1d37b9f",
+    "type": "host_call",
+    "payload": {
+      "operationRole": "discovery",
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "name": "search_tools",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-3",
+      "attemptId": "invocation-3/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "1dbedb419f5746a4f273be8f53335ac4c4732b9aef02366d9ab2b8c6e71d227b",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "search_tools"
+      },
+      "attempt": 1
+    }
+  },
+  {
+    "partId": "chatpart_64809151d67785bd44cd00b8",
+    "type": "host_call",
+    "payload": {
+      "operationRole": "discovery",
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "name": "search_tools",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-4",
+      "attemptId": "invocation-4/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "cedaf1848ccfe5bf4100222a94149f3779c8e9df98e42fcdd21f3c09c48ccdb3",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "search_tools"
+      },
+      "attempt": 1
+    }
+  },
+  {
+    "partId": "chatpart_cb0232ecb553f6a2535812ee",
+    "type": "host_call",
+    "payload": {
+      "operationRole": "discovery",
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "name": "search_tools",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-5",
+      "attemptId": "invocation-5/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "dad8de3caac3b1f371b0fc3dbfea13007d321302b6dda7223bfd0dd3c3375028",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "search_tools"
+      },
+      "attempt": 1
+    }
+  },
+  {
+    "partId": "chatpart_f18c6dded1a8ec285f77cbe7",
+    "type": "host_call",
+    "payload": {
+      "operationRole": "discovery",
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "name": "describe_tool",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-6",
+      "attemptId": "invocation-6/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "794d1d80671dc6996c65f83ffcee5c9bafb0a61cb104ad2c65a167ac4e477600",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "describe_tool"
+      },
+      "attempt": 1
+    }
+  },
+  {
+    "partId": "chatpart_328beb4da8d1aa9a57d16abc",
+    "type": "host_call",
+    "payload": {
+      "operationRole": "discovery",
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "name": "describe_tool",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-7",
+      "attemptId": "invocation-7/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "794d1d80671dc6996c65f83ffcee5c9bafb0a61cb104ad2c65a167ac4e477600",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "describe_tool"
+      },
+      "attempt": 1
+    }
+  },
+  {
+    "partId": "chatpart_68c35e5ef53e7259e11308f8",
+    "type": "host_call",
+    "payload": {
+      "operationRole": "invoke_wrapper",
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "name": "invoke",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-8",
+      "attemptId": "invocation-8/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "ced8648ad0d83bb4f7c227dcb9f67a1c034b80ceab5d7fa5e0be81c6711c9a19",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1
+    }
+  },
+  {
+    "partId": "chatpart_448f8a3036b68b1539948ddb",
+    "type": "host_call",
+    "payload": {
+      "viaInvocationId": "invocation-8",
+      "operationRole": "underlying_operation",
+      "name": "app__check",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-9",
+      "attemptId": "invocation-9/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "bd0e6ca9c5688486ae526a6acfe77dc1edab49ddd1c073fc30981a7b3fdb68b6",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1,
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae"
+    }
+  },
+  {
+    "partId": "chatpart_a895207841f611f77d12e466",
+    "type": "client_operation",
+    "payload": {
+      "invocationId": "invocation-9",
+      "settledAt": "2026-12-28T23:14:51.300Z",
+      "requestRef": "clientoperation_1aeba0921e0896ebc050434e",
+      "operation": "app.check",
+      "args": {
+        "library": "@theorem/scenery",
+        "file": "index.d.ts"
+      },
+      "expectedRevision": 1,
+      "state": "answered",
+      "receipt": {
+        "outcome": "applied",
+        "revision": 1,
+        "result": {
+          "library": "@theorem/scenery",
+          "digest": "sha256:@theorem/scenery:build-1",
+          "files": [
+            {
+              "name": "index.d.ts",
+              "bytes": 1
+            }
+          ],
+          "file": "index.d.ts",
+          "text": "// @theorem/scenery/index.d.ts from build-1"
+        }
+      },
+      "requestedAt": "2026-12-28T23:14:50.428Z"
+    }
+  },
+  {
+    "partId": "chatpart_24faae9e24b18af28eaa20dc",
+    "type": "host_call",
+    "payload": {
+      "operationRole": "invoke_wrapper",
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "name": "invoke",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-10",
+      "attemptId": "invocation-10/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "460555b6562c3d0e62b3cb87eec45ad33ca7b2f7f43eea7997bd314af9abdb5c",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1
+    }
+  },
+  {
+    "partId": "chatpart_85d20862cafdf85f1e5a3613",
+    "type": "host_call",
+    "payload": {
+      "viaInvocationId": "invocation-10",
+      "operationRole": "underlying_operation",
+      "name": "app__check",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-11",
+      "attemptId": "invocation-11/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "c8a4dbdfbd9884b378d14c364137118c8a3f7420101e52565a44f4265b1cd7fa",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1,
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae"
+    }
+  },
+  {
+    "partId": "chatpart_808528672c6cce32db346bce",
+    "type": "client_operation",
+    "payload": {
+      "invocationId": "invocation-11",
+      "settledAt": "2026-12-28T23:14:53.940Z",
+      "requestRef": "clientoperation_edf269fa0a5a288d8b709900",
+      "operation": "app.check",
+      "args": {
+        "library": "@theorem/sdk",
+        "file": "index.d.ts"
+      },
+      "expectedRevision": 1,
+      "state": "answered",
+      "receipt": {
+        "outcome": "applied",
+        "revision": 1,
+        "result": {
+          "library": "@theorem/sdk",
+          "digest": "sha256:@theorem/sdk:build-1",
+          "files": [
+            {
+              "name": "index.d.ts",
+              "bytes": 1
+            }
+          ],
+          "file": "index.d.ts",
+          "text": "// @theorem/sdk/index.d.ts from build-1"
+        }
+      },
+      "requestedAt": "2026-12-28T23:14:53.430Z"
+    }
+  },
+  {
+    "partId": "chatpart_59ffc9fbcdb5c82968076c2a",
+    "type": "host_call",
+    "payload": {
+      "operationRole": "invoke_wrapper",
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "name": "invoke",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-12",
+      "attemptId": "invocation-12/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "952ab2215e97d766c4b68d6bd13d0c64c67af133d0f7a2b403e9901e470780c9",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1
+    }
+  },
+  {
+    "partId": "chatpart_c91dc76e1ad126ed6119823f",
+    "type": "host_call",
+    "payload": {
+      "viaInvocationId": "invocation-12",
+      "operationRole": "underlying_operation",
+      "name": "app__check",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-13",
+      "attemptId": "invocation-13/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "d0bba2dee3ca97b074e0130bc031fbf3bafbb12efca1dd1824d107101fed4ff1",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1,
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae"
+    }
+  },
+  {
+    "partId": "chatpart_586f1ceef71df2b2ad9b5399",
+    "type": "client_operation",
+    "payload": {
+      "invocationId": "invocation-13",
+      "settledAt": "2026-12-28T23:14:57.082Z",
+      "requestRef": "clientoperation_c82f313e532217ed576f4fcd",
+      "operation": "app.check",
+      "args": {
+        "library": "@theorem/scenery",
+        "file": "stage.d.ts"
+      },
+      "expectedRevision": 1,
+      "state": "answered",
+      "receipt": {
+        "outcome": "applied",
+        "revision": 1,
+        "result": {
+          "library": "@theorem/scenery",
+          "digest": "sha256:@theorem/scenery:build-1",
+          "files": [
+            {
+              "name": "index.d.ts",
+              "bytes": 1
+            }
+          ],
+          "file": "stage.d.ts",
+          "text": "// @theorem/scenery/stage.d.ts from build-1"
+        }
+      },
+      "requestedAt": "2026-12-28T23:14:56.842Z"
+    }
+  },
+  {
+    "partId": "chatpart_d79146e5b3bfc5e8f5c2f8c9",
+    "type": "host_call",
+    "payload": {
+      "operationRole": "invoke_wrapper",
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "name": "invoke",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-14",
+      "attemptId": "invocation-14/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "ff77b6942ba6b894a2ca14b47dae74456343345e6762ba33915758698a657d00",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1
+    }
+  },
+  {
+    "partId": "chatpart_810d4c39706fb85e7609796e",
+    "type": "host_call",
+    "payload": {
+      "viaInvocationId": "invocation-14",
+      "operationRole": "underlying_operation",
+      "name": "app__check",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-15",
+      "attemptId": "invocation-15/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "19a14a15ba98c63532c7418fdb753c1037d365ccf817887d67090ed66c1415d6",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1,
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae"
+    }
+  },
+  {
+    "partId": "chatpart_ff282ef9c0a647472a4b5125",
+    "type": "client_operation",
+    "payload": {
+      "invocationId": "invocation-15",
+      "settledAt": "2026-12-28T23:15:01.640Z",
+      "requestRef": "clientoperation_99e376c02e566d32507386e5",
+      "operation": "app.check",
+      "args": {
+        "library": "@theorem/scenery",
+        "file": "actors.d.ts"
+      },
+      "expectedRevision": 1,
+      "state": "answered",
+      "receipt": {
+        "outcome": "applied",
+        "revision": 1,
+        "result": {
+          "library": "@theorem/scenery",
+          "digest": "sha256:@theorem/scenery:build-1",
+          "files": [
+            {
+              "name": "index.d.ts",
+              "bytes": 1
+            }
+          ],
+          "file": "actors.d.ts",
+          "text": "// @theorem/scenery/actors.d.ts from build-1"
+        }
+      },
+      "requestedAt": "2026-12-28T23:15:00.876Z"
+    }
+  },
+  {
+    "partId": "chatpart_107aa6fb8e621faf00b1f720",
+    "type": "host_call",
+    "payload": {
+      "operationRole": "invoke_wrapper",
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "name": "invoke",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-16",
+      "attemptId": "invocation-16/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "ced8648ad0d83bb4f7c227dcb9f67a1c034b80ceab5d7fa5e0be81c6711c9a19",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1
+    }
+  },
+  {
+    "partId": "chatpart_c233f00b80e899b9f4de1a8a",
+    "type": "host_call",
+    "payload": {
+      "viaInvocationId": "invocation-16",
+      "operationRole": "underlying_operation",
+      "name": "app__check",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-17",
+      "attemptId": "invocation-17/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "bd0e6ca9c5688486ae526a6acfe77dc1edab49ddd1c073fc30981a7b3fdb68b6",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1,
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae"
+    }
+  },
+  {
+    "partId": "chatpart_020f5f5ba855af1fb083cf8f",
+    "type": "client_operation",
+    "payload": {
+      "reusedFrom": "clientoperation_1aeba0921e0896ebc050434e",
+      "invocationId": "invocation-17",
+      "requestRef": "clientoperation_3208160c49ff35974e8e3c8f",
+      "operation": "app.check",
+      "args": {
+        "library": "@theorem/scenery",
+        "file": "index.d.ts"
+      },
+      "expectedRevision": 1,
+      "state": "answered",
+      "receipt": {
+        "outcome": "applied",
+        "revision": 1,
+        "result": {
+          "library": "@theorem/scenery",
+          "digest": "sha256:@theorem/scenery:build-1",
+          "files": [
+            {
+              "name": "index.d.ts",
+              "bytes": 1
+            }
+          ],
+          "file": "index.d.ts",
+          "text": "// @theorem/scenery/index.d.ts from build-1"
+        }
+      },
+      "requestedAt": "2026-12-28T23:15:05.100Z",
+      "settledAt": "2026-12-28T23:15:05.100Z"
+    }
+  },
+  {
+    "partId": "chatpart_5324b0b9eaf67f21dc2ff31b",
+    "type": "host_call",
+    "payload": {
+      "operationRole": "invoke_wrapper",
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "name": "invoke",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-18",
+      "attemptId": "invocation-18/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "f521e2c046d7f470e80d1768b6d004fed872c636f0e104532f0bee1dbb435868",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1
+    }
+  },
+  {
+    "partId": "chatpart_49c13e8e3745aba7acc7b27f",
+    "type": "host_call",
+    "payload": {
+      "viaInvocationId": "invocation-18",
+      "operationRole": "underlying_operation",
+      "name": "app__check",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-19",
+      "attemptId": "invocation-19/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "01bd2ee3a7d2e05e1c84095d240e123af12e1eff12d9c4a9e157a1b04670160f",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1,
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae"
+    }
+  },
+  {
+    "partId": "chatpart_01426aaf5f927e2657e21eff",
+    "type": "client_operation",
+    "payload": {
+      "invocationId": "invocation-19",
+      "settledAt": "2026-12-28T23:15:09.012Z",
+      "requestRef": "clientoperation_ad460c396120525f0d01c50d",
+      "operation": "app.check",
+      "args": {
+        "library": "@theorem/scenery",
+        "file": "lights.d.ts"
+      },
+      "expectedRevision": 1,
+      "state": "answered",
+      "receipt": {
+        "outcome": "applied",
+        "revision": 1,
+        "result": {
+          "library": "@theorem/scenery",
+          "digest": "sha256:@theorem/scenery:build-1",
+          "files": [
+            {
+              "name": "index.d.ts",
+              "bytes": 1
+            }
+          ],
+          "file": "lights.d.ts",
+          "text": "// @theorem/scenery/lights.d.ts from build-1"
+        }
+      },
+      "requestedAt": "2026-12-28T23:15:08.150Z"
+    }
+  },
+  {
+    "partId": "chatpart_8b1d2f278e9c8052bd0a9421",
+    "type": "host_call",
+    "payload": {
+      "operationRole": "invoke_wrapper",
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "name": "invoke",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-20",
+      "attemptId": "invocation-20/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "4d99dbce3e8fa636e689b81efa81fcb409c27377f19fb13967806f9778143740",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1
+    }
+  },
+  {
+    "partId": "chatpart_57c820f7be98f8d0a8de6955",
+    "type": "host_call",
+    "payload": {
+      "viaInvocationId": "invocation-20",
+      "operationRole": "underlying_operation",
+      "name": "app__check",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-21",
+      "attemptId": "invocation-21/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "9d0cf76c42058d990a375bddd76c99ab2844ee665c3dd1283b7c6d522be502f4",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1,
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae"
+    }
+  },
+  {
+    "partId": "chatpart_de2c021b8ba6dee2c4275036",
+    "type": "client_operation",
+    "payload": {
+      "invocationId": "invocation-21",
+      "settledAt": "2026-12-28T23:15:12.419Z",
+      "requestRef": "clientoperation_26f888c098eeb4b0c729b757",
+      "operation": "app.check",
+      "args": {
+        "library": "@theorem/scenery",
+        "file": "components/grab.d.ts"
+      },
+      "expectedRevision": 1,
+      "state": "answered",
+      "receipt": {
+        "outcome": "applied",
+        "revision": 1,
+        "result": {
+          "library": "@theorem/scenery",
+          "digest": "sha256:@theorem/scenery:build-1",
+          "files": [
+            {
+              "name": "index.d.ts",
+              "bytes": 1
+            }
+          ],
+          "file": "components/grab.d.ts",
+          "text": "// @theorem/scenery/components/grab.d.ts from build-1"
+        }
+      },
+      "requestedAt": "2026-12-28T23:15:11.616Z"
+    }
+  },
+  {
+    "partId": "chatpart_353c8ed96b8e1b37d73162ce",
+    "type": "host_call",
+    "payload": {
+      "operationRole": "invoke_wrapper",
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "name": "invoke",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-22",
+      "attemptId": "invocation-22/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "ec209e13be6d5ac713b1a71396f99bbee28844406abccef26a504f2b2d541a03",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1
+    }
+  },
+  {
+    "partId": "chatpart_da4c38af8dbfcc29a7fdc460",
+    "type": "host_call",
+    "payload": {
+      "viaInvocationId": "invocation-22",
+      "operationRole": "underlying_operation",
+      "name": "app__check",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-23",
+      "attemptId": "invocation-23/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "0264c26e5bda9d32172c95d061e6b3390e302228e22f9102886e3d86489f9920",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1,
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae"
+    }
+  },
+  {
+    "partId": "chatpart_6c70305802c91a7446438166",
+    "type": "client_operation",
+    "payload": {
+      "invocationId": "invocation-23",
+      "settledAt": "2026-12-28T23:15:15.519Z",
+      "requestRef": "clientoperation_91d8291791a5ec08a7d0e7c5",
+      "operation": "app.check",
+      "args": {
+        "library": "@theorem/sdk",
+        "file": "construction.d.ts"
+      },
+      "expectedRevision": 1,
+      "state": "answered",
+      "receipt": {
+        "outcome": "applied",
+        "revision": 1,
+        "result": {
+          "library": "@theorem/sdk",
+          "digest": "sha256:@theorem/sdk:build-1",
+          "files": [
+            {
+              "name": "index.d.ts",
+              "bytes": 1
+            }
+          ],
+          "file": "construction.d.ts",
+          "text": "// @theorem/sdk/construction.d.ts from build-1"
+        }
+      },
+      "requestedAt": "2026-12-28T23:15:14.964Z"
+    }
+  },
+  {
+    "partId": "chatpart_4e3438d3c77fad408dfd84f3",
+    "type": "host_call",
+    "payload": {
+      "operationRole": "invoke_wrapper",
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "name": "invoke",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-24",
+      "attemptId": "invocation-24/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "460555b6562c3d0e62b3cb87eec45ad33ca7b2f7f43eea7997bd314af9abdb5c",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1
+    }
+  },
+  {
+    "partId": "chatpart_fa5bd1e5f7f020128444e7c7",
+    "type": "host_call",
+    "payload": {
+      "viaInvocationId": "invocation-24",
+      "operationRole": "underlying_operation",
+      "name": "app__check",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-25",
+      "attemptId": "invocation-25/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "c8a4dbdfbd9884b378d14c364137118c8a3f7420101e52565a44f4265b1cd7fa",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1,
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae"
+    }
+  },
+  {
+    "partId": "chatpart_32613e47788a1c5f052cec25",
+    "type": "client_operation",
+    "payload": {
+      "reusedFrom": "clientoperation_edf269fa0a5a288d8b709900",
+      "invocationId": "invocation-25",
+      "requestRef": "clientoperation_f5c03057207234afac9cb037",
+      "operation": "app.check",
+      "args": {
+        "library": "@theorem/sdk",
+        "file": "index.d.ts"
+      },
+      "expectedRevision": 1,
+      "state": "answered",
+      "receipt": {
+        "outcome": "applied",
+        "revision": 1,
+        "result": {
+          "library": "@theorem/sdk",
+          "digest": "sha256:@theorem/sdk:build-1",
+          "files": [
+            {
+              "name": "index.d.ts",
+              "bytes": 1
+            }
+          ],
+          "file": "index.d.ts",
+          "text": "// @theorem/sdk/index.d.ts from build-1"
+        }
+      },
+      "requestedAt": "2026-12-28T23:15:17.757Z",
+      "settledAt": "2026-12-28T23:15:17.757Z"
+    }
+  },
+  {
+    "partId": "chatpart_754f7d0ba3889545a5110948",
+    "type": "host_call",
+    "payload": {
+      "operationRole": "invoke_wrapper",
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "name": "invoke",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-26",
+      "attemptId": "invocation-26/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "952ab2215e97d766c4b68d6bd13d0c64c67af133d0f7a2b403e9901e470780c9",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1
+    }
+  },
+  {
+    "partId": "chatpart_acc528408dc795ad02b26417",
+    "type": "host_call",
+    "payload": {
+      "viaInvocationId": "invocation-26",
+      "operationRole": "underlying_operation",
+      "name": "app__check",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-27",
+      "attemptId": "invocation-27/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "d0bba2dee3ca97b074e0130bc031fbf3bafbb12efca1dd1824d107101fed4ff1",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1,
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae"
+    }
+  },
+  {
+    "partId": "chatpart_d3c3dc049eb96fb044a0f4e1",
+    "type": "client_operation",
+    "payload": {
+      "reusedFrom": "clientoperation_c82f313e532217ed576f4fcd",
+      "invocationId": "invocation-27",
+      "requestRef": "clientoperation_c37cf3ca3d76b10526de81da",
+      "operation": "app.check",
+      "args": {
+        "library": "@theorem/scenery",
+        "file": "stage.d.ts"
+      },
+      "expectedRevision": 1,
+      "state": "answered",
+      "receipt": {
+        "outcome": "applied",
+        "revision": 1,
+        "result": {
+          "library": "@theorem/scenery",
+          "digest": "sha256:@theorem/scenery:build-1",
+          "files": [
+            {
+              "name": "index.d.ts",
+              "bytes": 1
+            }
+          ],
+          "file": "stage.d.ts",
+          "text": "// @theorem/scenery/stage.d.ts from build-1"
+        }
+      },
+      "requestedAt": "2026-12-28T23:15:19.512Z",
+      "settledAt": "2026-12-28T23:15:19.512Z"
+    }
+  },
+  {
+    "partId": "chatpart_7dbd2996ae5f762c5c12df0e",
+    "type": "host_call",
+    "payload": {
+      "operationRole": "invoke_wrapper",
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "name": "invoke",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-28",
+      "attemptId": "invocation-28/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "7b1ebdb3fbd6204dece2233bb1dcf17ad3c63b730213174c1802c07d08e2534c",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1
+    }
+  },
+  {
+    "partId": "chatpart_7c78b6a41da12e59187e0f33",
+    "type": "host_call",
+    "payload": {
+      "viaInvocationId": "invocation-28",
+      "operationRole": "underlying_operation",
+      "name": "app__check",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-29",
+      "attemptId": "invocation-29/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "465f705911b3d28b641eab418c5e51bad5d3cc7dd80b54d5d4be18befa78d010",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1,
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae"
+    }
+  },
+  {
+    "partId": "chatpart_a99bcf5e1b5502470de1e407",
+    "type": "client_operation",
+    "payload": {
+      "invocationId": "invocation-29",
+      "settledAt": "2026-12-28T23:15:22.440Z",
+      "requestRef": "clientoperation_fc80e3a8c3bad1128f332e5e",
+      "operation": "app.check",
+      "args": {
+        "library": "@theorem/sdk",
+        "file": "run.d.ts"
+      },
+      "expectedRevision": 1,
+      "state": "answered",
+      "receipt": {
+        "outcome": "applied",
+        "revision": 1,
+        "result": {
+          "library": "@theorem/sdk",
+          "digest": "sha256:@theorem/sdk:build-1",
+          "files": [
+            {
+              "name": "index.d.ts",
+              "bytes": 1
+            }
+          ],
+          "file": "run.d.ts",
+          "text": "// @theorem/sdk/run.d.ts from build-1"
+        }
+      },
+      "requestedAt": "2026-12-28T23:15:21.774Z"
+    }
+  },
+  {
+    "partId": "chatpart_6f0a0f7335fdeaa433d8644e",
+    "type": "host_call",
+    "payload": {
+      "operationRole": "invoke_wrapper",
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "name": "invoke",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-30",
+      "attemptId": "invocation-30/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "4324c0079dda115df4e3c2796e3fcceb11c0fc5311a3b8d7fe7b2a810a21a2e5",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1
+    }
+  },
+  {
+    "partId": "chatpart_19cf62b7e2bc799df9676b27",
+    "type": "host_call",
+    "payload": {
+      "viaInvocationId": "invocation-30",
+      "operationRole": "underlying_operation",
+      "name": "app__check",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-31",
+      "attemptId": "invocation-31/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "32b8bb375fd1d2aea3c6f2fa059da35e069f97b02640d9bcca003d431048d9e5",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1,
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae"
+    }
+  },
+  {
+    "partId": "chatpart_d8b70d80b22c43a7f87950f5",
+    "type": "client_operation",
+    "payload": {
+      "invocationId": "invocation-31",
+      "settledAt": "2026-12-28T23:15:25.586Z",
+      "requestRef": "clientoperation_54f54bf03cdfe22292a1a9f4",
+      "operation": "app.check",
+      "args": {
+        "library": "@theorem/scenery",
+        "file": "camera.d.ts"
+      },
+      "expectedRevision": 1,
+      "state": "answered",
+      "receipt": {
+        "outcome": "applied",
+        "revision": 1,
+        "result": {
+          "library": "@theorem/scenery",
+          "digest": "sha256:@theorem/scenery:build-1",
+          "files": [
+            {
+              "name": "index.d.ts",
+              "bytes": 1
+            }
+          ],
+          "file": "camera.d.ts",
+          "text": "// @theorem/scenery/camera.d.ts from build-1"
+        }
+      },
+      "requestedAt": "2026-12-28T23:15:25.277Z"
+    }
+  },
+  {
+    "partId": "chatpart_ca07278edafbcd88a1316d87",
+    "type": "host_call",
+    "payload": {
+      "operationRole": "invoke_wrapper",
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "name": "invoke",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-32",
+      "attemptId": "invocation-32/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "ff77b6942ba6b894a2ca14b47dae74456343345e6762ba33915758698a657d00",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1
+    }
+  },
+  {
+    "partId": "chatpart_bb79498f8454c1dbcc28356d",
+    "type": "host_call",
+    "payload": {
+      "viaInvocationId": "invocation-32",
+      "operationRole": "underlying_operation",
+      "name": "app__check",
+      "effect": "read",
+      "state": "resolved",
+      "invocationId": "invocation-33",
+      "attemptId": "invocation-33/attempt-1",
+      "safeArguments": {
+        "argumentsHash": "19a14a15ba98c63532c7418fdb753c1037d365ccf817887d67090ed66c1415d6",
+        "redacted": true
+      },
+      "outcome": {
+        "kind": "applied",
+        "summary": "app__check"
+      },
+      "attempt": 1,
+      "parentToolCallId": "toolcall_970624f4dfd9782624a09dae"
+    }
+  },
+  {
+    "partId": "chatpart_c9857686652e4dd0a12523af",
+    "type": "client_operation",
+    "payload": {
+      "reusedFrom": "clientoperation_99e376c02e566d32507386e5",
+      "invocationId": "invocation-33",
+      "requestRef": "clientoperation_bc88e4cf0f10304ebab2aa49",
+      "operation": "app.check",
+      "args": {
+        "library": "@theorem/scenery",
+        "file": "actors.d.ts"
+      },
+      "expectedRevision": 1,
+      "state": "answered",
+      "receipt": {
+        "outcome": "applied",
+        "revision": 1,
+        "result": {
+          "library": "@theorem/scenery",
+          "digest": "sha256:@theorem/scenery:build-1",
+          "files": [
+            {
+              "name": "index.d.ts",
+              "bytes": 1
+            }
+          ],
+          "file": "actors.d.ts",
+          "text": "// @theorem/scenery/actors.d.ts from build-1"
+        }
+      },
+      "requestedAt": "2026-12-28T23:15:27.354Z",
+      "settledAt": "2026-12-28T23:15:27.354Z"
+    }
+  },
+  {
+    "partId": "chatpart_a8097e1a4791b765cd88cf26",
+    "type": "tool_result",
+    "payload": {
+      "safeOutput": {
+        "result": [
+          [
+            "applied",
+            "// @theorem/scenery/index.d.ts from build-1"
+          ],
+          [
+            "applied",
+            "// @theorem/sdk/index.d.ts from build-1"
+          ],
+          [
+            "applied",
+            "// @theorem/scenery/stage.d.ts from build-1"
+          ],
+          [
+            "applied",
+            "// @theorem/scenery/actors.d.ts from build-1"
+          ],
+          [
+            "applied",
+            "// @theorem/scenery/index.d.ts from build-1"
+          ],
+          [
+            "applied",
+            "// @theorem/scenery/lights.d.ts from build-1"
+          ],
+          [
+            "applied",
+            "// @theorem/scenery/components/grab.d.ts from build-1"
+          ],
+          [
+            "applied",
+            "// @theorem/sdk/construction.d.ts from build-1"
+          ],
+          [
+            "applied",
+            "// @theorem/sdk/index.d.ts from build-1"
+          ],
+          [
+            "applied",
+            "// @theorem/scenery/stage.d.ts from build-1"
+          ],
+          [
+            "applied",
+            "// @theorem/sdk/run.d.ts from build-1"
+          ],
+          [
+            "applied",
+            "// @theorem/scenery/camera.d.ts from build-1"
+          ],
+          [
+            "applied",
+            "// @theorem/scenery/actors.d.ts from build-1"
+          ]
+        ],
+        "surfaced": {},
+        "manifest": {
+          "capacity": 260944,
+          "occupied": 384,
+          "remaining_turns": 0,
+          "resident": [
+            {
+              "handle": "@codemode/program-result",
+              "kind": "program_result",
+              "tokens": 384,
+              "tier": "full",
+              "receipt": "adm-4de43c76f370ab790002eba614662cbd0c436626243ce5273c4fef8a890507b3"
+            }
+          ]
+        },
+        "admission_receipts": [
+          {
+            "receipt_id": "adm-4de43c76f370ab790002eba614662cbd0c436626243ce5273c4fef8a890507b3",
+            "event": "surface",
+            "handle": "@codemode/program-result",
+            "kind": "program_result",
+            "tier": "full",
+            "tokens": 384,
+            "occupancy_delta": 384,
+            "occupied_after": 384,
+            "content": "blob-15927e75b6d6ba86a6249010a2b1c30ff8050590eeb89c713f167a4057de12a0",
+            "graph_version": 1269
+          }
+        ],
+        "weighted_cost": 0.0,
+        "operation_receipts": [],
+        "telemetry": {
+          "samples": [
+            {
+              "handle": "@codemode/program-result",
+              "kind": "program_result",
+              "tier": "full",
+              "tokens": 384,
+              "admission_receipt": "adm-4de43c76f370ab790002eba614662cbd0c436626243ce5273c4fef8a890507b3",
+              "graph_version": 1269
+            }
+          ],
+          "ratio": {
+            "admitted_tokens": 384,
+            "reachable_tokens": 0
+          },
+          "success": true,
+          "graph_version": 1269,
+          "observed_graph_version": 1269
+        },
+        "result_residency": {
+          "handle": "@codemode/program-result",
+          "receipt": "adm-4de43c76f370ab790002eba614662cbd0c436626243ce5273c4fef8a890507b3"
+        }
+      },
+      "status": "complete",
+      "toolCallId": "toolcall_970624f4dfd9782624a09dae",
+      "invocationId": "invocation-1",
+      "attemptId": "invocation-1/attempt-1"
+    }
+  },
+  {
+    "partId": "chatpart_f86e74caefd68c76d7d1f6e8",
+    "type": "text",
+    "payload": {
+      "status": "complete",
+      "text": "Here it is.",
+      "segment": 0,
+      "purpose": "answer"
+    }
+  },
+  {
+    "partId": "chatpart_0b2fb3a05ce0579ff9192398",
+    "type": "usage",
+    "payload": {
+      "contextWindow": 262144,
+      "contextTokens": 11,
+      "inputTokens": 22,
+      "outputTokens": 14,
+      "provider": "fixture",
+      "model": "fixture-model",
+      "modelDisclosure": "theorem_managed"
+    }
+  },
+  {
+    "partId": "chatpart_c1689d3e6d01dc3f3ffc782e",
+    "type": "completion",
+    "payload": {
+      "executionMetrics": {
+        "modelRequests": 2,
+        "logicalActions": 13,
+        "underlyingOperations": 42,
+        "discoveryOperations": 6,
+        "retries": 0,
+        "executionMs": 78654,
+        "permissionWaitMs": 0
+      },
+      "access": {
+        "webMode": "auto",
+        "webModeSource": "default",
+        "permissionMode": "auto",
+        "permissionModeSource": "default",
+        "boundary": {
+          "environment": "workspace",
+          "workspaceMounted": true,
+          "writeGranted": true,
+          "connectedAccounts": [],
+          "revocable": true
+        }
+      },
+      "status": "complete",
+      "stopReason": "end_turn",
+      "timing": {
+        "acceptedAtMs": 1798499652745,
+        "firstProviderContentAtMs": 1798499683589,
+        "firstPartPersistedAtMs": 1798499683833,
+        "completedAtMs": 1798499731661
+      },
+      "limits": {
+        "maxOutputTokensPerCall": {
+          "value": 4096,
+          "source": "model",
+          "clamped": false
+        },
+        "modelMaxOutputTokens": 4096,
+        "runBudget": {
+          "maxOutputTokens": null,
+          "usedOutputTokens": 14,
+          "maxSteps": null,
+          "usedSteps": 2
+        },
+        "effort": {
+          "requested": null,
+          "effective": null,
+          "reason": "not_requested"
+        },
+        "responseDetail": null
+      }
+    }
+  },
+  {
+    "partId": "chatmsg_sha256:8b4c76c3371d48457bee79024:response_blocks",
+    "type": "response_blocks",
+    "payload": {
+      "status": "complete",
+      "messageId": "chatmsg_sha256:8b4c76c3371d48457bee79024",
+      "encoding": "theorem-chat-block/1",
+      "blocks": [
+        {
+          "blockId": "chatblock_sha256:81f275a801adbad8455f63965",
+          "revisionId": "chatblockrev_sha256:ccd2e3a2ca61c43e75d98d73a",
+          "contentDigest": "sha256:8e324beac5d09d2a0cd3108672c6eb5d6371fe2873c002ec83da7b03ec131415",
+          "encoding": "theorem-chat-block/1",
+          "kind": "paragraph",
+          "markdown": "Here it is.",
+          "threadId": "chatthread_sha256:5003abe7f41ad330b2291663e",
+          "messageId": "chatmsg_sha256:8b4c76c3371d48457bee79024",
+          "partId": "chatpart_f86e74caefd68c76d7d1f6e8",
+          "ordinal": 0,
+          "purpose": "answer",
+          "author": {
+            "role": "assistant",
+            "actor": "theoremweb-chat",
+            "runId": "harnessrun:chat-9c63122933e366c49eacf072d02e863a"
+          },
+          "position": 0
+        }
+      ]
+    }
+  }
+]

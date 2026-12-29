@@ -5,7 +5,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
-import { useAppearance } from '@/lib/appearance'
+import { useScopedAppearance } from '@/lib/appearance'
 import { resolveTwoPaneAllocation } from '@/lib/cdf/relationships'
 import type {
   TwoPaneAllocationResult,
@@ -46,8 +46,10 @@ export type CdfTwoPaneProps = {
 
 function measureContentBoxInlineWidth(element: HTMLElement): number {
   const style = getComputedStyle(element)
-  const padStart = Number.parseFloat(style.paddingInlineStart || style.paddingLeft) || 0
-  const padEnd = Number.parseFloat(style.paddingInlineEnd || style.paddingRight) || 0
+  const padStart =
+    Number.parseFloat(style.paddingInlineStart || style.paddingLeft) || 0
+  const padEnd =
+    Number.parseFloat(style.paddingInlineEnd || style.paddingRight) || 0
   // clientWidth includes padding but excludes border and vertical scrollbar; subtracting
   // padding once yields the exact allocated content-box width W (CDF12-R09).
   return Math.max(0, element.clientWidth - padStart - padEnd)
@@ -66,8 +68,88 @@ export function CdfTwoPaneLayout({
   inspectorClassName,
   onAllocationChange,
 }: CdfTwoPaneProps) {
-  const globalProfile = useAppearance((s) => s.appearance.cdfProfile)
-  const profile = profileOverride ?? globalProfile
+  const { containerRef, profile, allocation } = usePaneAllocation({
+    profile: profileOverride,
+    explicitWidthCssPx,
+    hysteresisPx,
+    onAllocationChange,
+  })
+  const style = {
+    position: 'relative',
+    display: 'grid',
+    gridTemplateColumns:
+      allocation.mode === 'columns' ? 'minmax(0, 1fr) auto' : 'minmax(0, 1fr)',
+    columnGap: allocation.consumedInlineGap,
+    '--cdf-track-gap': `${allocation.consumedInlineGap}px`,
+    '--cdf-group-gap': `${allocation.groupGap}px`,
+    '--cdf-section-gap': `${allocation.sectionGap}px`,
+    '--cdf-min-main': `${profile.minMainCssPx}px`,
+    '--cdf-min-inspector': `${profile.minInspectorCssPx}px`,
+    '--cdf-max-inspector': `${profile.maxInspectorCssPx}px`,
+    '--cdf-resolved-inspector': `${allocation.inspectorWidth}px`,
+  } as CSSProperties
+
+  const showInspector = allocation.mode === 'columns' || inspectorOpenInOverlay
+
+  return (
+    <div
+      ref={containerRef}
+      data-cdf-two-pane=""
+      data-cdf-mode={allocation.mode}
+      data-cdf-profile={profile.profileId}
+      data-cdf-group-gap={allocation.groupGap}
+      data-cdf-section-gap={allocation.sectionGap}
+      style={style}
+      className={cn('min-w-0', className)}
+    >
+      <div
+        data-cdf-pane="main"
+        style={{
+          inlineSize:
+            allocation.mode === 'columns'
+              ? `${allocation.mainWidth}px`
+              : '100%',
+        }}
+        className={cn('min-w-0', mainClassName)}
+      >
+        {main}
+      </div>
+      <aside
+        aria-label={inspectorAriaLabel}
+        data-cdf-pane="inspector"
+        hidden={!showInspector}
+        style={{
+          inlineSize: `min(100%, ${allocation.inspectorWidth}px)`,
+          ...(allocation.mode === 'overlay' && {
+            position: 'absolute',
+            insetInlineEnd: 0,
+            insetBlock: 0,
+            zIndex: 1,
+          }),
+        }}
+        className={cn('min-w-0', inspectorClassName)}
+      >
+        {inspector}
+      </aside>
+    </div>
+  )
+}
+
+/** Shared measurement for CSS panes and imperative splitters such as Dockview. */
+export function usePaneAllocation({
+  profile: profileOverride,
+  explicitWidthCssPx,
+  hysteresisPx = 16,
+  onAllocationChange,
+  minimumToolWidth = 0,
+}: Omit<CdfTwoPaneProps, 'main' | 'inspector'> & {
+  minimumToolWidth?: number
+} = {}) {
+  const appearance = useScopedAppearance()
+  const profile = profileOverride ?? appearance.cdfProfile
+  const preferred = profileOverride
+    ? undefined
+    : appearance.geometry.preferredInspectorWidthPx
   const containerRef = useRef<HTMLDivElement | null>(null)
   const previousModeRef = useRef<TwoPaneMode | undefined>(undefined)
   const [measuredWidth, setMeasuredWidth] = useState<number>(
@@ -110,9 +192,11 @@ export function CdfTwoPaneLayout({
     const solved = resolveTwoPaneAllocation({
       contentWidth: effectiveWidth,
       minMain: profile.minMainCssPx,
-      minInspector: profile.minInspectorCssPx,
-      maxInspector: profile.maxInspectorCssPx,
-      preferredInspectorFraction: profile.inspectorFraction,
+      minInspector: Math.max(minimumToolWidth, profile.minInspectorCssPx),
+      maxInspector: Math.max(minimumToolWidth, profile.maxInspectorCssPx),
+      preferredInspectorFraction: preferred
+        ? preferred / Math.max(1, effectiveWidth)
+        : profile.inspectorFraction,
       trackGap: profile.trackGapPx,
       groupGap: profile.groupGapPx,
       sectionToGroupRatio: ratio,
@@ -122,6 +206,8 @@ export function CdfTwoPaneLayout({
     return solved
   }, [
     effectiveWidth,
+    preferred,
+    minimumToolWidth,
     profile.minMainCssPx,
     profile.minInspectorCssPx,
     profile.maxInspectorCssPx,
@@ -137,53 +223,5 @@ export function CdfTwoPaneLayout({
     onAllocationChange?.(allocation)
   }, [allocation, onAllocationChange])
 
-  const style = {
-    '--cdf-track-gap': `${allocation.consumedInlineGap}px`,
-    '--cdf-group-gap': `${allocation.groupGap}px`,
-    '--cdf-section-gap': `${allocation.sectionGap}px`,
-    '--cdf-min-main': `${profile.minMainCssPx}px`,
-    '--cdf-min-inspector': `${profile.minInspectorCssPx}px`,
-    '--cdf-max-inspector': `${profile.maxInspectorCssPx}px`,
-    '--cdf-resolved-inspector': `${allocation.inspectorWidth}px`,
-  } as CSSProperties
-
-  const showInspector =
-    allocation.mode === 'columns' || inspectorOpenInOverlay
-
-  return (
-    <div
-      ref={containerRef}
-      data-cdf-two-pane=""
-      data-cdf-mode={allocation.mode}
-      data-cdf-profile={profile.profileId}
-      data-cdf-group-gap={allocation.groupGap}
-      data-cdf-section-gap={allocation.sectionGap}
-      style={style}
-      className={cn('min-w-0', className)}
-    >
-      <div
-        data-cdf-pane="main"
-        style={{
-          inlineSize:
-            allocation.mode === 'columns'
-              ? `${allocation.mainWidth}px`
-              : '100%',
-        }}
-        className={cn('min-w-0', mainClassName)}
-      >
-        {main}
-      </div>
-      <aside
-        aria-label={inspectorAriaLabel}
-        data-cdf-pane="inspector"
-        hidden={!showInspector}
-        style={{
-          inlineSize: `${allocation.inspectorWidth}px`,
-        }}
-        className={cn('min-w-0', inspectorClassName)}
-      >
-        {inspector}
-      </aside>
-    </div>
-  )
+  return { containerRef, profile, allocation }
 }

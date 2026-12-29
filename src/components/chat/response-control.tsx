@@ -5,6 +5,10 @@ import {
   DetailControl,
 } from '@/components/chat/generation-fields'
 import { LimitsPanel } from '@/components/chat/run-footer'
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@/components/coss/segmented-control'
 import { OutputStyleSelect } from '@/components/settings/output-style-select'
 import {
   Dialog,
@@ -14,6 +18,16 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { useGenerationDefaults } from '@/lib/theorem/generation'
+import {
+  PERMISSION_MODES,
+  PERMISSION_MODE_INFO,
+  WEB_MODES,
+  WEB_MODE_INFO,
+  saveProjectAccess,
+  useAccessDefaults,
+  useProjectAccess,
+} from '@/lib/theorem/access'
+import { useShell } from '@/components/shell/shell-state'
 import { firstRenderedAt } from '@/lib/theorem/run-parts'
 import {
   useConversationGeneration,
@@ -44,8 +58,14 @@ export function OutputSettingsDialog({
   stylesOnly?: boolean
 }) {
   const threadId = useAuiState((state) => state.threadListItem.remoteId)
+  const projectId = useShell((state) => state.projectId)
   const { override, change, reset } = useConversationGeneration()
   const defaults = useGenerationDefaults((s) => s.defaults)
+  const accessDefaults = useAccessDefaults((s) => s.defaults)
+  const changeAccessDefaults = useAccessDefaults((s) => s.change)
+  const projectAccess = useProjectAccess((s) =>
+    projectId ? s.byProject[projectId] : undefined,
+  )
   const facts = useLatestRunFacts()
   const active = Object.keys(override).length > 0
   return (
@@ -124,6 +144,148 @@ export function OutputSettingsDialog({
                 }
               />
             </Field>
+            <section className="flex flex-col gap-2.5 border-t border-separator pt-3">
+              <h3 className="text-xs font-medium text-ink-muted">
+                Access defaults
+              </h3>
+              <Field label="Account default web access">
+                <SegmentedControl
+                  aria-label="Account default web access"
+                  size="sm"
+                  className="max-w-full flex-wrap"
+                >
+                  {WEB_MODES.map((mode) => {
+                    const activeMode =
+                      (accessDefaults.webMode ?? 'auto') === mode
+                    return (
+                      <SegmentedControlItem
+                        key={mode}
+                        size="sm"
+                        aria-pressed={activeMode}
+                        data-pressed={activeMode ? '' : undefined}
+                        onClick={() => changeAccessDefaults({ webMode: mode })}
+                      >
+                        {WEB_MODE_INFO[mode].label}
+                      </SegmentedControlItem>
+                    )
+                  })}
+                </SegmentedControl>
+              </Field>
+              <Field label="Account default permissions">
+                <SegmentedControl
+                  aria-label="Account default permissions"
+                  size="sm"
+                  className="max-w-full flex-wrap"
+                >
+                  {PERMISSION_MODES.map((mode) => {
+                    const activeMode =
+                      (accessDefaults.permissionMode ?? 'auto') === mode
+                    return (
+                      <SegmentedControlItem
+                        key={mode}
+                        size="sm"
+                        aria-pressed={activeMode}
+                        data-pressed={activeMode ? '' : undefined}
+                        onClick={() =>
+                          changeAccessDefaults({ permissionMode: mode })
+                        }
+                      >
+                        {PERMISSION_MODE_INFO[mode].label}
+                      </SegmentedControlItem>
+                    )
+                  })}
+                </SegmentedControl>
+              </Field>
+              {projectId && (
+                <>
+                  <Field label="Project default web access">
+                    <SegmentedControl
+                      aria-label="Project default web access"
+                      size="sm"
+                      className="max-w-full flex-wrap"
+                    >
+                      <SegmentedControlItem
+                        size="sm"
+                        aria-pressed={projectAccess?.webMode === undefined}
+                        data-pressed={
+                          projectAccess?.webMode === undefined ? '' : undefined
+                        }
+                        onClick={() =>
+                          void saveProjectAccess(projectId, {
+                            webMode: undefined,
+                          })
+                        }
+                      >
+                        Inherit
+                      </SegmentedControlItem>
+                      {WEB_MODES.map((mode) => {
+                        const activeMode = projectAccess?.webMode === mode
+                        return (
+                          <SegmentedControlItem
+                            key={mode}
+                            size="sm"
+                            aria-pressed={activeMode}
+                            data-pressed={activeMode ? '' : undefined}
+                            onClick={() =>
+                              void saveProjectAccess(projectId, {
+                                webMode: mode,
+                              })
+                            }
+                          >
+                            {WEB_MODE_INFO[mode].label}
+                          </SegmentedControlItem>
+                        )
+                      })}
+                    </SegmentedControl>
+                  </Field>
+                  <Field label="Project default permissions">
+                    <SegmentedControl
+                      aria-label="Project default permissions"
+                      size="sm"
+                      className="max-w-full flex-wrap"
+                    >
+                      <SegmentedControlItem
+                        size="sm"
+                        aria-pressed={
+                          projectAccess?.permissionMode === undefined
+                        }
+                        data-pressed={
+                          projectAccess?.permissionMode === undefined
+                            ? ''
+                            : undefined
+                        }
+                        onClick={() =>
+                          void saveProjectAccess(projectId, {
+                            permissionMode: undefined,
+                          })
+                        }
+                      >
+                        Inherit
+                      </SegmentedControlItem>
+                      {PERMISSION_MODES.map((mode) => {
+                        const activeMode =
+                          projectAccess?.permissionMode === mode
+                        return (
+                          <SegmentedControlItem
+                            key={mode}
+                            size="sm"
+                            aria-pressed={activeMode}
+                            data-pressed={activeMode ? '' : undefined}
+                            onClick={() =>
+                              void saveProjectAccess(projectId, {
+                                permissionMode: mode,
+                              })
+                            }
+                          >
+                            {PERMISSION_MODE_INFO[mode].label}
+                          </SegmentedControlItem>
+                        )
+                      })}
+                    </SegmentedControl>
+                  </Field>
+                </>
+              )}
+            </section>
             {facts?.limits && (
               <section className="flex flex-col gap-2 border-t border-separator pt-3">
                 <h3 className="text-xs font-medium text-ink-muted">
