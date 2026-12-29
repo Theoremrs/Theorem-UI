@@ -77,6 +77,8 @@ export function createAccountWatch(options: AccountWatchOptions): AccountWatch {
     if (next === current) return
     const change: AccountChange = { account: next, previous: current, reason }
     current = next
+    // A retirement listener can dispose this watch and close the channel.
+    channel?.postMessage({ account: next })
     for (const listener of [...listeners]) {
       try {
         listener(change)
@@ -84,7 +86,6 @@ export function createAccountWatch(options: AccountWatchOptions): AccountWatch {
         console.warn('An account listener failed', error)
       }
     }
-    channel?.postMessage({ account: next })
   }
 
   async function read(): Promise<AccountState> {

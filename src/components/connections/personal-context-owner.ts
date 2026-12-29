@@ -49,26 +49,26 @@ export function useSessionOwner(cacheRoots = PERSONAL_CACHE_ROOTS) {
         client.removeQueries({ queryKey: [root, held.current] })
     held.current = owner
   }, [client, owner, cacheRoots])
+  // Another view may be the one that discovered the session ended.
+  const fail = useCallback((failure: unknown) => {
+    if (seen.current !== undefined && !isSignedOut(failure)) return
+    setOwner(undefined)
+    setError(failure)
+  }, [])
   const check = useCallback(
     () =>
       bootstrap(true)
         // A newer check may have replaced this one; its answer is the one kept.
         .then(() => bootstrap())
-        .then(
-          (session) => adopt(ownerOf(session)),
-          (failure: unknown) => {
-            if (seen.current !== undefined && !isSignedOut(failure)) return
-            setOwner(undefined)
-            setError(failure)
-          },
-        ),
-    [adopt],
+        .then((session) => adopt(ownerOf(session)), fail),
+    [adopt, fail],
   )
   useEffect(() => {
     // Asked first, so the subscription cannot hand back an earlier answer.
     void check()
-    const unsubscribe = subscribeSessionOwner((next) => {
+    const unsubscribe = subscribeSessionOwner((next, failure) => {
       if (next) adopt(ownerOf(next))
+      else if (isSignedOut(failure)) fail(failure)
     })
     const returned = () => {
       if (document.visibilityState !== 'hidden') void check()
@@ -80,7 +80,7 @@ export function useSessionOwner(cacheRoots = PERSONAL_CACHE_ROOTS) {
       window.removeEventListener('focus', returned)
       document.removeEventListener('visibilitychange', returned)
     }
-  }, [adopt, check])
+  }, [adopt, check, fail])
   const tenantId = owner ? (JSON.parse(owner) as [string])[0] : undefined
   return { owner, tenantId, error, switched, retry: check }
 }

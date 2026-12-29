@@ -1,5 +1,7 @@
 // SOURCING: none — bun:test over ./workspace-runtime's acquireWorkspaceRuntime with the session's bootstrap and the environment connection replaced by delegates (mock.module, passing through to the real exports once these tests are done, since bun test shares one process across files) and the environment test host (./environment/test-host) standing in for the network
-import { afterAll, describe, expect, mock, test } from 'bun:test'
+import { installFakeTheorem } from '@/stories/fake-theorem'
+import { waitFor } from '../../../test/blocks/render'
+import { afterAll, describe, expect, mock, spyOn, test } from 'bun:test'
 import type { Theorem } from '@theoremharness/sdk'
 import * as realClient from '@/lib/theorem/client'
 import * as realConnect from './environment/connect'
@@ -40,7 +42,8 @@ mock.module('./environment/connect', () => ({
   ) => use.connectTerminalHost(environment),
 }))
 
-const { acquireWorkspaceRuntime } = await import('./workspace-runtime')
+const { acquireWorkspaceRuntime, resetWorkspaceRuntimes } =
+  await import('./workspace-runtime')
 
 const leases: { release: () => void }[] = []
 const acquire = async (projectId: string, forceBootstrap = false) => {
@@ -102,3 +105,68 @@ describe('TR-I04-03: one shared runtime per account and verified workspace', () 
     }
   })
 })
+
+test.each([1, 2])(
+  'one focus retires %i runtime(s) even when a check is superseded',
+  async (count) => {
+    const page = (
+      window as unknown as { happyDOM: { setURL: (url: string) => void } }
+    ).happyDOM
+    resetWorkspaceRuntimes()
+    const previous = window.location.href
+    page.setURL('https://theorem.test/')
+    let principalId = 'alice'
+    let reloads = 0
+    let requests = 0
+    realClient.startSessionPage(() => {
+      reloads++
+    })
+    use.bootstrap = real.bootstrap
+    const restore = installFakeTheorem({
+      'GET /api/chat/v1/bootstrap': () => {
+        requests++
+        return { tenantId: 'tenant', principalId, csrfToken: 'csrf' }
+      },
+    })
+    try {
+      const runtimes = await Promise.all(
+        Array.from({ length: count }, (_, i) => acquire(`focus-${count}-${i}`)),
+      )
+      const retired = runtimes.map((runtime) => {
+        const notify = mock(() => {})
+        runtime.onAccountRetired(notify)
+        const change = mock(() => {})
+        runtime.watch.onChange(change)
+        return {
+          runtime,
+          notify,
+          change,
+          retire: spyOn(runtime.store, 'retire'),
+          dispose: spyOn(runtime.documents, 'dispose'),
+        }
+      })
+      principalId = 'bob'
+      const before = requests
+      window.dispatchEvent(new Event('focus'))
+      await waitFor(() => reloads === 1)
+      await waitFor(() => runtimes.every((runtime) => runtime.retired))
+      expect(requests).toBe(before + count)
+      window.dispatchEvent(new Event('focus'))
+      await expect(real.bootstrap(true)).rejects.toThrow('Reload this page')
+      expect(reloads).toBe(1)
+      expect(requests).toBe(before + count)
+      for (const { runtime, notify, change, retire, dispose } of retired) {
+        expect(runtime.watch.current).toBeUndefined()
+        expect(change).toHaveBeenCalledTimes(1)
+        expect(notify).toHaveBeenCalledTimes(1)
+        expect(retire).toHaveBeenCalledWith('account_changed')
+        expect(dispose).toHaveBeenCalled()
+      }
+    } finally {
+      resetWorkspaceRuntimes()
+      use.bootstrap = fake.bootstrap
+      restore()
+      page.setURL(previous)
+    }
+  },
+)

@@ -1,8 +1,9 @@
 // SOURCING: none — bun:test over ./side-chat-model with Theorem's client and thread origins replaced by recorders
 import { afterAll, describe, expect, mock, test } from 'bun:test'
 
-const actualClient = await import('@/lib/theorem/client')
-const actualOrigin = await import('@/lib/theorem/thread-origin')
+// Snapshot the original functions before Bun changes the live module bindings.
+const actualClient = { ...(await import('@/lib/theorem/client')) }
+const actualOrigin = { ...(await import('@/lib/theorem/thread-origin')) }
 
 const created: Record<string, unknown>[] = []
 const origins: unknown[] = []

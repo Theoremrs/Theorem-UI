@@ -5,6 +5,8 @@ import { installFakeTheorem } from '@/stories/fake-theorem'
 import {
   bootstrap,
   cachedCsrfToken,
+  describeError,
+  isSignedOut,
   captureReportOwner,
   mutate,
   mutateReport,
@@ -342,11 +344,16 @@ test.each([false, true])(
       await waitFor(() => release[1])
       if (olderFirst) {
         release[0]!()
-        expect(await write).toEqual(
-          new Error(
+        expect(await write).toBeInstanceOf(TheoremError)
+        expect(await write).toMatchObject({
+          message:
             'Another account is signed in. Reload this page to continue.',
-          ),
-        )
+          statusCode: 401,
+          body: {
+            title:
+              'Another account is signed in. Reload this page to continue.',
+          },
+        })
         release[1]!()
         expect(await newer).toBeUndefined()
       } else {
@@ -355,6 +362,10 @@ test.each([false, true])(
         release[0]!()
         expect(await write).toBeInstanceOf(Error)
       }
+      expect(isSignedOut(await write)).toBe(true)
+      expect(describeError(await write)).toBe(
+        'Another account is signed in. Reload this page to continue.',
+      )
       expect(attempts).toEqual(olderFirst ? ['first'] : [])
       expect(published).toEqual(olderFirst ? [] : ['other'])
       expect(cachedCsrfToken()).toBe(olderFirst ? undefined : 'second')

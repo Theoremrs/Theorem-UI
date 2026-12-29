@@ -4292,6 +4292,7 @@ test.each([
   'next batch',
   'late batch',
   'disconnect',
+  'late disconnect',
   'connectors',
   'late connectors',
 ])(
@@ -4317,6 +4318,7 @@ test.each([
         jmap_sync: sync.tool,
         jmap_disconnect: () => {
           disconnects++
+          if (scenario === 'late disconnect') return late.tool()
           switched = true
           return problem(403, 'csrf_invalid', 'stale csrf')
         },
@@ -4358,8 +4360,17 @@ test.each([
     await waitFor(() => !client.isFetching())
     const running = scenario === 'late batch' || scenario === 'next batch'
     if (running) await syncAccount(container, sync)
-    if (scenario === 'disconnect') {
+    const disconnect =
+      scenario === 'disconnect' || scenario === 'late disconnect'
+    if (disconnect) {
       await click(buttonNamed(row(container, 'a')!, 'Disconnect')!)
+      if (scenario === 'late disconnect') {
+        await waitFor(() => late.answers.length === 1)
+        switched = true
+        await act(async () => {
+          window.dispatchEvent(new Event('focus'))
+        })
+      }
     } else {
       switched = true
       if (scenario === 'connectors')
@@ -4403,6 +4414,8 @@ test.each([
     expect(reloads).toBe(1)
     expect(container.textContent).not.toContain('@example.com')
     expect(row(container, 'a')).toBeFalsy()
+    expect(buttonNamed(container, 'Try again')).toBeUndefined()
+    if (scenario === 'late disconnect') await answerLast(late, {})
     if (scenario === 'late batch')
       await answerLast(sync, {
         more: true,
@@ -4417,7 +4430,7 @@ test.each([
     })
     expect(reloads).toBe(1)
     expect(fake!.calls).toHaveLength(requestsAtReload)
-    expect(disconnects).toBe(scenario === 'disconnect' ? 1 : 0)
+    expect(disconnects).toBe(disconnect ? 1 : 0)
     expect(sync.answers).toHaveLength(running ? 1 : 0)
     expect(container.textContent).not.toMatch(
       /@example.com|Private title|messages saved/,

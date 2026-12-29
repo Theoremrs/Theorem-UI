@@ -129,9 +129,10 @@ function sessionOwner(session: Theorem.Bootstrap): SessionOwner | null {
   return tenantId && principalId ? { tenantId, principalId, personKey } : null
 }
 
-const sessionOwnerListeners = new Set<(owner: SessionOwner | null) => void>()
+type SessionListener = (owner: SessionOwner | null, failure?: unknown) => void
+const sessionOwnerListeners = new Set<SessionListener>()
 
-export function subscribeSessionOwner(listener: (owner: SessionOwner | null) => void): () => void {
+export function subscribeSessionOwner(listener: SessionListener): () => void {
   sessionOwnerListeners.add(listener)
   if (authoritativeBootstrap) listener(sessionOwner(authoritativeBootstrap))
   return () => { sessionOwnerListeners.delete(listener) }
@@ -141,8 +142,8 @@ export function isCurrentBootstrap(session: Theorem.Bootstrap): boolean {
   return session === authoritativeBootstrap
 }
 
-function publishSessionOwner(owner: SessionOwner | null): void {
-  for (const listener of sessionOwnerListeners) listener(owner)
+function publishSessionOwner(owner: SessionOwner | null, failure?: unknown): void {
+  for (const listener of sessionOwnerListeners) listener(owner, failure)
 }
 
 /** Returns the most recently fetched CSRF token without triggering a network call. */
@@ -224,7 +225,7 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
         if (generation === bootstrapGeneration) {
           bootstrapPromise = undefined
           latestCsrfToken = undefined
-          publishSessionOwner(null)
+          publishSessionOwner(null, error)
         }
         throw error
       })
@@ -266,13 +267,17 @@ export function sessionPageChanged() {
 }
 
 function accountChanged() {
-  return new Error('Another account is signed in. Reload this page to continue.')
+  const title = 'Another account is signed in. Reload this page to continue.'
+  const error = new TheoremError({ statusCode: 401, body: { title } })
+  // Some owners read Error.message directly. The SDK includes the raw body there.
+  error.message = title
+  return error
 }
 
 // A page restored from history must verify its session again, but a finding
 // can still be used if the same person returns.
-sessionOwnerListeners.add((owner, _unverified?: boolean, issue?: unknown) => {
-  if (!owner && (issue === 'pagehide' || unverifiedGeneration === bootstrapGeneration)) return
+sessionOwnerListeners.add((owner) => {
+  if (!owner && unverifiedGeneration === bootstrapGeneration) return
   // Keep the guard identity while updating the credential it describes.
   if (owner && reportOwner && samePerson(reportOwner, owner))
     Object.assign(reportOwner, owner)
@@ -467,7 +472,7 @@ export async function mutateProject<T>(
   }
 }
 
-/** The proxy answers 401 when nobody is signed in or the session has lapsed. */
+/** A 401 ends this page’s session, including a verified change of account. */
 export const isSignedOut = (error: unknown) =>
   error instanceof TheoremError && error.statusCode === 401
 

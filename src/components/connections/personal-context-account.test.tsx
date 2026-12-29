@@ -22,6 +22,7 @@ import {
   listNotes,
   listRevisions,
   ownerOf,
+  readFor,
   readNote,
   readProfile,
   readRevision,
@@ -134,7 +135,7 @@ function serve(
     return Response.json({ revision: 3, documentIds: [] })
   }) as typeof window.fetch)
   restore = () => fetch.mockRestore()
-  return { state, writes }
+  return { state, writes, fetch }
 }
 
 async function settings() {
@@ -492,4 +493,58 @@ test('a read answered for the next person is neither shown nor cached for the fi
   expect(container.textContent).not.toContain('alice')
   // Nothing read for the earlier person is kept.
   await waitFor(() => cached() === '[]')
+})
+
+test.each(['focus', 'another view'])(
+  'a cancelled reload clears the private review and its queries after %s',
+  async (trigger) => {
+    let reloads = 0
+    startSessionPage(() => {
+      reloads++
+    })
+    const { state, writes } = serve(undefined, { stay: true })
+    const container = await settings()
+    await reviewAnEdit(container)
+    const client = clients.at(-1)!
+    const cached = () =>
+      client.getQueriesData({ queryKey: ['personal-context'] })
+    expect(cached().length).toBeGreaterThan(0)
+    expect(buttonNamed(container, 'Apply reviewed changes')).toBeDefined()
+    const beforeSwitch = [...writes]
+    state.signedIn = 'bob'
+    if (trigger === 'focus') await returnToTheTab()
+    else
+      await act(async () => {
+        await expect(sharedBootstrap(true)).rejects.toThrow('Reload this page')
+      })
+    await waitFor(() => reloads === 1)
+    nothingOfAlices(container)
+    expect(container.textContent).toContain(
+      'Another account is signed in. Reload this page to continue.',
+    )
+    expect(cached()).toEqual([])
+    await returnToTheTab()
+    expect(reloads).toBe(1)
+    expect(writes).toEqual(beforeSwitch)
+    expect(container.textContent).not.toContain('bob/')
+  },
+)
+
+test('a retired page cannot start a private read or accept a delayed verification', async () => {
+  const { state, fetch } = serve(undefined, { stay: true })
+  const original = await sharedBootstrap(true)
+  const owner = ownerOf(original)
+  const gate = Promise.withResolvers<Response>()
+  fetch.mockImplementationOnce(
+    Object.assign(() => gate.promise, { preconnect: window.fetch.preconnect }),
+  )
+  const late = readFor(owner, async () => 'private')
+  await waitFor(() => fetch.mock.calls.length === 2)
+  state.signedIn = 'bob'
+  await expect(sharedBootstrap(true)).rejects.toThrow('Reload this page')
+  gate.resolve(Response.json(original))
+  await expect(late).rejects.toBeInstanceOf(AccountChanged)
+  const requests = fetch.mock.calls.length
+  await expect(readProfile(owner)).rejects.toBeInstanceOf(AccountChanged)
+  expect(fetch.mock.calls).toHaveLength(requests)
 })
