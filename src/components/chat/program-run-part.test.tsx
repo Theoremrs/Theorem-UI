@@ -932,3 +932,61 @@ test('U10: Open on canvas tells the person what could not be placed, and where a
     restorePatch()
   }
 })
+
+// X3: a run that failed before the engine admitted it sent nothing and spent nothing.
+const refusedBeforeAdmission = (admitted: boolean | undefined) => ({
+  run_id: 'run-failed',
+  program_id: 'content-1',
+  status: 'failed',
+  outputs: [],
+  effects: [],
+  ...(admitted === undefined ? {} : { admitted }),
+  settlement: { code: 'program_run_failed', message: 'program budget admission remained contended' },
+})
+
+const failedCard = (admitted: boolean | undefined) => {
+  let nextRun = 0
+  fake = installMediaFake({
+    tools: {
+      load: load({ run_id: 'run-failed', program_id: 'content-1', started_at_ms: 1 }),
+      authorization: () => ({ authorization: null }),
+      run_result: () => refusedBeforeAdmission(admitted),
+    },
+    routes: {
+      [`POST ${APPROVALS}`]: () => ({ approval_receipt_id: 'receipt-1' }),
+      [`POST ${RUNS}`]: () => ({ run_id: `run-retry-${++nextRun}` }),
+      [EVENTS]: () => settledStream([], { status: 'running' }),
+    },
+  })
+  return view(
+    card({ ...part, state: 'started', runId: 'run-failed' }),
+  )
+}
+const invocationsOf = () =>
+  fake!.at('POST', RUNS).map(
+    (call) => (call.body as { options: { invocation_id: string } }).options.invocation_id,
+  )
+
+test('X3: a run that failed before admission offers Try again, held until settled, and a double press makes one start under a fresh invocation id', async () => {
+  const { container } = await failedCard(false)
+  const retry = await waitFor(() => buttonNamed(container, 'Try again'))
+  expect(retry.getAttribute('aria-disabled')).toBe('true')
+  await click(retry)
+  expect(fake!.at('POST', RUNS)).toEqual([])
+  await waitFor(() => buttonNamed(container, 'Try again')!.getAttribute('aria-disabled') !== 'true')
+  const pressed = buttonNamed(container, 'Try again')!
+  await click(pressed)
+  await click(pressed)
+  await waitFor(() => fake!.at('POST', RUNS).length >= 1)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  expect(fake!.at('POST', RUNS)).toHaveLength(1)
+  const [invocation] = invocationsOf()
+  expect(invocation).not.toBe('chat:part-1')
+  expect(invocation).toContain('chat:part-1')
+})
+
+test.each([true, undefined])('X3: with admitted = %s there is no Try again, as before', async (admitted) => {
+  const { container } = await failedCard(admitted)
+  await waitFor(() => container.textContent.includes('admission'))
+  expect(buttonNamed(container, 'Try again')).toBeUndefined()
+})

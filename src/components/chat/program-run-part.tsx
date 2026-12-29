@@ -118,34 +118,43 @@ export function ProgramRunCard({
   const events = useRunEvents(runId, live && !stopped)
 
   const changed = saved.data && saved.data.content_id !== part.programId
+  // The canvas's own path: spend an authorization that exists, else approve. Another client can
+  // approve first; its approval then serves, and the invocation id makes the starts one run.
+  const startRun = async (invocationId: string) => {
+    const program = saved.data!.program
+    const authorization =
+      (await programAuthorization(program)) ??
+      (await authorizationFrom(part.proposalId!).catch(async (error) => {
+        const held = await programAuthorization(program)
+        if (!held) throw error
+        return held
+      }))
+    // Carries on when the card is gone: Theorem records the run on the graph itself.
+    const id = await startDetachedRun(
+      program,
+      authorization,
+      {
+        invocation_id: invocationId,
+        pinned_nodes: saved.data!.layout?.pins ?? {},
+        tweaks: {},
+      },
+      part.nodeId,
+    )
+    setStarted(id)
+    return id
+  }
   const approve = useMutation({
-    mutationFn: async () => {
-      const program = saved.data!.program
-      // The canvas's own path: spend an authorization that exists, else approve. Another
-      // client can approve first; its approval then serves, and the shared invocation id
-      // below makes the two starts one run.
-      const authorization =
-        (await programAuthorization(program)) ??
-        (await authorizationFrom(part.proposalId!).catch(async (error) => {
-          const held = await programAuthorization(program)
-          if (!held) throw error
-          return held
-        }))
-      // Carries on when the card is gone: Theorem records the run on the graph itself.
-      const id = await startDetachedRun(
-        program,
-        authorization,
-        {
-          // One card starts one run, however often it is pressed or reloaded.
-          invocation_id: `chat:${part.partId}`,
-          pinned_nodes: saved.data!.layout?.pins ?? {},
-          tweaks: {},
-        },
-        part.nodeId,
-      )
-      setStarted(id)
-      return id
-    },
+    // One card starts one run, however often it is pressed or reloaded.
+    mutationFn: () => startRun(`chat:${part.partId}`),
+    onSettled: () =>
+      client.invalidateQueries({ queryKey: programKeys.load(part.nodeId) }),
+  })
+  // A run that failed before the engine admitted it sent nothing and spent nothing: asking again
+  // is a new run (a fresh invocation id, one per failed run so a double press is one start) on
+  // the same, unspent approval.
+  const retry = useMutation({
+    mutationFn: (failedRunId: string) =>
+      startRun(`chat:${part.partId}:retry-of:${failedRunId}`),
     onSettled: () =>
       client.invalidateQueries({ queryKey: programKeys.load(part.nodeId) }),
   })
@@ -205,6 +214,16 @@ export function ProgramRunCard({
       : null,
   ])
   const { allowButtonProps } = useAllowSettle(approveReady, settleFingerprint)
+  const retryable =
+    failed &&
+    result.data?.admitted === false &&
+    Boolean(saved.data) &&
+    Boolean(part.proposalId) &&
+    !changed
+  const { allowButtonProps: retryButtonProps } = useAllowSettle(
+    retryable,
+    JSON.stringify([settleFingerprint, result.data?.run_id ?? null]),
+  )
   return (
     <div
       data-slot="program-run"
@@ -310,6 +329,28 @@ export function ProgramRunCard({
             result.data?.settlement?.code ??
             `The run ended ${status}.`}
         </Failure>
+      )}
+      {retryable && result.data && (
+        <>
+          <p role="status">
+            It failed before anything was sent, so nothing was spent.
+          </p>
+          <Button
+            size="xs"
+            className="self-start"
+            {...retryButtonProps(
+              () => retry.mutate(result.data!.run_id),
+              retry.isPending,
+            )}
+          >
+            {retry.isPending ? 'Starting' : 'Try again'}
+          </Button>
+          {retry.error && (
+            <Failure>
+              <VisibleText text={describeError(retry.error)} />
+            </Failure>
+          )}
+        </>
       )}
       {cancel.variables === runId && (
         <CancelNotice answer={cancel.data} status={status} />

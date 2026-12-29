@@ -117,6 +117,11 @@ export type RunResult = {
   status: RunStatus
   outputs: Array<ProgramOutput>
   effects: Array<ProgramEffect>
+  /**
+   * Whether the engine admitted the run (its durable admission marker). `false`: it failed
+   * before anything was sent or spent, so asking again cannot charge twice. Absent: unknown.
+   */
+  admitted?: boolean
   settlement?: {
     status?: string
     code?: string | null
