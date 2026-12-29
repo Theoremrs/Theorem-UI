@@ -73,6 +73,7 @@ import {
   updateTerminalSignalAttention,
   XanaduActivityGap,
   XanaduActivityProjector,
+  subscribeProactiveRuns,
   xanaduKeys,
 } from '@/lib/theorem/xanadu'
 import type {
@@ -100,6 +101,7 @@ import {
 } from './xanadu-participants'
 import type { InviteMarginPlacement } from './xanadu-participants'
 import {
+  appReportLabel,
   curvilinearTracePath,
   ExpressiveTerminalCard,
   XANADU_DRAG_MIME,
@@ -224,13 +226,14 @@ function observationContextReference(
   obs: XanaduObservationItem,
   threadId: string,
 ): TheoremContextReference {
+  const kind =
+    appReportLabel(obs) ??
+    (obs.kind === 'finding_preserved' ? 'Finding' : 'Observation')
+  const label = `${kind}: ${obs.summary.slice(0, 48)}`
   const res = obs.source.resource
   if (res.kind === 'graph-object' && typeof res.objectId === 'string') {
     return {
-      label:
-        obs.kind === 'finding_preserved'
-          ? `Finding: ${obs.summary.slice(0, 48)}`
-          : `Observation: ${obs.summary.slice(0, 48)}`,
+      label,
       location: {
         resource: {
           kind: 'graph-object',
@@ -251,10 +254,7 @@ function observationContextReference(
     }
   }
   return {
-    label:
-      obs.kind === 'finding_preserved'
-        ? `Finding: ${obs.summary.slice(0, 48)}`
-        : `Observation: ${obs.summary.slice(0, 48)}`,
+    label,
     location: {
       resource: {
         kind: 'message',
@@ -343,6 +343,9 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   children,
 }) => {
   const queryClient = useQueryClient()
+  useEffect(() => subscribeProactiveRuns((target) => {
+    if (target === threadId) onActivityTranscriptChange?.()
+  }), [threadId, onActivityTranscriptChange])
   const cdfProfile = useScopedCdfProfile()
   const reducedMotion = usePrefersReducedMotion()
   const seedKey = useMemo(
@@ -1575,7 +1578,12 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     (obs: XanaduObservationItem) => {
       if (!threadId) return
       askAbout(observationContextReference(obs, threadId))
-      onReintroduceIdea?.(obs.summary, obs.observationId, '')
+      const attribution = appReportLabel(obs)
+      onReintroduceIdea?.(
+        attribution ? `${attribution}: ${obs.summary}` : obs.summary,
+        obs.observationId,
+        '',
+      )
     },
     [onReintroduceIdea, threadId],
   )
@@ -2784,6 +2792,37 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   )
 }
 
+export function useTranscriptRefresh(
+  threadId: string | undefined,
+  isThreadRunning: boolean,
+  unavailableNow: () => boolean,
+  reload: () => void,
+  runtimeId: string | undefined,
+) {
+  const pending = useRef(new Set<string>())
+  const [requests, setRequests] = useState(0)
+  useEffect(() => {
+    if (
+      threadId &&
+      pending.current.has(threadId) &&
+      runtimeId === threadId &&
+      !isThreadRunning &&
+      !unavailableNow()
+    ) {
+      pending.current.delete(threadId)
+      reload()
+    }
+  }, [requests, threadId, runtimeId, reload, isThreadRunning, unavailableNow])
+
+  // A report may finish long after this callback was captured. Keep only its
+  // destination and let the current render check the live runtime.
+  return useCallback(() => {
+    if (!threadId) return
+    pending.current.add(threadId)
+    setRequests((count) => count + 1)
+  }, [threadId])
+}
+
 /**
  * Router- and shell-connected wrapper mounted around `<Thread />` in `modes.tsx`.
  */
@@ -2799,7 +2838,21 @@ export const XanaduThreadWorkspace: FC<PropsWithChildren> = ({ children }) => {
   const messages = useAuiState((s) => s.thread.messages)
   const isThreadRunning = useAuiState((s) => s.thread.isRunning)
   const artifacts = useThreadArtifacts()
-  const pendingTranscriptRefreshRef = useRef(false)
+  const threadId = routeThreadId ?? shellThreadId
+  const handleActivityTranscriptChange = useTranscriptRefresh(
+    threadId,
+    isThreadRunning,
+    useCallback(
+      () =>
+        aui.threadListItem().getState().remoteId !== threadId ||
+        aui.thread().getState().isRunning,
+      [aui, threadId],
+    ),
+    useCallback(() => {
+      void aui.threads().reloadMainThread()
+    }, [aui]),
+    useAuiState((s) => s.optional.threadListItem?.remoteId),
+  )
   const seenAppDocsRef = useRef<{
     threadId?: string
     hadLiveRun: boolean
@@ -2809,21 +2862,6 @@ export const XanaduThreadWorkspace: FC<PropsWithChildren> = ({ children }) => {
     hadLiveRun: false,
     docs: new Set(),
   })
-
-  useEffect(() => {
-    if (!isThreadRunning && pendingTranscriptRefreshRef.current) {
-      pendingTranscriptRefreshRef.current = false
-      void aui.threads().reloadMainThread()
-    }
-  }, [aui, isThreadRunning])
-
-  const handleActivityTranscriptChange = useCallback(() => {
-    if (aui.thread().getState().isRunning) {
-      pendingTranscriptRefreshRef.current = true
-      return
-    }
-    void aui.threads().reloadMainThread()
-  }, [aui])
 
   const handleReintroduceIdea = useCallback(
     (markdown: string, _blockId: string, _revisionId: string) => {
@@ -2932,7 +2970,6 @@ export const XanaduThreadWorkspace: FC<PropsWithChildren> = ({ children }) => {
     [artifacts, focusDockedRuntime],
   )
 
-  const threadId = routeThreadId ?? shellThreadId
   const layoutProposal = useXanaduInstrumentLinks((s) =>
     threadId ? (s.layoutProposalByThread[threadId] ?? null) : null,
   )

@@ -1,5 +1,6 @@
 import { test, expect, beforeEach, afterEach } from 'bun:test'
-import { bootstrap, cachedCsrfToken } from '../src/lib/theorem/client'
+import { pageForCredential } from './session-page'
+import { bootstrap, cachedCsrfToken, startSessionPage } from '../src/lib/theorem/client'
 import { invalidateCanvasViewportOwner as invalidate, startCanvasViewportOwner as start, useScopedCanvasViews } from '../src/lib/canvas/scoped-views'
 import { cameraOf, HOME, PLAN, useWorldCameras } from '../src/lib/patch/world'
 
@@ -12,6 +13,7 @@ let principalId: string
 let tenantId: string
 let reject: boolean
 let count: number
+let visit: ReturnType<typeof pageForCredential>
 afterEach(() => { window.fetch = originalFetch })
 beforeEach(() => {
   invalidate()
@@ -20,11 +22,13 @@ beforeEach(() => {
   tenantId = 't'
   reject = false
   count = 0
+  visit = pageForCredential()
   const { happyDOM } = window as unknown as { happyDOM: { setURL: (url: string) => void } }
   happyDOM.setURL('https://r13-review.test/')
   window.fetch = Object.assign(async (input: RequestInfo | URL) => {
     expect(new URL(input instanceof Request ? input.url : String(input)).pathname).toBe('/api/chat/v1/bootstrap')
     count++
+    if (!reject) visit(JSON.stringify([tenantId, principalId]))
     return reject ? new Response('{}', {status: 401}) : Response.json({
       schema: 'theorem.chat.bootstrap.v1', tenantId, principalId, csrfToken: 'synthetic', projects: {items: []},
     })
@@ -120,6 +124,7 @@ test('an older response cannot replace a newer owner or restore ownership after 
   window.fetch = original
   principalId = 'b'
   await bootstrap(true)
+  visit(JSON.stringify(['t', 'a']))
   complete(Response.json({ tenantId: 't', principalId: 'a', csrfToken: 'synthetic' }))
   await old
   expect(state().owner?.principalId).toBe('b')
@@ -133,6 +138,7 @@ test('an older response cannot replace a newer owner or restore ownership after 
   const obsolete = bootstrap(true)
   await leaving
   window.dispatchEvent(new Event('pagehide'))
+  visit(JSON.stringify(['t', 'b']))
   complete(Response.json({ tenantId: 't', principalId: 'b', csrfToken: 'synthetic' }))
   await obsolete
   expect(state().owner).toBeUndefined()
@@ -169,7 +175,10 @@ for (const [eventName, oldFirst] of [
     window.fetch = Object.assign(() => {
       const index = requests++
       entered[index]!.resolve()
-      return held[index]!.promise
+      return held[index]!.promise.then((reply) => {
+        visit(JSON.stringify(['t', index === 0 ? 'a' : 'b']))
+        return reply
+      })
     }, {
       preconnect: initial.preconnect,
     })
@@ -212,3 +221,33 @@ for (const [eventName, oldFirst] of [
     }
   })
 }
+
+test('a cancelled reload clears both cameras and rejects the old epoch', async () => {
+  let reloads = 0
+  startSessionPage(() => { reloads++ })
+  visit = () => {}
+  await start()
+  const epoch = state().epoch
+  state().openView(view, 'patch')
+  state().setViewport(view, viewport, epoch)
+  world().set(view, PLAN, epoch)
+  expect(cameraOf(view)).toEqual(PLAN)
+  expect(state().views[view]?.viewport).toEqual(viewport)
+  principalId = 'b'
+  await expect(bootstrap(true)).rejects.toThrow('Reload this page')
+  expect(state().owner).toBeNull()
+  expect(state().epoch).toBe(epoch + 1)
+  expect(state().views[view]).toBeUndefined()
+  expect(cameraOf(view)).toEqual(HOME)
+  const requests = count
+  state().openView(view, 'patch')
+  state().setViewport(view, viewport, epoch)
+  world().set(view, PLAN, epoch)
+  window.dispatchEvent(new Event('focus'))
+  await expect(bootstrap()).rejects.toThrow('Reload this page')
+  expect(state().views[view]?.hasViewport).toBe(false)
+  expect(cameraOf(view)).toEqual(HOME)
+  expect(cachedCsrfToken()).toBeUndefined()
+  expect(count).toBe(requests)
+  expect(reloads).toBe(1)
+})

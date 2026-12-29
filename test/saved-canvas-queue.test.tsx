@@ -1,3 +1,5 @@
+import { organizationFromThreads, organizationKey } from '../src/lib/theorem/organization'
+import { pageForCredential } from './session-page'
 import { bootstrap } from '../src/lib/theorem/client'
 import { test, expect } from 'bun:test'
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -17,6 +19,7 @@ for (const [mode, transition] of [
 test(`queued ${mode} across ${transition}`, async () => {
   const reply = Promise.withResolvers<Response>()
   let bootstraps = 0
+  const visit = pageForCredential()
   let principalId = transition === 'unverified' ? '' : 'alice'
   const original = window.fetch
   const originalGlobal = globalThis.fetch
@@ -26,11 +29,13 @@ test(`queued ${mode} across ${transition}`, async () => {
   const posts: Request[] = []
   const q = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
   q.setQueryData(['theorem', 'projects'], [])
+  q.setQueryData(organizationKey, organizationFromThreads([], []))
   const fetcher = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(typeof input === 'string' ? new URL(input, window.location.href) : input, init)
     const path = new URL(req.url).pathname
     if (path.includes('bootstrap')) {
       bootstraps++
+      if (principalId) visit(principalId)
       return Response.json({ tenantId: 't', principalId, csrfToken: 'fixture-csrf-' + bootstraps })
     }
     if (path === '/api/spaces/v1') return Response.json({ spaces: [{ revision: 7, space: { id: 'saved', title: 'Saved board' } }] })

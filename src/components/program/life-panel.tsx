@@ -33,6 +33,7 @@ import {
   bootstrap,
   describeError,
   mutate,
+  sessionPageChanged,
   SessionOwnerChangedError,
   StaleRequestError,
 } from '@/lib/theorem/client'
@@ -59,7 +60,7 @@ async function runAsLifeOwner<T>(
   try {
     return await run({
       owner: { tenantId: session.tenantId, principalId: session.principalId },
-      isCurrent,
+      isCurrent: () => !sessionPageChanged() && isCurrent(),
     })
   } catch (error) {
     if (error instanceof SessionOwnerChangedError) {
@@ -765,6 +766,7 @@ function useMailSync(owner: string, id: string) {
     }).data ?? IDLE_MAIL_SYNC
   const read = () => client.getQueryData<MailSyncState>(key) ?? IDLE_MAIL_SYNC
   const update = (next: (current: MailSyncState) => MailSyncState) => {
+    if (sessionPageChanged()) return
     client.setQueryData<MailSyncState>(key, (current = IDLE_MAIL_SYNC) =>
       next(current),
     )
@@ -1903,6 +1905,12 @@ function MailRow({
 
 export function LifePanel() {
   const session = useSessionOwner(LIFE_CACHE_ROOTS)
+  if (session.error && sessionPageChanged())
+    return (
+      <p role="status" className="px-2 py-2 text-xs text-ink-muted">
+        {LIFE_ACCOUNT_CHANGED} Reload this page to continue.
+      </p>
+    )
   return (
     <>
       {session.switched && (
