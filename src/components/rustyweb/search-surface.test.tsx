@@ -658,3 +658,14 @@ test('Stop uses the server-owned running search ID and withdraws its preview', a
       .filter(({ text }) => JSON.parse(text).operation === 'run'),
   ).toHaveLength(1)
 })
+
+test('an unidentified session sends no search operation', async () => {
+  const ui = await open()
+  ui.server.session = { ...readySession('alice', '1'), principalId: '' }
+  await ui.type('unowned search')
+  await ui.submit()
+  await waitFor(() =>
+    ui.container.textContent.includes('Search access changed.'),
+  )
+  expect(ui.server.sent(operationsPath, 'POST')).toHaveLength(0)
+})

@@ -30,7 +30,7 @@ const SearchCanvas = lazy(() => import('./search-canvas'))
 const pageSize = 10
 const facetNames = Object.keys(facets) as Facet[]
 const linkStyle =
-  'block w-full font-medium text-foreground underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring'
+  'block w-full font-medium text-foreground max-sm:flex max-sm:min-h-11 max-sm:items-center underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring'
 
 function SourceRow({
   row,
@@ -558,7 +558,7 @@ export function SearchResults({
       )}
       {run && (
         <details className="min-w-0 border-t border-border pt-2 text-sm [overflow-wrap:anywhere]">
-          <summary className="w-full cursor-pointer rounded-sm py-2 focus-visible:outline-2 focus-visible:outline-ring">
+          <summary className="w-full cursor-pointer rounded-sm py-2 max-sm:min-h-11 max-sm:leading-7 focus-visible:outline-2 focus-visible:outline-ring">
             Run details
           </summary>
           <dl className="grid gap-2 pb-2">

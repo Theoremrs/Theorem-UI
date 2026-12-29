@@ -65,7 +65,7 @@ export function SearchTeaching({
 
   return (
     <details className="min-w-0 text-sm">
-      <summary className="w-full cursor-pointer rounded-sm py-2 focus-visible:outline-2 focus-visible:outline-ring">
+      <summary className="w-full cursor-pointer rounded-sm py-2 max-sm:min-h-11 max-sm:leading-7 focus-visible:outline-2 focus-visible:outline-ring">
         Teach a ranking preference
       </summary>
       <div className="grid min-w-0 gap-4 pt-1">

@@ -190,7 +190,10 @@ export async function sendSearchOperation(
   const url = new URL(path, window.location.origin)
   const session = operation ? await bootstrap() : undefined
   signal.throwIfAborted()
-  if (session && !isCurrentBootstrap(session))
+  if (
+    session &&
+    (!session.tenantId || !session.principalId || !isCurrentBootstrap(session))
+  )
     throw new SearchUnavailable('session_changed')
   const response = await theorem().fetch(
     url,
