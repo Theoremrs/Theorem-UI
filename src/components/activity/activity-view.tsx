@@ -89,7 +89,7 @@ const COMPOSERS =
  * Measures where the visible composer starts, so the view ends above it however tall it grows.
  * Panels kept mounted while hidden have composers too, and a Compare pane can show its own: every
  * visible one counts, and the highest decides. A composer in its writing view fills the page, so
- * there is no room above it to keep: it is reported as `writing` and not cleared.
+ * there is no room above it to keep: it is reported as `writing`, and its toolbar is cleared.
  */
 function useComposerClearance(frame: HTMLElement | null) {
   const [clearance, setClearance] = useState(GAP)
@@ -104,8 +104,12 @@ function useComposerClearance(frame: HTMLElement | null) {
       let full = false
       for (const composer of document.querySelectorAll<HTMLElement>(COMPOSERS))
         if (composer.checkVisibility({ visibilityProperty: true })) {
-          if (composer.closest('[data-writing-view="full"]')) full = true
-          else top = Math.min(top, composer.getBoundingClientRect().top)
+          // Of a page of writing, only the toolbar pinned at its foot is kept clear.
+          const page = composer.closest('[data-writing-view="full"]')
+          if (page) full = true
+          const edge =
+            page?.querySelector('.appearance-composer-toolbar') ?? composer
+          top = Math.min(top, edge.getBoundingClientRect().top)
         }
       setWriting(full)
       setClearance(Math.max(GAP, Math.round(box.bottom - top + GAP)))

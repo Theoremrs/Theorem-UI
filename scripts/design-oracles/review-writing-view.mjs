@@ -22,10 +22,16 @@ const read = (page) =>
       return { top, bottom }
     }
     const selection = getSelection()
-    const caret =
-      selection.rangeCount && editor.contains(selection.focusNode)
-        ? box(selection.getRangeAt(0))
-        : null
+    // An empty line has no caret box; its line break stands for it.
+    const caretBox = () => {
+      if (!selection.rangeCount || !editor.contains(selection.focusNode)) return null
+      const range = selection.getRangeAt(0)
+      if (range.getBoundingClientRect().height) return box(range)
+      const { focusNode: node, focusOffset: at } = selection
+      const line = node.childNodes[at] ?? node.childNodes[at - 1] ?? node
+      return box(line instanceof Element ? line : line.parentElement)
+    }
+    const caret = caretBox()
     const layer = (e) => Number(getComputedStyle(e).zIndex)
     return {
       view: form.dataset.writingView,
@@ -103,6 +109,99 @@ async function review(story, width, height, lines) {
   console.log(`PASS ${name}: ${lines} lines, returned and continued`)
 }
 
+/** Opens a story with its message input ready. */
+async function open(story, width, height) {
+  const page = await browser.newPage({
+    viewport: { width, height },
+    permissions: ['clipboard-read', 'clipboard-write'],
+  })
+  await page.goto(`${base}/story/${story}`, { timeout: 60_000 })
+  await page
+    .locator('[data-story-ready]')
+    .waitFor({ state: 'attached', timeout: 60_000 })
+  const input = page
+    .getByRole('textbox', { name: 'Message input', exact: true })
+    .filter({ visible: true })
+    .first()
+  await input.click()
+  return { page, input }
+}
+const inView = (page, view) =>
+  page
+    .waitForFunction(
+      (view) =>
+        [...document.querySelectorAll('.aui-composer-root')].find(
+          (e) => e.getClientRects().length,
+        )?.dataset.writingView === view,
+      view,
+      { timeout: 10_000 },
+    )
+    .then(() => page.waitForTimeout(400))
+
+/** Pasted paragraphs open the view; its menus show, and the caret comes back into it. */
+async function paste(width, height) {
+  const { page, input } = await open('new-chat', width, height)
+  // Under 50 lines: a longer paste becomes an attachment.
+  await page.evaluate(
+    (text) => navigator.clipboard.writeText(text),
+    Array.from({ length: 20 }, (_, i) => `Paragraph ${i + 1}.`).join('\n\n'),
+  )
+  await page.keyboard.press('ControlOrMeta+V')
+  await inView(page, 'full')
+  assertWriting(await read(page), `${width} pasted`)
+
+  for (const trigger of ['/', '@']) {
+    await page.keyboard.type(` ${trigger}`)
+    const menu = page.locator('[data-slot="composer-trigger-popover"]')
+    await menu.filter({ visible: true }).first().waitFor({ timeout: 10_000 })
+    await page.waitForTimeout(300)
+    const seen = await menu
+      .filter({ visible: true })
+      .first()
+      .evaluate((node) => {
+        const box = node.getBoundingClientRect()
+        const at = [0.1, 0.5, 0.9].flatMap((y) =>
+          [0.1, 0.5, 0.9].map((x) =>
+            document.elementFromPoint(
+              box.left + box.width * x,
+              box.top + box.height * y,
+            ),
+          ),
+        )
+        return { all: at.every((e) => node.contains(e)), top: box.top, bottom: box.bottom }
+      })
+    assert(seen.all, `${width} ${trigger} menu is covered or off the page: ${JSON.stringify(seen)}`)
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Backspace')
+    await page.keyboard.press('Backspace')
+  }
+
+  const button = (label) =>
+    page.getByRole('button', { name: label }).filter({ visible: true }).first()
+  const comeBack = async (name, before) => {
+    await button('Return to chat').click()
+    await inView(page, 'excerpt')
+    await before?.()
+    await button(/^Continue writing/).click()
+    await inView(page, 'full')
+    assertWriting(await read(page), `${width} ${name}`)
+  }
+  await comeBack('back at the end')
+  await comeBack('back after clicking away', () => page.mouse.click(width - 8, height - 40))
+
+  // The caret on an empty line in the middle of one long paragraph.
+  await input.click()
+  await page.keyboard.press('ControlOrMeta+A')
+  for (let line = 1; line <= 60; line++) {
+    if (line > 1) await page.keyboard.press('Shift+Enter')
+    if (line !== 45) await page.keyboard.insertText(`Line ${line}.`)
+  }
+  for (let line = 60; line > 45; line--) await page.keyboard.press('ArrowUp')
+  await comeBack('back on an empty line')
+  await page.close()
+  console.log(`PASS ${width}: paste, both menus, and the caret on return`)
+}
+
 /** A short draft stays in the chat however the window is resized around it. */
 async function resize() {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
@@ -134,6 +233,7 @@ async function resize() {
 
 try {
   await resize()
+  await Promise.all([paste(1440, 900), paste(390, 844)])
   await Promise.all([
     review('new-chat', 1440, 900, 10),
     review('new-chat', 390, 844, 10),

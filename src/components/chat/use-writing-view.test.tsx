@@ -242,3 +242,14 @@ test('only writing opens the writing view, not a change of width around the same
   await act(async () => observer().fire())
   expect(live.writing!.view).toBe('full')
 })
+
+test('a paste that reaches the page before the store still opens the writing view', async () => {
+  const { container } = await render(<Harness />)
+  // The editor holds the pasted lines and is measured while the store still
+  // says the draft is empty.
+  editor(container).append(block(20))
+  await act(async () => observer().fire())
+  expect(live.writing!.view).toBe('compact')
+  await act(async () => live.composer!.setText('Twenty pasted paragraphs'))
+  expect(live.writing!.view).toBe('full')
+})

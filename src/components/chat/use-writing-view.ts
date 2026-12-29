@@ -2,6 +2,7 @@
 import { useAuiEvent, useAuiState } from '@assistant-ui/react'
 import { useCallback, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { caretRect } from '@/lib/caret-rect'
 import type { RefObject } from 'react'
 import {
   INITIAL_WRITING_VIEW,
@@ -54,18 +55,22 @@ export function caretScrollDelta(
 /** Brings a caret below or above the writing view's visible page into it. */
 function revealCaret(shell: HTMLElement | null, track: HTMLElement | null) {
   const viewport = shell?.closest<HTMLElement>('.appearance-thread-viewport')
-  const selection = window.getSelection()
-  if (!shell || !viewport || !track || !selection?.focusNode) return
-  if (!track.contains(selection.focusNode)) return
-  const node = selection.focusNode
-  const range = document.createRange()
-  range.setStart(node, selection.focusOffset)
-  let caret = range.getBoundingClientRect()
-  // An empty line has no caret box of its own; its block does.
-  if (caret.height === 0) {
-    const block = node instanceof Element ? node : node.parentElement
-    if (!block) return
-    caret = block.getBoundingClientRect()
+  if (!shell || !viewport || !track) return
+  const caret = caretRect(track)
+  if (!caret) {
+    // The person had clicked elsewhere: the editor puts its caret back a
+    // moment after it takes focus. Follow that once, and only if it comes soon.
+    const placed = new AbortController()
+    document.addEventListener(
+      'selectionchange',
+      () => {
+        if (!caretRect(track)) return
+        placed.abort()
+        revealCaret(shell, track)
+      },
+      { signal: AbortSignal.any([placed.signal, AbortSignal.timeout(500)]) },
+    )
+    return
   }
   const page = viewport.getBoundingClientRect()
   const height = (selector: string) =>
@@ -140,7 +145,9 @@ export function useWritingView({
         width: track.clientWidth,
       }
       const written = grewByWriting(lastReading.current, reading)
-      lastReading.current = reading
+      // Until the store has the first words, an empty draft is no reading: a
+      // paste reaches the page before it, and must still count as writing.
+      lastReading.current = empty ? null : reading
       const commit = () => {
         setLines(contentLines)
         setBudget(nextBudget)
