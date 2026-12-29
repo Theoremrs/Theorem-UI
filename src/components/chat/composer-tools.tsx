@@ -17,29 +17,16 @@ import { create } from 'zustand'
 import { ComposerTriggerPopover } from '@/components/assistant-ui/elements/composer-trigger-popover.aui'
 import { useMenuGlass } from '@/components/glass/menu-glass'
 import { OutputSettingsDialog } from '@/components/chat/response-control'
+import { useRuntimeKeys } from '@/components/chat/runtime-picker'
 import { Icon } from '@/components/icons'
 import { useShell } from '@/components/shell/shell-state'
+import {
+  resolveEffectiveAccess,
+  useAccessOverrides,
+} from '@/lib/theorem/access'
+import { chosenRuntime, useChosenRuntime } from '@/lib/theorem/agent-runtime'
 import { searchTools, useToolCatalog } from '@/lib/theorem/tools'
 import type { NativeTool, ToolCatalogState } from '@/lib/theorem/tools'
-
-type WebSearchState = { on: boolean; toggle: () => void }
-
-/**
- * Whether the next turn searches the web. It stays on across sends until the
- * person turns it off, as a mode of the conversation rather than of one
- * message.
- */
-export const useWebSearch = create<WebSearchState>()((set) => ({
-  on: false,
-  toggle: () => set((state) => ({ on: !state.on })),
-}))
-
-/**
- * Request research at send time while retaining the turn's other admitted
- * tools. Explicit capability scopes remain an independent server restriction.
- */
-export const webTurnOptions = (): { webResearch?: true } =>
-  useWebSearch.getState().on ? { webResearch: true } : {}
 
 type ThreadModeState = {
   /** The conversations with the mode on, by the composer's thread key. */
@@ -84,7 +71,8 @@ const modeOn = (
 ) => {
   // A conversation that was new when the mode was turned on has its durable
   // id by the time it sends, so the mode moves there first.
-  if (remoteId && remoteId !== localId) store.getState().adopt(localId, remoteId)
+  if (remoteId && remoteId !== localId)
+    store.getState().adopt(localId, remoteId)
   return store.getState().byThread[remoteId ?? localId] === true
 }
 
@@ -168,11 +156,15 @@ const NO_COMMANDS = 'No matching commands'
 /** Local commands open settings; native tool picks retain their directive in the message. */
 const OUTPUT_COMMANDS: TriggerItem[] = [
   {
-    id: 'output-style', type: 'command', label: 'output-style',
+    id: 'output-style',
+    type: 'command',
+    label: 'output-style',
     description: 'Choose how Theorem writes its replies.',
   },
   {
-    id: 'output-settings', type: 'command', label: 'output-settings',
+    id: 'output-settings',
+    type: 'command',
+    label: 'output-settings',
     description: 'Response detail and optional limits for this conversation.',
   },
 ]
@@ -204,8 +196,13 @@ function useActionCommands(): readonly Unstable_SlashCommand[] {
   const aui = useAui()
   const navigate = useNavigate()
   const threadKey = useThreadKey()
-  return useMemo(
-    () => [
+  const keys = useRuntimeKeys()
+  const onTheorem = useChosenRuntime(
+    (state) =>
+      chosenRuntime(state, keys.conversation, keys.local) === 'theorem',
+  )
+  return useMemo(() => {
+    const commands: Unstable_SlashCommand[] = [
       {
         id: 'new',
         label: 'new',
@@ -216,9 +213,27 @@ function useActionCommands(): readonly Unstable_SlashCommand[] {
       {
         id: 'web',
         label: 'web',
-        description: 'Toggle web search for this conversation.',
+        description:
+          'Toggle web research for this conversation (Auto / Research).',
         icon: 'WebSearch',
-        execute: () => useWebSearch.getState().toggle(),
+        execute: () => {
+          const projectId = useShell.getState().projectId
+          const { webMode } = resolveEffectiveAccess({ threadKey, projectId })
+          const next = webMode === 'research' ? 'auto' : 'research'
+          useAccessOverrides.getState().change(threadKey, { webMode: next })
+        },
+      },
+      {
+        id: 'web-off',
+        label: 'web-off',
+        description: 'Block external web access for this conversation.',
+        icon: 'WebSearch',
+        execute: () => {
+          const projectId = useShell.getState().projectId
+          const { webMode } = resolveEffectiveAccess({ threadKey, projectId })
+          const next = webMode === 'off' ? 'auto' : 'off'
+          useAccessOverrides.getState().change(threadKey, { webMode: next })
+        },
       },
       {
         id: 'plan',
@@ -240,7 +255,10 @@ function useActionCommands(): readonly Unstable_SlashCommand[] {
           const on = modes.byThread[threadKey] !== true
           modes.set(threadKey, on)
           const shell = useShell.getState()
-          if (on && (shell.workbench === undefined || shell.workbench === 'closed'))
+          if (
+            on &&
+            (shell.workbench === undefined || shell.workbench === 'closed')
+          )
             shell.setWorkbench(shell.lastCompanion)
         },
       },
@@ -265,9 +283,12 @@ function useActionCommands(): readonly Unstable_SlashCommand[] {
         icon: 'Plugins',
         execute: () => void navigate({ to: '/settings/connections' }),
       },
-    ],
-    [aui, navigate, threadKey],
-  )
+    ]
+    // An agent's own session decides its web access; see OnlyOnTheorem.
+    return onTheorem
+      ? commands
+      : commands.filter(({ id }) => id !== 'web' && id !== 'web-off')
+  }, [aui, navigate, threadKey, onTheorem])
 }
 
 /** A slash that starts the text or follows a space, up to the caret. */
@@ -286,9 +307,13 @@ function slashMatcher(
   return (text, _char, cursor) => {
     const query = SLASH.exec(text.slice(0, cursor))?.[1]
     if (query === undefined) return null
-    if (query && status !== 'loading' &&
-      !outputCommands(query).length && !searchTools(tools, query).length &&
-      !commands.some((item) => item.id.startsWith(query.toLowerCase())))
+    if (
+      query &&
+      status !== 'loading' &&
+      !outputCommands(query).length &&
+      !searchTools(tools, query).length &&
+      !commands.some((item) => item.id.startsWith(query.toLowerCase()))
+    )
       return null
     return { query, offset: cursor - query.length - 1, endOffset: cursor }
   }
@@ -345,8 +370,10 @@ export function ComposerToolTrigger() {
             ...defaultDirectiveFormatter,
             // A command writes nothing: the typed "/name" is replaced by the
             // empty string, so the command leaves no chip in the message.
-            serialize: (item) => item.type === 'command'
-              ? '' : defaultDirectiveFormatter.serialize(item),
+            serialize: (item) =>
+              item.type === 'command'
+                ? ''
+                : defaultDirectiveFormatter.serialize(item),
           },
           onInserted: (item) => {
             if (item.type !== 'command') return
@@ -368,7 +395,9 @@ export function ComposerToolTrigger() {
       {outputDialog && (
         <OutputSettingsDialog
           open
-          onOpenChange={(open) => { if (!open) setOutputDialog(undefined) }}
+          onOpenChange={(open) => {
+            if (!open) setOutputDialog(undefined)
+          }}
           stylesOnly={outputDialog === 'output-style'}
         />
       )}
