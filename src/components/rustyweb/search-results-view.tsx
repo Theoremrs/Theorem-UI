@@ -1,0 +1,332 @@
+import { useId, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import type { SearchRun, SearchScope } from '@/lib/theorem/rustyweb'
+import { facetOptions, facets, filteredResults } from './search-results'
+import type { Facet, Filters, SearchResult } from './search-results'
+import { scopeNames } from './search-text'
+
+const pageSize = 10
+const facetNames = Object.keys(facets) as Facet[]
+const linkStyle =
+  'font-medium text-foreground underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring'
+
+function SourceRow({ row }: { row: SearchResult }) {
+  const [open, setOpen] = useState(false)
+  const [copyStatus, setCopyStatus] = useState('')
+  const detailId = useId()
+  const source = row.domain || row.providers.join(', ')
+  const meta = [source, row.type, row.date].filter(Boolean)
+  return (
+    <li className="grid min-w-0 gap-1.5 border-b border-border py-4 [overflow-wrap:anywhere]">
+      <h3 className="text-base">
+        {row.href ? (
+          <a href={row.href} rel="noreferrer" className={linkStyle}>
+            {row.title}
+          </a>
+        ) : (
+          <span className="font-medium">{row.title}</span>
+        )}
+      </h3>
+      {meta.length > 0 && (
+        <p className="text-sm text-muted-foreground">{meta.join(' · ')}</p>
+      )}
+      {row.excerpt && (
+        <p className="max-w-prose text-sm leading-relaxed">{row.excerpt}</p>
+      )}
+      <div className="flex flex-wrap items-center gap-1">
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-label={`Source details for ${row.title}`}
+          aria-expanded={open}
+          aria-controls={detailId}
+          onClick={() => setOpen(!open)}
+        >
+          Source details
+        </Button>
+        {row.href && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={`Copy link to ${row.title}`}
+            onClick={() => {
+              if (!row.href || !navigator.clipboard) {
+                setCopyStatus('Could not copy the link.')
+                return
+              }
+              void navigator.clipboard.writeText(row.href).then(
+                () => setCopyStatus('Link copied.'),
+                () => setCopyStatus('Could not copy the link.'),
+              )
+            }}
+          >
+            Copy link
+          </Button>
+        )}
+        <span className="text-sm text-muted-foreground" role="status">
+          {copyStatus}
+        </span>
+      </div>
+      <div
+        id={detailId}
+        hidden={!open}
+        className="rounded-lg border border-border bg-muted/30 p-3 text-sm"
+      >
+        {open && (
+          <dl className="grid gap-2">
+            <div>
+              <dt className="font-medium">Evidence</dt>
+              <dd>{row.evidence}</dd>
+            </div>
+            {row.providers.length > 0 && (
+              <div>
+                <dt className="font-medium">Providers</dt>
+                <dd>{row.providers.join(', ')}</dd>
+              </div>
+            )}
+            {row.snapshot && (
+              <div>
+                <dt className="font-medium">Recorded passage</dt>
+                <dd>Snapshot {row.snapshot.snapshot_id}</dd>
+                <dd>
+                  Passage {row.snapshot.passage_id}, bytes{' '}
+                  {row.snapshot.byte_start}–{row.snapshot.byte_end}
+                </dd>
+              </div>
+            )}
+            <div>
+              <dt className="font-medium">Resource ID</dt>
+              <dd className="font-mono text-xs">{row.id}</dd>
+            </div>
+          </dl>
+        )}
+      </div>
+    </li>
+  )
+}
+
+function SearchFacets({
+  rows,
+  filters,
+  onFilter,
+}: {
+  rows: SearchResult[]
+  filters: Filters
+  onFilter: (filters: Filters) => void
+}) {
+  const id = useId()
+  const groups = facetNames
+    .map((facet) => ({
+      facet,
+      options: facetOptions(rows, facet).map(([value, count]) => ({
+        value,
+        count,
+        key: JSON.stringify([facet, value]),
+      })),
+    }))
+    .filter(({ options }) => options.length > 1)
+  if (!groups.length) return null
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <label className="sr-only" htmlFor={id}>
+        Filter loaded results
+      </label>
+      <select
+        className="min-h-9 max-w-full rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        id={id}
+        value=""
+        onChange={(event) => {
+          const key = event.currentTarget.value
+          for (const { facet, options } of groups) {
+            const option = options.find((candidate) => candidate.key === key)
+            if (option) onFilter({ ...filters, [facet]: option.value })
+          }
+        }}
+      >
+        <option value="">Filter loaded results</option>
+        {groups.map(({ facet, options }) => (
+          <optgroup key={facet} label={facets[facet]}>
+            {options.map(({ value, count, key }) => (
+              <option key={key} value={key}>
+                {value} ({count})
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+      {facetNames.map(
+        (facet) =>
+          filters[facet] && (
+            <Button
+              key={facet}
+              type="button"
+              variant="outline"
+              size="lg"
+              className="max-w-full"
+              aria-label={`Remove ${facets[facet]} filter: ${filters[facet]}`}
+              onClick={() => onFilter({ ...filters, [facet]: undefined })}
+            >
+              <span className="truncate">{filters[facet]}</span>{' '}
+              <span aria-hidden="true">×</span>
+            </Button>
+          ),
+      )}
+    </div>
+  )
+}
+
+export function SearchResults({
+  rows,
+  result,
+  status,
+  onBroaden,
+}: {
+  rows: SearchResult[]
+  result: {
+    run: SearchRun
+    intent: { query: string; scope: SearchScope; broad?: boolean }
+  }
+  status: string
+  onBroaden?: () => void
+}) {
+  const id = useId()
+  const [view, setView] = useState<'results' | 'evidence'>('results')
+  const [filters, setFilters] = useState<Filters>({})
+  const [shown, setShown] = useState(pageSize)
+  const pool =
+    view === 'evidence'
+      ? rows.filter((row) => row.snapshot && row.evidence === 'Passage located')
+      : rows
+  const filtered = filteredResults(pool, filters)
+  const visible = filtered.slice(0, shown)
+  const { run, intent } = result
+
+  function changeView(next: typeof view) {
+    setView(next)
+    setFilters({})
+    setShown(pageSize)
+  }
+
+  return (
+    <section aria-labelledby={id} className="grid min-w-0 gap-4">
+      <div className="grid gap-1">
+        <h2 id={id} className="text-base font-medium [overflow-wrap:anywhere]">
+          Results for “{intent.query}”
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          {scopeNames[intent.scope]}
+          {intent.broad && ' · Broader search'}
+        </p>
+      </div>
+      <div
+        className="flex flex-wrap items-center gap-2"
+        aria-label="Search views"
+        role="group"
+      >
+        <Button
+          type="button"
+          size="lg"
+          variant={view === 'results' ? 'secondary' : 'ghost'}
+          aria-pressed={view === 'results'}
+          onClick={() => changeView('results')}
+        >
+          Results
+        </Button>
+        <Button
+          type="button"
+          size="lg"
+          variant={view === 'evidence' ? 'secondary' : 'ghost'}
+          aria-pressed={view === 'evidence'}
+          onClick={() => changeView('evidence')}
+        >
+          Evidence
+        </Button>
+      </div>
+      <SearchFacets
+        rows={pool}
+        filters={filters}
+        onFilter={(next) => {
+          setFilters(next)
+          setShown(pageSize)
+        }}
+      />
+      <p
+        role="status"
+        aria-atomic="true"
+        className="text-sm leading-relaxed text-muted-foreground"
+      >
+        {status && <>{status} </>}
+        {pool.length > 0 &&
+          `Showing ${visible.length} of ${pool.length} loaded ${view === 'evidence' ? 'evidence sources' : 'results'}.`}
+        {pool.length > 0 &&
+          filtered.length === 0 &&
+          ' No results match these filters.'}
+        {view === 'evidence' &&
+          pool.length === 0 &&
+          'No captured passages were located in this run.'}
+      </p>
+      {visible.length > 0 && (
+        <ol
+          aria-label={
+            view === 'evidence' ? 'Evidence sources' : 'Ranked results'
+          }
+          className="-mt-2 min-w-0"
+        >
+          {visible.map((row) => (
+            <SourceRow key={row.id} row={row} />
+          ))}
+        </ol>
+      )}
+      {(shown < filtered.length || onBroaden) && (
+        <div className="flex flex-wrap gap-2">
+          {shown < filtered.length && (
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              onClick={() => setShown(shown + pageSize)}
+            >
+              Show more loaded results
+            </Button>
+          )}
+          {onBroaden && (
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              onClick={onBroaden}
+            >
+              Search more broadly
+            </Button>
+          )}
+        </div>
+      )}
+      <details className="min-w-0 border-t border-border pt-2 text-sm [overflow-wrap:anywhere]">
+        <summary className="w-fit cursor-pointer rounded-sm py-2 focus-visible:outline-2 focus-visible:outline-ring">
+          Run details
+        </summary>
+        <dl className="grid gap-2 pb-2">
+          <div>
+            <dt className="font-medium">Run ID</dt>
+            <dd className="font-mono text-xs">{run.run_id}</dd>
+          </div>
+          <div>
+            <dt className="font-medium">Ranking profile</dt>
+            <dd>
+              {run.plan.change.profile.id} · revision{' '}
+              {run.plan.change.profile.revision}
+            </dd>
+          </div>
+          {run.plan.physical.providers.length > 0 && (
+            <div>
+              <dt className="font-medium">Web providers</dt>
+              <dd>{run.plan.physical.providers.join(', ')}</dd>
+            </div>
+          )}
+        </dl>
+      </details>
+    </section>
+  )
+}

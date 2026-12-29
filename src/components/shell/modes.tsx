@@ -1,5 +1,6 @@
 // SOURCING: @tanstack/react-router (each mode is a route), assistant-ui Thread element, the Spaces canvas (React Flow), the IDE frame (browser-only Theia), the Vault's file list on a phone (FoldersSection), the program canvas (React Flow), Index mode (its page, pages/mode-page.tsx), Pages (Puck over the vault's page files; a mode's page opens there to be arranged), Notes (Theorem documents in the Milkdown note editor), a project's home in chat mode (components/projects/project-home), and records (components/crm: saved people, organizations and what is owed) inside Index mode
 import { RailMark } from './rail-marks'
+import { Icon } from '@/components/icons'
 import { LifeBackdrop } from '@/components/life/life-backdrop'
 import { Thread } from '@/components/assistant-ui/elements/thread.aui'
 import { XanaduThreadWorkspace } from '@/components/chat/xanadu-workspace'
@@ -48,9 +49,12 @@ const NotesView = lazy(() =>
   })),
 )
 
+const SearchSurface = lazy(() => import('@/components/rustyweb/search-surface'))
+
 /** The rail's destinations, in order. */
 export const MODES = [
   { mode: 'chat', label: 'Home', Mark: RailMark.Home },
+  { mode: 'search', label: 'Search', Mark: Icon.SearchMark },
   { mode: 'index', label: 'Index', Mark: RailMark.Index },
   { mode: 'notes', label: 'Notes', Mark: RailMark.Notes },
   { mode: 'pages', label: 'Pages', Mark: RailMark.Pages },
@@ -83,6 +87,7 @@ export function useOpenMode() {
   const navigate = useNavigate()
   return useCallback(
     (next: ShellMode) => {
+      if (next === 'search') return navigate({ to: '/search' })
       if (next === 'index') return navigate({ to: '/index' })
       if (next === 'notes') return navigate({ to: '/notes' })
       if (next === 'pages') return navigate({ to: '/pages' })
@@ -145,6 +150,7 @@ export function ModeView({
       >
         {mode === 'code' && !docked && <TerminalIdeSurface />}
         {mode === 'vault' && !docked && <VaultPhone />}
+        {mode === 'search' && <SearchSurface />}
         {mode === 'index' && <IndexMode />}
         {mode === 'notes' && <NotesView docked={docked} actions={actions} />}
         {mode === 'pages' && <PagesView />}

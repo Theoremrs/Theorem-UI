@@ -319,6 +319,13 @@ function useGroups(
         label: 'Go to',
         items: [
           { id: 'new-chat', label: 'New chat', Mark: Icon.NewChat, run: go('/') },
+          {
+            id: 'rustyweb-search',
+            label: 'Search saved sources and the web',
+            keywords: 'rustyweb search research',
+            Mark: Icon.SearchMark,
+            run: go('/search'),
+          },
           // Offered only where a view can show it: not in Settings, the Vault or a full workspace.
           ...(activityHosted
             ? [

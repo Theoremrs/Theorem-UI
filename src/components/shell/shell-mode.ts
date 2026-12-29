@@ -2,6 +2,7 @@ import { useMatches } from '@tanstack/react-router'
 
 export type ShellMode =
   | 'chat'
+  | 'search'
   | 'index'
   | 'notes'
   | 'pages'
@@ -14,6 +15,7 @@ export type LegacyShellMode = ShellMode | 'ide'
 
 const CANONICAL_MODES: ReadonlySet<string> = new Set<ShellMode>([
   'chat',
+  'search',
   'index',
   'notes',
   'pages',
@@ -42,6 +44,7 @@ export function useShellMode(): ShellMode {
   return useMatches({
     select: (matches) => {
       for (const { routeId } of matches) {
+        if (routeId === '/_chat/search') return 'search'
         if (routeId === '/_chat/index') return 'index'
         if (
           routeId === '/_chat/notes' ||

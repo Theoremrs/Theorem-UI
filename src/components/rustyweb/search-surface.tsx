@@ -1,0 +1,215 @@
+import { useId, useMemo, useRef, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { scopeNames, issueText, resultStatus } from './search-text'
+import { SearchResults } from './search-results-view'
+import { resultsOf } from './search-results'
+import { useWebSearch } from './use-web-search'
+import type { SearchScope } from '@/lib/theorem/rustyweb'
+
+const control =
+  'min-h-9 max-w-full rounded-lg border border-input bg-background px-2.5 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring'
+
+export default function SearchSurface() {
+  const search = useWebSearch()
+  return <SearchWorkspace key={search.ownerVersion} search={search} />
+}
+
+function SearchWorkspace({
+  search,
+}: {
+  search: ReturnType<typeof useWebSearch>
+}) {
+  const [query, setQuery] = useState('')
+  const [scope, setScope] = useState<SearchScope>('saved')
+  const id = useId()
+  const input = useRef<HTMLInputElement>(null)
+  const intent = { query, scope }
+  const canPreview = search.catalog.has('preview')
+  const canSearch = canPreview && search.catalog.has('run')
+  const pending = search.pending !== null
+  const activePreview =
+    search.preview?.intent.query === query &&
+    search.preview.intent.scope === scope
+      ? search.preview.plan
+      : undefined
+  const rows = useMemo(
+    () => (search.result ? resultsOf(search.result.run) : []),
+    [search.result],
+  )
+  const suggestions = search.history.filter(
+    (previous) =>
+      previous !== query &&
+      previous.toLowerCase().startsWith(query.toLowerCase()),
+  )
+  const scopeMatchesResult =
+    search.result?.intent.scope === scope &&
+    search.result.intent.query === query
+
+  return (
+    <section
+      aria-labelledby={`${id}-title`}
+      className="h-full overflow-y-auto text-foreground"
+    >
+      <div className="mx-auto grid max-w-4xl min-w-0 gap-5 px-3 py-5 sm:gap-6 sm:px-8 sm:py-8">
+        <h1 id={`${id}-title`} className="font-heading text-xl font-medium">
+          Search
+        </h1>
+        <form
+          role="search"
+          className="grid min-w-0 gap-3"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (query.trim() && canSearch && !pending)
+              void search.execute(intent)
+          }}
+        >
+          <label htmlFor={`${id}-query`} className="sr-only">
+            Search query
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              id={`${id}-query`}
+              ref={input}
+              type="search"
+              name="query"
+              value={query}
+              placeholder="Search terms, phrases or domains…"
+              enterKeyHint="search"
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(event) => setQuery(event.currentTarget.value)}
+              className="h-9 min-w-24 flex-1"
+            />
+            <Button
+              type="submit"
+              size="lg"
+              disabled={!query.trim() || !canSearch || pending}
+            >
+              Search
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <label htmlFor={`${id}-scope`} className="text-sm">
+              Search in
+            </label>
+            <select
+              id={`${id}-scope`}
+              className={control}
+              value={scope}
+              onChange={(event) =>
+                setScope(event.currentTarget.value as SearchScope)
+              }
+            >
+              <option value="saved">{scopeNames.saved}</option>
+              <option value="web">{scopeNames.web}</option>
+              <option value="both">{scopeNames.both}</option>
+            </select>
+            {canPreview && (
+              <Button
+                type="button"
+                size="lg"
+                variant="ghost"
+                disabled={!query.trim() || pending}
+                onClick={() => void search.execute(intent, true)}
+              >
+                Check sources
+              </Button>
+            )}
+          </div>
+        </form>
+        {suggestions.length > 0 && (
+          <div
+            aria-label="Recent queries in this search"
+            className="flex flex-wrap items-center gap-1"
+          >
+            <span className="px-1 text-sm text-muted-foreground">Recent</span>
+            {suggestions.slice(0, 4).map((previous) => (
+              <Button
+                key={previous}
+                type="button"
+                variant="outline"
+                size="sm"
+                className="max-w-full overflow-hidden"
+                onClick={() => {
+                  setQuery(previous)
+                  input.current?.focus()
+                }}
+              >
+                <span className="truncate">{previous}</span>
+              </Button>
+            ))}
+          </div>
+        )}
+        {activePreview && (
+          <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+            <span className="font-medium text-foreground">
+              Sources available
+            </span>
+            {' · '}
+            {[
+              ...(activePreview.physical.retained ? ['Saved sources'] : []),
+              ...activePreview.physical.providers,
+            ].join(', ')}
+          </p>
+        )}
+        {search.catalogError && (
+          <div className="flex flex-wrap items-center gap-2">
+            <p role="status" className="text-sm">
+              {issueText(search.catalogError, scope)}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={search.retryCatalog}
+            >
+              Retry connection
+            </Button>
+          </div>
+        )}
+        <div
+          role="status"
+          aria-atomic="true"
+          className="text-sm text-muted-foreground empty:hidden"
+        >
+          {search.pending === 'preview'
+            ? 'Checking search sources…'
+            : search.pending === 'run'
+              ? 'Searching…'
+              : !search.catalogError && !search.catalogReady
+                ? 'Checking search availability…'
+                : search.catalogReady && !canSearch
+                  ? 'Search is unavailable on this server.'
+                  : search.error
+                    ? issueText(search.error.code, search.error.intent.scope)
+                    : null}
+        </div>
+        {search.result && (
+          <SearchResults
+            key={search.result.run.run_id}
+            rows={rows}
+            result={search.result}
+            status={resultStatus(
+              search.result.run.observation.reason,
+              search.result.intent.scope,
+              rows.length,
+            )}
+            onBroaden={
+              canSearch &&
+              !pending &&
+              scopeMatchesResult &&
+              !search.result.intent.broad
+                ? () =>
+                    void search.execute({
+                      ...search.result!.intent,
+                      broad: true,
+                    })
+                : undefined
+            }
+          />
+        )}
+      </div>
+    </section>
+  )
+}

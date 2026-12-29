@@ -24,6 +24,7 @@ import { Route as ChatCodeRouteImport } from './routes/_chat/code'
 import { Route as ChatIdeRouteImport } from './routes/_chat/ide'
 import { Route as ChatNotesRouteImport } from './routes/_chat/notes'
 import { Route as ChatPagesRouteImport } from './routes/_chat/pages'
+import { Route as ChatSearchRouteImport } from './routes/_chat/search'
 import { Route as ChatSpacesRouteImport } from './routes/_chat/spaces'
 import { Route as ChatVaultRouteImport } from './routes/_chat/vault'
 import { Route as AuthCallbackRouteImport } from './routes/auth/callback'
@@ -63,6 +64,7 @@ import { Route as SShareIdEntryIdRouteImport } from './routes/s.$shareId.$entryI
 import { Route as SettingsObserveIndexRouteImport } from './routes/settings/observe/index'
 import { Route as SettingsObserveReleasesRouteImport } from './routes/settings/observe/releases'
 import { Route as SiteSlugSplatRouteImport } from './routes/site.$slug.$'
+import { Route as V1RustywebOperationsRouteImport } from './routes/v1/rustyweb/operations'
 import { Route as ApiAgentRunsV1SplatRouteImport } from './routes/api/agent-runs/v1/$'
 import { Route as ApiAppsV1SplatRouteImport } from './routes/api/apps/v1/$'
 import { Route as ApiArtifactsV1SplatRouteImport } from './routes/api/artifacts/v1/$'
@@ -185,6 +187,11 @@ const ChatNotesRoute = ChatNotesRouteImport.update({
 const ChatPagesRoute = ChatPagesRouteImport.update({
   id: '/pages',
   path: '/pages',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatSearchRoute = ChatSearchRouteImport.update({
+  id: '/search',
+  path: '/search',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatSpacesRoute = ChatSpacesRouteImport.update({
@@ -381,6 +388,11 @@ const SettingsObserveReleasesRoute = SettingsObserveReleasesRouteImport.update({
 const SiteSlugSplatRoute = SiteSlugSplatRouteImport.update({
   id: '/site/$slug/$',
   path: '/site/$slug/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const V1RustywebOperationsRoute = V1RustywebOperationsRouteImport.update({
+  id: '/v1/rustyweb/operations',
+  path: '/v1/rustyweb/operations',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAgentRunsV1SplatRoute = ApiAgentRunsV1SplatRouteImport.update({
@@ -666,6 +678,7 @@ export interface FileRoutesByFullPath {
   '/index': typeof ChatChar91indexChar93Route
   '/notes': typeof ChatNotesRouteWithChildren
   '/pages': typeof ChatPagesRouteWithChildren
+  '/search': typeof ChatSearchRoute
   '/spaces': typeof ChatSpacesRoute
   '/vault': typeof ChatVaultRoute
   '/auth/callback': typeof AuthCallbackRoute
@@ -702,6 +715,7 @@ export interface FileRoutesByFullPath {
   '/s/$shareId/$entryId': typeof SShareIdEntryIdRoute
   '/settings/observe/releases': typeof SettingsObserveReleasesRoute
   '/site/$slug/$': typeof SiteSlugSplatRoute
+  '/v1/rustyweb/operations': typeof V1RustywebOperationsRoute
   '/desktop/blocks/': typeof DesktopBlocksIndexRoute
   '/desktop/workspace/': typeof DesktopWorkspaceIndexRoute
   '/settings/observe/': typeof SettingsObserveIndexRoute
@@ -767,6 +781,7 @@ export interface FileRoutesByTo {
   '/index': typeof ChatChar91indexChar93Route
   '/notes': typeof ChatNotesRouteWithChildren
   '/pages': typeof ChatPagesRouteWithChildren
+  '/search': typeof ChatSearchRoute
   '/spaces': typeof ChatSpacesRoute
   '/vault': typeof ChatVaultRoute
   '/auth/callback': typeof AuthCallbackRoute
@@ -804,6 +819,7 @@ export interface FileRoutesByTo {
   '/s/$shareId/$entryId': typeof SShareIdEntryIdRoute
   '/settings/observe/releases': typeof SettingsObserveReleasesRoute
   '/site/$slug/$': typeof SiteSlugSplatRoute
+  '/v1/rustyweb/operations': typeof V1RustywebOperationsRoute
   '/desktop/blocks': typeof DesktopBlocksIndexRoute
   '/desktop/workspace': typeof DesktopWorkspaceIndexRoute
   '/settings/observe': typeof SettingsObserveIndexRoute
@@ -872,6 +888,7 @@ export interface FileRoutesById {
   '/_chat/index': typeof ChatChar91indexChar93Route
   '/_chat/notes': typeof ChatNotesRouteWithChildren
   '/_chat/pages': typeof ChatPagesRouteWithChildren
+  '/_chat/search': typeof ChatSearchRoute
   '/_chat/spaces': typeof ChatSpacesRoute
   '/_chat/vault': typeof ChatVaultRoute
   '/auth/callback': typeof AuthCallbackRoute
@@ -909,6 +926,7 @@ export interface FileRoutesById {
   '/s/$shareId/$entryId': typeof SShareIdEntryIdRoute
   '/settings/observe/releases': typeof SettingsObserveReleasesRoute
   '/site/$slug/$': typeof SiteSlugSplatRoute
+  '/v1/rustyweb/operations': typeof V1RustywebOperationsRoute
   '/desktop/blocks/': typeof DesktopBlocksIndexRoute
   '/desktop/workspace/': typeof DesktopWorkspaceIndexRoute
   '/settings/observe/': typeof SettingsObserveIndexRoute
@@ -978,6 +996,7 @@ export interface FileRouteTypes {
     | '/index'
     | '/notes'
     | '/pages'
+    | '/search'
     | '/spaces'
     | '/vault'
     | '/auth/callback'
@@ -1014,6 +1033,7 @@ export interface FileRouteTypes {
     | '/s/$shareId/$entryId'
     | '/settings/observe/releases'
     | '/site/$slug/$'
+    | '/v1/rustyweb/operations'
     | '/desktop/blocks/'
     | '/desktop/workspace/'
     | '/settings/observe/'
@@ -1079,6 +1099,7 @@ export interface FileRouteTypes {
     | '/index'
     | '/notes'
     | '/pages'
+    | '/search'
     | '/spaces'
     | '/vault'
     | '/auth/callback'
@@ -1116,6 +1137,7 @@ export interface FileRouteTypes {
     | '/s/$shareId/$entryId'
     | '/settings/observe/releases'
     | '/site/$slug/$'
+    | '/v1/rustyweb/operations'
     | '/desktop/blocks'
     | '/desktop/workspace'
     | '/settings/observe'
@@ -1183,6 +1205,7 @@ export interface FileRouteTypes {
     | '/_chat/index'
     | '/_chat/notes'
     | '/_chat/pages'
+    | '/_chat/search'
     | '/_chat/spaces'
     | '/_chat/vault'
     | '/auth/callback'
@@ -1220,6 +1243,7 @@ export interface FileRouteTypes {
     | '/s/$shareId/$entryId'
     | '/settings/observe/releases'
     | '/site/$slug/$'
+    | '/v1/rustyweb/operations'
     | '/desktop/blocks/'
     | '/desktop/workspace/'
     | '/settings/observe/'
@@ -1298,6 +1322,7 @@ export interface RootRouteChildren {
   DesktopBlocksAppTokenRoute: typeof DesktopBlocksAppTokenRoute
   SShareIdEntryIdRoute: typeof SShareIdEntryIdRoute
   SiteSlugSplatRoute: typeof SiteSlugSplatRoute
+  V1RustywebOperationsRoute: typeof V1RustywebOperationsRoute
   DesktopBlocksIndexRoute: typeof DesktopBlocksIndexRoute
   DesktopWorkspaceIndexRoute: typeof DesktopWorkspaceIndexRoute
   ApiAgentRunsV1SplatRoute: typeof ApiAgentRunsV1SplatRoute
@@ -1454,6 +1479,13 @@ declare module '@tanstack/react-router' {
       path: '/pages'
       fullPath: '/pages'
       preLoaderRoute: typeof ChatPagesRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/search': {
+      id: '/_chat/search'
+      path: '/search'
+      fullPath: '/search'
+      preLoaderRoute: typeof ChatSearchRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/spaces': {
@@ -1727,6 +1759,13 @@ declare module '@tanstack/react-router' {
       path: '/site/$slug/$'
       fullPath: '/site/$slug/$'
       preLoaderRoute: typeof SiteSlugSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/v1/rustyweb/operations': {
+      id: '/v1/rustyweb/operations'
+      path: '/v1/rustyweb/operations'
+      fullPath: '/v1/rustyweb/operations'
+      preLoaderRoute: typeof V1RustywebOperationsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/agent-runs/v1/$': {
@@ -2099,6 +2138,7 @@ interface ChatRouteChildren {
   ChatChar91indexChar93Route: typeof ChatChar91indexChar93Route
   ChatNotesRoute: typeof ChatNotesRouteWithChildren
   ChatPagesRoute: typeof ChatPagesRouteWithChildren
+  ChatSearchRoute: typeof ChatSearchRoute
   ChatSpacesRoute: typeof ChatSpacesRoute
   ChatVaultRoute: typeof ChatVaultRoute
   ChatIndexRoute: typeof ChatIndexRoute
@@ -2113,6 +2153,7 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatChar91indexChar93Route: ChatChar91indexChar93Route,
   ChatNotesRoute: ChatNotesRouteWithChildren,
   ChatPagesRoute: ChatPagesRouteWithChildren,
+  ChatSearchRoute: ChatSearchRoute,
   ChatSpacesRoute: ChatSpacesRoute,
   ChatVaultRoute: ChatVaultRoute,
   ChatIndexRoute: ChatIndexRoute,
@@ -2190,6 +2231,7 @@ const rootRouteChildren: RootRouteChildren = {
   DesktopBlocksAppTokenRoute: DesktopBlocksAppTokenRoute,
   SShareIdEntryIdRoute: SShareIdEntryIdRoute,
   SiteSlugSplatRoute: SiteSlugSplatRoute,
+  V1RustywebOperationsRoute: V1RustywebOperationsRoute,
   DesktopBlocksIndexRoute: DesktopBlocksIndexRoute,
   DesktopWorkspaceIndexRoute: DesktopWorkspaceIndexRoute,
   ApiAgentRunsV1SplatRoute: ApiAgentRunsV1SplatRoute,

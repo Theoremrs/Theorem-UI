@@ -1,0 +1,78 @@
+import type { SearchRun } from '@/lib/theorem/rustyweb'
+
+const kinds: Record<string, string> = {
+  web_page: 'Web page',
+  news_article: 'News article',
+  social_post: 'Social post',
+  video: 'Video',
+  entity: 'Entity',
+  event: 'Event',
+  place: 'Place',
+  product: 'Product',
+  record: 'Record',
+  passage: 'Passage',
+}
+
+export function safeSource(value: string | null | undefined) {
+  if (!value) return undefined
+  try {
+    const url = new URL(value)
+    if (
+      ['http:', 'https:'].includes(url.protocol) &&
+      !url.username &&
+      !url.password
+    )
+      return url
+  } catch {
+    // A missing or invalid display locator still has its own resource identity.
+  }
+}
+
+export function resultsOf(run: SearchRun) {
+  const hits = new Map(run.hits.map((hit) => [hit.resource_key, hit]))
+  return run.rows.map(({ resource_key: id, fields, evidence }) => {
+    const hit = hits.get(id)
+    const url = safeSource(fields.url)
+    const kind = hit?.typed?.payload.kind
+    return {
+      id,
+      title: fields.title?.trim() || url?.hostname || 'Untitled source',
+      href: url?.href,
+      excerpt: fields.snippet,
+      date: fields.published_at,
+      domain: url?.hostname,
+      type: kind && (kinds[kind] ?? kind.replaceAll('_', ' ')),
+      language: hit?.typed?.language,
+      evidence: evidence === 'settled' ? 'Passage located' : 'Unverified',
+      providers: hit?.providers ?? [],
+      snapshot: fields.citation?.span,
+    }
+  })
+}
+
+export type SearchResult = ReturnType<typeof resultsOf>[number]
+
+export const facets = {
+  domain: 'Domain',
+  type: 'Type',
+  language: 'Language',
+  evidence: 'Evidence',
+} as const
+export type Facet = keyof typeof facets
+export type Filters = Partial<Record<Facet, string>>
+
+export function filteredResults(rows: SearchResult[], filters: Filters) {
+  const active = Object.entries(filters) as [Facet, string][]
+  return rows.filter((row) =>
+    active.every(([name, value]) => row[name] === value),
+  )
+}
+
+export function facetOptions(rows: SearchResult[], facet: Facet) {
+  const counts = new Map<string, number>()
+  for (const row of rows) {
+    const value = row[facet]
+    if (value) counts.set(value, (counts.get(value) ?? 0) + 1)
+  }
+  return [...counts].sort(([a], [b]) => a.localeCompare(b))
+}

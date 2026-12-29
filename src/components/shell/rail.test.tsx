@@ -151,6 +151,7 @@ test('the rail keeps the order destinations were dragged into', () => {
     orderModes(order).map((entry) => entry.mode)
   expect(modes([])).toEqual([
     'chat',
+    'search',
     'index',
     'notes',
     'pages',
@@ -164,6 +165,7 @@ test('the rail keeps the order destinations were dragged into', () => {
     'code',
     'chat',
     'spaces',
+    'search',
     'index',
     'notes',
     'pages',
@@ -180,6 +182,7 @@ test('the rail keeps the order destinations were dragged into', () => {
   ).toEqual([
     'code',
     'chat',
+    'search',
     'index',
     'notes',
     'pages',
