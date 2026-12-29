@@ -544,6 +544,9 @@ const reportCases = {
   refreshFinding: 'preserves a finding during token refresh',
   refreshSelection: 'owns selections and reports made during token refresh',
   refreshOther: 'drops waiting reports when token refresh changes account',
+  refreshRotate: 'keeps a finding and watch through credential rotation',
+  refreshReturn: 'pins a finding after returning with a new credential',
+  refreshSignOut: 'retires the finding after signing out and back in',
   refreshPage: 'keeps findings but ends consent on return from history',
   refreshHeld: 'blocks standalone investigation when the user stays after an account change',
   replayPin: 'a lost pin acknowledgement cannot recreate a placement after undo',
@@ -588,6 +591,8 @@ async function exerciseReport(scenario: string) {
     resume = resolve
   })
   const keys: Array<string | null> = []
+  let signedOut = false
+  const tokens: Array<string | null> = []
   let changeAccount = false
   let delayResponse = false
   let retry = false
@@ -602,6 +607,7 @@ async function exerciseReport(scenario: string) {
   const snapshots: Array<{ label: string; excerpt: string }> = []
   const storeReport = async (_p: unknown, req: Request) => {
     const body = (await req.json()) as Record<string, unknown>
+    tokens.push(req.headers.get('X-CSRF-Token'))
     posts.push(body)
     keys.push(req.headers.get('Idempotency-Key'))
     if (scenario === 'refreshConcurrent' && posts.length <= 2)
@@ -613,7 +619,8 @@ async function exerciseReport(scenario: string) {
     }
     if (changeAccount) {
       changeAccount = false
-      person++
+      if (scenario === 'delivery') signedOut = true
+      else person++
       return new Response(null, { status: 403 })
     }
     const proactiveRunId =
@@ -626,6 +633,7 @@ async function exerciseReport(scenario: string) {
   const restore = installFakeTheorem({
     'GET /api/chat/v1/bootstrap': async () => {
       await gate
+      if (signedOut) return new Response(null, { status: 401 })
       if (scenario.startsWith('refresh') && refreshCount++ > 0) {
         await refreshGate
         if (
@@ -639,8 +647,8 @@ async function exerciseReport(scenario: string) {
       return {
         tenantId: 't1',
         principalId: String(person),
-        ...(scenario === 'delivery' ? { personKey: 'sha256:' + 'a'.repeat(64) } : {}),
-        csrfToken: 'csrf_test_token',
+        ...(['refreshRotate', 'refreshReturn'].includes(scenario) ? { personKey: 'sha256:' + 'a'.repeat(64) } : {}),
+        csrfToken: 'csrf-' + person,
       }
     },
     'GET /api/xanadu/v1/threads/:threadId/hypotheses': () => ({
@@ -650,6 +658,7 @@ async function exerciseReport(scenario: string) {
     'POST /api/xanadu/v1/threads/:threadId/observations': storeReport,
     'POST /api/xanadu/v1/threads/:threadId/experiments': storeReport,
     'POST /api/xanadu/v1/placements': async (_p, req) => {
+      tokens.push(req.headers.get('X-CSRF-Token'))
       snapshots.push((await req.json()).selectionSnapshot)
       if (scenario === 'replayPin') {
         keys.push(req.headers.get('Idempotency-Key'))
@@ -779,20 +788,41 @@ async function exerciseReport(scenario: string) {
         const pending = denied()
         await waitFor(() => posts.length === 1)
         if (!delayResponse) await pending
-        if (scenario === 'refreshPage') {
+        if (['refreshPage', 'refreshRotate', 'refreshReturn', 'refreshSignOut'].includes(scenario)) {
           await click(buttonNamed(container, 'Preserve finding')!)
           await waitFor(() => buttonNamed(container, 'Pin to activity'))
           resume()
+          if (scenario === 'refreshSignOut') {
+            await act(async () => {
+              signedOut = true
+              await expect(client.bootstrap(true)).rejects.toThrow()
+              signedOut = false
+              await client.bootstrap(true)
+            })
+            expect(container.textContent).toContain('Report the finding again')
+            expect(buttonNamed(container, 'Pin to activity')).toBeUndefined()
+            expect(buttonNamed(container, 'Preserve finding')).toBeUndefined()
+            await report('context_only')
+            expect(container.textContent).not.toContain('Report the finding again')
+            expect(buttonNamed(container, 'Preserve finding')).toBeDefined()
+            return
+          }
+          if (scenario !== 'refreshPage') person++
           await act(async () => {
-            window.dispatchEvent(new Event('pagehide'))
-            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
-            await client.bootstrap()
+            if (scenario === 'refreshRotate') await client.bootstrap(true)
+            else {
+              window.dispatchEvent(new Event('pagehide'))
+              window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+              await client.bootstrap()
+            }
           })
-          expect(buttonNamed(container, 'Auto-discuss changes')).toBeDefined()
+          expect(buttonNamed(container, scenario === 'refreshRotate'
+            ? 'Auto-discuss: on' : 'Auto-discuss changes')).toBeDefined()
           await click(buttonNamed(container, 'Pin to activity')!)
           await waitFor(() => snapshots.length === 1)
           await click(buttonNamed(container, 'Preserve finding')!)
           await waitFor(() => posts.length === 3)
+          expect(tokens.slice(-2)).toEqual(['csrf-' + person, 'csrf-' + person])
           expect(posts.at(-1)?.kind).toBe('finding_preserved')
           return
         }
@@ -835,7 +865,7 @@ async function exerciseReport(scenario: string) {
           unavailable = false
           person++
           await act(async () => { await expect(client.bootstrap(true)).rejects.toThrow('Reload this page') })
-          await click(buttonNamed(container, 'Pin to activity')!)
+          expect(buttonNamed(container, 'Pin to activity')).toBeUndefined()
           expect(snapshots).toHaveLength(0)
           return
         }
@@ -1015,8 +1045,8 @@ async function exerciseReport(scenario: string) {
         expect(await denied()).toEqual({ accepted: false })
       })
       const before = posts.length
-      await click(buttonNamed(container, 'Preserve finding')!)
-      await click(buttonNamed(container, 'Pin to activity')!)
+      expect(buttonNamed(container, 'Preserve finding')).toBeUndefined()
+      expect(buttonNamed(container, 'Pin to activity')).toBeUndefined()
       await letRun()
       expect(posts).toHaveLength(before)
       expect(snapshots).toHaveLength(0)
@@ -1117,6 +1147,12 @@ async function exerciseReport(scenario: string) {
     expect(posts.at(-1)?.ownerProactiveWatch).toBe(true)
     expect(buttonNamed(container, 'Auto-discuss changes')).toBeDefined()
 
+    const signBackIn = async () => {
+      signedOut = false
+      const { bootstrap } = await import('@/lib/theorem/client')
+      await act(async () => { await bootstrap(true) })
+    }
+    await signBackIn()
     const refuseOnce = async (action: () => Promise<void>) => {
       const count = posts.length
       changeAccount = true
@@ -1124,6 +1160,7 @@ async function exerciseReport(scenario: string) {
       await waitFor(() => !changeAccount)
       await letRun()
       expect(posts).toHaveLength(count + 1)
+      await signBackIn()
     }
     await refuseOnce(async () => {
       expect(await denied()).toEqual({ accepted: false })

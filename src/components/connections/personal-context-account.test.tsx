@@ -2,7 +2,7 @@
 // person may be shown to, or written for, the next.
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { act } from 'react'
-import { startSessionPage } from '@/lib/theorem/client'
+import { bootstrap as sharedBootstrap, startSessionPage } from '@/lib/theorem/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   buttonNamed,
@@ -452,6 +452,8 @@ test('every read refuses an answer made for another account', async () => {
         answer.status === 'rejected' && answer.reason instanceof AccountChanged,
     ),
   ).toEqual([true, true, true, true, true, true])
+  // Let the last check triggered by readFor finish on this simulated page.
+  expect((await sharedBootstrap()).principalId).toBe('bob')
 })
 
 test('a read answered for the next person is neither shown nor cached for the first', async () => {

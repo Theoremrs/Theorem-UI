@@ -200,6 +200,8 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
       .then((session) => {
         if (leaving) throw accountChanged()
         const verified = sessionOwner(session)
+        // Even a superseded first response can be used by its caller.
+        pageOwner ??= verified ?? undefined
         if (verified && pageOwner && !samePerson(pageOwner, verified)) {
           // A superseded response cannot decide which page to load.
           if (generation === bootstrapGeneration) {
@@ -232,7 +234,7 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
 
 // A token refresh replaces the session proof without ending ownership of App
 // reports. A sign-out ends that continuity even if the same person returns.
-let reportOwner: Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'> | null = null
+let reportOwner: SessionOwner | null = null
 // A session proof expires on leave or sign-out. The last verified person
 // stays with this document until navigation actually replaces it.
 let pageOwner: SessionOwner | undefined
@@ -263,16 +265,13 @@ function accountChanged() {
 }
 
 // A page restored from history must verify its session again, but a finding
-// can still be used if the same principal returns.
+// can still be used if the same person returns.
 sessionOwnerListeners.add((owner, _unverified?: boolean, issue?: unknown) => {
   if (!owner && (issue === 'pagehide' || unverifiedGeneration === bootstrapGeneration)) return
-  if (!owner) {
-    reportOwner = null
-    return
-  }
-  if (reportOwner?.principalId !== owner.principalId ||
-      reportOwner.tenantId !== owner.tenantId)
-    reportOwner = { tenantId: owner.tenantId, principalId: owner.principalId }
+  // Keep the guard identity while updating the credential it describes.
+  if (owner && reportOwner && samePerson(reportOwner, owner))
+    Object.assign(reportOwner, owner)
+  else reportOwner = owner && { ...owner }
 })
 
 export type MutationHeaders = {
@@ -315,9 +314,8 @@ async function verifiedReportSession(guard: MutationGuard, refresh: boolean, bud
       continue
     }
     if (!session || !isCurrentBootstrap(session)) throw new ReportVerificationError()
-    if (!session.tenantId || !session.principalId ||
-        session.tenantId !== guard.owner.tenantId ||
-        session.principalId !== guard.owner.principalId)
+    const verified = sessionOwner(session)
+    if (!verified || !samePerson(guard.owner, verified))
       throw new SessionOwnerChangedError()
     return session
   }

@@ -52,7 +52,7 @@ import type {
   SandboxMethods,
   SandboxObservation,
 } from '@/lib/blocks/sandbox/protocol'
-import { describeError, mutate, theorem } from '@/lib/theorem/client'
+import { describeError, mutate, subscribeSessionOwner, theorem } from '@/lib/theorem/client'
 import {
   listThreadExperiments,
   listThreadHypotheses,
@@ -1613,17 +1613,25 @@ export function DocumentAppView({
   )
   // What was pointed at, while it is still this revision that is on screen.
   const pointed = snapshot && selectionForSource(snapshot, selection)
+  const findingOwner = pointed ? selectionOwner : latestObservation?.guard
+  const sourceOwner = findingOwner ?? preservedReceipt?.guard
+  const expired = useSyncExternalStore(
+    subscribeSessionOwner,
+    () => Boolean(sourceOwner && !sourceOwner.isCurrent()),
+    () => false,
+  )
   const canPreserveFinding = Boolean(
     activeThreadId &&
       snapshot &&
       !snapshot.pendingState &&
-      (pointed ? selectionOwner : latestObservation),
+      findingOwner?.isCurrent(),
   )
   const canStartInvestigation = Boolean(
     !elsewhere &&
       snapshot &&
       !snapshot.pendingState &&
       (!pointed || selectionOwner) &&
+      (!findingOwner || findingOwner.isCurrent()) &&
       (!activeThreadId || !hasInstrumentLink || pointed),
   )
   const handleStartInvestigation = useCallback(() => {
@@ -1979,7 +1987,8 @@ export function DocumentAppView({
           </Button>
         </div>
       )}
-      {preservedReceipt && (
+      {expired && <BlockMessage>Report the finding again after signing in.</BlockMessage>}
+      {preservedReceipt?.guard.isCurrent() && (
         <div
           role="status"
           data-slot="finding-preserved-receipt"

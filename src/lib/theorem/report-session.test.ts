@@ -182,7 +182,7 @@ test('a stream of newer session checks eventually asks for an explicit retry', a
 
 test.each([
   ['same', 0, true],
-  ['rotate', 0, false],
+  ['rotate', 0, true],
   ['other', 1, false],
   ['no key', 0, true],
   ['other malformed', 1, false],
@@ -192,6 +192,7 @@ test.each([
   ['failure', 0, true],
   ['failure then other', 1, false],
   ['401', 0, false],
+  ['401 then rotate', 0, false],
   ['401 then other', 1, false],
   ['restore', 0, true],
   ['restore other', 1, false],
@@ -227,7 +228,7 @@ test.each([
     if (scenario.endsWith('no key')) next = { ...session, principalId: next.principalId }
     if (scenario === 'different key') next = { ...original, personKey: 'sha256:' + 'b'.repeat(64) }
     if (scenario === 'tenant') next = { ...original, tenantId: 'other' }
-    if (scenario === 'rotate') next = { ...original, principalId: 'rotated' }
+    if (scenario.endsWith('rotate')) next = { ...original, principalId: 'rotated', csrfToken: 'fresh' }
     if (scenario.startsWith('restore')) {
       window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
       await waitFor(() => events.length > 1)
@@ -236,7 +237,11 @@ test.each([
     expect(events).toEqual(expected ? ['verified', 'reload'] : ['verified', 'verified'])
     expect(guard.isCurrent()).toBe(current)
     let sent = 0
-    await mutateReport(async () => ++sent, guard).catch(() => undefined)
+    const token = await mutateReport(async (headers) => {
+      sent++
+      return headers['X-CSRF-Token']
+    }, guard).catch(() => undefined)
+    expect(token).toBe(current ? next.csrfToken : undefined)
     expect(sent).toBe(current ? 1 : 0)
     if (expected) {
       const before = requests
@@ -261,3 +266,53 @@ test.each([
     restore()
   }
 })
+
+test.each([false, true])(
+  'overlapping first checks cannot retry a write as another person (older first %s)',
+  async (olderFirst) => {
+    let reloads = 0
+    startSessionPage(() => { reloads++ })
+    let calls = 0
+    const release: Array<() => void> = []
+    const attempts: string[] = []
+    const published: string[] = []
+    const unsubscribe = subscribeSessionOwner((owner) => {
+      if (owner) published.push(owner.principalId)
+    })
+    const restore = installFakeTheorem({
+      'GET /api/chat/v1/bootstrap': async () => {
+        const index = calls++
+        if (index < 2) await new Promise<void>((resolve) => { release[index] = resolve })
+        return index === 0 ? session : { ...session, principalId: 'other', csrfToken: 'second' }
+      },
+    })
+    try {
+      const write = mutate(async (headers) => {
+        attempts.push(headers['X-CSRF-Token'])
+        if (attempts.length === 1) throw new TheoremError({ statusCode: 403, body: {} })
+      }).catch((error: unknown) => error)
+      await waitFor(() => release[0])
+      const newer = bootstrap(true).catch(() => undefined)
+      await waitFor(() => release[1])
+      if (olderFirst) {
+        release[0]!()
+        expect(await write).toEqual(new Error('Another account is signed in. Reload this page to continue.'))
+        release[1]!()
+        expect(await newer).toBeUndefined()
+      } else {
+        release[1]!()
+        expect((await newer)?.principalId).toBe('other')
+        release[0]!()
+        expect(await write).toBeInstanceOf(Error)
+      }
+      expect(attempts).toEqual(olderFirst ? ['first'] : [])
+      expect(published).toEqual(olderFirst ? [] : ['other'])
+      expect(cachedCsrfToken()).toBe(olderFirst ? undefined : 'second')
+      expect(reloads).toBe(olderFirst ? 1 : 0)
+    } finally {
+      release.forEach((finish) => finish())
+      unsubscribe()
+      restore()
+    }
+  },
+)
