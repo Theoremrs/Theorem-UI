@@ -339,7 +339,7 @@ export function ProgramRunCard({
             size="xs"
             className="self-start"
             {...retryButtonProps(
-              () => retry.mutate(result.data!.run_id),
+              () => retry.mutate(result.data.run_id),
               retry.isPending,
             )}
           >
