@@ -294,6 +294,7 @@ interface SharedEnvironmentEntry<TClient extends HostClient> {
   environment: Environment<TClient>
   leases: number
   retired: boolean
+  stopHost?: () => void
 }
 
 export interface SharedEnvironmentPool<
@@ -332,8 +333,9 @@ export function createSharedEnvironmentPool<
     entry.retired = true
     if (entries.get(entry.key) === entry) {
       entries.delete(entry.key)
-      workspaceHosts.set(entry.scope.workspaceId, undefined)
+      workspaceHosts.set(entry.key, undefined)
     }
+    entry.stopHost?.()
     entry.environment.dispose()
   }
 
@@ -368,10 +370,10 @@ export function createSharedEnvironmentPool<
       retired: false,
     }
     entries.set(key, entry)
-    workspaceHosts.set(options.workspaceId, environment.host)
-    environment.subscribe((event) => {
-      if (event.type === 'host')
-        workspaceHosts.set(options.workspaceId, event.state)
+    workspaceHosts.set(key, environment.host)
+    entry.stopHost = environment.subscribe((event) => {
+      if (event.type === 'host' && entries.get(key) === entry)
+        workspaceHosts.set(key, event.state)
     })
     return entry
   }

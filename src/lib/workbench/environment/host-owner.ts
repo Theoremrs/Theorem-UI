@@ -107,21 +107,21 @@ const pageHosts = new Map<string, HostState['state']>()
 const pageHostListeners = new Set<() => void>()
 
 /**
- * Where each workspace this page holds stands with its owner, by workspace. A request the owner does
+ * Where each workspace this page holds stands with its account, workspace and authority epoch. A request the owner does
  * not make itself, such as the activity view's terminal listing, asks here first. Kept apart from the
  * environment so the chat page can read it without loading one.
  */
 export const workspaceHosts = {
-  stateOf: (workspaceId: string) => pageHosts.get(workspaceId),
+  stateOf: (scopeKey: string) => pageHosts.get(scopeKey),
   subscribe(listener: () => void) {
     pageHostListeners.add(listener)
     return () => void pageHostListeners.delete(listener)
   },
   /** `undefined` once nothing on the page holds the workspace. */
-  set(workspaceId: string, state: HostState['state'] | undefined) {
-    if (pageHosts.get(workspaceId) === state) return
-    if (state) pageHosts.set(workspaceId, state)
-    else pageHosts.delete(workspaceId)
+  set(scopeKey: string, state: HostState['state'] | undefined) {
+    if (pageHosts.get(scopeKey) === state) return
+    if (state) pageHosts.set(scopeKey, state)
+    else pageHosts.delete(scopeKey)
     for (const listener of [...pageHostListeners]) listener()
   },
 }

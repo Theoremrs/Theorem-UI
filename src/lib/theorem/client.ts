@@ -137,6 +137,10 @@ export function subscribeSessionOwner(listener: (owner: SessionOwner | null) => 
   return () => { sessionOwnerListeners.delete(listener) }
 }
 
+export function currentSessionBootstrap(): Theorem.Bootstrap | undefined {
+  return authoritativeBootstrap
+}
+
 export function isCurrentBootstrap(session: Theorem.Bootstrap): boolean {
   return session === authoritativeBootstrap
 }

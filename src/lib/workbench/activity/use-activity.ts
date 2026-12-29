@@ -2,11 +2,16 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { workspaceIdOf } from '@/components/ide/follow'
-import { bootstrap } from '@/lib/theorem/client'
+import { bootstrap, currentSessionBootstrap, subscribeSessionOwner } from '@/lib/theorem/client'
 import { theoremJson } from '@/lib/theorem/passthrough'
 import { useOrganization } from '@/lib/theorem/organization'
 import { workspaceHosts } from '../environment/host-owner'
-import { readEnvironmentReadiness } from '../environment/readiness'
+import {
+  readEnvironmentReadiness,
+  resolveAccountScope,
+  resolveAuthorityEpoch,
+  workspaceScopeKey,
+} from '../environment/readiness'
 import { useActivityView } from './arrangement'
 import { buildInventory } from './inventory'
 import type {
@@ -70,7 +75,7 @@ export function useActivity(projectId: string) {
   )
   const source = activitySource(projectId)
   const listInterval = open ? LIST_INTERVAL_MS : COMPACT_LIST_INTERVAL_MS
-  const sessionBootstrap = useQuery({
+  useQuery({
     queryKey: ['theorem', 'bootstrap'],
     queryFn: () => bootstrap(),
     staleTime: Infinity,
@@ -78,30 +83,35 @@ export function useActivity(projectId: string) {
     enabled: !source && Boolean(projectId),
   })
   const workspaceId = workspaceIdOf(projectId)
+  const session = useSyncExternalStore(subscribeSessionOwner, currentSessionBootstrap, () => undefined)
+  const hostKey = session && workspaceScopeKey({
+    account: resolveAccountScope(session),
+    workspaceId,
+    authorityEpoch: resolveAuthorityEpoch(session),
+  })
   const host = useSyncExternalStore(
     workspaceHosts.subscribe,
-    () => workspaceHosts.stateOf(workspaceId),
+    () => hostKey ? workspaceHosts.stateOf(hostKey) : undefined,
     () => undefined,
   )
   // While something on this page holds the workspace, its owner says when its host may be asked.
   const hostMayBeAsked = host === undefined || host === 'up'
   const canProbeOwnerTerminals = useMemo(() => {
     if (source || !projectId || !hostMayBeAsked) return false
-    if (!sessionBootstrap.isSuccess) return false
-    const readiness = readEnvironmentReadiness(sessionBootstrap.data)
+    if (!session) return false
+    const readiness = readEnvironmentReadiness(session)
     // A server that reports readiness is asked only once its workspace host is ready. One from before
     // that report is asked, and a failure ends it.
     return readiness === undefined || readiness.status === 'ready'
   }, [
     hostMayBeAsked,
     projectId,
-    sessionBootstrap.data,
-    sessionBootstrap.isSuccess,
+    session,
     source,
   ])
   const terminalsKey = useMemo(
-    () => ['workbench', 'terminal-inventory', projectId],
-    [projectId],
+    () => ['workbench', 'terminal-inventory', hostKey ?? null],
+    [hostKey],
   )
   const ownerTerminals = useQuery({
     queryKey: terminalsKey,

@@ -999,7 +999,7 @@ describe('RW02 · the activity view’s terminal listing', () => {
       },
       async leave() {
         act(() => useActivityView.getState().close())
-        chatPage.leave()
+        await chatPage.leave()
         Reflect.deleteProperty(document, 'visibilityState')
         resetWorkspaceRuntimes()
         await clock.stop()

@@ -16,6 +16,7 @@ export async function theoremJson<T>(
     body?: unknown
     headers?: Record<string, string>
     keepalive?: boolean
+    signal?: AbortSignal
   } = {},
 ): Promise<T> {
   const request = {
@@ -34,8 +35,8 @@ export async function theoremJson<T>(
   const url = new URL(path, window.location.origin).toString()
   // The SDK's passthrough forwards method, headers and body and drops keepalive.
   const response = init.keepalive
-    ? await window.fetch(url, { ...request, keepalive: true })
-    : await theorem().fetch(url, request)
+    ? await window.fetch(url, { ...request, keepalive: true, signal: init.signal })
+    : await theorem().fetch(url, request, { abortSignal: init.signal })
   return readTheoremJson<T>(response)
 }
 
