@@ -6,6 +6,7 @@ import { bootstrap, isCurrentBootstrap, theorem } from './client'
 import { readTheoremJson } from './passthrough'
 
 export const operationsPath = '/v1/rustyweb/operations'
+export const searchRunsPath = '/v1/rustyweb/runs'
 const schema = 'rustyweb.operations/3'
 const programSchema = 'rustyweb.program/3'
 
@@ -117,17 +118,72 @@ const runSchema = z.object({
 })
 export type SearchRun = z.infer<typeof runSchema>
 
+const runStatus = z.enum([
+  'running',
+  'cancelling',
+  'completed',
+  'failed',
+  'cancelled',
+])
+const cursorSchema = z.object({
+  run_id: z.string().min(1),
+  attempt: z.number().int().positive(),
+  sequence: z.number().int().nonnegative(),
+})
+type SearchCursor = z.infer<typeof cursorSchema>
+
+const previewHit = z.object({
+  resource_key: z.string().min(1),
+  url: z.string(),
+  title: z.string(),
+  snippet: z.string(),
+})
+export type PreviewHit = z.infer<typeof previewHit>
+
+const batch = cursorSchema.extend({
+  result_revision: z.number().int().nonnegative(),
+  kind: z.literal('batch'),
+  hits: z.array(previewHit).max(20),
+})
+const progressEvent = z.discriminatedUnion('kind', [
+  batch,
+  cursorSchema.extend({
+    result_revision: z.number().int().nonnegative(),
+    kind: z.enum([
+      'accepted',
+      'cancelling',
+      'completed',
+      'failed',
+      'cancelled',
+    ]),
+  }),
+])
+const progressReply = z.object({
+  schema: z.literal('rustyweb.events/1'),
+  cursor: cursorSchema,
+  status: runStatus,
+  events: z.array(progressEvent),
+  snapshot: progressEvent.nullable(),
+})
+
 type Request = ReturnType<typeof searchRequest>
 type Operation =
   | ({ operation: 'preview' } & Request)
   | ({ operation: 'run'; plan: SearchPlan; idempotency_key: string } & Request)
-  | { operation: 'inspect'; run_id: string }
+  | { operation: 'inspect' | 'cancel'; run_id: string }
+  | {
+      operation: 'subscribe'
+      run_id: string
+      after?: SearchCursor
+      wait_ms: number
+    }
 
 async function operations(
   signal: AbortSignal,
   operation?: Operation,
+  path = operationsPath,
 ): Promise<unknown> {
-  const url = new URL(operationsPath, window.location.origin)
+  const url = new URL(path, window.location.origin)
   const session = operation ? await bootstrap() : undefined
   signal.throwIfAborted()
   if (session && !isCurrentBootstrap(session))
@@ -183,13 +239,14 @@ export async function searchRun(
   request: Request,
   plan: SearchPlan,
   signal: AbortSignal,
+  idempotencyKey = crypto.randomUUID(),
 ) {
   const run = runSchema.parse(
     await operations(signal, {
       operation: 'run',
       ...request,
       plan,
-      idempotency_key: crypto.randomUUID(),
+      idempotency_key: idempotencyKey,
     }),
   )
   if (run.plan.digest !== plan.digest)
@@ -219,6 +276,47 @@ export async function inspectSearch(runId: string, signal: AbortSignal) {
     )
   }
   return answer.result
+}
+
+export async function findSearchRun(key: string, signal: AbortSignal) {
+  const path = `${searchRunsPath}?${new URLSearchParams({ idempotency_key: key })}`
+  return z
+    .object({ run_id: z.string().min(1), status: runStatus })
+    .parse(await operations(signal, undefined, path))
+}
+
+export async function readSearchProgress(
+  runId: string,
+  after: SearchCursor | undefined,
+  signal: AbortSignal,
+) {
+  const reply = progressReply.parse(
+    await operations(signal, {
+      operation: 'subscribe',
+      run_id: runId,
+      after,
+      wait_ms: 1000,
+    }),
+  )
+  const events = reply.snapshot ? [reply.snapshot] : reply.events
+  if (
+    reply.cursor.run_id !== runId ||
+    events.some(
+      (event) =>
+        event.run_id !== runId || event.attempt !== reply.cursor.attempt,
+    )
+  ) {
+    throw new SearchUnavailable('progress_mismatch')
+  }
+  return { ...reply, events }
+}
+
+export async function cancelSearch(runId: string, signal: AbortSignal) {
+  const answer = z
+    .object({ run_id: z.string(), status: runStatus })
+    .parse(await operations(signal, { operation: 'cancel', run_id: runId }))
+  if (answer.run_id !== runId) throw new SearchUnavailable('progress_mismatch')
+  return answer.status
 }
 
 /** Refusal codes are diagnostic; the view translates them into ordinary copy. */

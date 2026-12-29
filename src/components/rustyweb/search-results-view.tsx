@@ -218,7 +218,8 @@ export function SearchResults({
 }: {
   rows: SearchResult[]
   result: {
-    run: SearchRun
+    runId: string
+    run?: SearchRun
     intent: { query: string; scope: SearchScope; broad?: boolean }
     resume?: SearchBookmark
   }
@@ -226,7 +227,7 @@ export function SearchResults({
   onBroaden?: () => void
 }) {
   const id = useId()
-  const { run, intent, resume } = result
+  const { runId, run, intent, resume } = result
   const container = useRef<HTMLElement>(null)
   const [view, setView] = useState(resume?.view ?? 'results')
   const [shown, setShown] = useState(resume?.visible ?? pageSize)
@@ -246,8 +247,9 @@ export function SearchResults({
   const visible = filtered.slice(0, shown)
 
   function bookmark(row: SearchResult, details: boolean) {
+    if (!run) return
     rememberSearch({
-      runId: run.run_id,
+      runId,
       scope: intent.scope,
       broad: intent.broad ?? false,
       offset:
@@ -374,30 +376,32 @@ export function SearchResults({
           )}
         </div>
       )}
-      <details className="min-w-0 border-t border-border pt-2 text-sm [overflow-wrap:anywhere]">
-        <summary className="w-fit cursor-pointer rounded-sm py-2 focus-visible:outline-2 focus-visible:outline-ring">
-          Run details
-        </summary>
-        <dl className="grid gap-2 pb-2">
-          <div>
-            <dt className="font-medium">Run ID</dt>
-            <dd className="font-mono text-xs">{run.run_id}</dd>
-          </div>
-          <div>
-            <dt className="font-medium">Ranking profile</dt>
-            <dd>
-              {run.plan.change.profile.id} · revision{' '}
-              {run.plan.change.profile.revision}
-            </dd>
-          </div>
-          {run.plan.physical.providers.length > 0 && (
+      {run && (
+        <details className="min-w-0 border-t border-border pt-2 text-sm [overflow-wrap:anywhere]">
+          <summary className="w-fit cursor-pointer rounded-sm py-2 focus-visible:outline-2 focus-visible:outline-ring">
+            Run details
+          </summary>
+          <dl className="grid gap-2 pb-2">
             <div>
-              <dt className="font-medium">Web providers</dt>
-              <dd>{run.plan.physical.providers.join(', ')}</dd>
+              <dt className="font-medium">Run ID</dt>
+              <dd className="font-mono text-xs">{run.run_id}</dd>
             </div>
-          )}
-        </dl>
-      </details>
+            <div>
+              <dt className="font-medium">Ranking profile</dt>
+              <dd>
+                {run.plan.change.profile.id} · revision{' '}
+                {run.plan.change.profile.revision}
+              </dd>
+            </div>
+            {run.plan.physical.providers.length > 0 && (
+              <div>
+                <dt className="font-medium">Web providers</dt>
+                <dd>{run.plan.physical.providers.join(', ')}</dd>
+              </div>
+            )}
+          </dl>
+        </details>
+      )}
     </section>
   )
 }

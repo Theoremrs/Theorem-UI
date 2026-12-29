@@ -19,7 +19,7 @@ const plan = {
   },
   change: { profile: { id: 'default', revision: 1 } },
 }
-const catalog = (run = true) =>
+const catalog = (run = true, progress = false) =>
   Response.json({
     schema: 'rustyweb.operations/3',
     program_schema: 'rustyweb.program/3',
@@ -27,6 +27,8 @@ const catalog = (run = true) =>
       { operation: 'preview', supported: true },
       { operation: 'run', supported: run },
       { operation: 'inspect', supported: true },
+      { operation: 'subscribe', supported: progress },
+      { operation: 'cancel', supported: progress },
     ],
   })
 const sourceUrl = 'https://example.test/research'
@@ -85,14 +87,17 @@ async function open(
     operation,
   }) => (operation === 'preview' ? Response.json(plan) : runResult()),
   run = true,
+  progress = false,
 ) {
   previousLocation = window.location.href
   window.location.href = 'http://localhost:3000/search'
   resetSessionBootstrap()
   const server = theoremServer(readySession('alice', '1'))
   server.intercept = ({ method, path, text }) => {
+    if (path === '/v1/rustyweb/runs' && progress)
+      return Response.json({ run_id: 'run-01', status: 'running' })
     if (path !== operationsPath) return undefined
-    return method === 'GET' ? catalog(run) : handle(JSON.parse(text))
+    return method === 'GET' ? catalog(run, progress) : handle(JSON.parse(text))
   }
   restore = server.install()
   const { container, root } = await render(<SearchSurface />)
@@ -269,4 +274,78 @@ test('returning from a source restores the same authorized run through Inspect',
   } finally {
     window.history.replaceState(null, '')
   }
+})
+
+test('advertised progress renders a saved hit before the run settles and replaces a cursor gap', async () => {
+  let finish!: (response: Response) => void
+  let releaseGap!: (response: Response) => void
+  const final = new Promise<Response>((resolve) => {
+    finish = resolve
+  })
+  const gap = new Promise<Response>((resolve) => {
+    releaseGap = resolve
+  })
+  const cursors: unknown[] = []
+  const base = { run_id: 'run-01', attempt: 1 }
+  function reply(sequence: number, title: string, snapshot: boolean) {
+    const cursor = { ...base, sequence }
+    const batch = {
+      ...cursor,
+      result_revision: sequence,
+      kind: 'batch',
+      hits: [
+        {
+          resource_key: rows[0]!.resource_key,
+          url: sourceUrl,
+          title,
+          snippet: 'Saved preview',
+        },
+      ],
+    }
+    return Response.json({
+      schema: 'rustyweb.events/1',
+      cursor,
+      status: 'running',
+      events: snapshot ? [] : [batch],
+      snapshot: snapshot ? batch : null,
+    })
+  }
+  const ui = await open(
+    (asked) => {
+      switch (asked.operation) {
+        case 'preview':
+          return Response.json(plan)
+        case 'run':
+          return final
+        case 'subscribe':
+          cursors.push(asked.after)
+          if (cursors.length === 1) return reply(2, 'First preview', false)
+          return cursors.length === 2 ? gap : new Promise<Response>(() => {})
+        default:
+          return Response.json({ error: 'invalid_operation' }, { status: 400 })
+      }
+    },
+    true,
+    true,
+  )
+  await ui.type('a retained preview')
+  await ui.submit()
+  const first = await waitFor(() =>
+    ui.container.querySelector<HTMLAnchorElement>('ol a'),
+  )
+  expect(first.textContent).toBe('First preview')
+  await act(() => first.focus())
+  await act(() => releaseGap(reply(5, 'Replacement preview', true)))
+  await waitFor(() => first.textContent === 'Replacement preview')
+  expect(document.activeElement).toBe(first)
+  expect(cursors[1]).toEqual({ ...base, sequence: 2 })
+  await act(() => finish(runResult()))
+  await waitFor(() => ui.container.querySelectorAll('ol li').length === 3)
+  expect(first.textContent).toBe('A post')
+  expect(document.activeElement).toBe(first)
+  expect(
+    ui.server
+      .sent(operationsPath, 'POST')
+      .filter(({ text }) => JSON.parse(text).operation === 'run'),
+  ).toHaveLength(1)
 })

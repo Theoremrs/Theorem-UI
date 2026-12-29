@@ -65,6 +65,7 @@ import { Route as SettingsObserveIndexRouteImport } from './routes/settings/obse
 import { Route as SettingsObserveReleasesRouteImport } from './routes/settings/observe/releases'
 import { Route as SiteSlugSplatRouteImport } from './routes/site.$slug.$'
 import { Route as V1RustywebOperationsRouteImport } from './routes/v1/rustyweb/operations'
+import { Route as V1RustywebRunsRouteImport } from './routes/v1/rustyweb/runs'
 import { Route as ApiAgentRunsV1SplatRouteImport } from './routes/api/agent-runs/v1/$'
 import { Route as ApiAppsV1SplatRouteImport } from './routes/api/apps/v1/$'
 import { Route as ApiArtifactsV1SplatRouteImport } from './routes/api/artifacts/v1/$'
@@ -395,6 +396,11 @@ const V1RustywebOperationsRoute = V1RustywebOperationsRouteImport.update({
   path: '/v1/rustyweb/operations',
   getParentRoute: () => rootRouteImport,
 } as any)
+const V1RustywebRunsRoute = V1RustywebRunsRouteImport.update({
+  id: '/v1/rustyweb/runs',
+  path: '/v1/rustyweb/runs',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAgentRunsV1SplatRoute = ApiAgentRunsV1SplatRouteImport.update({
   id: '/api/agent-runs/v1/$',
   path: '/api/agent-runs/v1/$',
@@ -716,6 +722,7 @@ export interface FileRoutesByFullPath {
   '/settings/observe/releases': typeof SettingsObserveReleasesRoute
   '/site/$slug/$': typeof SiteSlugSplatRoute
   '/v1/rustyweb/operations': typeof V1RustywebOperationsRoute
+  '/v1/rustyweb/runs': typeof V1RustywebRunsRoute
   '/desktop/blocks/': typeof DesktopBlocksIndexRoute
   '/desktop/workspace/': typeof DesktopWorkspaceIndexRoute
   '/settings/observe/': typeof SettingsObserveIndexRoute
@@ -820,6 +827,7 @@ export interface FileRoutesByTo {
   '/settings/observe/releases': typeof SettingsObserveReleasesRoute
   '/site/$slug/$': typeof SiteSlugSplatRoute
   '/v1/rustyweb/operations': typeof V1RustywebOperationsRoute
+  '/v1/rustyweb/runs': typeof V1RustywebRunsRoute
   '/desktop/blocks': typeof DesktopBlocksIndexRoute
   '/desktop/workspace': typeof DesktopWorkspaceIndexRoute
   '/settings/observe': typeof SettingsObserveIndexRoute
@@ -927,6 +935,7 @@ export interface FileRoutesById {
   '/settings/observe/releases': typeof SettingsObserveReleasesRoute
   '/site/$slug/$': typeof SiteSlugSplatRoute
   '/v1/rustyweb/operations': typeof V1RustywebOperationsRoute
+  '/v1/rustyweb/runs': typeof V1RustywebRunsRoute
   '/desktop/blocks/': typeof DesktopBlocksIndexRoute
   '/desktop/workspace/': typeof DesktopWorkspaceIndexRoute
   '/settings/observe/': typeof SettingsObserveIndexRoute
@@ -1034,6 +1043,7 @@ export interface FileRouteTypes {
     | '/settings/observe/releases'
     | '/site/$slug/$'
     | '/v1/rustyweb/operations'
+    | '/v1/rustyweb/runs'
     | '/desktop/blocks/'
     | '/desktop/workspace/'
     | '/settings/observe/'
@@ -1138,6 +1148,7 @@ export interface FileRouteTypes {
     | '/settings/observe/releases'
     | '/site/$slug/$'
     | '/v1/rustyweb/operations'
+    | '/v1/rustyweb/runs'
     | '/desktop/blocks'
     | '/desktop/workspace'
     | '/settings/observe'
@@ -1244,6 +1255,7 @@ export interface FileRouteTypes {
     | '/settings/observe/releases'
     | '/site/$slug/$'
     | '/v1/rustyweb/operations'
+    | '/v1/rustyweb/runs'
     | '/desktop/blocks/'
     | '/desktop/workspace/'
     | '/settings/observe/'
@@ -1323,6 +1335,7 @@ export interface RootRouteChildren {
   SShareIdEntryIdRoute: typeof SShareIdEntryIdRoute
   SiteSlugSplatRoute: typeof SiteSlugSplatRoute
   V1RustywebOperationsRoute: typeof V1RustywebOperationsRoute
+  V1RustywebRunsRoute: typeof V1RustywebRunsRoute
   DesktopBlocksIndexRoute: typeof DesktopBlocksIndexRoute
   DesktopWorkspaceIndexRoute: typeof DesktopWorkspaceIndexRoute
   ApiAgentRunsV1SplatRoute: typeof ApiAgentRunsV1SplatRoute
@@ -1766,6 +1779,13 @@ declare module '@tanstack/react-router' {
       path: '/v1/rustyweb/operations'
       fullPath: '/v1/rustyweb/operations'
       preLoaderRoute: typeof V1RustywebOperationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/v1/rustyweb/runs': {
+      id: '/v1/rustyweb/runs'
+      path: '/v1/rustyweb/runs'
+      fullPath: '/v1/rustyweb/runs'
+      preLoaderRoute: typeof V1RustywebRunsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/agent-runs/v1/$': {
@@ -2232,6 +2252,7 @@ const rootRouteChildren: RootRouteChildren = {
   SShareIdEntryIdRoute: SShareIdEntryIdRoute,
   SiteSlugSplatRoute: SiteSlugSplatRoute,
   V1RustywebOperationsRoute: V1RustywebOperationsRoute,
+  V1RustywebRunsRoute: V1RustywebRunsRoute,
   DesktopBlocksIndexRoute: DesktopBlocksIndexRoute,
   DesktopWorkspaceIndexRoute: DesktopWorkspaceIndexRoute,
   ApiAgentRunsV1SplatRoute: ApiAgentRunsV1SplatRoute,

@@ -25,6 +25,7 @@ export function issueText(code: string, scope: SearchScope): string {
       return 'Both scopes are unavailable together. Choose one scope and check its sources.'
     case 'authority_changed':
     case 'session_changed':
+    case 'search_credential_expired':
     case 'http_401':
     case 'http_403':
     case 'provider_not_allowed':

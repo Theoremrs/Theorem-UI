@@ -1,4 +1,4 @@
-import type { SearchRun } from '@/lib/theorem/rustyweb'
+import type { PreviewHit, SearchRun } from '@/lib/theorem/rustyweb'
 
 const kinds: Record<string, string> = {
   web_page: 'Web page',
@@ -51,6 +51,25 @@ export function resultsOf(run: SearchRun) {
 }
 
 export type SearchResult = ReturnType<typeof resultsOf>[number]
+
+export function previewResults(hits: PreviewHit[]): SearchResult[] {
+  return hits.map((hit) => {
+    const url = safeSource(hit.url)
+    return {
+      id: hit.resource_key,
+      title: hit.title || url?.hostname || 'Untitled source',
+      href: url?.href,
+      excerpt: hit.snippet,
+      date: undefined,
+      domain: url?.hostname,
+      type: undefined,
+      language: undefined,
+      evidence: 'Unverified',
+      providers: [],
+      snapshot: undefined,
+    }
+  })
+}
 
 export const facets = {
   domain: 'Domain',

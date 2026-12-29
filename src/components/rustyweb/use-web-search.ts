@@ -6,6 +6,7 @@ import {
 } from '@/lib/theorem/client'
 import { resolveAuthorityEpoch } from '@/lib/workbench/environment/readiness'
 import {
+  cancelSearch,
   coversScope,
   inspectSearch,
   SearchUnavailable,
@@ -15,13 +16,22 @@ import {
   searchRequest,
   searchRun,
 } from '@/lib/theorem/rustyweb'
-import type { SearchPlan, SearchRun, SearchScope } from '@/lib/theorem/rustyweb'
+import type {
+  PreviewHit,
+  SearchPlan,
+  SearchRun,
+  SearchScope,
+} from '@/lib/theorem/rustyweb'
 
+import { followSearchProgress } from '@/lib/theorem/rustyweb-progress'
 import { forgetSearch, rememberedSearch } from './search-bookmark'
 import type { SearchBookmark } from './search-bookmark'
 
 type SearchIntent = { query: string; scope: SearchScope; broad?: boolean }
 type SearchState = {
+  progress?: { runId: string; intent: SearchIntent; hits: PreviewHit[] }
+  stopping?: boolean
+  stopFailed?: boolean
   pending: 'preview' | 'run' | 'inspect' | null
   error?: { code: string; intent: SearchIntent }
   preview?: { plan: SearchPlan; intent: SearchIntent }
@@ -30,6 +40,14 @@ type SearchState = {
 
 const initialState: SearchState = { pending: null }
 const noOperations = new Set<string>()
+const accessChanged = new Set([
+  'authority_changed',
+  'source_expired',
+  'http_401',
+  'http_403',
+  'session_changed',
+  'search_credential_expired',
+])
 
 export function useWebSearch() {
   const [catalog, setCatalog] = useState<Set<string>>()
@@ -82,7 +100,11 @@ export function useWebSearch() {
     const pageHide = () => {
       request.current?.abort()
       request.current = undefined
-      setState((current) => ({ ...current, pending: null }))
+      setState((current) => ({
+        ...current,
+        pending: null,
+        progress: undefined,
+      }))
     }
     window.addEventListener('pagehide', pageHide)
     return () => {
@@ -160,12 +182,16 @@ export function useWebSearch() {
       request.current?.abort()
       if (!previewOnly) forgetSearch()
       const work = new AbortController()
+      const subscriber = new AbortController()
       request.current = work
       const { query, scope, broad } = intent
       const asked = searchRequest(query, scope, broad)
       setState((current) => ({
         ...current,
         pending: 'preview',
+        progress: undefined,
+        stopping: false,
+        stopFailed: false,
         preview: undefined,
         error: undefined,
       }))
@@ -182,7 +208,40 @@ export function useWebSearch() {
         }
         if (previewOnly) return
         setState((current) => ({ ...current, pending: 'run' }))
-        const run = await searchRun(asked, plan, work.signal)
+        const key = crypto.randomUUID()
+        const result = searchRun(asked, plan, work.signal, key)
+        if (catalog.has('subscribe')) {
+          const signal = AbortSignal.any([work.signal, subscriber.signal])
+          void followSearchProgress(
+            key,
+            signal,
+            (runId) =>
+              setState((current) => ({
+                ...current,
+                progress: { runId, intent, hits: [] },
+              })),
+            (runId, hits) =>
+              setState((current) =>
+                current.stopping
+                  ? current
+                  : {
+                      ...current,
+                      progress: { runId, intent, hits },
+                    },
+              ),
+          ).catch((error: unknown) => {
+            if (signal.aborted) return
+            const code = searchIssue(error)
+            if (accessChanged.has(code)) {
+              work.abort()
+              request.current = undefined
+              setState({ pending: null, error: { code, intent } })
+            } else {
+              setState((current) => ({ ...current, progress: undefined }))
+            }
+          })
+        }
+        const run = await result
         work.signal.throwIfAborted()
         setState((current) => ({ ...current, result: { run, intent } }))
         setHistory((recent) =>
@@ -193,32 +252,59 @@ export function useWebSearch() {
         const code = searchIssue(error)
         setState((current) => ({
           ...current,
-          result: [
-            'authority_changed',
-            'source_expired',
-            'http_401',
-            'http_403',
-            'session_changed',
-          ].includes(code)
-            ? undefined
-            : current.result,
+          result: accessChanged.has(code) ? undefined : current.result,
           error: { code, intent },
         }))
       } finally {
+        subscriber.abort()
         if (request.current === work) {
           request.current = undefined
-          setState((current) => ({ ...current, pending: null }))
+          setState((current) => ({
+            ...current,
+            pending: null,
+            progress: undefined,
+            stopping: false,
+            stopFailed: false,
+          }))
         }
       }
     },
     [catalog],
   )
 
+  async function stop() {
+    const work = request.current
+    const progress = state.progress
+    if (!work || !progress || state.stopping || !catalog?.has('cancel')) return
+    setState((current) => ({ ...current, stopping: true, stopFailed: false }))
+    try {
+      const status = await cancelSearch(progress.runId, work.signal)
+      if (work.signal.aborted || request.current !== work) return
+      if (status === 'cancelled' || status === 'cancelling') {
+        setState((current) => ({
+          ...current,
+          progress: { ...progress, hits: [] },
+        }))
+      }
+    } catch (error) {
+      if (work.signal.aborted || request.current !== work) return
+      const code = searchIssue(error)
+      if (accessChanged.has(code)) {
+        work.abort()
+        request.current = undefined
+        setState({ pending: null, error: { code, intent: progress.intent } })
+        return
+      }
+      setState((current) => ({ ...current, stopping: false, stopFailed: true }))
+    }
+  }
+
   return {
     ...state,
     history,
     ownerVersion,
     execute,
+    stop,
     catalog: catalog ?? noOperations,
     catalogReady: catalog !== undefined,
     catalogError,

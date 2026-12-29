@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { scopeNames, issueText, resultStatus } from './search-text'
 import { SearchResults } from './search-results-view'
-import { resultsOf } from './search-results'
+import { previewResults, resultsOf } from './search-results'
 import { useWebSearch } from './use-web-search'
 import type { SearchScope } from '@/lib/theorem/rustyweb'
 
@@ -36,10 +36,19 @@ function SearchWorkspace({
     search.preview.intent.scope === scope
       ? search.preview.plan
       : undefined
+  const preview = search.progress?.hits.length ? search.progress : undefined
   const rows = useMemo(
-    () => (search.result ? resultsOf(search.result.run) : []),
-    [search.result],
+    () =>
+      preview
+        ? previewResults(preview.hits)
+        : search.result
+          ? resultsOf(search.result.run)
+          : [],
+    [preview, search.result],
   )
+  const visibleRun =
+    preview ??
+    (search.result && { ...search.result, runId: search.result.run.run_id })
   const suggestions = search.history.filter(
     (previous) =>
       previous !== query &&
@@ -191,16 +200,37 @@ function SearchWorkspace({
                       ? issueText(search.error.code, search.error.intent.scope)
                       : null}
         </div>
-        {search.result && (
-          <SearchResults
-            key={search.result.run.run_id}
-            rows={rows}
-            result={search.result}
-            status={resultStatus(
-              search.result.run.observation.reason,
-              search.result.intent.scope,
-              rows.length,
+        {search.progress && search.catalog.has('cancel') && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={search.stopping}
+              onClick={() => void search.stop()}
+            >
+              {search.stopping ? 'Stopping…' : 'Stop search'}
+            </Button>
+            {search.stopFailed && (
+              <p role="status" className="text-sm">
+                Could not stop the search. Try again.
+              </p>
             )}
+          </div>
+        )}
+        {visibleRun && (
+          <SearchResults
+            key={visibleRun.runId}
+            rows={rows}
+            result={visibleRun}
+            status={
+              preview
+                ? 'Preview from saved sources. Search is still running.'
+                : resultStatus(
+                    search.result!.run.observation.reason,
+                    search.result!.intent.scope,
+                    rows.length,
+                  )
+            }
             onBroaden={
               canSearch &&
               !pending &&
