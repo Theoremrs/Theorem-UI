@@ -61,10 +61,14 @@ export function useWebSearch() {
   // principal, with no task. A future task-scoped opener must carry that grant.
   const owner = useRef<string | undefined>(undefined)
 
-  useEffect(() => {
-    const cancel = new AbortController()
+  const retryCatalog = useCallback(() => {
     setCatalog(undefined)
     setCatalogError(undefined)
+    reconnect((version) => version + 1)
+  }, [])
+
+  useEffect(() => {
+    const cancel = new AbortController()
     void searchCapabilities(cancel.signal).then(
       (available) => {
         if (!cancel.signal.aborted) setCatalog(available)
@@ -93,7 +97,7 @@ export function useWebSearch() {
         setState(initialState)
         setHistory([])
         setOwnerVersion((version) => version + 1)
-        reconnect((version) => version + 1)
+        retryCatalog()
       }
       owner.current = next ?? undefined
     })
@@ -113,7 +117,7 @@ export function useWebSearch() {
       request.current?.abort()
       request.current = undefined
     }
-  }, [])
+  }, [retryCatalog])
 
   useEffect(() => {
     if (!catalog) return
@@ -299,8 +303,22 @@ export function useWebSearch() {
     }
   }
 
+  function accessLost() {
+    const intent = state.result?.intent ?? {
+      query: '',
+      scope: 'saved' as const,
+    }
+    request.current?.abort()
+    request.current = undefined
+    forgetSearch()
+    setState({ pending: null, error: { code: 'authority_changed', intent } })
+    setHistory([])
+    setOwnerVersion((version) => version + 1)
+  }
+
   return {
     ...state,
+    accessLost,
     history,
     ownerVersion,
     execute,
@@ -308,6 +326,6 @@ export function useWebSearch() {
     catalog: catalog ?? noOperations,
     catalogReady: catalog !== undefined,
     catalogError,
-    retryCatalog: () => reconnect((version) => version + 1),
+    retryCatalog,
   }
 }

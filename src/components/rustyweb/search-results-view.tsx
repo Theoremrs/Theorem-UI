@@ -1,23 +1,45 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { Button } from '@/components/ui/button'
 import type { SearchRun, SearchScope } from '@/lib/theorem/rustyweb'
-import { facetOptions, facets, filteredResults } from './search-results'
+import {
+  facetOptions,
+  facets,
+  filteredResults,
+  replayRows,
+} from './search-results'
 import type { Facet, Filters, SearchResult } from './search-results'
-import { scopeNames } from './search-text'
+import { replayIssue, scopeNames } from './search-text'
 import { rememberSearch } from './search-bookmark'
 import type { SearchBookmark } from './search-bookmark'
+import type { ReactNode } from 'react'
+import { rerankSearch } from '@/lib/theorem/rustyweb-replay'
+import type { ReplayCommand, ReplayResult } from '@/lib/theorem/rustyweb-replay'
+import { useReplayAction } from './use-replay-action'
+import { SearchTeaching } from './search-teaching'
+import { MissingSource, SearchAnswer, SourceReplay } from './search-replay-view'
 
+const SearchCanvas = lazy(() => import('./search-canvas'))
 const pageSize = 10
 const facetNames = Object.keys(facets) as Facet[]
 const linkStyle =
-  'font-medium text-foreground underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring'
+  'block w-full font-medium text-foreground underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring'
 
 function SourceRow({
   row,
   bookmark,
   restore,
+  actions,
 }: {
   row: SearchResult
+  actions?: ReactNode
   bookmark: (details: boolean) => void
   restore?: SearchBookmark
 }) {
@@ -84,15 +106,14 @@ function SourceRow({
             variant="ghost"
             size="sm"
             aria-label={`Copy link to ${row.title}`}
-            onClick={() => {
-              if (!row.href || !navigator.clipboard) {
+            onClick={async () => {
+              if (!row.href) return
+              try {
+                await navigator.clipboard.writeText(row.href)
+                setCopyStatus('Link copied.')
+              } catch {
                 setCopyStatus('Could not copy the link.')
-                return
               }
-              void navigator.clipboard.writeText(row.href).then(
-                () => setCopyStatus('Link copied.'),
-                () => setCopyStatus('Could not copy the link.'),
-              )
             }}
           >
             Copy link
@@ -135,6 +156,7 @@ function SourceRow({
             </div>
           </dl>
         )}
+        {open && actions}
       </div>
     </li>
   )
@@ -214,6 +236,8 @@ export function SearchResults({
   rows,
   result,
   status,
+  catalog,
+  onAccessLost,
   onBroaden,
 }: {
   rows: SearchResult[]
@@ -224,17 +248,31 @@ export function SearchResults({
     resume?: SearchBookmark
   }
   status: string
+  catalog: ReadonlySet<string>
+  onAccessLost: () => void
   onBroaden?: () => void
 }) {
   const id = useId()
   const { runId, run, intent, resume } = result
   const container = useRef<HTMLElement>(null)
-  const [view, setView] = useState(resume?.view ?? 'results')
+  const [view, setView] = useState<SearchBookmark['view']>(
+    resume?.view ?? 'results',
+  )
+  const ranking = useReplayAction<ReplayResult<'rerank'>>(onAccessLost)
+  const ordered = useMemo(
+    () => (ranking.data ? replayRows(ranking.data) : rows),
+    [ranking.data, rows],
+  )
+  const canAnswer = Boolean(run && catalog.has('answer'))
+  const canRank = Boolean(run && catalog.has('rerank'))
+  const answerView = view === 'answer' && canAnswer
+  const canvasView = view === 'canvas' && Boolean(run)
+  const [canvasOpened, openCanvas] = useState(canvasView)
   const [shown, setShown] = useState(resume?.visible ?? pageSize)
   const pool =
     view === 'evidence'
       ? rows.filter((row) => row.snapshot && row.evidence === 'Passage located')
-      : rows
+      : ordered
   const [filters, setFilters] = useState<Filters>(() =>
     Object.fromEntries(
       (resume?.filters ?? []).map(([facet, index]) => [
@@ -247,7 +285,7 @@ export function SearchResults({
   const visible = filtered.slice(0, shown)
 
   function bookmark(row: SearchResult, details: boolean) {
-    if (!run) return
+    if (!run || ranking.data) return
     rememberSearch({
       runId,
       scope: intent.scope,
@@ -267,8 +305,22 @@ export function SearchResults({
     })
   }
 
+  function rerank(command: Extract<ReplayCommand, { operation: 'rerank' }>) {
+    if (!canRank) return
+    setFilters({})
+    setShown(pageSize)
+    void ranking.request((signal) => rerankSearch(runId, command, signal))
+  }
+
+  function resetRanking() {
+    ranking.clear()
+    setFilters({})
+    setShown(pageSize)
+  }
+
   function changeView(next: typeof view) {
     setView(next)
+    if (next === 'canvas') openCanvas(true)
     setFilters({})
     setShown(pageSize)
   }
@@ -281,7 +333,7 @@ export function SearchResults({
     >
       <div className="grid gap-1">
         <h2 id={id} className="text-base font-medium [overflow-wrap:anywhere]">
-          Results for “{intent.query}”
+          Results for {intent.query}
         </h2>
         <p className="text-sm text-muted-foreground">
           {scopeNames[intent.scope]}
@@ -311,74 +363,202 @@ export function SearchResults({
         >
           Evidence
         </Button>
+        {canAnswer && (
+          <Button
+            type="button"
+            size="lg"
+            variant={answerView ? 'secondary' : 'ghost'}
+            aria-pressed={answerView}
+            onClick={() => changeView('answer')}
+          >
+            Answer
+          </Button>
+        )}
+        {run && rows.length > 0 && (
+          <Button
+            type="button"
+            size="lg"
+            variant={canvasView ? 'secondary' : 'ghost'}
+            aria-pressed={canvasView}
+            onClick={() => changeView('canvas')}
+          >
+            Canvas
+          </Button>
+        )}
       </div>
-      <SearchFacets
-        rows={pool}
-        filters={filters}
-        onFilter={(next) => {
-          setFilters(next)
-          setShown(pageSize)
-        }}
-      />
-      <p
-        role="status"
-        aria-atomic="true"
-        className="text-sm leading-relaxed text-muted-foreground"
-      >
-        {status && <>{status} </>}
-        {pool.length > 0 &&
-          `Showing ${visible.length} of ${pool.length} loaded ${view === 'evidence' ? 'evidence sources' : 'results'}.`}
-        {pool.length > 0 &&
-          filtered.length === 0 &&
-          ' No results match these filters.'}
-        {view === 'evidence' &&
-          pool.length === 0 &&
-          'No captured passages were located in this run.'}
-      </p>
-      {visible.length > 0 && (
-        <ol
-          aria-label={
-            view === 'evidence' ? 'Evidence sources' : 'Ranked results'
-          }
-          className="-mt-2 min-w-0"
-        >
-          {visible.map((row) => (
-            <SourceRow
-              key={row.id}
-              row={row}
-              bookmark={(open) => bookmark(row, open)}
-              restore={resume && rows[resume.row] === row ? resume : undefined}
-            />
-          ))}
-        </ol>
-      )}
-      {(shown < filtered.length || onBroaden) && (
-        <div className="flex flex-wrap gap-2">
-          {shown < filtered.length && (
-            <Button
-              type="button"
-              variant="outline"
-              size="lg"
-              onClick={() => setShown(shown + pageSize)}
-            >
-              Show more loaded results
-            </Button>
-          )}
-          {onBroaden && (
-            <Button
-              type="button"
-              variant="outline"
-              size="lg"
-              onClick={onBroaden}
-            >
-              Search more broadly
-            </Button>
-          )}
+      {canAnswer && (
+        <div hidden={!answerView}>
+          <SearchAnswer runId={runId} onAccessLost={onAccessLost} />
         </div>
+      )}
+      {run && canvasOpened && (
+        <div hidden={!canvasView}>
+          <Suspense
+            fallback={
+              <p role="status" className="text-sm">
+                Opening canvas…
+              </p>
+            }
+          >
+            <SearchCanvas
+              rows={rows}
+              query={intent.query}
+              details={(row) => (
+                <ol className="min-w-0">
+                  <SourceRow
+                    key={row.id}
+                    row={row}
+                    bookmark={() => {}}
+                    actions={
+                      <SourceReplay
+                        row={row}
+                        runId={runId}
+                        catalog={catalog}
+                        onAccessLost={onAccessLost}
+                        onPrefer={(domain) =>
+                          rerank({ operation: 'rerank', prefer: [{ domain }] })
+                        }
+                      />
+                    }
+                  />
+                </ol>
+              )}
+            />
+          </Suspense>
+        </div>
+      )}
+      {!answerView && !canvasView && (
+        <>
+          {canRank && view === 'results' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={ranking.pending}
+                onClick={() => rerank({ operation: 'rerank', my_web: 'off' })}
+              >
+                Compare without My Web
+              </Button>
+              {ranking.data && (
+                <Button type="button" variant="ghost" onClick={resetRanking}>
+                  Restore original order
+                </Button>
+              )}
+            </div>
+          )}
+          {(ranking.pending || ranking.error || ranking.data) &&
+            view === 'results' && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {ranking.pending
+                  ? 'Reordering results…'
+                  : ranking.error
+                    ? replayIssue(ranking.error)
+                    : ranking.data?.coverage.comparison === 'incomplete'
+                      ? 'The My Web comparison is incomplete.'
+                      : `Ranking used ${ranking.data!.coverage.retained} recorded candidates.`}
+              </p>
+            )}
+          <SearchFacets
+            rows={pool}
+            filters={filters}
+            onFilter={(next) => {
+              setFilters(next)
+              setShown(pageSize)
+            }}
+          />
+          <p
+            role="status"
+            aria-atomic="true"
+            className="text-sm leading-relaxed text-muted-foreground"
+          >
+            {status && <>{status} </>}
+            {pool.length > 0 &&
+              `Showing ${visible.length} of ${pool.length} loaded ${view === 'evidence' ? 'evidence sources' : 'results'}.`}
+            {pool.length > 0 &&
+              filtered.length === 0 &&
+              ' No results match these filters.'}
+            {view === 'evidence' &&
+              pool.length === 0 &&
+              'No captured passages were located in this run.'}
+          </p>
+          {visible.length > 0 && (
+            <ol
+              aria-label={
+                view === 'evidence' ? 'Evidence sources' : 'Ranked results'
+              }
+              className="-mt-2 min-w-0"
+            >
+              {visible.map((row) => (
+                <SourceRow
+                  key={row.id}
+                  row={row}
+                  bookmark={(open) => bookmark(row, open)}
+                  restore={
+                    resume && rows[resume.row] === row ? resume : undefined
+                  }
+                  actions={
+                    run && (
+                      <SourceReplay
+                        row={row}
+                        runId={runId}
+                        catalog={catalog}
+                        onAccessLost={onAccessLost}
+                        onPrefer={(domain) =>
+                          rerank({ operation: 'rerank', prefer: [{ domain }] })
+                        }
+                      />
+                    )
+                  }
+                />
+              ))}
+            </ol>
+          )}
+          {(shown < filtered.length || onBroaden) && (
+            <div className="flex flex-wrap gap-2">
+              {shown < filtered.length && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  onClick={() => setShown(shown + pageSize)}
+                >
+                  Show more loaded results
+                </Button>
+              )}
+              {onBroaden && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  onClick={onBroaden}
+                >
+                  Search more broadly
+                </Button>
+              )}
+            </div>
+          )}
+          {run && catalog.has('explain') && (
+            <MissingSource runId={runId} onAccessLost={onAccessLost} />
+          )}
+        </>
+      )}
+      {run && catalog.has('teach') && (
+        <SearchTeaching
+          rows={ordered}
+          runId={runId}
+          onAccessLost={onAccessLost}
+          onReset={resetRanking}
+          onApply={(revision) =>
+            rerank({
+              operation: 'rerank',
+              approved_preference: { scope: 'run', revision },
+            })
+          }
+        />
       )}
       {run && (
         <details className="min-w-0 border-t border-border pt-2 text-sm [overflow-wrap:anywhere]">
-          <summary className="w-fit cursor-pointer rounded-sm py-2 focus-visible:outline-2 focus-visible:outline-ring">
+          <summary className="w-full cursor-pointer rounded-sm py-2 focus-visible:outline-2 focus-visible:outline-ring">
             Run details
           </summary>
           <dl className="grid gap-2 pb-2">

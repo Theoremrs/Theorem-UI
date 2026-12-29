@@ -67,3 +67,24 @@ export function resultStatus(
   if (reason === 'no_provider') return issueText(reason, scope)
   return count ? '' : 'No verified matches yet.'
 }
+
+export function replayIssue(code: string) {
+  switch (code) {
+    case 'replay_unavailable':
+    case 'search_run_not_found':
+      return 'The saved basis for this action is no longer available.'
+    case 'invalid_portable_preference':
+    case 'non_portable_preference':
+      return 'This preference cannot be shared as a portable method.'
+    case 'invalid_teaching_selection':
+    case 'teaching_selection_unavailable':
+      return 'Choose different available results for the examples and the tests.'
+    case 'evidence_invalid':
+    case 'evidence_unavailable':
+      return 'The original passage could not be verified.'
+    case 'operation_not_supported':
+      return 'This action is unavailable on the search server.'
+    default:
+      return 'Could not complete this action. Try again.'
+  }
+}

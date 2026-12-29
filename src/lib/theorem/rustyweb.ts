@@ -4,6 +4,8 @@ import { TheoremError } from '@theoremharness/sdk'
 import { z } from 'zod'
 import { bootstrap, isCurrentBootstrap, theorem } from './client'
 import { readTheoremJson } from './passthrough'
+import type { ReplayCommand } from './rustyweb-replay'
+import type { TeachCommand } from './rustyweb-teaching'
 
 export const operationsPath = '/v1/rustyweb/operations'
 export const searchRunsPath = '/v1/rustyweb/runs'
@@ -168,6 +170,8 @@ const progressReply = z.object({
 
 type Request = ReturnType<typeof searchRequest>
 type Operation =
+  | TeachCommand
+  | (ReplayCommand & { run_id: string })
   | ({ operation: 'preview' } & Request)
   | ({ operation: 'run'; plan: SearchPlan; idempotency_key: string } & Request)
   | { operation: 'inspect' | 'cancel'; run_id: string }
@@ -178,7 +182,7 @@ type Operation =
       wait_ms: number
     }
 
-async function operations(
+export async function sendSearchOperation(
   signal: AbortSignal,
   operation?: Operation,
   path = operationsPath,
@@ -213,7 +217,7 @@ export class SearchUnavailable extends Error {
 }
 
 export async function searchCapabilities(signal: AbortSignal) {
-  const available = catalog.safeParse(await operations(signal))
+  const available = catalog.safeParse(await sendSearchOperation(signal))
   if (!available.success) throw new SearchUnavailable('unsupported_schema')
   return new Set(
     available.data.operations
@@ -231,7 +235,7 @@ export function coversScope(plan: SearchPlan, scope: SearchScope) {
 
 export async function searchPreview(request: Request, signal: AbortSignal) {
   return planSchema.parse(
-    await operations(signal, { operation: 'preview', ...request }),
+    await sendSearchOperation(signal, { operation: 'preview', ...request }),
   )
 }
 
@@ -242,7 +246,7 @@ export async function searchRun(
   idempotencyKey = crypto.randomUUID(),
 ) {
   const run = runSchema.parse(
-    await operations(signal, {
+    await sendSearchOperation(signal, {
       operation: 'run',
       ...request,
       plan,
@@ -265,7 +269,12 @@ export async function inspectSearch(runId: string, signal: AbortSignal) {
         .object({ reason: z.string().optional(), error: z.string().optional() })
         .optional(),
     })
-    .parse(await operations(signal, { operation: 'inspect', run_id: runId }))
+    .parse(
+      await sendSearchOperation(signal, {
+        operation: 'inspect',
+        run_id: runId,
+      }),
+    )
   if (
     answer.status !== 'completed' ||
     answer.run_id !== runId ||
@@ -282,7 +291,7 @@ export async function findSearchRun(key: string, signal: AbortSignal) {
   const path = `${searchRunsPath}?${new URLSearchParams({ idempotency_key: key })}`
   return z
     .object({ run_id: z.string().min(1), status: runStatus })
-    .parse(await operations(signal, undefined, path))
+    .parse(await sendSearchOperation(signal, undefined, path))
 }
 
 export async function readSearchProgress(
@@ -291,7 +300,7 @@ export async function readSearchProgress(
   signal: AbortSignal,
 ) {
   const reply = progressReply.parse(
-    await operations(signal, {
+    await sendSearchOperation(signal, {
       operation: 'subscribe',
       run_id: runId,
       after,
@@ -314,7 +323,9 @@ export async function readSearchProgress(
 export async function cancelSearch(runId: string, signal: AbortSignal) {
   const answer = z
     .object({ run_id: z.string(), status: runStatus })
-    .parse(await operations(signal, { operation: 'cancel', run_id: runId }))
+    .parse(
+      await sendSearchOperation(signal, { operation: 'cancel', run_id: runId }),
+    )
   if (answer.run_id !== runId) throw new SearchUnavailable('progress_mismatch')
   return answer.status
 }

@@ -1,3 +1,4 @@
+import type { ReplayResult } from '@/lib/theorem/rustyweb-replay'
 import type { PreviewHit, SearchRun } from '@/lib/theorem/rustyweb'
 
 const kinds: Record<string, string> = {
@@ -28,7 +29,7 @@ export function safeSource(value: string | null | undefined) {
   }
 }
 
-export function resultsOf(run: SearchRun) {
+export function resultsOf(run: Pick<SearchRun, 'rows' | 'hits'>) {
   const hits = new Map(run.hits.map((hit) => [hit.resource_key, hit]))
   return run.rows.map(({ resource_key: id, fields, evidence }) => {
     const hit = hits.get(id)
@@ -81,9 +82,9 @@ export type Facet = keyof typeof facets
 export type Filters = Partial<Record<Facet, string>>
 
 export function filteredResults(rows: SearchResult[], filters: Filters) {
-  const active = Object.entries(filters) as [Facet, string][]
+  const active = Object.entries(filters) as [Facet, string | undefined][]
   return rows.filter((row) =>
-    active.every(([name, value]) => row[name] === value),
+    active.every(([name, value]) => value === undefined || row[name] === value),
   )
 }
 
@@ -94,4 +95,21 @@ export function facetOptions(rows: SearchResult[], facet: Facet) {
     if (value) counts.set(value, (counts.get(value) ?? 0) + 1)
   }
   return [...counts].sort(([a], [b]) => a.localeCompare(b))
+}
+
+export function replayRows(ranking: ReplayResult<'rerank'>) {
+  return resultsOf({
+    hits: ranking.hits,
+    rows: ranking.hits.map((hit) => ({
+      resource_key: hit.resource_key,
+      evidence: hit.evidence_span ? 'settled' : 'open',
+      fields: {
+        title: hit.title,
+        url: hit.url,
+        snippet: hit.snippet,
+        published_at: hit.published_at,
+        citation: { span: hit.evidence_span },
+      },
+    })),
+  })
 }

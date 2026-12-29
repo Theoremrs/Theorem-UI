@@ -54,9 +54,16 @@ function SearchWorkspace({
       previous !== query &&
       previous.toLowerCase().startsWith(query.toLowerCase()),
   )
-  const scopeMatchesResult =
-    search.result?.intent.scope === scope &&
-    search.result.intent.query === query
+  const finished = search.result
+  const broadenIntent =
+    canSearch &&
+    !pending &&
+    finished &&
+    finished.intent.scope === scope &&
+    finished.intent.query === query &&
+    !finished.intent.broad
+      ? { ...finished.intent, broad: true }
+      : undefined
 
   return (
     <section
@@ -70,6 +77,7 @@ function SearchWorkspace({
         </h1>
         <form
           role="search"
+          aria-label="Search sources"
           className="grid min-w-0 gap-3"
           onSubmit={(event) => {
             event.preventDefault()
@@ -222,6 +230,8 @@ function SearchWorkspace({
             key={visibleRun.runId}
             rows={rows}
             result={visibleRun}
+            catalog={search.catalog}
+            onAccessLost={search.accessLost}
             status={
               preview
                 ? 'Preview from saved sources. Search is still running.'
@@ -232,15 +242,8 @@ function SearchWorkspace({
                   )
             }
             onBroaden={
-              canSearch &&
-              !pending &&
-              scopeMatchesResult &&
-              !search.result.intent.broad
-                ? () =>
-                    void search.execute({
-                      ...search.result!.intent,
-                      broad: true,
-                    })
+              broadenIntent
+                ? () => void search.execute(broadenIntent)
                 : undefined
             }
           />

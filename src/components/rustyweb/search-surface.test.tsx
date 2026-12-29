@@ -19,7 +19,7 @@ const plan = {
   },
   change: { profile: { id: 'default', revision: 1 } },
 }
-const catalog = (run = true, progress = false) =>
+const catalog = (run = true, progress = false, replay: string[] = []) =>
   Response.json({
     schema: 'rustyweb.operations/3',
     program_schema: 'rustyweb.program/3',
@@ -29,6 +29,7 @@ const catalog = (run = true, progress = false) =>
       { operation: 'inspect', supported: true },
       { operation: 'subscribe', supported: progress },
       { operation: 'cancel', supported: progress },
+      ...replay.map((operation) => ({ operation, supported: true })),
     ],
   })
 const sourceUrl = 'https://example.test/research'
@@ -88,6 +89,7 @@ async function open(
   }) => (operation === 'preview' ? Response.json(plan) : runResult()),
   run = true,
   progress = false,
+  replay: string[] = [],
 ) {
   previousLocation = window.location.href
   window.location.href = 'http://localhost:3000/search'
@@ -97,7 +99,9 @@ async function open(
     if (path === '/v1/rustyweb/runs' && progress)
       return Response.json({ run_id: 'run-01', status: 'running' })
     if (path !== operationsPath) return undefined
-    return method === 'GET' ? catalog(run, progress) : handle(JSON.parse(text))
+    return method === 'GET'
+      ? catalog(run, progress, replay)
+      : handle(JSON.parse(text))
   }
   restore = server.install()
   const { container, root } = await render(<SearchSurface />)
@@ -106,7 +110,7 @@ async function open(
   const button = (name: string) =>
     [...container.querySelectorAll('button')].find(
       (element) =>
-        element.textContent?.trim() === name ||
+        element.textContent.trim() === name ||
         element.getAttribute('aria-label') === name,
     )!
   const type = (value: string) =>
@@ -172,6 +176,8 @@ test('a saved search keeps server order and resource identities across filters a
   expect([...list.querySelectorAll('h3')].map((h) => h.textContent)).toEqual([
     'An archive record',
   ])
+  await act(() => ui.button('Remove Type filter: Record').click())
+  expect(ui.container.querySelectorAll('ol li')).toHaveLength(3)
   await act(() => ui.button('Evidence').click())
   expect(ui.container.querySelector('ol')?.textContent).toContain(
     'An archive record',
@@ -187,7 +193,7 @@ test('Both refuses a saved-only preview without starting a run', async () => {
   await ui.scope('both')
   await ui.submit()
   await waitFor(() =>
-    ui.container.textContent?.includes('Both scopes are unavailable together.'),
+    ui.container.textContent.includes('Both scopes are unavailable together.'),
   )
   expect(
     ui.server
@@ -200,7 +206,7 @@ test('an older catalog without run leaves Search disabled', async () => {
   const ui = await open(undefined, false)
   await ui.type('transit')
   await waitFor(() =>
-    ui.container.textContent?.includes('Search is unavailable on this server.'),
+    ui.container.textContent.includes('Search is unavailable on this server.'),
   )
   expect(ui.go.disabled).toBe(true)
   expect(ui.server.sent(operationsPath, 'POST')).toHaveLength(0)
@@ -343,6 +349,309 @@ test('advertised progress renders a saved hit before the run settles and replace
   await waitFor(() => ui.container.querySelectorAll('ol li').length === 3)
   expect(first.textContent).toBe('A post')
   expect(document.activeElement).toBe(first)
+  expect(
+    ui.server
+      .sent(operationsPath, 'POST')
+      .filter(({ text }) => JSON.parse(text).operation === 'run'),
+  ).toHaveLength(1)
+})
+
+test('replay and evidence actions use the parent run with no new acquisition', async () => {
+  const archived = rows[2]!
+  const original = {
+    resource_key: archived.resource_key,
+    evidence_id: 'proof-01',
+    snapshot_id: 'capture-01',
+    excerpt: 'Copied only from the verified snapshot.',
+    span: { byte_start: 31, byte_end: 62 },
+  }
+  const ui = await open(
+    (body) => {
+      const fixture = { schema: 'rustyweb.operations/3', run_id: 'run-01' }
+      switch (body.operation) {
+        case 'preview':
+          return Response.json(plan)
+        case 'run':
+          return runResult()
+        case 'verify':
+          expect(body.resource_key).toBe(archived.resource_key)
+          return Response.json({
+            ...fixture,
+            resource_key: archived.resource_key,
+            status: 'verified',
+            original,
+            current_page: null,
+            current_change: 'unknown',
+          })
+        case 'answer':
+          return Response.json({
+            ...fixture,
+            derivation_id: 'answer-only',
+            status: 'models_off',
+            excerpts: [original],
+          })
+        case 'explain':
+          return Response.json({ ...fixture, reason: 'displayed', position: 3 })
+        case 'rerank':
+          expect(body.my_web).toBe('off')
+          return Response.json({
+            ...fixture,
+            derivation_id: 'rank-only',
+            hits: [
+              {
+                resource_key: 'record:["archive","before-cutoff"]',
+                title: 'Previously below cutoff',
+                url: '',
+                snippet: 'A kept result',
+                providers: [],
+              },
+            ],
+            coverage: {
+              retained: 5,
+              qualified: 4,
+              display_limit: 3,
+              truncated: true,
+              comparison: 'incomplete',
+            },
+          })
+        default:
+          return Response.json({ error: 'invalid_operation' }, { status: 400 })
+      }
+    },
+    true,
+    false,
+    ['rerank', 'verify', 'answer', 'explain'],
+  )
+  await ui.type('retained evidence')
+  await ui.submit()
+  await waitFor(() => ui.container.querySelector('ol'))
+  await act(() => ui.button('Source details for An archive record').click())
+  await act(() => ui.button('Why this result?').click())
+  await waitFor(() =>
+    ui.container.textContent.includes('Original result position: 3.'),
+  )
+  await act(() => ui.button('Open original passage').click())
+  await waitFor(() => ui.container.textContent.includes(original.excerpt))
+  await act(() => ui.button('Answer').click())
+  expect(ui.server.sent(operationsPath, 'POST')).toHaveLength(4)
+  await act(() => ui.button('Request answer').click())
+  await waitFor(() =>
+    ui.container.textContent.includes('Models were off for this run.'),
+  )
+  await act(() => ui.button('Results').click())
+  await act(() => ui.button('Compare without My Web').click())
+  await waitFor(() =>
+    ui.container
+      .querySelector('ol')
+      ?.textContent.includes('Previously below cutoff'),
+  )
+  expect(ui.container.textContent).toContain(
+    'The My Web comparison is incomplete.',
+  )
+  await act(() => ui.button('Restore original order').click())
+  expect(ui.container.querySelectorAll('ol li')).toHaveLength(3)
+  const operations = ui.server
+    .sent(operationsPath, 'POST')
+    .map(({ text }) => JSON.parse(text))
+  expect(operations.map(({ operation }) => operation)).toEqual([
+    'preview',
+    'run',
+    'explain',
+    'verify',
+    'answer',
+    'rerank',
+  ])
+  expect(operations.slice(2).map(({ run_id }) => run_id)).toEqual(
+    Array(4).fill('run-01'),
+  )
+})
+
+test('teaching does not approve a rule on preview or retain source identities in export', async () => {
+  const picked = [
+    ...rows,
+    {
+      resource_key: 'record:["archive","test-poor"]',
+      fields: { title: 'A test counterexample', url: '' },
+    },
+  ]
+  const method = {
+    schema: 'rustyweb.portable-preference/1',
+    prefer: { documentKind: 'resolution' },
+  }
+  const ui = await open(
+    (body) => {
+      if (body.operation === 'preview') return Response.json(plan)
+      if (body.operation === 'run')
+        return Response.json({
+          run_id: 'run-01',
+          plan,
+          rows: picked,
+          hits: [],
+          observation: { reason: 'matched' },
+        })
+      expect(body.operation).toBe('teach')
+      expect(body.scope).toBe('run')
+      expect(body.run_id).toBe('run-01')
+      const change = body.change as { action: string }
+      const envelope = {
+        schema: 'rustyweb.operations/3',
+        run_id: 'run-01',
+        scope: 'run',
+      }
+      switch (change.action) {
+        case 'propose':
+          return Response.json({
+            ...envelope,
+            proposal_id: 'proposal',
+            alternatives: [
+              {
+                prefer: method.prefer,
+                examples_match: true,
+                challenge_passed: true,
+                unknown_challenge: 0,
+                preview: { hits: [] },
+              },
+            ],
+          })
+        case 'approve':
+          return Response.json({
+            ...envelope,
+            revision: 1,
+            prefer: method.prefer,
+            previous: null,
+          })
+        case 'export':
+          return Response.json({ ...envelope, method })
+        case 'undo':
+          return Response.json({ ...envelope, active_revision: null })
+        default:
+          return Response.json({ error: 'invalid_operation' }, { status: 400 })
+      }
+    },
+    true,
+    false,
+    ['teach'],
+  )
+  await ui.type('teaching search')
+  await ui.submit()
+  const summary = await waitFor(() =>
+    [...ui.container.querySelectorAll('summary')].find(
+      (element) => element.textContent === 'Teach a ranking preference',
+    ),
+  )
+  await act(() => summary.click())
+  const fields =
+    ui.container.querySelectorAll<HTMLSelectElement>('select[multiple]')
+  expect(fields).toHaveLength(4)
+  for (const [index, field] of [...fields].entries()) {
+    await act(() => {
+      field.options.item(index)!.selected = true
+      field.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+  }
+  expect(ui.server.sent(operationsPath, 'POST')).toHaveLength(2)
+  await act(() => ui.button('Preview preference').click())
+  await waitFor(() => ui.container.textContent.includes('Passes the test.'))
+  expect(ui.server.sent(operationsPath, 'POST')).toHaveLength(3)
+  await act(() => ui.button('Approve preference').click())
+  await waitFor(() =>
+    ui.container.textContent.includes('Approved preference, revision 1.'),
+  )
+  await act(() => ui.button('Export portable preference').click())
+  const output = await waitFor(() =>
+    ui.container.querySelector<HTMLTextAreaElement>('textarea[readonly]'),
+  )
+  expect(JSON.parse(output.value)).toEqual(method)
+  await act(() => ui.button('Undo').click())
+  await waitFor(() => !ui.container.textContent.includes('Approved preference'))
+  expect(
+    ui.server
+      .sent(operationsPath, 'POST')
+      .slice(2)
+      .map(({ text }) => JSON.parse(text).change.action),
+  ).toEqual(['propose', 'approve', 'export', 'undo'])
+})
+
+test('Canvas projects URL-less records from the selected run with no acquisition', async () => {
+  const ui = await open()
+  await ui.type('a search to map')
+  await ui.submit()
+  await waitFor(() => ui.container.querySelector('ol'))
+  await act(() => ui.button('Canvas').click())
+  const picker = await waitFor(() =>
+    [...ui.container.querySelectorAll('select')].find((field) =>
+      [...field.options].some(
+        (option) => option.value === rows[2]!.resource_key,
+      ),
+    ),
+  )
+  await act(() => {
+    picker.value = rows[2]!.resource_key
+    picker.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await waitFor(() => ui.button('Source details for An archive record'))
+  expect(ui.server.sent(operationsPath, 'POST')).toHaveLength(2)
+})
+
+test('Stop uses the server-owned running search ID and withdraws its preview', async () => {
+  let stopRun!: (response: Response) => void
+  const pendingRun = new Promise<Response>((resolve) => {
+    stopRun = resolve
+  })
+  const cursor = { run_id: 'run-01', attempt: 1, sequence: 2 }
+  let polls = 0
+  const ui = await open(
+    (body) => {
+      switch (body.operation) {
+        case 'preview':
+          return Response.json(plan)
+        case 'run':
+          return pendingRun
+        case 'subscribe':
+          if (polls++) return new Promise<Response>(() => {})
+          return Response.json({
+            schema: 'rustyweb.events/1',
+            cursor,
+            status: 'running',
+            snapshot: null,
+            events: [
+              {
+                ...cursor,
+                result_revision: 2,
+                kind: 'batch',
+                hits: [
+                  {
+                    resource_key: 'record:preview',
+                    url: '',
+                    title: 'Preview before stop',
+                    snippet: 'A kept hit',
+                  },
+                ],
+              },
+            ],
+          })
+        case 'cancel':
+          expect(body.run_id).toBe('run-01')
+          stopRun(
+            Response.json(
+              { error: 'cancelled', reason: 'cancelled' },
+              { status: 502 },
+            ),
+          )
+          return Response.json({ run_id: 'run-01', status: 'cancelled' })
+        default:
+          return Response.json({ error: 'invalid_operation' }, { status: 400 })
+      }
+    },
+    true,
+    true,
+  )
+  await ui.type('stop this search')
+  await ui.submit()
+  await waitFor(() => ui.container.textContent.includes('Preview before stop'))
+  await act(() => ui.button('Stop search').click())
+  await waitFor(() => ui.container.textContent.includes('Search stopped.'))
+  expect(ui.container.querySelector('ol')).toBeNull()
   expect(
     ui.server
       .sent(operationsPath, 'POST')

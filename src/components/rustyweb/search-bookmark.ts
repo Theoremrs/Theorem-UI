@@ -8,7 +8,7 @@ const bookmark = z.object({
   row: z.number().int().nonnegative(),
   visible: z.number().int().min(1).max(100),
   offset: z.number().nonnegative(),
-  view: z.enum(['results', 'evidence']),
+  view: z.enum(['results', 'evidence', 'answer', 'canvas']),
   filters: z.array(
     z.tuple([
       z.enum(['domain', 'type', 'language', 'evidence']),
