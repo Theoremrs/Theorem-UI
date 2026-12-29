@@ -10,7 +10,7 @@ import type {
 import { TheoremError } from '@theoremharness/sdk'
 import { approvalOutcome, readApproval } from './approval'
 import type { TheoremApproval } from './approval'
-import { describeError, mutate, theorem } from './client'
+import { describeError, mutate, SessionOwnerChangedError, StaleRequestError, theorem } from './client'
 import type { MutationGuard } from './client'
 import { isNotServed, theoremJson } from './passthrough'
 
@@ -341,6 +341,7 @@ export type RecordEnvironmentObservationInput = {
 export type EnvironmentObservationRecord = {
   schema?: string
   observationId: string
+  proactiveRunId?: string
   tenantId?: string
   threadId: string
   source: ResourceLocationRecord
@@ -640,26 +641,31 @@ export function placeChatBlock(input: {
   )
 }
 
-export function placeResourceOnThread(input: {
-  targetThreadId: string
-  surface: PlacementSurfaceRecord
-  resourceLocation: ResourceLocationRecord
-  selectionSnapshot?: SelectionSnapshotRecord
-  linkedInstrument?: ResourceLocationRecord
-  ordinal?: number
-}): Promise<MutationEnvelope<ChatBlockPlacementRecord>> {
-  return mutate((headers) =>
-    theoremJson<MutationEnvelope<ChatBlockPlacementRecord>>(
-      `${BASE}/placements`,
-      {
-        method: 'POST',
-        headers,
-        body: {
-          ownerPrincipal: '',
-          ...input,
+export function placeResourceOnThread(
+  input: {
+    targetThreadId: string
+    surface: PlacementSurfaceRecord
+    resourceLocation: ResourceLocationRecord
+    selectionSnapshot?: SelectionSnapshotRecord
+    linkedInstrument?: ResourceLocationRecord
+    ordinal?: number
+  },
+  guard?: MutationGuard,
+): Promise<MutationEnvelope<ChatBlockPlacementRecord>> {
+  return mutate(
+    (headers) =>
+      theoremJson<MutationEnvelope<ChatBlockPlacementRecord>>(
+        `${BASE}/placements`,
+        {
+          method: 'POST',
+          headers,
+          body: {
+            ownerPrincipal: '',
+            ...input,
+          },
         },
-      },
-    ),
+      ),
+    guard,
   )
 }
 
@@ -694,15 +700,43 @@ export function linkPlacementInstrument(
   })
 }
 
+// A hosted App can be outside the chat tree. Notify the workspace that owns
+// the transcript, which already defers reloads while a local turn is running.
+const proactiveRuns = new Set<(threadId: string) => void>()
+
+export function subscribeProactiveRuns(listener: (threadId: string) => void) {
+  proactiveRuns.add(listener)
+  return () => {
+    proactiveRuns.delete(listener)
+  }
+}
+
+export function notifyProactiveRun(threadId: string) {
+  for (const listener of proactiveRuns) listener(threadId)
+}
+
+function dropStaleReport(error: unknown) {
+  if (
+    error instanceof SessionOwnerChangedError ||
+    error instanceof StaleRequestError
+  )
+    return undefined
+  throw error
+}
+
 export function recordEnvironmentObservation(
   threadId: string,
   input: RecordEnvironmentObservationInput,
-  guard?: MutationGuard,
-): Promise<{
-  record: EnvironmentObservationRecord
-  replayed?: boolean
-  event?: unknown
-}> {
+  guard: MutationGuard | undefined,
+): Promise<
+  | undefined
+  | {
+      record: EnvironmentObservationRecord
+      replayed?: boolean
+      event?: unknown
+    }
+> {
+  if (!guard?.isCurrent()) return Promise.resolve(undefined)
   return mutate(
     (headers) =>
       theoremJson<{
@@ -715,7 +749,7 @@ export function recordEnvironmentObservation(
         body: input,
       }),
     guard,
-  )
+  ).catch(dropStaleReport)
 }
 
 export async function listThreadObservations(
@@ -766,16 +800,19 @@ export function startDiscussionFromSeeds(input: {
 
 export function startActivityFromResource(
   input: StartActivityFromResourceInput,
+  guard?: MutationGuard,
 ): Promise<MutationEnvelope<ResourceOriginatedActivityRecord>> {
-  return mutate((headers) =>
-    theoremJson<MutationEnvelope<ResourceOriginatedActivityRecord>>(
-      `${BASE}/activities/from-resource`,
-      {
-        method: 'POST',
-        headers,
-        body: input,
-      },
-    ),
+  return mutate(
+    (headers) =>
+      theoremJson<MutationEnvelope<ResourceOriginatedActivityRecord>>(
+        `${BASE}/activities/from-resource`,
+        {
+          method: 'POST',
+          headers,
+          body: input,
+        },
+      ),
+    guard,
   )
 }
 
@@ -832,17 +869,21 @@ export function recordThreadExperiments(
     experiment?: ExperimentRunInput
     experiments?: ExperimentRunInput[]
   },
-): Promise<{ records: ExperimentRunRecord[]; replayed?: boolean }> {
-  return mutate((headers) =>
-    theoremJson<{ records: ExperimentRunRecord[]; replayed?: boolean }>(
-      `${BASE}/threads/${enc(threadId)}/experiments`,
-      {
-        method: 'POST',
-        headers,
-        body: input,
-      },
-    ),
-  )
+  guard: MutationGuard | undefined,
+): Promise<{ records: ExperimentRunRecord[]; replayed?: boolean } | undefined> {
+  if (!guard?.isCurrent()) return Promise.resolve(undefined)
+  return mutate(
+    (headers) =>
+      theoremJson<{ records: ExperimentRunRecord[]; replayed?: boolean }>(
+        `${BASE}/threads/${enc(threadId)}/experiments`,
+        {
+          method: 'POST',
+          headers,
+          body: input,
+        },
+      ),
+    guard,
+  ).catch(dropStaleReport)
 }
 
 export async function listThreadExperiments(

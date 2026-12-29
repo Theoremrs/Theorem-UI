@@ -423,6 +423,53 @@ function formatCompactRecord(
     .join(', ')
 }
 
+export function ExperimentResults({
+  experiments,
+}: {
+  experiments: readonly ExperimentRunRecord[]
+}) {
+  return (
+    <div className="mt-2 overflow-x-auto">
+      <table className="w-full border-collapse text-left text-[0.6875rem]">
+        <thead>
+          <tr className="border-b border-separator text-ink-muted">
+            <th className="py-1 pe-2 font-medium">Run</th>
+            <th className="py-1 pe-2 font-medium">Inputs</th>
+            <th className="py-1 font-medium">Outputs</th>
+          </tr>
+        </thead>
+        <tbody>
+          {experiments.map((exp) => (
+            <tr
+              key={exp.experimentId}
+              data-experiment-id={exp.experimentId}
+              className="border-b border-separator/50 align-top text-ink/90"
+            >
+              <td className="py-1 pe-2 font-medium">
+                <div>{exp.label || exp.executorKind || 'Trial'}</div>
+                {exp.warrant && (
+                  <span>{formatEpistemicWarrant(exp.warrant)}</span>
+                )}
+                {exp.constraintViolated && (
+                  <div className="text-ochre-ink">
+                    Violation: {exp.constraintViolated}
+                  </div>
+                )}
+              </td>
+              <td className="py-1 pe-2 font-mono text-ink-muted">
+                {formatCompactRecord(exp.inputs, exp.units)}
+              </td>
+              <td className="py-1 font-mono text-ink">
+                {formatCompactRecord(exp.outputs, exp.units)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 function formatObservationKind(kind: EnvironmentObservationKind): string {
   switch (kind) {
     case 'finding_preserved':
@@ -1035,41 +1082,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
           >
             Experiments ({experiments.length})
           </summary>
-          <div className="mt-2 overflow-x-auto">
-            <table className="w-full border-collapse text-left text-[0.6875rem]">
-              <thead>
-                <tr className="border-b border-separator text-ink-muted">
-                  <th className="py-1 pe-2 font-medium">Run</th>
-                  <th className="py-1 pe-2 font-medium">Inputs</th>
-                  <th className="py-1 font-medium">Outputs</th>
-                </tr>
-              </thead>
-              <tbody>
-                {experiments.map((exp) => (
-                  <tr
-                    key={exp.experimentId}
-                    data-experiment-id={exp.experimentId}
-                    className="border-b border-separator/50 align-top text-ink/90"
-                  >
-                    <td className="py-1 pe-2 font-medium">
-                      <div>{exp.label || exp.executorKind || 'Trial'}</div>
-                      {exp.constraintViolated && (
-                        <div className="text-ochre-ink">
-                          Violation: {exp.constraintViolated}
-                        </div>
-                      )}
-                    </td>
-                    <td className="py-1 pe-2 font-mono text-ink-muted">
-                      {formatCompactRecord(exp.inputs, exp.units)}
-                    </td>
-                    <td className="py-1 font-mono text-ink">
-                      {formatCompactRecord(exp.outputs, exp.units)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ExperimentResults experiments={experiments} />
         </details>
       )}
 

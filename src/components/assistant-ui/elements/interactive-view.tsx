@@ -63,7 +63,7 @@ import {
   savedViewOf,
 } from '@/lib/notebooks/observable-document'
 import { createAppDocument } from '@/lib/theorem/apps'
-import { describeError } from '@/lib/theorem/client'
+import { captureReportOwner, describeError } from '@/lib/theorem/client'
 import { cn } from '@/lib/utils'
 import { safeHref } from '../utils/href'
 import { useViewActions } from './view-actions'
@@ -191,7 +191,7 @@ export function InteractiveView(props: InteractiveViewProps) {
         observation.delivery === 'proactive_turn'
           ? 'safe_checkpoint'
           : (observation.delivery ?? 'safe_checkpoint')
-      await recordEnvironmentObservation(threadId, {
+      const result = await recordEnvironmentObservation(threadId, {
         source,
         kind: observation.kind,
         summary: observation.summary,
@@ -205,7 +205,8 @@ export function InteractiveView(props: InteractiveViewProps) {
         untrustedSandboxOrigin: true,
         ...(evidence ? { evidence } : {}),
         delivery: clampedDelivery,
-      })
+      }, captureReportOwner())
+      if (!result) return false
       void queryClient?.invalidateQueries({
         queryKey: xanaduKeys.observations(threadId),
       })
@@ -237,7 +238,8 @@ export function InteractiveView(props: InteractiveViewProps) {
           instrument: instrumentLocation,
           warrant: 'app_reported',
         })),
-      })
+      }, captureReportOwner())
+      if (!res) return 0
       void queryClient?.invalidateQueries({
         queryKey: xanaduKeys.experiments(threadId),
       })

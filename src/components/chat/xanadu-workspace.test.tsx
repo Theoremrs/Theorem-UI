@@ -5,6 +5,7 @@ import { render, waitFor } from '../../../test/blocks/render'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import { useArtifactView } from '@/components/artifacts/artifact-view'
 import { useComposerReferences } from './composer-references'
+import { notifyProactiveRun } from '@/lib/theorem/xanadu'
 import { useXanaduDock } from '@/lib/theorem/xanadu-dock'
 import { useXanaduInstrumentLinks } from '@/lib/theorem/xanadu-instruments'
 import type { ResponseBlock } from './response-blocks'
@@ -1167,7 +1168,8 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
             },
             selectionSnapshot: {
               title: 'Thermal model',
-              excerpt: 'Pinned thermal response curve',
+              label: 'App-reported finding: Thermal model',
+              excerpt: 'App-reported finding: Pinned thermal response curve',
               state: { wallThicknessMm: 240 },
             },
           },
@@ -1280,6 +1282,14 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
         },
         revision: SAMPLE_BLOCK.revisionId,
       })
+
+      const quotePin = resCard.querySelector<HTMLButtonElement>(
+        '[data-slot="xanadu-reintroduce-placement"]',
+      )!
+      await act(async () => quotePin.click())
+      const pin = useComposerReferences.getState().take().at(-1)
+      expect(pin?.label).toBe('App-reported finding: Thermal model')
+      expect(pin?.excerpt).toContain('App-reported finding: Pinned thermal response curve')
 
       // Explore interactively registers pending provenance and triggers callback.
       const exploreBtn = mounted.container.querySelector<HTMLButtonElement>(
@@ -1434,6 +1444,7 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
   })
 
   test('renders addressable hypotheses, experiment ledger, epistemic warrant badges, and non-committal layout proposal chip (Xanadu 1.1 Amended)', async () => {
+    let refreshes = 0
     const quotes: string[] = []
     const acceptedProposals: string[] = []
     const restore = installFakeTheorem({
@@ -1534,6 +1545,7 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
         experiments: [
           {
             experimentId: 'exp_brick_240',
+            warrant: 'app_reported',
             threadId: 'thread_x',
             instrumentId: 'app_thermal',
             label: 'Brick 240mm',
@@ -1560,6 +1572,7 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
             documentId: 'app_thermal',
             title: 'Thermal Response Explorer',
           }}
+          onActivityTranscriptChange={() => { refreshes++ }}
           onReintroduceIdea={(text) => quotes.push(text)}
           onAcceptLayoutProposal={(p) => acceptedProposals.push(p.artifactId)}
         >
@@ -1585,6 +1598,11 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
       )
       expect(expSection.textContent).toContain('Experiments (1)')
       expect(expSection.textContent).toContain('Brick 240mm')
+      expect(expSection.textContent).toContain('App-reported')
+      notifyProactiveRun('other-thread')
+      expect(refreshes).toBe(0)
+      notifyProactiveRun('thread_x')
+      expect(refreshes).toBe(1)
 
       // Epistemic warrant badges clearly distinguish App-reported from Verified run.
       const appBadge = mounted.container.querySelector(

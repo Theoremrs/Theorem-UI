@@ -6,13 +6,19 @@ import {
 } from '@/lib/theorem/client'
 import type { MutationGuard } from '@/lib/theorem/client'
 
+export { captureReportOwner } from '@/lib/theorem/client'
+
 /** Consent belongs to one person watching one App in one conversation. */
 export function useAutoDiscuss(documentId: string, threadId?: string) {
   const [enabled, setEnabled] = useState(false)
+  const [pending, setPending] = useState(false)
+  const starting = useRef(false)
   const watch = useRef<MutationGuard | undefined>(undefined)
   const generation = useRef(0)
   const stop = useCallback(() => {
     generation.current++
+    starting.current = false
+    setPending(false)
     watch.current = undefined
     setEnabled(false)
   }, [])
@@ -37,9 +43,16 @@ export function useAutoDiscuss(documentId: string, threadId?: string) {
   }, [documentId, threadId, stop])
 
   const toggle = async () => {
-    if (watch.current) return stop()
+    if (watch.current || starting.current) return stop()
+    starting.current = true
+    setPending(true)
     const request = ++generation.current
-    const session = await bootstrap()
+    const session = await bootstrap().finally(() => {
+      if (request === generation.current) {
+        starting.current = false
+        setPending(false)
+      }
+    })
     if (request !== generation.current || !isCurrentBootstrap(session)) return
     watch.current = {
       owner: { tenantId: session.tenantId, principalId: session.principalId },
@@ -51,5 +64,5 @@ export function useAutoDiscuss(documentId: string, threadId?: string) {
   // The frame stays mounted across toggles. Read the current grant at dispatch.
   const currentWatch = useCallback(() => watch.current, [])
   const isProactiveWatchEnabled = useCallback(() => !!watch.current, [])
-  return { enabled, toggle, currentWatch, isProactiveWatchEnabled }
+  return { enabled, pending, toggle, currentWatch, isProactiveWatchEnabled }
 }

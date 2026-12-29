@@ -26,32 +26,17 @@ import type {
 } from '@/lib/theorem/xanadu'
 import { AdjacentDiscussion } from './adjacent-discussion'
 import type { ResponseBlock, ResponseBlockKind } from './response-blocks'
-import { appReportLabel, formatEpistemicWarrant } from './xanadu-surface'
+import {
+  appReportLabel,
+  ExperimentResults,
+  formatEpistemicWarrant,
+} from './xanadu-surface'
 import type { MarginPlacement } from './xanadu-surface'
 
 const EMPTY_PLACEMENTS: readonly ChatBlockPlacementRecord[] = []
 const EMPTY_OBSERVATIONS: readonly EnvironmentObservationRecord[] = []
 const EMPTY_HYPOTHESES: readonly ExecutableHypothesisRecord[] = []
 const EMPTY_EXPERIMENTS: readonly ExperimentRunRecord[] = []
-
-function formatCompactRecord(
-  values: Record<string, unknown>,
-  units?: Record<string, string>,
-): string {
-  return Object.entries(values)
-    .slice(0, 4)
-    .map(([k, v]) => {
-      const unit = units?.[k] ? ` ${units[k]}` : ''
-      const formatted =
-        typeof v === 'number'
-          ? Number.isInteger(v)
-            ? String(v)
-            : v.toFixed(2)
-          : String(v)
-      return `${k}=${formatted}${unit}`
-    })
-    .join(', ')
-}
 
 function instrumentObjectId(
   location?: ResourceLocationRecord,
@@ -384,41 +369,7 @@ export function XanaduDiscussionPanel({
             <summary className="cursor-pointer font-medium text-ink-muted hover:text-ink">
               Experiments ({experiments.length})
             </summary>
-            <div className="mt-2 overflow-x-auto">
-              <table className="w-full border-collapse text-left text-[0.6875rem]">
-                <thead>
-                  <tr className="border-b border-separator text-ink-muted">
-                    <th className="py-1 pe-2 font-medium">Run</th>
-                    <th className="py-1 pe-2 font-medium">Inputs</th>
-                    <th className="py-1 font-medium">Outputs</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {experiments.map((exp) => (
-                    <tr
-                      key={exp.experimentId}
-                      data-experiment-id={exp.experimentId}
-                      className="border-b border-separator/50 align-top text-ink/90"
-                    >
-                      <td className="py-1 pe-2 font-medium">
-                        <div>{exp.label || exp.executorKind || 'Trial'}</div>
-                        {exp.constraintViolated && (
-                          <div className="text-ochre-ink">
-                            Violation: {exp.constraintViolated}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-1 pe-2 font-mono text-ink-muted">
-                        {formatCompactRecord(exp.inputs, exp.units)}
-                      </td>
-                      <td className="py-1 font-mono text-ink">
-                        {formatCompactRecord(exp.outputs, exp.units)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <ExperimentResults experiments={experiments} />
           </details>
         )}
 

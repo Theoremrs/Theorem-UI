@@ -73,6 +73,7 @@ import {
   updateTerminalSignalAttention,
   XanaduActivityGap,
   XanaduActivityProjector,
+  subscribeProactiveRuns,
   xanaduKeys,
 } from '@/lib/theorem/xanadu'
 import type {
@@ -342,6 +343,9 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   children,
 }) => {
   const queryClient = useQueryClient()
+  useEffect(() => subscribeProactiveRuns((target) => {
+    if (target === threadId) onActivityTranscriptChange?.()
+  }), [threadId, onActivityTranscriptChange])
   const cdfProfile = useScopedCdfProfile()
   const reducedMotion = usePrefersReducedMotion()
   const seedKey = useMemo(

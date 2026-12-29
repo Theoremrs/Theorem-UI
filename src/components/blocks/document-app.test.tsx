@@ -24,6 +24,7 @@ import type { FrameConnection } from '@/lib/blocks/executor'
 import { useComposerReferences } from '@/components/chat/composer-references'
 import { DOSSIER_METADATA } from '@/lib/theorem/app-dossier'
 import { useArtifactView } from '@/components/artifacts/artifact-view'
+import { subscribeProactiveRuns } from '@/lib/theorem/xanadu'
 import { useXanaduInstrumentLinks } from '@/lib/theorem/xanadu-instruments'
 import { useXanaduDock } from '@/lib/theorem/xanadu-dock'
 import { installFakeTheorem } from '@/stories/fake-theorem'
@@ -549,23 +550,48 @@ test('Auto-discuss changes delivery without changing who reported the observatio
   const threadId = useArtifactView.getState().threadId
   useArtifactView.setState({ threadId: 'thread-observe' })
   const posts: Array<Record<string, unknown>> = []
-  let person = 'alice'
+  const runs: string[] = []
+  const unsubscribe = subscribeProactiveRuns((id) => runs.push(id))
+  let person = 1
   let changeAccount = false
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const snapshots: Array<{ label: string; excerpt: string }> = []
+  const storeReport = async (_p: unknown, req: Request) => {
+    const body = (await req.json()) as Record<string, unknown>
+    posts.push(body)
+    if (changeAccount) {
+      changeAccount = false
+      person++
+      return new Response(null, { status: 403 })
+    }
+    const proactiveRunId =
+      body.delivery === 'proactive_turn' ? 'run-1' : undefined
+    return {
+      record: { ...body, observationId: 'obs-1', proactiveRunId },
+      records: [],
+    }
+  }
   const restore = installFakeTheorem({
-    'GET /api/chat/v1/bootstrap': () => ({
-      tenantId: 't1',
-      principalId: person,
-      csrfToken: 'csrf_test_token',
-    }),
-    'POST /api/xanadu/v1/threads/:threadId/observations': async (_p, req) => {
-      const body = (await req.json()) as Record<string, unknown>
-      posts.push(body)
-      if (changeAccount) {
-        changeAccount = false
-        person = 'bob'
-        return new Response(null, { status: 403 })
+    'GET /api/chat/v1/bootstrap': async () => {
+      await gate
+      return {
+        tenantId: 't1',
+        principalId: String(person),
+        csrfToken: 'csrf_test_token',
       }
-      return { record: { ...body, observationId: 'obs-1' } }
+    },
+    'POST /api/xanadu/v1/threads/:threadId/observations': storeReport,
+    'POST /api/xanadu/v1/threads/:threadId/experiments': storeReport,
+    'POST /api/xanadu/v1/placements': async (_p, req) => {
+      snapshots.push((await req.json()).selectionSnapshot)
+      return { record: {} }
+    },
+    'POST /api/xanadu/v1/activities/from-resource': async (_p, req) => {
+      snapshots.push((await req.json()).selectionSnapshot)
+      return { record: { discussion: { thread: { threadId: 'started' } } } }
     },
   })
   const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation(
@@ -595,6 +621,36 @@ test('Auto-discuss changes delivery without changing who reported the observatio
       untrustedSandboxOrigin: true,
       summary: 'Heat increased',
     }
+    const denied = () =>
+      call<PageMethods, 'frame.observe'>(mounted.frame.rpc, 'frame.observe', {
+        kind: 'parameter_change',
+        summary: 'Account refresh',
+        delivery: 'proactive_turn',
+      })
+    const experiments = () =>
+      call<PageMethods, 'experiments.record'>(
+        mounted.frame.rpc,
+        'experiments.record',
+        {
+          entries: [{ inputs: { heat: 4 }, outputs: { cost: 3 } }],
+        },
+      )
+    expect(await denied()).toEqual({ accepted: false })
+    expect(await experiments()).toEqual({ recorded: 0 })
+    expect(posts).toEqual([])
+    await toggle()
+    expect(
+      container
+        .querySelector('[data-action="toggle-proactive-watch"]')
+        ?.getAttribute('aria-busy'),
+    ).toBe('true')
+    await toggle()
+    release()
+    await act(async () => {
+      const { bootstrap } = await import('@/lib/theorem/client')
+      await bootstrap()
+    })
+    expect(buttonNamed(container, 'Auto-discuss changes')).toBeDefined()
     const first = await report('proactive_turn')
     expect(first).toMatchObject({ ...origin, delivery: 'safe_checkpoint' })
     expect(first.ownerProactiveWatch).toBeUndefined()
@@ -610,6 +666,7 @@ test('Auto-discuss changes delivery without changing who reported the observatio
       delivery: 'context_only',
     })
     await toggle()
+    expect(runs).toEqual(['thread-observe'])
     const last = await report('proactive_turn')
     expect(last).toMatchObject({ ...origin, delivery: 'safe_checkpoint' })
     expect(last.ownerProactiveWatch).toBeUndefined()
@@ -628,6 +685,17 @@ test('Auto-discuss changes delivery without changing who reported the observatio
     expect(useComposerReferences.getState().take().at(-1)?.label).toContain(
       'App-reported finding',
     )
+
+    await click(buttonNamed(container, 'Pin to activity')!)
+    await waitFor(() => buttonNamed(container, 'Pinned'))
+    act(() => useXanaduInstrumentLinks.setState({ links: {} }))
+    await click(buttonNamed(container, 'Start investigation')!)
+    await waitFor(() => snapshots.length === 2)
+    for (const snapshot of snapshots) {
+      expect(snapshot.label).toContain('App-reported')
+      expect(snapshot.excerpt).toContain('App-reported')
+      expect(snapshot.excerpt).toContain('Heat increased')
+    }
 
     // Theo changed the control. The App supplied its resulting label and value.
     act(() => {
@@ -656,18 +724,43 @@ test('Auto-discuss changes delivery without changing who reported the observatio
     changeAccount = true
     const before = posts.length
     await act(async () => {
-      await expect(
-        call<PageMethods, 'frame.observe'>(mounted.frame.rpc, 'frame.observe', {
-          kind: 'parameter_change',
-          summary: 'Account refresh',
-          delivery: 'proactive_turn',
-        }),
-      ).rejects.toThrow()
+      expect(await denied()).toEqual({ accepted: false })
     })
     expect(posts).toHaveLength(before + 1)
     expect(posts.at(-1)?.ownerProactiveWatch).toBe(true)
     expect(buttonNamed(container, 'Auto-discuss changes')).toBeDefined()
 
+    const refuseOnce = async (action: () => Promise<void>) => {
+      const count = posts.length
+      changeAccount = true
+      await act(action)
+      await waitFor(() => !changeAccount)
+      await letRun()
+      expect(posts).toHaveLength(count + 1)
+    }
+    await refuseOnce(async () => {
+      expect(await denied()).toEqual({ accepted: false })
+    })
+    await refuseOnce(async () => {
+      expect(await experiments()).toEqual({ recorded: 0 })
+    })
+    await report('context_only')
+    await refuseOnce(async () => {
+      buttonNamed(container, 'Preserve finding')!.click()
+    })
+    expect(posts.at(-1)?.kind).toBe('finding_preserved')
+    await refuseOnce(async () => {
+      useReciprocalControl.getState().recordReceipt({
+        id: 'changed-account',
+        documentId: app.documentId,
+        actorKind: 'agent',
+        actorLabel: 'Theo',
+        action: 'controls.set',
+        summary: 'Set Heat to 6',
+        createdAtMs: Date.now(),
+      })
+    })
+    expect(posts.at(-1)?.summary).toBe('Theo: Set Heat to 6')
     await toggle()
     expect(buttonNamed(container, 'Auto-discuss: on')).toBeDefined()
     act(() => useArtifactView.setState({ threadId: 'another-thread' }))
@@ -679,6 +772,8 @@ test('Auto-discuss changes delivery without changing who reported the observatio
     })
     expect(buttonNamed(container, 'Auto-discuss changes')).toBeDefined()
   } finally {
+    release()
+    unsubscribe()
     frame?.close()
     await cleanup()
     compile.mockRestore()

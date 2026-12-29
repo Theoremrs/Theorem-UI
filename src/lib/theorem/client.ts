@@ -212,6 +212,26 @@ export type MutationGuard = {
   isCurrent: () => boolean
 }
 
+/** Capture the signed-in author synchronously, before any wait or retry. */
+export function captureReportOwner(
+  watch?: MutationGuard,
+): MutationGuard | undefined {
+  const owner = authoritativeBootstrap && sessionOwner(authoritativeBootstrap)
+  if (!owner) return undefined
+  const isCurrent = () => {
+    const now = authoritativeBootstrap && sessionOwner(authoritativeBootstrap)
+    return (
+      now?.tenantId === owner.tenantId &&
+      now.principalId === owner.principalId &&
+      (!watch ||
+        (watch.isCurrent() &&
+          watch.owner.tenantId === owner.tenantId &&
+          watch.owner.principalId === owner.principalId))
+    )
+  }
+  return isCurrent() ? { owner, isCurrent } : undefined
+}
+
 /**
  * Runs one mutation with fresh CSRF and a stable idempotency key, re-bootstrapping once on 403.
  * A caller that must make a repeat of the same submission idempotent (a dialog that can be

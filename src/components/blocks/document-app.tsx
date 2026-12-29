@@ -56,6 +56,7 @@ import { describeError, mutate, theorem } from '@/lib/theorem/client'
 import {
   listThreadExperiments,
   listThreadHypotheses,
+  notifyProactiveRun,
   placeResourceOnThread,
   recordEnvironmentObservation,
   recordThreadExperiments,
@@ -113,7 +114,9 @@ import type {
 import { BlockMessage } from './block-status'
 import { appDeclarations } from './html-app-handler'
 import { SourceEditor } from './source-editor'
-import { useAutoDiscuss } from './use-auto-discuss'
+import type { MutationGuard } from '@/lib/theorem/client'
+import { threadTreeKey } from '@/lib/theorem/thread-tree'
+import { captureReportOwner, useAutoDiscuss } from './use-auto-discuss'
 
 /** What the running App shows, as a runtime host reports it (artifact-runtime-revisions). */
 export type AppRunReport = {
@@ -834,6 +837,7 @@ function AppToolbar({
   startInvestigation,
   startingInvestigation = false,
   proactiveWatch,
+  watchPending,
   onToggleProactiveWatch,
   selected,
   reload,
@@ -859,6 +863,7 @@ function AppToolbar({
   startingInvestigation?: boolean
   /** Explicit owner-authorized watch grant permitting proactive discussion on changes. */
   proactiveWatch?: boolean
+  watchPending?: boolean
   onToggleProactiveWatch?: () => void
   selected: boolean
   reload: () => void
@@ -896,6 +901,7 @@ function AppToolbar({
           preserveFinding={preserveFinding}
           startInvestigation={startInvestigation}
           proactiveWatch={proactiveWatch}
+          watchPending={watchPending}
           onToggleProactiveWatch={onToggleProactiveWatch}
           selected={selected}
           reload={reload}
@@ -957,6 +963,7 @@ function AppToolbar({
           size="xs"
           variant={proactiveWatch ? 'secondary' : 'ghost'}
           data-action="toggle-proactive-watch"
+          aria-busy={watchPending}
           aria-pressed={Boolean(proactiveWatch)}
           onClick={onToggleProactiveWatch}
         >
@@ -985,6 +992,7 @@ function AppActions({
   preserveFinding,
   startInvestigation,
   proactiveWatch,
+  watchPending,
   onToggleProactiveWatch,
   selected,
   reload,
@@ -998,6 +1006,7 @@ function AppActions({
   preserveFinding?: () => void
   startInvestigation?: () => void
   proactiveWatch?: boolean
+  watchPending?: boolean
   onToggleProactiveWatch?: () => void
   selected: boolean
   reload: () => void
@@ -1031,7 +1040,7 @@ function AppActions({
           </MenuItem>
         )}
         {onToggleProactiveWatch && (
-          <MenuItem onClick={onToggleProactiveWatch}>
+          <MenuItem aria-busy={watchPending} onClick={onToggleProactiveWatch}>
             {proactiveWatch
               ? 'Auto-discuss changes (on)'
               : 'Auto-discuss changes'}
@@ -1295,8 +1304,15 @@ export function DocumentAppView({
   const [edit, setEdit] = useState<Edit>()
   const [running, setRunning] = useState(initiallyRunning)
   const [selection, setSelection] = useAppSelection(app)
-  const [latestObservation, setLatestObservation] = useState<SandboxObservation>()
-  const { enabled, toggle: toggleWatch, currentWatch, isProactiveWatchEnabled } =
+  const [latestObservation, setLatestObservation] = useState<
+    SandboxObservation & { guard: MutationGuard }
+  >()
+  const selectionOwner = useRef<MutationGuard | undefined>(undefined)
+  const reportSelection = useCallback((value: AppSelectionContext | undefined) => {
+    selectionOwner.current = value && captureReportOwner()
+    setSelection(value)
+  }, [setSelection])
+  const { enabled, pending: watchPending, toggle: toggleWatch, currentWatch, isProactiveWatchEnabled } =
     useAutoDiscuss(app.documentId, activeThreadId)
   const [loadedHypotheses, setLoadedHypotheses] = useState<{
     threadId: string
@@ -1317,6 +1333,7 @@ export function DocumentAppView({
   const [undoingReciprocal, setUndoingReciprocal] = useState(false)
   const [preservedReceipt, setPreservedReceipt] = useState<{
     observationId?: string
+    guard: MutationGuard
     summary: string
     state?: Record<string, unknown>
     revision: string
@@ -1369,8 +1386,9 @@ export function DocumentAppView({
       delivery: 'context_only',
       ...(link?.derivedFrom ? { derivedFrom: link.derivedFrom } : {}),
       ...(link?.placementId ? { placementId: link.placementId } : {}),
-    })
-      .then(() => {
+    }, reciprocalReceipt.guard)
+      .then((result) => {
+        if (!result) return
         void queryClient?.invalidateQueries({
           queryKey: xanaduKeys.observations(activeThreadId),
         })
@@ -1413,7 +1431,9 @@ export function DocumentAppView({
 
   const handleObservation = useCallback(
     async (observation: SandboxObservation) => {
-      setLatestObservation(observation)
+      const owner = captureReportOwner()
+      if (!owner) return false
+      setLatestObservation({ ...observation, guard: owner })
       const targetThreadId = activeThreadIdRef.current
       const currentSnapshot = app.getSnapshot()
       if (!targetThreadId || !currentSnapshot) return false
@@ -1442,7 +1462,7 @@ export function DocumentAppView({
         observation.delivery === 'proactive_turn' && !watch
           ? 'safe_checkpoint'
           : (observation.delivery ?? 'safe_checkpoint')
-      await recordEnvironmentObservation(
+      const result = await recordEnvironmentObservation(
         targetThreadId,
         {
           source,
@@ -1460,8 +1480,14 @@ export function DocumentAppView({
           ...(link?.derivedFrom ? { derivedFrom: link.derivedFrom } : {}),
           ...(link?.placementId ? { placementId: link.placementId } : {}),
         },
-        watch,
+        watch ? captureReportOwner(watch) : owner,
       )
+      if (!result) return false
+      if (result.record.proactiveRunId) {
+        void queryClient?.invalidateQueries({ queryKey: threadTreeKey(targetThreadId) })
+        void queryClient?.invalidateQueries({ queryKey: xanaduKeys.lanes(targetThreadId) })
+        notifyProactiveRun(targetThreadId)
+      }
       void queryClient?.invalidateQueries({
         queryKey: xanaduKeys.observations(targetThreadId),
       })
@@ -1495,7 +1521,8 @@ export function DocumentAppView({
           instrument: instrumentLocation,
           warrant: 'app_reported',
         })),
-      })
+      }, captureReportOwner())
+      if (!res) return 0
       void queryClient?.invalidateQueries({
         queryKey: xanaduKeys.experiments(targetThreadId),
       })
@@ -1603,14 +1630,16 @@ export function DocumentAppView({
       },
       revision: String(currentSnapshot.revision.position),
     }
+    const guard = latestObservation?.guard ?? (activeSelection && selectionOwner.current)
+    if ((latestObservation && !guard?.isCurrent()) ||
+        (activeSelection && !selectionOwner.current?.isCurrent())) return
+    const excerpt = activeSelection?.text.trim().slice(0, 300) || latestObservation?.summary
     const selectionSnapshot: Record<string, unknown> = {
       title: currentSnapshot.title,
-      ...(activeSelection?.entityLabel ? { label: activeSelection.entityLabel } : {}),
-      ...(activeSelection?.text.trim()
-        ? { excerpt: activeSelection.text.trim().slice(0, 300) }
-        : latestObservation?.summary
-          ? { excerpt: latestObservation.summary }
-          : {}),
+      ...(latestObservation || activeSelection ? {
+        label: `App-reported: ${activeSelection?.entityLabel || currentSnapshot.title}`,
+        excerpt: `App-reported: ${excerpt || activeSelection?.entityLabel || currentSnapshot.title}`,
+      } : {}),
       ...(activeSelection?.state
         ? { state: activeSelection.state }
         : latestObservation?.state
@@ -1625,7 +1654,7 @@ export function DocumentAppView({
           title: currentSnapshot.title,
           originResource,
           selectionSnapshot,
-        })
+        }, guard)
         const created = envelope.record.discussion.thread
         useXanaduInstrumentLinks
           .getState()
@@ -1662,6 +1691,8 @@ export function DocumentAppView({
     const currentSnapshot = app.getSnapshot()
     if (!targetThreadId || !currentSnapshot || currentSnapshot.pendingState) return
     const activeSelection = selectionForSource(currentSnapshot, selection)?.selection
+    const guard = latestObservation?.guard ?? selectionOwner.current
+    if (!guard?.isCurrent() || (activeSelection && !selectionOwner.current?.isCurrent())) return
     const summary =
       latestObservation?.summary ||
       activeSelection?.entityLabel ||
@@ -1716,8 +1747,10 @@ export function DocumentAppView({
           delivery: 'context_only',
           ...(link?.derivedFrom ? { derivedFrom: link.derivedFrom } : {}),
           ...(link?.placementId ? { placementId: link.placementId } : {}),
-        })
+        }, guard)
+        if (!res) return
         setPreservedReceipt({
+          guard,
           observationId: res.record.observationId,
           summary,
           state: statePayload,
@@ -1781,7 +1814,7 @@ export function DocumentAppView({
   const handlePinPreservedFinding = useCallback(() => {
     const targetThreadId = activeThreadIdRef.current
     const currentSnapshot = app.getSnapshot()
-    if (!targetThreadId || !currentSnapshot || !preservedReceipt) return
+    if (!targetThreadId || !currentSnapshot || !preservedReceipt?.guard.isCurrent()) return
     const activeSelection = selectionForSource(currentSnapshot, selection)?.selection
     const source: ResourceLocationRecord = {
       resource: {
@@ -1799,14 +1832,14 @@ export function DocumentAppView({
         linkedInstrument: source,
         selectionSnapshot: {
           title: currentSnapshot.title,
-          label: activeSelection?.entityLabel ?? currentSnapshot.title,
-          excerpt: preservedReceipt.summary,
+          label: `App-reported finding: ${activeSelection?.entityLabel ?? currentSnapshot.title}`,
+          excerpt: `App-reported finding: ${preservedReceipt.summary}`,
           ...(activeSelection?.entityId ? { entityId: activeSelection.entityId } : {}),
           ...(activeSelection?.rowId ? { rowId: activeSelection.rowId } : {}),
           ...(activeSelection?.ids?.length ? { ids: activeSelection.ids } : {}),
           ...(preservedReceipt.state ? { state: preservedReceipt.state } : {}),
         },
-      })
+      }, preservedReceipt.guard)
       setPreservedReceipt((prev) => (prev ? { ...prev, pinned: true } : prev))
       void queryClient?.invalidateQueries({
         queryKey: xanaduKeys.placements(targetThreadId),
@@ -1815,7 +1848,7 @@ export function DocumentAppView({
   }, [app, attempt, preservedReceipt, queryClient, selection])
   const handleCitePreservedFinding = useCallback(() => {
     const currentSnapshot = app.getSnapshot()
-    if (!currentSnapshot || currentSnapshot.pendingState || !preservedReceipt) return
+    if (!currentSnapshot || currentSnapshot.pendingState || !preservedReceipt?.guard.isCurrent()) return
     askAbout({
       label: `${currentSnapshot.title}: App-reported finding`,
       location: {
@@ -1827,7 +1860,7 @@ export function DocumentAppView({
         revision: preservedReceipt.revision,
       },
       excerpt: JSON.stringify({
-        finding: preservedReceipt.summary,
+        finding: `App-reported finding: ${preservedReceipt.summary}`,
         ...(preservedReceipt.state ? { state: preservedReceipt.state } : {}),
       }),
     })
@@ -1869,6 +1902,7 @@ export function DocumentAppView({
         }
         startingInvestigation={startingInvestigation}
         proactiveWatch={enabled}
+        watchPending={watchPending}
         onToggleProactiveWatch={
           activeThreadId ? () => void attempt(toggleWatch) : undefined
         }
@@ -2048,7 +2082,7 @@ export function DocumentAppView({
         <AppPreview
           app={app}
           snapshot={snapshot}
-          onSelection={setSelection}
+          onSelection={reportSelection}
           onObservation={handleObservation}
           isProactiveWatchEnabled={isProactiveWatchEnabled}
           onRecordExperiments={handleRecordExperiments}
