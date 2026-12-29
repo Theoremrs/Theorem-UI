@@ -1758,3 +1758,45 @@ test('a report callback captured before the conversation loads uses the current 
     await mounted.unmount()
   }
 })
+
+test('a new tenant reopens the workspace without prior choices, cached claims or instrument provenance', async () => {
+  const { bootstrap } = await import('@/lib/theorem/client')
+  const { xanaduKeys } = await import('@/lib/theorem/xanadu')
+  let tenantId = 'one'
+  const restore = installFakeTheorem({
+    'GET /api/chat/v1/bootstrap': () => ({ tenantId, principalId: 'same', csrfToken: 'token' }),
+  })
+  const client = makeQueryClient()
+  const links = useXanaduInstrumentLinks.getState()
+  await bootstrap()
+  const key = xanaduKeys.hypotheses('same')
+  client.setQueryData(key, [])
+  links.bindInstrument('same', 'a', { artifactId: 'private' })
+  links.setLayoutProposal('same', { artifactId: 'private', title: 'First' })
+  const mounted = await render(
+    <QueryClientProvider client={client}>
+      <XanaduThreadWorkspaceView settledBlocks={[]} onNavigateThread={() => {}}>
+        <input aria-label="Private draft" />
+      </XanaduThreadWorkspaceView>
+    </QueryClientProvider>,
+  )
+  try {
+    const draft = () => mounted.container.querySelector<HTMLInputElement>('[aria-label="Private draft"]')!
+    draft().value = 'Private'
+    await act(async () => { await bootstrap(true) })
+    expect(draft().value).toBe('Private')
+    expect(client.getQueryData(xanaduKeys.hypotheses('same'))).toEqual([])
+    expect(useXanaduInstrumentLinks.getState().getLink('same', 'a')).toBeDefined()
+    tenantId = 'two'
+    await act(async () => { await bootstrap(true) })
+    expect(draft().value).toBe('')
+    expect(client.getQueryData(xanaduKeys.hypotheses('same'))).toBeUndefined()
+    expect(useXanaduInstrumentLinks.getState().getLink('same', 'a')).toBeUndefined()
+    expect(useXanaduInstrumentLinks.getState().layoutProposalByThread).toEqual({})
+  } finally {
+    await mounted.unmount()
+    client.clear()
+    links.reset()
+    restore()
+  }
+})

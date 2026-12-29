@@ -10,7 +10,7 @@ import type {
 import { TheoremError } from '@theoremharness/sdk'
 import { approvalOutcome, readApproval } from './approval'
 import type { TheoremApproval } from './approval'
-import { describeError, mutate, mutateReport, ReportVerificationError, SessionOwnerChangedError, StaleRequestError, theorem } from './client'
+import { describeError, mutate, mutateReport, reportScope, ReportVerificationError, SessionOwnerChangedError, StaleRequestError, theorem } from './client'
 import type { MutationGuard, MutationHeaders } from './client'
 import { isNotServed, theoremJson } from './passthrough'
 
@@ -473,7 +473,7 @@ export type ExperimentRunRecord = {
 }
 
 export const xanaduKeys = {
-  all: ['xanadu'] as const,
+  get all() { return ['xanadu', reportScope()] as const },
   placements: (threadId: string) =>
     [...xanaduKeys.all, 'placements', threadId] as const,
   traces: (blockId: string) => [...xanaduKeys.all, 'traces', blockId] as const,
@@ -717,27 +717,36 @@ export function notifyProactiveRun(threadId: string) {
 
 // Only an unchanged, explicitly retried action reuses its original key.
 // The guard lives with the selection, finding or receipt that supplied it.
-const retryKeys = new WeakMap<MutationGuard, Map<string, string>>()
+type Submission = { signature: string; key: string }
+const retryKeys = new WeakMap<MutationGuard, Map<string, Submission>>()
 
 async function submitReport<T>(
-  action: unknown[],
+  [operation, ...input]: [string, ...unknown[]],
   run: (headers: MutationHeaders) => Promise<T>,
   guard?: MutationGuard,
 ): Promise<T> {
   if (!guard) return mutate(run)
-  const id = JSON.stringify(action)
-  const key = retryKeys.get(guard)?.get(id) ?? crypto.randomUUID()
+  if (!guard.isCurrent()) throw new SessionOwnerChangedError()
+  const keys = retryKeys.get(guard) ?? new Map<string, Submission>()
+  retryKeys.set(guard, keys)
+  const signature = JSON.stringify(input)
+  const previous = keys.get(operation)
+  const entry = previous?.signature === signature
+    ? previous : { signature, key: crypto.randomUUID() }
+  keys.set(operation, entry)
+  let retain = false
   try {
-    const result = await mutateReport(run, guard, key)
-    retryKeys.get(guard)?.delete(id)
-    return result
+    return await mutateReport(run, guard, entry.key)
   } catch (error) {
-    if (error instanceof ReportVerificationError) {
-      const keys = retryKeys.get(guard) ?? new Map<string, string>()
-      keys.set(id, key)
-      retryKeys.set(guard, keys)
-    }
+    // A conflict or validation response can describe an already-used key.
+    // A timeout, throttling or lost acknowledgement can also follow a write.
+    const status = error instanceof TheoremError ? error.statusCode : undefined
+    retain = !status || status < 400 || status >= 500 ||
+      [408, 409, 422, 425, 429].includes(status)
     throw error
+  } finally {
+    if ((!retain || !guard.isCurrent()) && keys.get(operation) === entry)
+      keys.delete(operation)
   }
 }
 
@@ -795,7 +804,7 @@ export function recordEnvironmentObservation(
     })
   }
   return watch === 'explicit'
-    ? submitReport([threadId, input], send, guard).catch(dropStaleReport)
+    ? submitReport(['preserve', threadId, input], send, guard).catch(dropStaleReport)
     : mutateReport(send, guard).catch(dropBackgroundFailure)
 }
 

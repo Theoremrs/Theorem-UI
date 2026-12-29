@@ -4,9 +4,12 @@ import {
   isCurrentBootstrap,
   subscribeReportOwnerChange,
 } from '@/lib/theorem/client'
+import { useDossierQueue } from '@/lib/theorem/dossier-queue'
 import type { MutationGuard } from '@/lib/theorem/client'
 
-export { captureReportOwner } from '@/lib/theorem/client'
+export { captureReportOwner, subscribeSessionOwner as observeReportSession } from '@/lib/theorem/client'
+
+subscribeReportOwnerChange(() => useDossierQueue.setState({ buckets: {} }))
 
 /** Consent belongs to one person watching one App in one conversation. */
 export function useAutoDiscuss(documentId: string, threadId?: string) {
@@ -54,8 +57,4 @@ export function useAutoDiscuss(documentId: string, threadId?: string) {
   const currentWatch = useCallback(() => watch.current, [])
   const isProactiveWatchEnabled = useCallback(() => !!watch.current, [])
   return { enabled, pending, toggle, currentWatch, isProactiveWatchEnabled }
-}
-
-export function useClearAppReports(clear: () => void) {
-  useLayoutEffect(() => subscribeReportOwnerChange(clear), [clear])
 }

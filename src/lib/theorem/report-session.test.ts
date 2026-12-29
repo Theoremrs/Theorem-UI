@@ -5,9 +5,10 @@ import {
   bootstrap,
   captureReportOwner,
   mutate,
+  mutateReport,
   subscribeSessionOwner,
 } from './client'
-import { recordThreadExperiments } from './xanadu'
+import { recordEnvironmentObservation, recordThreadExperiments } from './xanadu'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -107,3 +108,90 @@ test.each([401, 403, 503])(
     }
   },
 )
+
+test.each([0, 408, 409, 422, 425, 429, 503, 400, 404])(
+  'explicit retries after status %i distinguish uncertain outcomes from refusals',
+  async (status) => {
+    const keys: Array<string | null> = []
+    const restore = installFakeTheorem({
+      'GET /api/chat/v1/bootstrap': () => session,
+      'POST /api/xanadu/v1/threads/:id/observations': (_, req) => {
+        keys.push(req.headers.get('Idempotency-Key'))
+        if (keys.length === 1 || keys.length === 4) {
+          if (!status) throw new TypeError('Response lost')
+          return new Response(null, { status })
+        }
+        return { record: {} }
+      },
+    })
+    try {
+      await bootstrap()
+      const guard = captureReportOwner()!
+      const send = (summary = 'Finding') => recordEnvironmentObservation('t', {
+        source: { resource: { kind: 'graph-object', objectId: 'a', objectType: 'theorem.app' } },
+        kind: 'finding_preserved', summary, delivery: 'context_only',
+      }, guard, 'explicit')
+      await expect(send()).rejects.toThrow()
+      await send()
+      expect(keys[0]).toBeTruthy()
+      expect(keys[1] === keys[0]).toBe(status !== 400 && status !== 404)
+      await send()
+      expect(keys[2]).not.toBe(keys[1])
+      await expect(send()).rejects.toThrow()
+      await send('Changed')
+      await send()
+      expect(new Set(keys.slice(3)).size).toBe(3)
+      await bootstrap(true)
+      expect(guard.isCurrent()).toBe(true)
+    } finally {
+      restore()
+    }
+  },
+)
+
+test('a stream of newer session checks eventually asks for an explicit retry', async () => {
+  let count = 0
+  let churn = false
+  const restore = installFakeTheorem({
+    'GET /api/chat/v1/bootstrap': async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      if (churn && ++count < 40) void bootstrap(true)
+      return session
+    },
+  })
+  try {
+    await bootstrap()
+    const author = captureReportOwner()!
+    churn = true
+    void bootstrap(true)
+    let dispatched = 0
+    const send = () => mutateReport(async () => ++dispatched, author)
+    await expect(send()).rejects.toThrow(/try again/i)
+    expect(dispatched).toBe(0)
+    expect(count).toBeLessThan(40)
+    churn = false
+    expect(await send()).toBe(1)
+  } finally {
+    churn = false
+    restore()
+  }
+})
+
+test('leaving the page revokes old guards without blocking a fresh mount', async () => {
+  const { reportScope } = await import('./client')
+  const restore = installFakeTheorem({
+    'GET /api/chat/v1/bootstrap': () => session,
+  })
+  try {
+    await bootstrap()
+    const before = reportScope()
+    const author = captureReportOwner()!
+    window.dispatchEvent(new Event('pagehide'))
+    expect(author.isCurrent()).toBe(false)
+    expect(reportScope()).not.toBe(before)
+    expect(reportScope()).not.toBeNull()
+    expect(captureReportOwner()).toBeUndefined()
+  } finally {
+    restore()
+  }
+})

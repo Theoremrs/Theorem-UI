@@ -157,6 +157,8 @@ export function resetSessionBootstrap(): void {
   bootstrapPromise = undefined
   latestCsrfToken = undefined
   reportOwner = null
+  reportHidden = false
+  reportEpoch++
 }
 
 /**
@@ -215,8 +217,18 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
 // A token refresh replaces the session proof without ending ownership of App
 // reports. A sign-out ends that continuity even if the same person returns.
 let reportOwner: Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'> | null = null
-sessionOwnerListeners.add((owner) => {
+let reportEpoch = 0
+let reportHidden = false
+export function reportScope() {
+  return reportHidden ? null : reportEpoch
+}
+
+sessionOwnerListeners.add((owner, _unverified?: boolean, issue?: unknown) => {
   if (!owner && unverifiedGeneration === bootstrapGeneration) return
+  if (!owner || (reportOwner && (reportOwner.tenantId !== owner.tenantId ||
+      reportOwner.principalId !== owner.principalId))) reportEpoch++
+  // A departing page hides its mounted views locally. A new page can start cold.
+  reportHidden = !owner && issue !== 'pagehide'
   if (!owner) reportOwner = null
   else if (
     reportOwner?.tenantId !== owner.tenantId ||
@@ -272,12 +284,13 @@ export class ReportVerificationError extends Error {
 }
 
 /** Follow superseded proofs, including rejected ones, until dispatch is safe. */
-async function verifiedReportSession(guard: MutationGuard, refresh: boolean) {
+async function verifiedReportSession(guard: MutationGuard, refresh: boolean, budget: { remaining: number }) {
   let request = bootstrap(refresh)
   for (;;) {
     const generation = bootstrapGeneration
     const session = await request.catch(() => undefined)
     if (!guard.isCurrent()) throw new SessionOwnerChangedError()
+    if (--budget.remaining < 0) throw new ReportVerificationError()
     if (generation !== bootstrapGeneration && bootstrapPromise) {
       request = bootstrapPromise
       continue
@@ -296,10 +309,12 @@ export async function mutateReport<T>(
   guard: MutationGuard,
   key: string = crypto.randomUUID(),
 ): Promise<T> {
+  // Share the limit across supersessions, the dispatch gap and the 403 retry.
+  const budget = { remaining: 8 }
   let refused: Theorem.Bootstrap | undefined
   for (;;) {
     if (!guard.isCurrent()) throw new SessionOwnerChangedError()
-    const session = await verifiedReportSession(guard, !!refused && isCurrentBootstrap(refused))
+    const session = await verifiedReportSession(guard, !!refused && isCurrentBootstrap(refused), budget)
     // A refresh may start in the microtask between verification and dispatch.
     if (!isCurrentBootstrap(session)) continue
     if (!guard.isCurrent()) throw new SessionOwnerChangedError()

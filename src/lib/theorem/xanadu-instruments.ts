@@ -176,16 +176,5 @@ export const useXanaduInstrumentLinks = create<XanaduInstrumentLinksState>()(
   }),
 )
 
-// Observations outlive individual App views. Keep the links, clear their reports.
-subscribeReportOwnerChange(() => {
-  useXanaduInstrumentLinks.setState(({ links }) => ({
-    links: Object.fromEntries(
-      Object.entries(links).map(([key, link]) => [
-        key,
-        link.latestObservation
-          ? { ...link, latestObservation: undefined }
-          : link,
-      ]),
-    ),
-  }))
-})
+// Provenance and layout titles belong to the same account as observations.
+subscribeReportOwnerChange(() => useXanaduInstrumentLinks.getState().reset())

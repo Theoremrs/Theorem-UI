@@ -1,3 +1,4 @@
+import { useReportScope } from '@/lib/theorem/use-report-scope'
 // SOURCING: the notebook artifact's frame (NotebookFrame: the hosted App
 // frame over BlockFrame, sandbox "allow-scripts" on an origin of its own, with the
 // page's theme followed in) running @observablehq/notebook-kit cells through
@@ -63,7 +64,7 @@ import {
   savedViewOf,
 } from '@/lib/notebooks/observable-document'
 import { createAppDocument } from '@/lib/theorem/apps'
-import { captureReportOwner, describeError } from '@/lib/theorem/client'
+import { captureReportOwner, describeError, reportScope, subscribeReportOwnerChange } from '@/lib/theorem/client'
 import { cn } from '@/lib/utils'
 import { safeHref } from '../utils/href'
 import { useViewActions } from './view-actions'
@@ -86,7 +87,15 @@ const repairRequest = (title: string, error: FrameError, edited?: readonly strin
     ? `\n\nI edited the cells to:\n\n\`\`\`js\n${edited.join('\n\n// %%\n')}\n\`\`\``
     : '')
 
+subscribeReportOwnerChange(() => useViewInstances.setState({ byKey: {}, savers: {} }))
+
 export function InteractiveView(props: InteractiveViewProps) {
+  const scope = useReportScope()
+  return scope === null ? null : <AccountInteractiveView key={scope} {...props} />
+}
+
+function AccountInteractiveView(props: InteractiveViewProps) {
+  const account = reportScope()
   const title = props.title?.trim() || props.caption?.trim() || 'Interactive view'
   const written = useMemo(
     () => (Array.isArray(props.cells) ? props.cells.filter((cell) => typeof cell === 'string') : []),
@@ -205,7 +214,7 @@ export function InteractiveView(props: InteractiveViewProps) {
         untrustedSandboxOrigin: true,
         ...(evidence ? { evidence } : {}),
         delivery: clampedDelivery,
-      }, captureReportOwner())
+      }, account === reportScope() ? captureReportOwner() : undefined)
       if (!result) return false
       void queryClient?.invalidateQueries({
         queryKey: xanaduKeys.observations(threadId),
@@ -218,7 +227,7 @@ export function InteractiveView(props: InteractiveViewProps) {
       })
       return true
     },
-    [messageId, queryClient, revision, threadId],
+    [account, messageId, queryClient, revision, threadId],
   )
 
   const onRecordExperiments = useCallback(
@@ -238,21 +247,22 @@ export function InteractiveView(props: InteractiveViewProps) {
           instrument: instrumentLocation,
           warrant: 'app_reported',
         })),
-      }, captureReportOwner())
+      }, account === reportScope() ? captureReportOwner() : undefined)
       if (!res) return 0
       void queryClient?.invalidateQueries({
         queryKey: xanaduKeys.experiments(threadId),
       })
       return res.records.length
     },
-    [messageId, queryClient, revision, threadId],
+    [account, messageId, queryClient, revision, threadId],
   )
 
   const onListExperiments = useCallback(async (): Promise<
     Array<SandboxExperimentRecord>
   > => {
-    if (!threadId) return []
+    if (!threadId || account !== reportScope()) return []
     const records = await listThreadExperiments(threadId, instance)
+    if (account !== reportScope()) return []
     return records.map((record) => ({
       experimentId: record.experimentId,
       threadId: record.threadId,
@@ -270,7 +280,7 @@ export function InteractiveView(props: InteractiveViewProps) {
           : record.executorKind,
       createdAtMs: record.createdAtMs,
     }))
-  }, [instance, threadId])
+  }, [account, instance, threadId])
 
   // The selection, held for this definition only, and put beside the
   // composer as context; clearing it in the view takes it away again.
@@ -332,9 +342,10 @@ export function InteractiveView(props: InteractiveViewProps) {
       saved,
       head: `<script type="application/json" id="theorem-view">${scriptJson(definition)}</script>\n<meta name="description" content="${escapeHtml(`Interactive view saved from a reply: ${title}`)}">`,
     })
+    if (account !== reportScope()) throw new Error('The App account changed.')
     const { documentId } = await createAppDocument(title, html)
     return { documentId, html }
-  }, [selection, title, cells, props.data, props.source, revision, notebook])
+  }, [account, selection, title, cells, props.data, props.source, revision, notebook])
   const save = useCallback(async () => {
     try {
       setSaving(await saveDocument())

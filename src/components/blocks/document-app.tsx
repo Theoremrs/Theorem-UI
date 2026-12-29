@@ -1,3 +1,4 @@
+import { useReportScope } from '@/lib/theorem/use-report-scope'
 // Reuse the HTML App sandbox, CodeMirror source editor, and native document owner.
 import {
   useCallback,
@@ -116,7 +117,7 @@ import { appDeclarations } from './html-app-handler'
 import { SourceEditor } from './source-editor'
 import type { MutationGuard } from '@/lib/theorem/client'
 import { threadTreeKey } from '@/lib/theorem/thread-tree'
-import { captureReportOwner, useAutoDiscuss, useClearAppReports } from './use-auto-discuss'
+import { captureReportOwner, observeReportSession, useAutoDiscuss } from './use-auto-discuss'
 
 /** What the running App shows, as a runtime host reports it (artifact-runtime-revisions). */
 export type AppRunReport = {
@@ -689,7 +690,9 @@ function useAppSnapshot(app: AppDocument, pinnedPosition?: number | string) {
     () => null,
   )
   const [error, setError] = useState<string>()
+  const [loadError, setLoadError] = useState<string>()
   const attempt: Attempt = async (action) => {
+    setLoadError(undefined)
     setError(undefined)
     try {
       await action()
@@ -698,11 +701,12 @@ function useAppSnapshot(app: AppDocument, pinnedPosition?: number | string) {
     }
   }
   useEffect(() => {
-    void app.load().catch((failure) => setError(errorText(failure)))
+    void app.load().catch((failure) => setLoadError(errorText(failure)))
   }, [app, pinnedPosition])
   useEffect(() => {
     const refresh = () => {
-      if (document.visibilityState === 'visible') void attempt(() => app.load())
+      if (document.visibilityState === 'visible')
+        void app.load().then(() => setLoadError(undefined), (failure) => setLoadError(errorText(failure)))
     }
     const timer = setInterval(refresh, 10_000)
     window.addEventListener('focus', refresh)
@@ -711,7 +715,7 @@ function useAppSnapshot(app: AppDocument, pinnedPosition?: number | string) {
       window.removeEventListener('focus', refresh)
     }
   }, [app])
-  return { snapshot, error, attempt }
+  return { snapshot, error: error ?? loadError, attempt }
 }
 
 type Edit = {
@@ -1252,7 +1256,13 @@ function useAppDossier(
   return dossier
 }
 
-export function DocumentAppView({
+export function DocumentAppView(props: Parameters<typeof AccountAppView>[0]) {
+  const scope = useReportScope()
+  if (scope === null) return null
+  return <AccountAppView key={scope} {...props} app={props.app.forCurrentAccount()} />
+}
+
+function AccountAppView({
   app,
   pinnedPosition,
   initiallyRunning = false,
@@ -1346,30 +1356,31 @@ export function DocumentAppView({
     summary: string
     state?: Record<string, unknown>
     revision: string
-    pinned?: boolean
+    pin?: 'confirmed' | 'replayed'
     evaluatedHypothesisId?: string
   }>()
-  useClearAppReports(
-    useCallback(() => {
-      setLatestObservation(undefined)
-      setSelection(undefined)
-      setPreservedReceipt(undefined)
-      setSelectedHypothesisId('')
-    }, [setSelection]),
-  )
   const recordedReciprocalIdsRef = useRef(new Set<string>())
   const displayedRef = useRef<Displayed>({})
 
   useEffect(() => {
     if (!activeThreadId || !queryClient) return
     let active = true
-    void listThreadHypotheses(activeThreadId)
-      .then((list) => {
-        if (active) setLoadedHypotheses({ threadId: activeThreadId, items: list })
-      })
-      .catch(() => {})
+    let requested = false
+    const unsubscribe = observeReportSession((session) => {
+      if (!session || requested) return
+      const author = captureReportOwner()
+      if (!author) return
+      requested = true
+      void listThreadHypotheses(activeThreadId)
+        .then((list) => {
+          if (active && author.isCurrent())
+            setLoadedHypotheses({ threadId: activeThreadId, items: list })
+        })
+        .catch(() => {})
+    })
     return () => {
       active = false
+      unsubscribe()
     }
   }, [activeThreadId, queryClient])
 
@@ -1448,6 +1459,7 @@ export function DocumentAppView({
 
   const handleObservation = useCallback(
     async (observation: SandboxObservation) => {
+      if (!app.isCurrentAccount()) return false
       const owner = captureReportOwner()
       if (!owner) return false
       setLatestObservation({ ...observation, guard: owner })
@@ -1533,7 +1545,7 @@ export function DocumentAppView({
           instrument: instrumentLocation,
           warrant: 'app_reported',
         })),
-      }, captureReportOwner())
+      }, app.isCurrentAccount() ? captureReportOwner() : undefined)
       if (!res) return 0
       void queryClient?.invalidateQueries({
         queryKey: xanaduKeys.experiments(targetThreadId),
@@ -1547,8 +1559,10 @@ export function DocumentAppView({
     Array<SandboxExperimentRecord>
   > => {
     const targetThreadId = activeThreadIdRef.current
-    if (!targetThreadId) return []
+    const author = captureReportOwner()
+    if (!targetThreadId || !author) return []
     const records = await listThreadExperiments(targetThreadId, app.documentId)
+    if (!author.isCurrent()) return []
     return records.map((record) => ({
       experimentId: record.experimentId,
       threadId: record.threadId,
@@ -1854,7 +1868,7 @@ export function DocumentAppView({
       revision: preservedReceipt.revision,
     }
     void attempt(async () => {
-      await placeResourceOnThread({
+      const result = await placeResourceOnThread({
         targetThreadId,
         surface: { kind: 'margin' },
         resourceLocation: source,
@@ -1869,7 +1883,10 @@ export function DocumentAppView({
           ...(preservedReceipt.state ? { state: preservedReceipt.state } : {}),
         },
       }, preservedReceipt.guard)
-      setPreservedReceipt((prev) => (prev ? { ...prev, pinned: true } : prev))
+      // A replay confirms the original request, not that a later undo was reversed.
+      setPreservedReceipt((prev) => prev === preservedReceipt
+        ? { ...prev, pin: result.replayed ? 'replayed' : 'confirmed' }
+        : prev)
       void queryClient?.invalidateQueries({
         queryKey: xanaduKeys.placements(targetThreadId),
       })
@@ -2039,10 +2056,12 @@ export function DocumentAppView({
             size="xs"
             variant="ghost"
             data-action="pin-finding-to-activity"
-            disabled={preservedReceipt.pinned}
+            disabled={Boolean(preservedReceipt.pin)}
             onClick={handlePinPreservedFinding}
           >
-            {preservedReceipt.pinned ? 'Pinned' : 'Pin to activity'}
+            {preservedReceipt.pin === 'replayed'
+              ? 'Pin request already processed'
+              : preservedReceipt.pin ? 'Pinned' : 'Pin to activity'}
           </Button>
           <Button
             size="xs"
