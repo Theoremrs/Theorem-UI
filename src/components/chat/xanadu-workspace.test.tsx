@@ -1681,6 +1681,7 @@ test('deferred transcript refresh follows the thread that requested it', async (
       () => {
         calls.push(id)
       },
+      id,
     )
     return <button onClick={refresh}>Refresh</button>
   }
@@ -1696,6 +1697,33 @@ test('deferred transcript refresh follows the thread that requested it', async (
     await mounted.rerender(<Probe id="a" busy />)
     await request()
     await mounted.rerender(<Probe id="b" busy={false} />)
+    expect(calls).toEqual(['b'])
+  } finally {
+    await mounted.unmount()
+  }
+})
+
+test('transcript refresh waits for the runtime remote id to catch up with the route', async () => {
+  const calls: string[] = []
+  function Probe({ runtime }: { runtime: string }) {
+    const refresh = useTranscriptRefresh(
+      'b',
+      false,
+      () => false,
+      () => {
+        calls.push(runtime)
+      },
+      runtime,
+    )
+    return <button onClick={refresh}>Refresh</button>
+  }
+  const mounted = await render(<Probe runtime="a" />)
+  try {
+    await act(async () => mounted.container.querySelector('button')!.click())
+    expect(calls).toEqual([])
+    await mounted.rerender(<Probe runtime="a" />)
+    expect(calls).toEqual([])
+    await mounted.rerender(<Probe runtime="b" />)
     expect(calls).toEqual(['b'])
   } finally {
     await mounted.unmount()

@@ -2795,24 +2795,31 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
 export function useTranscriptRefresh(
   threadId: string | undefined,
   isThreadRunning: boolean,
-  runningNow: () => boolean,
+  unavailableNow: () => boolean,
   reload: () => void,
+  runtimeId: string | undefined,
 ) {
   const pending = useRef(new Set<string>())
   useEffect(() => {
-    if (!isThreadRunning && threadId && pending.current.delete(threadId))
+    if (
+      !isThreadRunning &&
+      threadId &&
+      runtimeId === threadId &&
+      !unavailableNow() &&
+      pending.current.delete(threadId)
+    )
       reload()
-  }, [threadId, reload, isThreadRunning])
+  }, [threadId, runtimeId, reload, isThreadRunning, unavailableNow])
 
   return useCallback(() => {
     if (!threadId) return
-    if (runningNow()) {
+    if (runtimeId !== threadId || unavailableNow()) {
       pending.current.add(threadId)
       return
     }
     pending.current.delete(threadId)
     reload()
-  }, [threadId, runningNow, reload])
+  }, [threadId, runtimeId, unavailableNow, reload])
 }
 
 /**
@@ -2834,10 +2841,16 @@ export const XanaduThreadWorkspace: FC<PropsWithChildren> = ({ children }) => {
   const handleActivityTranscriptChange = useTranscriptRefresh(
     threadId,
     isThreadRunning,
-    useCallback(() => aui.thread().getState().isRunning, [aui]),
+    useCallback(
+      () =>
+        aui.threadListItem().getState().remoteId !== threadId ||
+        aui.thread().getState().isRunning,
+      [aui, threadId],
+    ),
     useCallback(() => {
       void aui.threads().reloadMainThread()
     }, [aui]),
+    useAuiState((s) => s.optional.threadListItem?.remoteId),
   )
   const seenAppDocsRef = useRef<{
     threadId?: string

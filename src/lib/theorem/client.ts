@@ -156,6 +156,7 @@ export function resetSessionBootstrap(): void {
   authoritativeBootstrap = undefined
   bootstrapPromise = undefined
   latestCsrfToken = undefined
+  reportOwner = null
 }
 
 /**
@@ -198,6 +199,19 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
   return bootstrapPromise
 }
 
+// A token refresh replaces the session proof without ending ownership of App
+// reports. A sign-out ends that continuity even if the same person returns.
+let reportOwner: Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'> | null = null
+sessionOwnerListeners.add((owner) => {
+  if (!owner) reportOwner = null
+  else if (
+    reportOwner?.tenantId !== owner.tenantId ||
+    reportOwner.principalId !== owner.principalId
+  ) {
+    reportOwner = { tenantId: owner.tenantId, principalId: owner.principalId }
+  }
+})
+
 export type MutationHeaders = {
   'X-CSRF-Token': string
   'Idempotency-Key': string
@@ -208,25 +222,21 @@ export class SessionOwnerChangedError extends Error {}
 export class StaleRequestError extends Error {}
 
 export type MutationGuard = {
+  sameOwner?: true
   owner: Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>
   isCurrent: () => boolean
 }
 
 /** Capture the signed-in author synchronously, before any wait or retry. */
 export function captureReportOwner(): MutationGuard | undefined {
-  const owner = authoritativeBootstrap && sessionOwner(authoritativeBootstrap)
+  const owner = reportOwner
   if (!owner) return undefined
-  return {
-    owner,
-    isCurrent: () =>
-      authoritativeBootstrap?.tenantId === owner.tenantId &&
-      authoritativeBootstrap.principalId === owner.principalId,
-  }
+  return { owner, sameOwner: true, isCurrent: () => reportOwner === owner }
 }
 
 /** A token refresh for the same account keeps its App state. */
 export function subscribeReportOwnerChange(clear: () => void) {
-  let previous = authoritativeBootstrap && sessionOwner(authoritativeBootstrap)
+  let previous = reportOwner
   const unsubscribe = subscribeSessionOwner((owner) => {
     const changed =
       !owner ||
@@ -265,23 +275,49 @@ export async function mutate<T>(
     if ((guard || verifiedSession) && !isCurrentBootstrap(session))
       throw new StaleRequestError('The canvas request is no longer current.')
   }
-  const dispatch = async (session: Theorem.Bootstrap) => {
+  const dispatch = async (
+    session: Theorem.Bootstrap,
+    retry: boolean,
+  ): Promise<T> => {
+    // A newer bootstrap may have started while we awaited this one. Only
+    // reports can follow it, and only while their author remains current.
+    while (guard?.sameOwner && !isCurrentBootstrap(session)) {
+      checkCurrent()
+      session = await bootstrap()
+    }
     checkSession(session)
-    if (guard && (
-      !guard.owner.tenantId || !guard.owner.principalId ||
-      session.tenantId !== guard.owner.tenantId ||
-      session.principalId !== guard.owner.principalId
-    )) throw new SessionOwnerChangedError('The canvas account changed before the request could finish.')
-    return run({ 'X-CSRF-Token': session.csrfToken, 'Idempotency-Key': key })
+    if (
+      guard &&
+      (!guard.owner.tenantId ||
+        !guard.owner.principalId ||
+        session.tenantId !== guard.owner.tenantId ||
+        session.principalId !== guard.owner.principalId)
+    )
+      throw new SessionOwnerChangedError(
+        'The canvas account changed before the request could finish.',
+      )
+    const response = run({
+      'X-CSRF-Token': session.csrfToken,
+      'Idempotency-Key': key,
+    })
+    if (!retry) return response
+    return response.catch(async (error: unknown) => {
+      if (!hasStatus(error, 403)) throw error
+      if (guard?.sameOwner) checkCurrent()
+      else checkSession(session)
+      // Concurrent refusals share the refresh for the rejected token.
+      const force = !guard?.sameOwner || isCurrentBootstrap(session)
+      return dispatch(await bootstrap(force), false)
+    })
   }
   checkCurrent()
-  const session = verifiedSession ?? await bootstrap()
-  const result = await dispatch(session).catch((error: unknown) => {
-    // Only a refusal from the dispatch itself can trigger a retry.
-    if (!hasStatus(error, 403)) throw error
-    checkSession(session)
-    return bootstrap(true).then(dispatch)
-  })
+  let result: T
+  try {
+    result = await dispatch(verifiedSession ?? (await bootstrap()), true)
+  } catch (error) {
+    if (guard?.sameOwner) checkCurrent()
+    throw error
+  }
   checkCurrent()
   if (verifiedSession) {
     // A successful write used a valid proof at dispatch. An unrelated refresh

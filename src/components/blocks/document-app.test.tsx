@@ -540,6 +540,14 @@ test('a question that cannot be sent stays, marked with why, through every remou
 }, 30_000)
 
 const reportCases = {
+  refreshRun: 'accepts a started run during token refresh',
+  refreshFinding: 'preserves a finding during token refresh',
+  refreshSelection: 'owns selections and reports made during token refresh',
+  refreshOther: 'drops waiting reports when token refresh changes account',
+  refreshPage: 'forgets the owner on page leave during token refresh',
+  refreshLeave: 'clears reports on sign-out during token refresh',
+  refreshRace: 'waits when token refresh overtakes dispatch',
+  refreshConcurrent: 'shares token refresh for concurrent refusals',
   delivery: 'changes delivery without changing who reported the observation',
   accepted: 'accepts a started run after switching off',
   retry: 'rechecks consent on retry',
@@ -568,6 +576,12 @@ async function exerciseReport(scenario: string) {
   const runs: string[] = []
   const unsubscribe = subscribeProactiveRuns((id) => runs.push(id))
   let person = 1
+  let refreshCount = 0
+  let resume!: () => void
+  const refreshGate = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  const keys: Array<string | null> = []
   let changeAccount = false
   let delayResponse = false
   let retry = false
@@ -583,6 +597,9 @@ async function exerciseReport(scenario: string) {
   const storeReport = async (_p: unknown, req: Request) => {
     const body = (await req.json()) as Record<string, unknown>
     posts.push(body)
+    keys.push(req.headers.get('Idempotency-Key'))
+    if (scenario === 'refreshConcurrent' && posts.length <= 2)
+      return new Response(null, { status: 403 })
     if (delayResponse) await response
     if (retry) {
       retry = false
@@ -603,6 +620,11 @@ async function exerciseReport(scenario: string) {
   const restore = installFakeTheorem({
     'GET /api/chat/v1/bootstrap': async () => {
       await gate
+      if (scenario.startsWith('refresh') && refreshCount++ > 0) {
+        await refreshGate
+        if (scenario === 'refreshLeave')
+          return new Response(null, { status: 401 })
+      }
       return {
         tenantId: 't1',
         principalId: String(person),
@@ -676,6 +698,116 @@ async function exerciseReport(scenario: string) {
     if (scenario !== 'delivery') {
       release()
       await toggle()
+      if (scenario.startsWith('refresh')) {
+        const client = await import('@/lib/theorem/client')
+        const { recordEnvironmentObservation } =
+          await import('@/lib/theorem/xanadu')
+        const send = (summary: string) =>
+          recordEnvironmentObservation(
+            'thread-observe',
+            {
+              source: {
+                resource: {
+                  kind: 'graph-object',
+                  objectId: app.documentId,
+                  objectType: 'theorem.app',
+                },
+              },
+              kind: 'parameter_change',
+              summary,
+              delivery: 'context_only',
+            },
+            client.captureReportOwner(),
+          )
+        if (scenario === 'refreshConcurrent') {
+          const both = Promise.all([send('First'), send('Second')])
+          await waitFor(() => posts.length === 2 && refreshCount >= 2)
+          await letRun()
+          resume()
+          expect((await both).map((r) => r?.record.summary).sort()).toEqual([
+            'First',
+            'Second',
+          ])
+          expect(refreshCount).toBe(2)
+          expect(keys.slice(2).sort()).toEqual(keys.slice(0, 2).sort())
+          expect(new Set(keys).size).toBe(2)
+          return
+        }
+        if (scenario === 'refreshRace') {
+          const pending = send('Overtaken')
+          const refresh = client.bootstrap(true)
+          await letRun()
+          expect(posts).toHaveLength(0)
+          resume()
+          await refresh
+          expect((await pending)?.record.summary).toBe('Overtaken')
+          expect(posts).toHaveLength(1)
+          return
+        }
+        delayResponse = scenario === 'refreshRun'
+        const pending = denied()
+        await waitFor(() => posts.length === 1)
+        if (!delayResponse) await pending
+        const refreshing = client.bootstrap(true).catch(() => undefined)
+        await waitFor(() => refreshCount === 2)
+        if (delayResponse) {
+          finish()
+          expect(await pending).toEqual({ accepted: true })
+          expect(runs).toEqual(['thread-observe'])
+          resume()
+          await refreshing
+          return
+        }
+        if (scenario === 'refreshSelection') {
+          await act(() =>
+            call<PageMethods, 'frame.selection'>(
+              mounted.frame.rpc,
+              'frame.selection',
+              { text: 'New row', rowId: 'r' },
+            ),
+          )
+          const during = denied()
+          await letRun()
+          expect(posts).toHaveLength(1)
+          resume()
+          await refreshing
+          expect(await during).toEqual({ accepted: true })
+          expect(Boolean(buttonNamed(container, 'Preserve finding'))).toBe(true)
+          return
+        }
+        await click(buttonNamed(container, 'Preserve finding')!)
+        expect(posts).toHaveLength(1)
+        expect(client.captureReportOwner()?.owner.principalId).toBe('1')
+        if (scenario === 'refreshPage') {
+          act(() => {
+            window.dispatchEvent(new Event('pagehide'))
+          })
+          expect(client.captureReportOwner()).toBeUndefined()
+        }
+        if (scenario === 'refreshOther') person++
+        await act(async () => {
+          resume()
+          await refreshing
+        })
+        await letRun()
+        if (scenario === 'refreshFinding') {
+          expect(posts.at(-1)?.kind).toBe('finding_preserved')
+        } else {
+          expect(posts).toHaveLength(1)
+          expect(client.captureReportOwner()?.owner.principalId).toBe(
+            scenario === 'refreshOther' ? '2' : undefined,
+          )
+          expect(Boolean(buttonNamed(container, 'Preserve finding'))).toBe(
+            false,
+          )
+          expect(
+            useXanaduInstrumentLinks
+              .getState()
+              .getLink('thread-observe', app.documentId)?.latestObservation,
+          ).toBeUndefined()
+        }
+        return
+      }
       if (scenario === 'dispatch') {
         const { captureReportOwner } = await import('@/lib/theorem/client')
         const { recordEnvironmentObservation } =
@@ -939,6 +1071,7 @@ async function exerciseReport(scenario: string) {
     })
     expect(buttonNamed(container, 'Auto-discuss changes')).toBeDefined()
   } finally {
+    resume()
     finish()
     release()
     unsubscribe()
