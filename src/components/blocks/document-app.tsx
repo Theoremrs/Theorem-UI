@@ -113,6 +113,7 @@ import type {
 import { BlockMessage } from './block-status'
 import { appDeclarations } from './html-app-handler'
 import { SourceEditor } from './source-editor'
+import { useAutoDiscuss } from './use-auto-discuss'
 
 /** What the running App shows, as a runtime host reports it (artifact-runtime-revisions). */
 export type AppRunReport = {
@@ -127,6 +128,12 @@ export type AppRunReport = {
   /** Standby state handoff aborted due to conflict or incompatible migration. */
   handoffConflict?: string
 }
+
+const APP_REPORT_ORIGIN = {
+  warrant: 'app_reported',
+  actorKind: 'sandbox_app',
+  untrustedSandboxOrigin: true,
+} as const
 
 function defaultObservationStratum(
   observation: SandboxObservation,
@@ -337,6 +344,7 @@ function AppPreview({
   snapshot,
   onSelection,
   onObservation,
+  isProactiveWatchEnabled,
   onRecordExperiments,
   onListExperiments,
   dossier,
@@ -350,6 +358,7 @@ function AppPreview({
   app: AppDocument
   snapshot: AppSnapshot
   onSelection: (value: AppSelectionContext | undefined) => void
+  isProactiveWatchEnabled: () => boolean
   onObservation?: (observation: SandboxObservation) => boolean | void | Promise<boolean | void>
   onRecordExperiments?: (
     entries: Array<SandboxExperimentInput>,
@@ -526,6 +535,7 @@ function AppPreview({
           )
           onSelection(context)
         },
+        isProactiveWatchEnabled,
         ...(onObservation ? { onObservation } : {}),
         ...(onRecordExperiments ? { onRecordExperiments } : {}),
         ...(onListExperiments ? { onListExperiments } : {}),
@@ -538,6 +548,7 @@ function AppPreview({
       databases,
       onSelection,
       onObservation,
+      isProactiveWatchEnabled,
       onRecordExperiments,
       onListExperiments,
       onError,
@@ -1285,11 +1296,8 @@ export function DocumentAppView({
   const [running, setRunning] = useState(initiallyRunning)
   const [selection, setSelection] = useAppSelection(app)
   const [latestObservation, setLatestObservation] = useState<SandboxObservation>()
-  const [ownerProactiveWatch, setOwnerProactiveWatch] = useState(false)
-  const ownerProactiveWatchRef = useRef(ownerProactiveWatch)
-  useEffect(() => {
-    ownerProactiveWatchRef.current = ownerProactiveWatch
-  }, [ownerProactiveWatch])
+  const { enabled, toggle: toggleWatch, currentWatch, isProactiveWatchEnabled } =
+    useAutoDiscuss(app.documentId, activeThreadId)
   const [loadedHypotheses, setLoadedHypotheses] = useState<{
     threadId: string
     items: ExecutableHypothesisRecord[]
@@ -1354,8 +1362,8 @@ export function DocumentAppView({
       source,
       kind: 'parameter_change',
       stratum: 'committed_state_change',
-      warrant: 'owner_committed_state',
-      actorKind: reciprocalReceipt.actorKind,
+      // The receipt names the caller, but the control reports its own result.
+      ...APP_REPORT_ORIGIN,
       summary: `${reciprocalReceipt.actorLabel}: ${reciprocalReceipt.summary}`,
       ...(reciprocalReceipt.state ? { state: reciprocalReceipt.state } : {}),
       delivery: 'context_only',
@@ -1429,29 +1437,31 @@ export function DocumentAppView({
         observation,
         observation.state,
       )
-      const allowProactive = ownerProactiveWatchRef.current
+      const watch = currentWatch()
       const delivery =
-        observation.delivery === 'proactive_turn' && !allowProactive
+        observation.delivery === 'proactive_turn' && !watch
           ? 'safe_checkpoint'
           : (observation.delivery ?? 'safe_checkpoint')
-      await recordEnvironmentObservation(targetThreadId, {
-        source,
-        kind: observation.kind,
-        stratum: defaultObservationStratum(observation),
-        warrant: 'app_reported',
-        actorKind: allowProactive ? 'human' : 'sandbox_app',
-        untrustedSandboxOrigin: observation.fromSandbox !== false && !allowProactive,
-        ...(allowProactive ? { ownerProactiveWatch: true } : {}),
-        summary: observation.summary,
-        ...(observation.state ? { state: observation.state } : {}),
-        ...(observation.coalescingKey
-          ? { coalescingKey: observation.coalescingKey }
-          : {}),
-        ...(evidence ? { evidence } : {}),
-        delivery,
-        ...(link?.derivedFrom ? { derivedFrom: link.derivedFrom } : {}),
-        ...(link?.placementId ? { placementId: link.placementId } : {}),
-      })
+      await recordEnvironmentObservation(
+        targetThreadId,
+        {
+          source,
+          kind: observation.kind,
+          stratum: defaultObservationStratum(observation),
+          ...APP_REPORT_ORIGIN,
+          ...(watch ? { ownerProactiveWatch: true } : {}),
+          summary: observation.summary,
+          ...(observation.state ? { state: observation.state } : {}),
+          ...(observation.coalescingKey
+            ? { coalescingKey: observation.coalescingKey }
+            : {}),
+          ...(evidence ? { evidence } : {}),
+          delivery,
+          ...(link?.derivedFrom ? { derivedFrom: link.derivedFrom } : {}),
+          ...(link?.placementId ? { placementId: link.placementId } : {}),
+        },
+        watch,
+      )
       void queryClient?.invalidateQueries({
         queryKey: xanaduKeys.observations(targetThreadId),
       })
@@ -1463,7 +1473,7 @@ export function DocumentAppView({
       })
       return true
     },
-    [app, queryClient],
+    [app, currentWatch, queryClient],
   )
 
   const handleRecordExperiments = useCallback(
@@ -1698,10 +1708,8 @@ export function DocumentAppView({
           source,
           kind: 'finding_preserved',
           stratum: evidence ? 'computational_result' : 'committed_state_change',
-          warrant: latestObservation?.fromSandbox
-            ? 'app_reported'
-            : 'owner_committed_state',
-          actorKind: 'human',
+          // Preserving a report or selection does not change who supplied it.
+          ...APP_REPORT_ORIGIN,
           summary,
           ...(statePayload ? { state: statePayload } : {}),
           ...(evidence ? { evidence } : {}),
@@ -1809,7 +1817,7 @@ export function DocumentAppView({
     const currentSnapshot = app.getSnapshot()
     if (!currentSnapshot || currentSnapshot.pendingState || !preservedReceipt) return
     askAbout({
-      label: `${currentSnapshot.title}: finding`,
+      label: `${currentSnapshot.title}: App-reported finding`,
       location: {
         resource: {
           kind: 'graph-object',
@@ -1860,11 +1868,9 @@ export function DocumentAppView({
           canStartInvestigation ? handleStartInvestigation : undefined
         }
         startingInvestigation={startingInvestigation}
-        proactiveWatch={ownerProactiveWatch}
+        proactiveWatch={enabled}
         onToggleProactiveWatch={
-          activeThreadId
-            ? () => setOwnerProactiveWatch((prev) => !prev)
-            : undefined
+          activeThreadId ? () => void attempt(toggleWatch) : undefined
         }
         selected={Boolean(selectionForSource(snapshot, selection))}
         reload={() => void attempt(() => app.load())}
@@ -1881,7 +1887,7 @@ export function DocumentAppView({
           className="flex flex-wrap items-center gap-2 rounded-md bg-surface-raised/90 px-2.5 py-1.5 text-xs text-ink-muted backdrop-blur-sm"
         >
           <span className="font-medium text-ink">
-            Updated by {reciprocalReceipt.actorLabel}
+            Updated by {reciprocalReceipt.actorLabel} · App-reported result
           </span>
           <span className="min-w-0 flex-1 truncate">
             {reciprocalReceipt.summary}
@@ -1917,7 +1923,9 @@ export function DocumentAppView({
           data-slot="finding-preserved-receipt"
           className="flex flex-wrap items-center gap-2 rounded-md bg-surface-raised/90 px-2.5 py-1.5 text-xs text-ink-muted backdrop-blur-sm"
         >
-          <span className="font-medium text-ink">Finding preserved</span>
+          <span className="font-medium text-ink">
+            App-reported finding preserved
+          </span>
           <span className="min-w-0 flex-1 truncate">{preservedReceipt.summary}</span>
           {threadHypotheses.length > 0 &&
             preservedReceipt.observationId &&
@@ -2042,6 +2050,7 @@ export function DocumentAppView({
           snapshot={snapshot}
           onSelection={setSelection}
           onObservation={handleObservation}
+          isProactiveWatchEnabled={isProactiveWatchEnabled}
           onRecordExperiments={handleRecordExperiments}
           onListExperiments={handleListExperiments}
           dossier={dossier}

@@ -100,6 +100,7 @@ import {
 } from './xanadu-participants'
 import type { InviteMarginPlacement } from './xanadu-participants'
 import {
+  appReportLabel,
   curvilinearTracePath,
   ExpressiveTerminalCard,
   XANADU_DRAG_MIME,
@@ -224,13 +225,14 @@ function observationContextReference(
   obs: XanaduObservationItem,
   threadId: string,
 ): TheoremContextReference {
+  const kind =
+    appReportLabel(obs) ??
+    (obs.kind === 'finding_preserved' ? 'Finding' : 'Observation')
+  const label = `${kind}: ${obs.summary.slice(0, 48)}`
   const res = obs.source.resource
   if (res.kind === 'graph-object' && typeof res.objectId === 'string') {
     return {
-      label:
-        obs.kind === 'finding_preserved'
-          ? `Finding: ${obs.summary.slice(0, 48)}`
-          : `Observation: ${obs.summary.slice(0, 48)}`,
+      label,
       location: {
         resource: {
           kind: 'graph-object',
@@ -251,10 +253,7 @@ function observationContextReference(
     }
   }
   return {
-    label:
-      obs.kind === 'finding_preserved'
-        ? `Finding: ${obs.summary.slice(0, 48)}`
-        : `Observation: ${obs.summary.slice(0, 48)}`,
+    label,
     location: {
       resource: {
         kind: 'message',
@@ -1575,7 +1574,12 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     (obs: XanaduObservationItem) => {
       if (!threadId) return
       askAbout(observationContextReference(obs, threadId))
-      onReintroduceIdea?.(obs.summary, obs.observationId, '')
+      const attribution = appReportLabel(obs)
+      onReintroduceIdea?.(
+        attribution ? `${attribution}: ${obs.summary}` : obs.summary,
+        obs.observationId,
+        '',
+      )
     },
     [onReintroduceIdea, threadId],
   )

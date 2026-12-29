@@ -26,7 +26,7 @@ import type {
 } from '@/lib/theorem/xanadu'
 import { AdjacentDiscussion } from './adjacent-discussion'
 import type { ResponseBlock, ResponseBlockKind } from './response-blocks'
-import { formatEpistemicWarrant } from './xanadu-surface'
+import { appReportLabel, formatEpistemicWarrant } from './xanadu-surface'
 import type { MarginPlacement } from './xanadu-surface'
 
 const EMPTY_PLACEMENTS: readonly ChatBlockPlacementRecord[] = []
@@ -470,9 +470,10 @@ export function XanaduDiscussionPanel({
                         onClick={() =>
                           askAbout({
                             label:
-                              obs.kind === 'finding_preserved'
+                              appReportLabel(obs) ??
+                              (obs.kind === 'finding_preserved'
                                 ? 'Preserved finding'
-                                : 'Instrument observation',
+                                : 'Instrument observation'),
                             location:
                               obs.source.resource.kind === 'graph-object' &&
                               typeof obs.source.resource.objectId === 'string'

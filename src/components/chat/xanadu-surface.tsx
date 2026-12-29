@@ -356,6 +356,16 @@ function linkedInstrumentObjectId(
     : undefined
 }
 
+/** Keep the attribution when a citation leaves the observation's badge. */
+export function appReportLabel(
+  obs: Pick<XanaduObservationItem, 'kind' | 'warrant'>,
+) {
+  if (obs.warrant !== 'app_reported') return undefined
+  return obs.kind === 'finding_preserved'
+    ? 'App-reported finding'
+    : 'App-reported observation'
+}
+
 export function formatEpistemicWarrant(
   warrant?: EpistemicWarrant,
 ): string | undefined {

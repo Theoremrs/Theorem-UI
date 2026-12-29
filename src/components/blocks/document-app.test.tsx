@@ -23,6 +23,8 @@ import { trackRunningApp } from '@/lib/blocks/running-apps'
 import type { FrameConnection } from '@/lib/blocks/executor'
 import { useComposerReferences } from '@/components/chat/composer-references'
 import { DOSSIER_METADATA } from '@/lib/theorem/app-dossier'
+import { useArtifactView } from '@/components/artifacts/artifact-view'
+import { useXanaduInstrumentLinks } from '@/lib/theorem/xanadu-instruments'
 import { useXanaduDock } from '@/lib/theorem/xanadu-dock'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import { connectAppFrame } from '../../../test/blocks/app-frame'
@@ -532,6 +534,159 @@ test('a question that cannot be sent stays, marked with why, through every remou
   } finally {
     for (const frame of frames) frame.close()
     compile.mockRestore()
+  }
+}, 30_000)
+
+test('Auto-discuss changes delivery without changing who reported the observation', async () => {
+  const store = await appDocumentFixture()
+  const app = new AppDocument('app-observe', store.api, store.change)
+  const page = (
+    window as unknown as { happyDOM: { setURL: (url: string) => void } }
+  ).happyDOM
+  const previous = window.location.href
+  page.setURL('https://theorem.test/')
+  const previousLinks = useXanaduInstrumentLinks.getState().links
+  const threadId = useArtifactView.getState().threadId
+  useArtifactView.setState({ threadId: 'thread-observe' })
+  const posts: Array<Record<string, unknown>> = []
+  let person = 'alice'
+  let changeAccount = false
+  const restore = installFakeTheorem({
+    'GET /api/chat/v1/bootstrap': () => ({
+      tenantId: 't1',
+      principalId: person,
+      csrfToken: 'csrf_test_token',
+    }),
+    'POST /api/xanadu/v1/threads/:threadId/observations': async (_p, req) => {
+      const body = (await req.json()) as Record<string, unknown>
+      posts.push(body)
+      if (changeAccount) {
+        changeAccount = false
+        person = 'bob'
+        return new Response(null, { status: 403 })
+      }
+      return { record: { ...body, observationId: 'obs-1' } }
+    },
+  })
+  const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation(
+    (html) => originalHosted(html, esbuild),
+  )
+  let frame: Frame | undefined
+  try {
+    const mounted = await appInConversation(app, [], { running: false })
+    frame = mounted.frame
+    const { container } = mounted.view
+    const toggle = () =>
+      click(container.querySelector('[data-action="toggle-proactive-watch"]')!)
+    const report = async (delivery: 'proactive_turn' | 'context_only') => {
+      await act(async () => {
+        const reply = await call<PageMethods, 'frame.observe'>(
+          mounted.frame.rpc,
+          'frame.observe',
+          { kind: 'parameter_change', summary: 'Heat increased', delivery },
+        )
+        expect(reply.accepted).toBe(true)
+      })
+      return posts.at(-1)!
+    }
+    const origin = {
+      actorKind: 'sandbox_app',
+      warrant: 'app_reported',
+      untrustedSandboxOrigin: true,
+      summary: 'Heat increased',
+    }
+    const first = await report('proactive_turn')
+    expect(first).toMatchObject({ ...origin, delivery: 'safe_checkpoint' })
+    expect(first.ownerProactiveWatch).toBeUndefined()
+    await toggle()
+    expect(await report('proactive_turn')).toMatchObject({
+      ...origin,
+      ownerProactiveWatch: true,
+      delivery: 'proactive_turn',
+    })
+    expect(await report('context_only')).toMatchObject({
+      ...origin,
+      ownerProactiveWatch: true,
+      delivery: 'context_only',
+    })
+    await toggle()
+    const last = await report('proactive_turn')
+    expect(last).toMatchObject({ ...origin, delivery: 'safe_checkpoint' })
+    expect(last.ownerProactiveWatch).toBeUndefined()
+
+    await click(buttonNamed(container, 'Preserve finding')!)
+    const receipt = await waitFor(() =>
+      container.querySelector('[data-slot="finding-preserved-receipt"]'),
+    )
+    expect(posts.at(-1)).toMatchObject({
+      ...origin,
+      kind: 'finding_preserved',
+      delivery: 'context_only',
+    })
+    expect(receipt.textContent).toContain('App-reported')
+    await click(buttonNamed(container, 'Cite finding')!)
+    expect(useComposerReferences.getState().take().at(-1)?.label).toContain(
+      'App-reported finding',
+    )
+
+    // Theo changed the control. The App supplied its resulting label and value.
+    act(() => {
+      useReciprocalControl.getState().recordReceipt({
+        id: 'observed-control',
+        documentId: app.documentId,
+        actorKind: 'agent',
+        actorLabel: 'Theo',
+        action: 'controls.set',
+        controlName: 'heat',
+        summary: 'Set Heat to 4',
+        state: { heat: 4 },
+        createdAtMs: Date.now(),
+      })
+    })
+    await waitFor(() => posts.at(-1)?.summary === 'Theo: Set Heat to 4')
+    expect(posts.at(-1)).toMatchObject({
+      ...origin,
+      summary: 'Theo: Set Heat to 4',
+      delivery: 'context_only',
+    })
+    expect(container.textContent).toContain('Updated by Theo')
+    expect(container.textContent).toContain('App-reported result')
+
+    await toggle()
+    changeAccount = true
+    const before = posts.length
+    await act(async () => {
+      await expect(
+        call<PageMethods, 'frame.observe'>(mounted.frame.rpc, 'frame.observe', {
+          kind: 'parameter_change',
+          summary: 'Account refresh',
+          delivery: 'proactive_turn',
+        }),
+      ).rejects.toThrow()
+    })
+    expect(posts).toHaveLength(before + 1)
+    expect(posts.at(-1)?.ownerProactiveWatch).toBe(true)
+    expect(buttonNamed(container, 'Auto-discuss changes')).toBeDefined()
+
+    await toggle()
+    expect(buttonNamed(container, 'Auto-discuss: on')).toBeDefined()
+    act(() => useArtifactView.setState({ threadId: 'another-thread' }))
+    expect(buttonNamed(container, 'Auto-discuss changes')).toBeDefined()
+    await toggle()
+    expect(buttonNamed(container, 'Auto-discuss: on')).toBeDefined()
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'))
+    })
+    expect(buttonNamed(container, 'Auto-discuss changes')).toBeDefined()
+  } finally {
+    frame?.close()
+    await cleanup()
+    compile.mockRestore()
+    restore()
+    page.setURL(previous)
+    useArtifactView.setState({ threadId })
+    useXanaduInstrumentLinks.setState({ links: previousLinks })
+    useReciprocalControl.getState().clearReceipt(app.documentId)
   }
 }, 30_000)
 

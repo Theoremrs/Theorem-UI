@@ -1434,6 +1434,7 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
   })
 
   test('renders addressable hypotheses, experiment ledger, epistemic warrant badges, and non-committal layout proposal chip (Xanadu 1.1 Amended)', async () => {
+    const quotes: string[] = []
     const acceptedProposals: string[] = []
     const restore = installFakeTheorem({
       ...BOOTSTRAP,
@@ -1559,6 +1560,7 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
             documentId: 'app_thermal',
             title: 'Thermal Response Explorer',
           }}
+          onReintroduceIdea={(text) => quotes.push(text)}
           onAcceptLayoutProposal={(p) => acceptedProposals.push(p.artifactId)}
         >
           <div>Thread body</div>
@@ -1593,6 +1595,17 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
       )
       expect(appBadge?.textContent).toBe('App-reported')
       expect(verifiedBadge?.textContent).toBe('Verified run')
+
+      const cite = mounted.container.querySelector<HTMLButtonElement>(
+        '[data-observation-id="obs_app"] [data-action="cite-observation"]',
+      )!
+      await act(async () => cite.click())
+      expect(useComposerReferences.getState().take().at(-1)?.label).toContain(
+        'App-reported finding',
+      )
+      expect(quotes).toEqual([
+        'App-reported finding: Diminishing lag returns beyond 260 mm concrete',
+      ])
 
       // Non-committal layout proposal chip lets the user accept without hijacking layout.
       const proposal = mounted.container.querySelector(

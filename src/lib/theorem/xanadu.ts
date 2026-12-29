@@ -11,6 +11,7 @@ import { TheoremError } from '@theoremharness/sdk'
 import { approvalOutcome, readApproval } from './approval'
 import type { TheoremApproval } from './approval'
 import { describeError, mutate, theorem } from './client'
+import type { MutationGuard } from './client'
 import { isNotServed, theoremJson } from './passthrough'
 
 const BASE = '/api/xanadu/v1'
@@ -696,21 +697,24 @@ export function linkPlacementInstrument(
 export function recordEnvironmentObservation(
   threadId: string,
   input: RecordEnvironmentObservationInput,
+  guard?: MutationGuard,
 ): Promise<{
   record: EnvironmentObservationRecord
   replayed?: boolean
   event?: unknown
 }> {
-  return mutate((headers) =>
-    theoremJson<{
-      record: EnvironmentObservationRecord
-      replayed?: boolean
-      event?: unknown
-    }>(`${BASE}/threads/${enc(threadId)}/observations`, {
-      method: 'POST',
-      headers,
-      body: input,
-    }),
+  return mutate(
+    (headers) =>
+      theoremJson<{
+        record: EnvironmentObservationRecord
+        replayed?: boolean
+        event?: unknown
+      }>(`${BASE}/threads/${enc(threadId)}/observations`, {
+        method: 'POST',
+        headers,
+        body: input,
+      }),
+    guard,
   )
 }
 
