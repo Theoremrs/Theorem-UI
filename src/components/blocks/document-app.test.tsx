@@ -546,6 +546,10 @@ const reportCases = {
   refreshOther: 'drops waiting reports when token refresh changes account',
   refreshRotate: 'keeps a finding and watch through credential rotation',
   refreshReturn: 'pins a finding after returning with a new credential',
+  refreshOldSelect: 'uses a new report after the selection expires',
+  refreshNewSelect: 'uses a new selection without expired observation evidence',
+  refreshBoth: 'uses only a new selection after both sources expire',
+  refreshCombined: 'keeps both sources through a credential rotation',
   refreshSignOut: 'retires the finding after signing out and back in',
   refreshPage: 'keeps findings but ends consent on return from history',
   refreshHeld: 'blocks standalone investigation when the user stays after an account change',
@@ -604,7 +608,7 @@ async function exerciseReport(scenario: string) {
   const gate = new Promise<void>((resolve) => {
     release = resolve
   })
-  const snapshots: Array<{ label: string; excerpt: string }> = []
+  const snapshots: Array<{ label: string; excerpt: string; rowId?: string; state?: unknown }> = []
   const storeReport = async (_p: unknown, req: Request) => {
     const body = (await req.json()) as Record<string, unknown>
     tokens.push(req.headers.get('X-CSRF-Token'))
@@ -647,7 +651,7 @@ async function exerciseReport(scenario: string) {
       return {
         tenantId: 't1',
         principalId: String(person),
-        ...(['refreshRotate', 'refreshReturn'].includes(scenario) ? { personKey: 'sha256:' + 'a'.repeat(64) } : {}),
+        ...(['refreshRotate', 'refreshReturn', 'refreshCombined'].includes(scenario) ? { personKey: 'sha256:' + 'a'.repeat(64) } : {}),
         csrfToken: 'csrf-' + person,
       }
     },
@@ -788,6 +792,61 @@ async function exerciseReport(scenario: string) {
         const pending = denied()
         await waitFor(() => posts.length === 1)
         if (!delayResponse) await pending
+        if (['refreshOldSelect', 'refreshNewSelect', 'refreshBoth', 'refreshCombined'].includes(scenario)) {
+          const select = (row: string) => act(() =>
+            call<PageMethods, 'frame.selection'>(mounted.frame.rpc, 'frame.selection', {
+              text: row + ' row', rowId: row, state: { row },
+            }),
+          )
+          if (scenario !== 'refreshNewSelect') await select('old')
+          await click(buttonNamed(container, 'Preserve finding')!)
+          await waitFor(() => buttonNamed(container, 'Pin to activity'))
+          resume()
+          const rotate = scenario === 'refreshCombined'
+          await act(async () => {
+            if (rotate) person++
+            else {
+              signedOut = true
+              await expect(client.bootstrap(true)).rejects.toThrow()
+              signedOut = false
+            }
+            await client.bootstrap(true)
+          })
+          if (!rotate) {
+            expect(buttonNamed(container, 'Ask about selection')).toBeUndefined()
+            expect(buttonNamed(container, 'Ask about this App')).toBeDefined()
+            expect(buttonNamed(container, 'Pin to activity')).toBeUndefined()
+            expect(buttonNamed(container, 'Preserve finding')).toBeUndefined()
+            expect(container.textContent).toContain('Report the finding again')
+          }
+          const freshReport = scenario === 'refreshOldSelect'
+          if (freshReport) await report('context_only')
+          else if (!rotate) await select('new')
+          expect(container.textContent).not.toContain('Report the finding again')
+          expect(Boolean(buttonNamed(container, 'Ask about selection'))).toBe(!freshReport)
+          const before = posts.length
+          await click(buttonNamed(container, 'Preserve finding')!)
+          await waitFor(() => posts.length === before + 1)
+          const finding = posts.at(-1)!
+          const state = rotate ? { oldAccount: 42, row: 'old' } : freshReport ? undefined : { row: 'new' }
+          expect(finding.summary).toBe(rotate ? 'Account refresh' : freshReport ? 'Heat increased' : 'new row')
+          expect(finding.state).toEqual(state)
+          expect((finding.evidence as { inputSnapshot?: unknown } | undefined)?.inputSnapshot).toEqual(state)
+          expect(tokens.at(-1)).toBe('csrf-' + person)
+          await waitFor(() => buttonNamed(container, 'Pin to activity'))
+          await click(buttonNamed(container, 'Pin to activity')!)
+          await waitFor(() => snapshots.length === 1)
+          expect(snapshots[0]?.excerpt).toBe('App-reported finding: ' + String(finding.summary))
+          const row = rotate ? 'old' : freshReport ? undefined : 'new'
+          expect(snapshots[0]?.rowId).toBe(row)
+          expect(snapshots[0]?.state).toEqual(state)
+          act(() => useXanaduInstrumentLinks.setState({ links: {} }))
+          await click(buttonNamed(container, 'Start investigation')!)
+          await waitFor(() => snapshots.length === 2)
+          expect(snapshots[1]?.excerpt).toBe('App-reported: ' + (row ? row + ' row' : 'Heat increased'))
+          expect(snapshots[1]?.state).toEqual(row ? { row } : undefined)
+          return
+        }
         if (['refreshPage', 'refreshRotate', 'refreshReturn', 'refreshSignOut'].includes(scenario)) {
           await click(buttonNamed(container, 'Preserve finding')!)
           await waitFor(() => buttonNamed(container, 'Pin to activity'))

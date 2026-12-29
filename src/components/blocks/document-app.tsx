@@ -1079,13 +1079,23 @@ export function DocumentApp({
   )
 }
 
+// A sign-out ends a report even if the same person signs back in.
+// Unowned selections can still be used for local App context.
+function useCurrentReport<T extends { guard?: MutationGuard }>(report: T | undefined) {
+  return useSyncExternalStore(
+    subscribeSessionOwner,
+    () => report?.guard && !report.guard.isCurrent() ? undefined : report,
+    () => undefined,
+  )
+}
+
 function useAppSelection(app: AppDocument) {
   const [report, setReport] = useState<{
     selection: AppSelectionContext
-    owner?: MutationGuard
+    guard?: MutationGuard
   }>()
   const setSelection = useCallback((selection?: AppSelectionContext) => {
-    setReport(selection && { selection, owner: captureReportOwner() })
+    setReport(selection && { selection, guard: captureReportOwner() })
   }, [])
   useEffect(
     () =>
@@ -1094,7 +1104,7 @@ function useAppSelection(app: AppDocument) {
       }),
     [app],
   )
-  return [report?.selection, setSelection, report?.owner] as const
+  return [report, setSelection] as const
 }
 
 const NO_MESSAGES: ReadonlyArray<ConversationMessage> = []
@@ -1312,18 +1322,10 @@ export function DocumentAppView({
   )
   const [edit, setEdit] = useState<Edit>()
   const [running, setRunning] = useState(initiallyRunning)
-  const [selection, setSelection, selectionOwner] = useAppSelection(app)
+  const [reportedSelection, setSelection] = useAppSelection(app)
   const [reportedObservation, setLatestObservation] = useState<
     SandboxObservation & { guard: MutationGuard }
   >()
-  // Never combine a fresh selection with another account's report, even
-  // while React is applying the account change.
-  const latestObservation =
-    selectionOwner &&
-    (reportedObservation?.guard.owner.tenantId !== selectionOwner.owner.tenantId ||
-      reportedObservation.guard.owner.principalId !== selectionOwner.owner.principalId)
-      ? undefined
-      : reportedObservation
   const { enabled, pending: watchPending, toggle: toggleWatch, currentWatch, isProactiveWatchEnabled } =
     useAutoDiscuss(app.documentId, activeThreadId)
   const [loadedHypotheses, setLoadedHypotheses] = useState<{
@@ -1343,7 +1345,7 @@ export function DocumentAppView({
   const [preservingFinding, setPreservingFinding] = useState(false)
   const [startingInvestigation, setStartingInvestigation] = useState(false)
   const [undoingReciprocal, setUndoingReciprocal] = useState(false)
-  const [preservedReceipt, setPreservedReceipt] = useState<{
+  const [storedReceipt, setPreservedReceipt] = useState<{
     observationId?: string
     guard: MutationGuard
     summary: string
@@ -1352,6 +1354,15 @@ export function DocumentAppView({
     pin?: 'confirmed' | 'replayed'
     evaluatedHypothesisId?: string
   }>()
+  const currentSelection = useCurrentReport(reportedSelection)
+  const selection = currentSelection?.selection
+  const selectionOwner = currentSelection?.guard
+  const latestObservation = useCurrentReport(reportedObservation)
+  const preservedReceipt = useCurrentReport(storedReceipt)
+  const expired = Boolean(
+    !currentSelection && !latestObservation && !preservedReceipt &&
+      (reportedSelection || reportedObservation || storedReceipt),
+  )
   const recordedReciprocalIdsRef = useRef(new Set<string>())
   const displayedRef = useRef<Displayed>({})
 
@@ -1614,24 +1625,17 @@ export function DocumentAppView({
   // What was pointed at, while it is still this revision that is on screen.
   const pointed = snapshot && selectionForSource(snapshot, selection)
   const findingOwner = pointed ? selectionOwner : latestObservation?.guard
-  const sourceOwner = findingOwner ?? preservedReceipt?.guard
-  const expired = useSyncExternalStore(
-    subscribeSessionOwner,
-    () => Boolean(sourceOwner && !sourceOwner.isCurrent()),
-    () => false,
-  )
   const canPreserveFinding = Boolean(
     activeThreadId &&
       snapshot &&
       !snapshot.pendingState &&
-      findingOwner?.isCurrent(),
+      findingOwner,
   )
   const canStartInvestigation = Boolean(
     !elsewhere &&
       snapshot &&
       !snapshot.pendingState &&
       (!pointed || selectionOwner) &&
-      (!findingOwner || findingOwner.isCurrent()) &&
       (!activeThreadId || !hasInstrumentLink || pointed),
   )
   const handleStartInvestigation = useCallback(() => {
@@ -1847,6 +1851,7 @@ export function DocumentAppView({
     const targetThreadId = activeThreadIdRef.current
     const currentSnapshot = app.getSnapshot()
     if (!targetThreadId || !currentSnapshot || !preservedReceipt?.guard.isCurrent()) return
+    if (selectionOwner && !selectionOwner.isCurrent()) return
     const activeSelection = selectionForSource(currentSnapshot, selection)?.selection
     const source: ResourceLocationRecord = {
       resource: {
@@ -1880,7 +1885,7 @@ export function DocumentAppView({
         queryKey: xanaduKeys.placements(targetThreadId),
       })
     })
-  }, [app, attempt, preservedReceipt, queryClient, selection])
+  }, [app, attempt, preservedReceipt, queryClient, selection, selectionOwner])
   const handleCitePreservedFinding = useCallback(() => {
     const currentSnapshot = app.getSnapshot()
     if (!currentSnapshot || currentSnapshot.pendingState || !preservedReceipt?.guard.isCurrent()) return
@@ -1942,7 +1947,7 @@ export function DocumentAppView({
         onToggleProactiveWatch={
           activeThreadId ? () => void attempt(toggleWatch) : undefined
         }
-        selected={Boolean(selectionForSource(snapshot, selection))}
+        selected={Boolean(pointed)}
         reload={() => void attempt(() => app.load())}
         attention={Boolean(error || snapshot.saveError)}
         editing={edit !== undefined}
@@ -1988,7 +1993,7 @@ export function DocumentAppView({
         </div>
       )}
       {expired && <BlockMessage>Report the finding again after signing in.</BlockMessage>}
-      {preservedReceipt?.guard.isCurrent() && (
+      {preservedReceipt && (
         <div
           role="status"
           data-slot="finding-preserved-receipt"
@@ -2088,6 +2093,7 @@ export function DocumentAppView({
           stamp={pointed.selection.source}
           onApply={(file, source) =>
             attempt(async () => {
+              if (selectionOwner && !selectionOwner.isCurrent()) return
               await app.saveSource(
                 writeAppSource(snapshot.html, file, source),
                 snapshot.revision,
