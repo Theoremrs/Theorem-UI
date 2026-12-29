@@ -2,7 +2,10 @@
 // person may be shown to, or written for, the next.
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { act } from 'react'
-import { bootstrap as sharedBootstrap, startSessionPage } from '@/lib/theorem/client'
+import {
+  bootstrap as sharedBootstrap,
+  startSessionPage,
+} from '@/lib/theorem/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   buttonNamed,
@@ -51,7 +54,8 @@ afterEach(async () => {
 function pageForCredential() {
   let previous: string | undefined
   return (credential: string) => {
-    if (previous !== undefined && previous !== credential) startSessionPage(() => {})
+    if (previous !== undefined && previous !== credential)
+      startSessionPage(() => {})
     previous = credential
   }
 }
@@ -63,7 +67,10 @@ function pageForCredential() {
  */
 function serve(
   refuseSave?: () => void,
-  { personKey, stay }: { personKey?: (person: Person) => unknown; stay?: boolean } = {},
+  {
+    personKey,
+    stay,
+  }: { personKey?: (person: Person) => unknown; stay?: boolean } = {},
 ) {
   const state = { signedIn: 'alice' as Person, token: 1 }
   const writes: Array<{ path: string; by: Person; csrf: string | null }> = []
@@ -77,7 +84,13 @@ function serve(
     const person = state.signedIn
     if (pathname.endsWith('/bootstrap')) {
       const token = state.token === 1 ? '' : `-${state.token}`
-      if (!stay) visit(ownerOf({ principalId: `${person}${token}`, personKey: personKey?.(person) }))
+      if (!stay)
+        visit(
+          ownerOf({
+            principalId: `${person}${token}`,
+            personKey: personKey?.(person),
+          }),
+        )
       return Response.json({
         csrfToken: `csrf-${person}${token}`,
         tenantId: 'tenant',
@@ -222,7 +235,9 @@ test('returning after someone else signed in clears the first person’s screen'
 
 test('staying on the old page cannot send the selection or load the new account', async () => {
   let reloads = 0
-  startSessionPage(() => { reloads++ })
+  startSessionPage(() => {
+    reloads++
+  })
   const { state, writes } = serve(undefined, { stay: true })
   const container = await settings()
   await tickSecondNote(container)

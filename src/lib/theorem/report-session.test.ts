@@ -130,10 +130,24 @@ test.each([0, 408, 409, 422, 425, 429, 503, 400, 404])(
     try {
       await bootstrap()
       const guard = captureReportOwner()!
-      const send = (summary = 'Finding') => recordEnvironmentObservation('t', {
-        source: { resource: { kind: 'graph-object', objectId: 'a', objectType: 'theorem.app' } },
-        kind: 'finding_preserved', summary, delivery: 'context_only',
-      }, guard, 'explicit')
+      const send = (summary = 'Finding') =>
+        recordEnvironmentObservation(
+          't',
+          {
+            source: {
+              resource: {
+                kind: 'graph-object',
+                objectId: 'a',
+                objectType: 'theorem.app',
+              },
+            },
+            kind: 'finding_preserved',
+            summary,
+            delivery: 'context_only',
+          },
+          guard,
+          'explicit',
+        )
       await expect(send()).rejects.toThrow()
       await send()
       expect(keys[0]).toBeTruthy()
@@ -198,8 +212,14 @@ test.each([
   ['restore other', 1, false],
 ] as const)('page ownership after %s', async (scenario, expected, current) => {
   const events: string[] = []
-  startSessionPage(() => { events.push('reload') })
-  const original = { ...session, personKey: scenario === 'other malformed' ? 'invalid' : 'sha256:' + 'a'.repeat(64) }
+  startSessionPage(() => {
+    events.push('reload')
+  })
+  const original = {
+    ...session,
+    personKey:
+      scenario === 'other malformed' ? 'invalid' : 'sha256:' + 'a'.repeat(64),
+  }
   let requests = 0
   let next: typeof session & { personKey?: string } = original
   let status = 200
@@ -222,19 +242,33 @@ test.each([
       expect(events).toEqual(['verified'])
       status = 200
     }
-    if (scenario.startsWith('restore')) window.dispatchEvent(new Event('pagehide'))
-    if (scenario.includes('other')) next = { ...original, principalId: 'other', personKey: 'sha256:' + 'b'.repeat(64) }
+    if (scenario.startsWith('restore'))
+      window.dispatchEvent(new Event('pagehide'))
+    if (scenario.includes('other'))
+      next = {
+        ...original,
+        principalId: 'other',
+        personKey: 'sha256:' + 'b'.repeat(64),
+      }
     if (scenario === 'other malformed') next.personKey = 'invalid'
-    if (scenario.endsWith('no key')) next = { ...session, principalId: next.principalId }
-    if (scenario === 'different key') next = { ...original, personKey: 'sha256:' + 'b'.repeat(64) }
+    if (scenario.endsWith('no key'))
+      next = { ...session, principalId: next.principalId }
+    if (scenario === 'different key')
+      next = { ...original, personKey: 'sha256:' + 'b'.repeat(64) }
     if (scenario === 'tenant') next = { ...original, tenantId: 'other' }
-    if (scenario.endsWith('rotate')) next = { ...original, principalId: 'rotated', csrfToken: 'fresh' }
+    if (scenario.endsWith('rotate'))
+      next = { ...original, principalId: 'rotated', csrfToken: 'fresh' }
     if (scenario.startsWith('restore')) {
-      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+      window.dispatchEvent(
+        Object.assign(new Event('pageshow'), { persisted: true }),
+      )
       await waitFor(() => events.length > 1)
-    } else if (expected) await expect(bootstrap(true)).rejects.toThrow('Reload this page')
+    } else if (expected)
+      await expect(bootstrap(true)).rejects.toThrow('Reload this page')
     else await bootstrap(true)
-    expect(events).toEqual(expected ? ['verified', 'reload'] : ['verified', 'verified'])
+    expect(events).toEqual(
+      expected ? ['verified', 'reload'] : ['verified', 'verified'],
+    )
     expect(guard.isCurrent()).toBe(current)
     let sent = 0
     const token = await mutateReport(async (headers) => {
@@ -247,7 +281,9 @@ test.each([
       const before = requests
       expect(cachedCsrfToken()).toBeUndefined()
       await expect(bootstrap(true)).rejects.toThrow('Reload this page')
-      await expect(mutate(async () => ++sent)).rejects.toThrow('Reload this page')
+      await expect(mutate(async () => ++sent)).rejects.toThrow(
+        'Reload this page',
+      )
       expect(sent).toBe(0)
       expect(requests).toBe(before)
     } else {
@@ -257,7 +293,9 @@ test.each([
     expect(events.filter((event) => event === 'reload')).toHaveLength(expected)
     if (expected) {
       expect(captureReportOwner()).toBeUndefined()
-      startSessionPage(() => { throw new Error('Reload loop') })
+      startSessionPage(() => {
+        throw new Error('Reload loop')
+      })
       await bootstrap(true)
     }
     expect(captureReportOwner()?.owner.principalId).toBe(next.principalId)
@@ -271,7 +309,9 @@ test.each([false, true])(
   'overlapping first checks cannot retry a write as another person (older first %s)',
   async (olderFirst) => {
     let reloads = 0
-    startSessionPage(() => { reloads++ })
+    startSessionPage(() => {
+      reloads++
+    })
     let calls = 0
     const release: Array<() => void> = []
     const attempts: string[] = []
@@ -282,21 +322,31 @@ test.each([false, true])(
     const restore = installFakeTheorem({
       'GET /api/chat/v1/bootstrap': async () => {
         const index = calls++
-        if (index < 2) await new Promise<void>((resolve) => { release[index] = resolve })
-        return index === 0 ? session : { ...session, principalId: 'other', csrfToken: 'second' }
+        if (index < 2)
+          await new Promise<void>((resolve) => {
+            release[index] = resolve
+          })
+        return index === 0
+          ? session
+          : { ...session, principalId: 'other', csrfToken: 'second' }
       },
     })
     try {
       const write = mutate(async (headers) => {
         attempts.push(headers['X-CSRF-Token'])
-        if (attempts.length === 1) throw new TheoremError({ statusCode: 403, body: {} })
+        if (attempts.length === 1)
+          throw new TheoremError({ statusCode: 403, body: {} })
       }).catch((error: unknown) => error)
       await waitFor(() => release[0])
       const newer = bootstrap(true).catch(() => undefined)
       await waitFor(() => release[1])
       if (olderFirst) {
         release[0]!()
-        expect(await write).toEqual(new Error('Another account is signed in. Reload this page to continue.'))
+        expect(await write).toEqual(
+          new Error(
+            'Another account is signed in. Reload this page to continue.',
+          ),
+        )
         release[1]!()
         expect(await newer).toBeUndefined()
       } else {
