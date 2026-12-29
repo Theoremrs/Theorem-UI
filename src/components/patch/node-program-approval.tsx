@@ -131,12 +131,13 @@ export function NodeProgramApproval({
     totalQuoteMicroUsd * GRANT_RUNS,
   )
 
-  const launchApprovedRun = async () => {
+  const launchApprovedRun = async (epoch = store.getState().epoch) => {
     const id = await startApprovedRun({
       store,
       nodeId: patchNodeId,
       pending,
       loaded: saved.data,
+      epoch,
     })
     setStartedRunId(id)
     return id
@@ -155,6 +156,9 @@ export function NodeProgramApproval({
     mutationFn: async () => {
       // The grant, then the start: one start from the press, so Run cannot slip in between.
       const token = store.getState().beginStart(patchNodeId)
+      // The canvas this was pressed on: the grant is issued first, and a start after a switch
+      // would be for another canvas's block.
+      const pressedOn = store.getState().epoch
       try {
         await withStartDeadline(
           issueGrant({
@@ -166,7 +170,7 @@ export function NodeProgramApproval({
           'grant',
         )
         setGrantOpen(false)
-        return await launchApprovedRun()
+        return await launchApprovedRun(pressedOn)
       } finally {
         store.getState().endStart(token)
       }

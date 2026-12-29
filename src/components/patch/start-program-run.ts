@@ -55,6 +55,8 @@ export async function startApprovedRun(args: {
   nodeId: string
   pending: PendingProgramRun
   loaded?: LoadedProgram
+  /** The opening of the canvas the press was made on; a start for another is not sent. */
+  epoch?: number
 }): Promise<string> {
   const { store, nodeId } = args
   const token = store.getState().beginStart(nodeId)
@@ -73,9 +75,12 @@ async function start(args: {
   nodeId: string
   pending: PendingProgramRun
   loaded?: LoadedProgram
+  epoch?: number
 }): Promise<string> {
   const { store, nodeId, pending } = args
-  const epoch = store.getState().epoch
+  // Taken at the press when the caller has one (a grant is issued first, and the canvas may be
+  // switched meanwhile), else as the start begins.
+  const epoch = args.epoch ?? store.getState().epoch
   const loaded = args.loaded ?? (await loadProgram(pending.nodeId))
   const program = loaded.program
   const authorization =
@@ -85,6 +90,9 @@ async function start(args: {
       if (!held) throw error
       return held
     }))
+  // Nothing is sent for a canvas that was left: its block of the same id is another's.
+  if (store.getState().epoch !== epoch)
+    throw new Error('The canvas changed before the start was sent. Nothing was started.')
   const id = await startDetachedRun(
     program,
     authorization,

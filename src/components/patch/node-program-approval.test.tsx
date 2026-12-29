@@ -750,6 +750,52 @@ describe('MG-P0-03: NodeProgramApproval inline canvas execution', () => {
       }
     })
 
+    test('X4: if the canvas is switched while the grant is being issued, the start is not sent and attaches to nothing', async () => {
+      let release: () => void = () => {}
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      fake = installMediaFake({
+        routes: {
+          'POST /api/environment/v1/program-approvals': () => ({
+            approval_receipt_id: 'receipt-1',
+            proposal_id: 'prop-1',
+          }),
+          'POST /api/environment/v1/program-grants': async () => {
+            await held
+            return { grant_id: 'grant-1' }
+          },
+          'POST /api/environment/v1/program-runs': () => ({ run_id: 'run-101' }),
+        },
+        tools: {
+          load: () => ({
+            node_id: 'graph-node-1',
+            program: PROGRAM,
+            content_id: 'prog-content-1',
+            layout: null,
+          }),
+          authorization: () => ({ authorization: null }),
+        },
+      })
+      const { container, store } = await mountLive(AWAITING_PENDING)
+      await drawn(container)
+      await click(await waitFor(() => buttonNamed(container, 'Auto-approve…')))
+      await click(
+        await waitFor(() =>
+          ready(buttonNamed(document.body as unknown as Element, 'Grant 5 runs & start')),
+        ),
+      )
+      await waitFor(() => fake!.at('POST', '/api/environment/v1/program-grants').length === 1)
+      // A duplicate of this canvas is opened: the same block id, asking the same proposal.
+      await store.getState().load('p-inline')
+      store.getState().setPendingProgram('gen', AWAITING_PENDING)
+      release()
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(fake!.at('POST', '/api/environment/v1/program-runs')).toHaveLength(0)
+      expect(store.getState().pendingPrograms.gen?.runId).toBeNull()
+      expect(store.getState().isStarting('gen')).toBe(false)
+    })
+
     test('a granted request starts without anyone pressing, whatever the guard', async () => {
       quoted()
       const { store } = await mountLive({ ...AWAITING_PENDING, granted: true })
