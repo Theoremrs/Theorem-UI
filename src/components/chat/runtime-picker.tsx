@@ -169,7 +169,8 @@ function FolderForm(props: { runtime: RuntimeChoice; folder: string | undefined;
 
 /**
  * Shows its children only while the conversation runs on Theorem: an agent
- * runtime's session owns its model, and the server refuses a turn that names one.
+ * runtime's session owns its model, its web access and what it asks before
+ * doing, and the server refuses a turn that names a model or web research.
  */
 export const OnlyOnTheorem: FC<{ children: ReactNode }> = ({ children }) => {
   const { local, conversation } = useRuntimeKeys()

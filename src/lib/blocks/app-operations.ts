@@ -42,6 +42,10 @@ export const APP_CONTROL = 'app.control'
 /** What `app.check` with `library` calls the declarations of `window.theorem` itself. */
 export const BRIDGE_LIBRARY = 'window.theorem'
 
+/** The most declaration files one read takes, and the most text it answers with. */
+const MAX_LIBRARY_FILES = 32
+const MAX_LIBRARY_TEXT = 96 * 1024
+
 /** The largest App a check is given, as the server allows one to be. */
 const MAX_HTML = 1024 * 1024
 
@@ -55,7 +59,7 @@ export const APP_OPERATIONS = [
     // One operation for both, since a send admits sixteen and Kit, the face,
     // the workbench and the present one take the rest (client-surface.ts).
     description:
-      "Builds and checks an App in the browser (`html`, `artifact`, or `documentId`). Returns build/type/runtime diagnostics, text, and `outline`. `design: true` checks light/dark layout; `picture: true` adds an image. Pass `library` to read declarations: window.theorem, @theorem/procedural, @theorem/playcanvas, @theorem/ascii, @theorem/scenery, @theorem/sdk, @theorem/luma, @theorem/cables, @theorem/ui, @theorem/runtime, @theorem/annotate, @theorem/rapier, @theorem/three, @theorem/phaser, @theorem/spatial.",
+      "Builds and checks an App in the browser (`html`, `artifact`, or `documentId`). Returns build/type/runtime diagnostics, text, and `outline`. `design: true` checks light/dark layout; `picture: true` adds an image. Pass `library` (and `files` for several at once) to read declarations: window.theorem, @theorem/procedural, @theorem/playcanvas, @theorem/ascii, @theorem/scenery, @theorem/sdk, @theorem/luma, @theorem/cables, @theorem/ui, @theorem/runtime, @theorem/annotate, @theorem/rapier, @theorem/three, @theorem/phaser, @theorem/spatial.",
     effect: 'read',
     inputSchema: {
       type: 'object',
@@ -109,6 +113,14 @@ export const APP_OPERATIONS = [
           maxLength: 100,
           description:
             'With library: one declaration file its listing names, such as operations.d.ts.',
+        },
+        files: {
+          type: 'array',
+          minItems: 1,
+          maxItems: MAX_LIBRARY_FILES,
+          items: { type: 'string', minLength: 1, maxLength: 100 },
+          description:
+            'With library: several of its files in one read, answered as `reads`. Prefer this to one call per file.',
         },
       },
     },
@@ -187,6 +199,18 @@ export interface AppLibraryRead {
   text: string
 }
 
+/** What a read of several files answers: the same identity, and each file's text. */
+export interface AppLibraryReads extends Omit<
+  AppLibraryRead,
+  'file' | 'text'
+> {
+  reads: Array<{ file: string; text: string }>
+  /** Files asked for that the library does not have. */
+  missing?: string[]
+  /** Files left out so the answer stays readable; ask for them in another read. */
+  omitted?: string[]
+}
+
 /**
  * Reads one library's declarations as the page's App check holds them, so
  * what the agent reads is what an App it writes is checked against. Answers
@@ -205,6 +229,10 @@ export async function readAppLibrary(
     return {
       missing: `${library} has no file ${file}; it has ${Object.keys(files).join(', ')}.`,
     }
+  return { ...(await libraryIdentity(library, files)), file, text: files[file]! }
+}
+
+async function libraryIdentity(library: string, files: Record<string, string>) {
   const encoder = new TextEncoder()
   return {
     library,
@@ -213,8 +241,47 @@ export async function readAppLibrary(
       name,
       bytes: encoder.encode(text).length,
     })),
-    file,
-    text: files[file]!,
+  }
+}
+
+/**
+ * Reads several of a library's files at once, as `readAppLibrary` reads one.
+ * A file it does not have is named beside the ones it does; only a read that
+ * found none of them is refused.
+ */
+export async function readAppLibraryFiles(
+  library: string,
+  names: readonly string[],
+): Promise<AppLibraryReads | { missing: string }> {
+  const files = declarationsOf(library)
+  const wanted = [...new Set(names)]
+  const held = files ? wanted.filter((name) => Object.hasOwn(files, name)) : []
+  // The one-file read says what there is instead.
+  if (!files || held.length === 0) {
+    const refused = await readAppLibrary(library, wanted[0])
+    return 'digest' in refused
+      ? { missing: `${library} was not read.` }
+      : refused
+  }
+  const reads: AppLibraryReads['reads'] = []
+  const omitted: string[] = []
+  let size = 0
+  for (const file of held) {
+    const text = files[file]!
+    // The first is always answered, or a file over the limit never could be.
+    if (reads.length > 0 && size + text.length > MAX_LIBRARY_TEXT) {
+      omitted.push(file)
+      continue
+    }
+    size += text.length
+    reads.push({ file, text })
+  }
+  const missing = wanted.filter((name) => !held.includes(name))
+  return {
+    ...(await libraryIdentity(library, files)),
+    reads,
+    ...(missing.length > 0 && { missing }),
+    ...(omitted.length > 0 && { omitted }),
   }
 }
 
@@ -310,6 +377,7 @@ export interface AppAnswer {
         visible?: unknown
       })
     | AppLibraryRead
+    | AppLibraryReads
 }
 
 /**
@@ -634,16 +702,20 @@ export async function answerAppRequest(
       reason: `This page has no operation ${request.operation}.`,
     }
   if (request.args.library !== undefined) {
-    const { library, file } = request.args
+    const { library, file, files } = request.args
     if (typeof library !== 'string' || !library)
       return { outcome: 'rejected', reason: 'Name the library to read.' }
-    const read = await readAppLibrary(
-      library,
-      typeof file === 'string' && file ? file : undefined,
-    )
-    return 'missing' in read
-      ? { outcome: 'rejected', reason: read.missing }
-      : { outcome: 'applied', result: read }
+    const one = typeof file === 'string' && file ? file : undefined
+    const several = Array.isArray(files)
+      ? files.filter((name): name is string => typeof name === 'string')
+      : []
+    const read =
+      several.length > 0
+        ? await readAppLibraryFiles(library, one ? [one, ...several] : several)
+        : await readAppLibrary(library, one)
+    return 'digest' in read
+      ? { outcome: 'applied', result: read }
+      : { outcome: 'rejected', reason: read.missing }
   }
   const { html, documentId, runMs, picture, design } = request.args
   const options = {

@@ -1356,6 +1356,18 @@
   + :is(*, .katex-display) {
   margin-block-start: var(--appearance-subheading-gap);
 }
+/* What the agent wrote between two pieces of work is its own text part, and
+   the work between them is folded into the activity line: the parts keep the
+   message's rhythm. */
+[data-appearance-part='prose-track']
+  > :is([data-block-state='provisional'], .aui-response-blocks)
+  ~ .aui-response-blocks,
+[data-appearance-part='prose-track']
+  > :is([data-block-state='provisional'], .aui-response-blocks)
+  ~ [data-block-state='provisional']
+  > .aui-md {
+  margin-block-start: var(--appearance-paragraph-gap);
+}
 /* Settled response blocks: each block is its own flow, and the blocks keep
    the message's rhythm between them, a heading included. */
 .aui-response-blocks > [data-block-id] + [data-block-id] {
