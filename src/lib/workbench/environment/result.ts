@@ -2,7 +2,14 @@
 // section 3), kept local until the generated wire types land; error reading reuses `reason` from
 // ./workspace-recovery and reads the SDK's TheoremError by its fields, so no SDK value is imported.
 
-import { reason as readableReason } from './workspace-recovery'
+import {
+  codeOf,
+  isPermanentOpenFailure,
+  reason as readableReason,
+  statusOf,
+} from './workspace-recovery'
+
+export { codeOf, isPermanentOpenFailure, statusOf }
 
 /** Which workspace and which request a result answers. A result for a workspace that is no longer current is the caller's to drop. */
 export interface Answers {
@@ -21,14 +28,30 @@ export type Completion<T> = Answers & Outcome<T>
 /** Why the environment cannot serve requests right now. */
 export type UnavailableCause =
   | 'opening'
+  /** The host did not answer, and the session says it is still starting. */
+  | 'starting'
   | 'signed_out'
   | 'forbidden'
+  /** The same account holds new workspace authority: this owner stopped, and a new one may open. Nothing was refused. */
+  | 'authority_changed'
+  /** Another account is signed in: this owner stopped for good. */
+  | 'account_changed'
+  /** Its holder let the environment go before the workspace opened. */
+  | 'closed'
   | 'not_found'
   | 'unsupported'
   | 'unconfigured'
   | 'host_unreachable'
   | 'host_error'
   | 'missing_capability'
+
+/** The codes an owner stops itself under when the session no longer names the authority it was made for. */
+export const AUTHORITY_CHANGED = 'environment_authority_changed'
+export const ACCOUNT_CHANGED = 'environment_account_changed'
+
+/** The server refused the session's request token, which says nothing about what the account may do. */
+export const refusesToken = (error: unknown): boolean =>
+  ['csrf_token_refused', 'csrf_token_required'].includes(codeOf(error) ?? '')
 
 export type Availability =
   | { status: 'available' }
@@ -45,27 +68,6 @@ export const refused = (
   code: string,
   reason: string,
 ): Completion<never> => ({ ...answers, outcome: 'refused', code, reason })
-
-export function statusOf(error: unknown): number | undefined {
-  const status =
-    error && typeof error === 'object'
-      ? (error as { statusCode?: unknown }).statusCode
-      : undefined
-  return typeof status === 'number' ? status : undefined
-}
-
-/** The machine code in a problem body, such as `workspace_not_open` or `already_exists`. */
-export function codeOf(error: unknown): string | undefined {
-  const body =
-    error && typeof error === 'object'
-      ? (error as { body?: unknown }).body
-      : undefined
-  const code =
-    body && typeof body === 'object'
-      ? (body as { code?: unknown }).code
-      : undefined
-  return typeof code === 'string' && code ? code : undefined
-}
 
 /**
  * Turns a thrown request error into an outcome. A 4xx is the host's decision
@@ -98,6 +100,7 @@ export function failure(
 /** What a failed attempt to reach the workspace host means for availability. */
 export function availabilityOf(error: unknown): Availability {
   const status = statusOf(error)
+  const code = codeOf(error)
   const reason = readableReason(error)
   const unavailable = (cause: UnavailableCause): Availability => ({
     status: 'unavailable',
@@ -105,15 +108,32 @@ export function availabilityOf(error: unknown): Availability {
     reason,
   })
   if (status === 401) return unavailable('signed_out')
-  if (status === 403) return unavailable('forbidden')
-  if (status === 404 || status === 501) return unavailable('unsupported')
-  if (status === 503 && codeOf(error) === 'theorem_unconfigured')
+  if (code === AUTHORITY_CHANGED) return unavailable('authority_changed')
+  if (code === ACCOUNT_CHANGED) return unavailable('account_changed')
+  if (
+    status === 403 ||
+    code === 'environment_execution_not_granted' ||
+    code === 'environment_supervisor_only'
+  ) {
+    return unavailable('forbidden')
+  }
+  if (status === 404 || status === 501 || code === 'environment_unsupported') {
+    return unavailable('unsupported')
+  }
+  if (
+    code === 'theorem_unconfigured' ||
+    code === 'environment_unconfigured' ||
+    code === 'environment_exempt' ||
+    code === 'environment_not_configured'
+  ) {
     return unavailable('unconfigured')
+  }
   if (
     status === undefined ||
     status === 408 ||
     (status >= 502 && status <= 504)
-  )
+  ) {
     return unavailable('host_unreachable')
+  }
   return unavailable('host_error')
 }

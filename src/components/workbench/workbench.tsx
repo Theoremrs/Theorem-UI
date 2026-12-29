@@ -21,7 +21,6 @@ import {
 } from '@/lib/workbench/appearance/appearance'
 import type { AccountAdapter, Adapter } from '@/lib/workbench/adapter'
 import { SignIn } from '@/components/auth/sign-in'
-import { statusOf } from '@/lib/workbench/environment/result'
 import { createConversation } from '@/lib/workbench/conversation/conversation'
 import { createConversationPort } from '@/lib/workbench/conversation/port'
 import { createThreadsPort } from '@/lib/workbench/threads/port'
@@ -38,7 +37,16 @@ import { createDocumentsPort } from '@/lib/workbench/documents/port'
 import { createHistory } from '@/lib/workbench/documents/history'
 import { createDelegationsPort } from '@/lib/workbench/delegations/port'
 import { createScmPort } from '@/lib/workbench/scm/port'
-import { acquireWorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
+import {
+  accessAfter,
+  accessTo,
+  acquireWorkspaceRuntime,
+  retryWorkspace,
+} from '@/lib/workbench/workspace-runtime'
+import type {
+  RuntimeRetirement,
+  WorkspaceAccessError,
+} from '@/lib/workbench/workspace-runtime'
 import type {
   ArrangementMsg,
   Effect,
@@ -63,6 +71,7 @@ import { settle, typedSince } from './semantic-overlay/mirror'
 import type { InputMirror } from './semantic-overlay/mirror'
 import { WORKBENCH_LABEL } from './label'
 import { WorkspaceLayoutStatus } from './layout-status'
+import { WorkspaceNotice, WorkspaceUnavailable } from './workspace-unavailable'
 import type { LayoutStatus } from '@/lib/workbench/layout/status'
 
 /** What the surface lets an adapter's builder do to the mounted core besides answering effects. */
@@ -552,6 +561,8 @@ export function WorkbenchSurface({
 /** What `Workbench` owns for one signed-in account; all of it lets go together. */
 type Owners = {
   adapter: AccountAdapter
+  /** Why the workspace runtime under them ended, once its session has moved on. */
+  retirement: () => RuntimeRetirement | undefined
   perform: (effect: Effect) => void
   stop: () => void
 }
@@ -613,10 +624,14 @@ export function Workbench({
     kind: 'pending',
     operation: 'restore',
   })
-  const [access, setAccess] = useState<{
-    code: 'signed_out' | 'forbidden'
-    reason: string
+  const [access, setAccess] = useState<WorkspaceAccessError>()
+  /** The host is not answering. The conversation and the rest of the workbench go on under the notice. */
+  const [lost, setLost] = useState<{
+    access: WorkspaceAccessError
+    retry: () => void
   }>()
+  /** Set when a person asked to try again, for the next start. */
+  const asked = useRef(false)
   const connect = useCallback(
     (dispatch: Dispatch, surface: SurfaceHost): Adapter => {
       let disposed = false
@@ -631,12 +646,17 @@ export function Workbench({
         surface.arrangement({ type: 'appearance', value }),
       )
 
-      async function build(force: boolean): Promise<Owners> {
+      async function build(byItself: boolean): Promise<Owners> {
         // Acquire the single shared account- and workspace-scoped runtime so
         // standalone Workbench and independently placed panels share one
         // Environment, Documents, Files, SCM, Delegations, and TerminalHost.
+        const again = asked.current
+        asked.current = false
+        setLost(undefined)
         const shared = await acquireWorkspaceRuntime(projectId, {
-          forceBootstrap: force,
+          forceBootstrap: again,
+          asked: again,
+          byItself,
         })
         const {
           account,
@@ -671,8 +691,22 @@ export function Workbench({
           })
         }
         announce()
-        const unsubscribe = environment.subscribe(announce)
         let stopped = false
+        const tell = () => {
+          if (disposed || stopped) return
+          const stoppedBy = accessTo(environment)
+          setLost(
+            stoppedBy && {
+              access: stoppedBy,
+              retry: () => retryWorkspace(shared),
+            },
+          )
+        }
+        tell()
+        const unsubscribe = environment.subscribe((event) => {
+          announce()
+          if (event.type === 'host') tell()
+        })
         const stopLayoutStatus = shared.onLayoutStatus((status) => {
           if (!disposed && !stopped) setLayoutStatus(status)
         })
@@ -816,11 +850,19 @@ export function Workbench({
               // Unavailable storage or an unreadable snapshot leaves the account layout in place.
             }
           },
-          account: watch,
+          // The runtime hears every way its session can move on, the watch's among them.
+          account: {
+            refresh: watch.refresh,
+            onChange: (listener) =>
+              shared.onAccountRetired(({ account: next, reason }) =>
+                listener({ account: next, previous: account, reason }),
+              ),
+          },
           retiring: [store],
         })
         return {
           adapter,
+          retirement: () => shared.retirement,
           perform(effect) {
             if (loadingLayout === undefined && effect.kind === 'layoutLoad')
               loadingLayout = effect.id
@@ -840,19 +882,16 @@ export function Workbench({
         }
       }
 
-      async function start(force: boolean) {
+      async function start(byItself = false) {
         let owners: Owners
         try {
-          owners = await build(force)
+          owners = await build(byItself)
         } catch (error) {
           if (disposed) return
-          const status = statusOf(error)
-          if (status === 401 || status === 403)
-            setAccess({
-              code: status === 401 ? 'signed_out' : 'forbidden',
-              reason: error instanceof Error ? error.message : String(error),
-            })
-          else console.warn('The workbench could not start', error)
+          const refused = accessAfter(error)
+          if (refused.code === 'unreachable')
+            console.warn('The workbench could not start', error)
+          setAccess(refused)
           return
         }
         if (disposed) {
@@ -864,15 +903,18 @@ export function Workbench({
           if (disposed || current !== owners) return
           current = undefined
           owners.stop()
-          if (retirement.code === 'account_changed') void start(true)
-          else setAccess(retirement)
+          // The same account under a new epoch carries on by itself, within the runtime's allowance.
+          // Another account did not ask for this workspace, so it is asked first.
+          const ended = owners.retirement()
+          if (ended?.reopen) void start(true)
+          else setAccess(ended ?? retirement)
         })
         for (const effect of waiting.splice(0)) owners.perform(effect)
-        // The new account's saved arrangements. The old adapter already told the core the
-        // account changed; the core is not told again.
+        // The saved arrangements. A retired adapter has already told the core to forget what it held;
+        // the core is not told again.
         surface.arrangement({ type: 'load' })
       }
-      void start(false)
+      void start()
 
       return {
         perform(effect) {
@@ -894,15 +936,21 @@ export function Workbench({
     },
     [projectId, runtime, sideChats],
   )
+  if (access?.code === 'signed_out') return <SignIn returnTo="/" />
   if (access)
     return (
-      <SignIn
-        failure={access.code === 'forbidden' ? 'access_denied' : undefined}
-        returnTo="/"
+      <WorkspaceUnavailable
+        access={access}
+        loading={false}
+        retry={() => {
+          asked.current = true
+          setAccess(undefined)
+        }}
       />
     )
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {lost && <WorkspaceNotice {...lost} />}
       <WorkspaceLayoutStatus
         status={layoutStatus}
         recover={(type) => surfaceHost.current?.arrangement({ type })}

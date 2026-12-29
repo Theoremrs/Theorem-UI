@@ -15,14 +15,15 @@ export type Send = (
 ) => Promise<Response>
 
 /** The host's refusal of a request for a workspace it has not opened since it started. */
+export const NOT_OPEN = 'workspace_not_open'
+
 async function isNotOpen(response: Response): Promise<boolean> {
   if (response.status !== 404) {
     return false
   }
   try {
     return (
-      ((await response.clone().json()) as { code?: unknown }).code ===
-      'workspace_not_open'
+      ((await response.clone().json()) as { code?: unknown }).code === NOT_OPEN
     )
   } catch {
     return false
@@ -73,21 +74,25 @@ async function authorityBehind(
 export interface WorkspaceRecovery {
   /** Open the workspace again and seat its open documents. Every caller may share one attempt. */
   reopen: () => Promise<void>
+  /** How many times the workspace has been opened so far. */
+  openings: () => number
   /** Ask the host to seat one document again from the authority's head. */
   seat: (resourceId: string) => Promise<unknown>
 }
 
 /**
  * Sends a request, recovering once from a restarted host: reopen the workspace when it says it is
- * not open, and seat a document again when its authority is behind. SDK requests carry an
+ * not open, and seat a document again when its authority is behind. An answer that was on its way
+ * while the workspace was opened for someone else is about the time before, so it opens nothing. SDK requests carry an
  * `Idempotency-Key`, so repeating one is safe. An authority still behind afterwards is answered
  * under a code the SDK does not take as "catch up", so the session drops the edit and says so.
  */
 export function recoveringSend(send: Send, recovery: WorkspaceRecovery): Send {
   return async (input, init) => {
+    const openings = recovery.openings()
     let response = await send(input, init)
     if (await isNotOpen(response)) {
-      await recovery.reopen()
+      if (recovery.openings() === openings) await recovery.reopen()
       response = await send(input, init)
     }
     const behind = await authorityBehind(response)
@@ -131,21 +136,167 @@ export function isolateResyncListeners<TResync>(
     })
 }
 
-/** How opening the workspace stands: trying, open, or failed and waiting `retryInMs` to try again. */
-export type OpeningState =
-  | { state: 'opening' }
-  | { state: 'open' }
-  | { state: 'failed'; error: string; retryInMs: number }
-
-export interface Opening {
-  /** Resolves once an attempt succeeds; it never rejects, since every call needs the workspace open. */
-  readonly ready: Promise<void>
-  /** Try again now instead of waiting out the delay. */
-  retryNow: () => void
+export function statusOf(error: unknown): number | undefined {
+  if (!error || typeof error !== 'object') return undefined
+  const record = error as { statusCode?: unknown; status?: unknown }
+  if (typeof record.statusCode === 'number') return record.statusCode
+  if (typeof record.status === 'number') return record.status
+  return undefined
 }
 
-/** The waits between failed attempts; the last repeats. */
-export const RETRY_DELAYS = [1000, 2000, 4000, 8000, 15000, 30000]
+/** The machine code in a problem body, such as `workspace_not_open` or `already_exists`. */
+export function codeOf(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object') return undefined
+  const record = error as { body?: unknown; code?: unknown }
+  const bodyCode =
+    record.body && typeof record.body === 'object'
+      ? (record.body as { code?: unknown }).code
+      : undefined
+  if (typeof bodyCode === 'string' && bodyCode) return bodyCode
+  if (typeof record.code === 'string' && record.code) return record.code
+  return undefined
+}
+
+const PERMANENT_FAILURE_CODES: ReadonlySet<string> = new Set([
+  'theorem_unconfigured',
+  'environment_unconfigured',
+  'environment_exempt',
+  'environment_not_configured',
+  'environment_unsupported',
+  'environment_execution_not_granted',
+  'environment_supervisor_only',
+])
+
+/**
+ * True when an open failure represents permanent absence, denial, or legacy unsupported surface
+ * (`B02`). Permanent failures stop immediately after 1 attempt with zero automatic retry timers.
+ */
+export function isPermanentOpenFailure(error: unknown): boolean {
+  if (
+    error &&
+    typeof error === 'object' &&
+    (error as { permanent?: unknown }).permanent === true
+  ) {
+    return true
+  }
+  const code = codeOf(error)
+  // The host is there and only lost the workspace, so opening it again is the answer.
+  if (code === NOT_OPEN) return false
+  if (code && PERMANENT_FAILURE_CODES.has(code)) return true
+  const status = statusOf(error)
+  if (status === 401 || status === 403 || status === 404 || status === 501) {
+    return true
+  }
+  if (
+    status !== undefined &&
+    status >= 400 &&
+    status < 500 &&
+    status !== 408 &&
+    status !== 429
+  ) {
+    return true
+  }
+  return false
+}
+
+function readHeaderValue(headers: unknown, targetLower: string): string | undefined {
+  if (!headers || typeof headers !== 'object') return undefined
+  if (typeof (headers as { get?: unknown }).get === 'function') {
+    const found = (headers as { get: (name: string) => string | null }).get(
+      targetLower,
+    )
+    return typeof found === 'string' && found.trim() ? found.trim() : undefined
+  }
+  for (const [key, value] of Object.entries(
+    headers as Record<string, unknown>,
+  )) {
+    if (key.toLowerCase() === targetLower && typeof value === 'string' && value.trim()) {
+      return value.trim()
+    }
+  }
+  return undefined
+}
+
+function parseRetryAfterValue(
+  raw: unknown,
+  nowMs: number,
+  unit: 'seconds' | 'ms',
+): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {
+    return Math.round(unit === 'ms' ? raw : raw * 1000)
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (!trimmed) return undefined
+    const numeric = Number(trimmed)
+    if (Number.isFinite(numeric)) {
+      return Math.max(0, Math.round(unit === 'ms' ? numeric : numeric * 1000))
+    }
+    const parsedDate = Date.parse(trimmed)
+    if (Number.isFinite(parsedDate)) {
+      return Math.max(0, Math.round(parsedDate - nowMs))
+    }
+  }
+  return undefined
+}
+
+/**
+ * Extracts `Retry-After` in milliseconds from HTTP response headers (delta-seconds or HTTP-date)
+ * or structured problem bodies (`retryAfter`, `retry_after`, `retryAfterMs`, `retryAfterSeconds`).
+ */
+export function parseRetryAfterMs(
+  error: unknown,
+  nowMs = Date.now(),
+): number | undefined {
+  if (!error || typeof error !== 'object') return undefined
+  const record = error as {
+    headers?: unknown
+    rawResponse?: { headers?: unknown }
+    body?: unknown
+    retryAfter?: unknown
+    retry_after?: unknown
+    retryAfterMs?: unknown
+    retry_after_ms?: unknown
+    retryAfterSeconds?: unknown
+    retry_after_seconds?: unknown
+  }
+  const headerHint =
+    readHeaderValue(record.rawResponse?.headers, 'retry-after') ??
+    readHeaderValue(record.headers, 'retry-after')
+  if (headerHint !== undefined) {
+    const parsed = parseRetryAfterValue(headerHint, nowMs, 'seconds')
+    if (parsed !== undefined) return parsed
+  }
+
+  const body =
+    record.body && typeof record.body === 'object'
+      ? (record.body as Record<string, unknown>)
+      : undefined
+  const msField =
+    body?.retryAfterMs ??
+    body?.retry_after_ms ??
+    record.retryAfterMs ??
+    record.retry_after_ms
+  if (msField !== undefined) {
+    const parsed = parseRetryAfterValue(msField, nowMs, 'ms')
+    if (parsed !== undefined) return parsed
+  }
+
+  const secField =
+    body?.retryAfterSeconds ??
+    body?.retry_after_seconds ??
+    record.retryAfterSeconds ??
+    record.retry_after_seconds ??
+    body?.retryAfter ??
+    body?.retry_after ??
+    record.retryAfter ??
+    record.retry_after
+  if (secField !== undefined) {
+    const parsed = parseRetryAfterValue(secField, nowMs, 'seconds')
+    if (parsed !== undefined) return parsed
+  }
+  return undefined
+}
 
 /** The fields a problem body or an error object keeps its words in, in the order they are read. */
 const WORDS = [
@@ -169,11 +320,15 @@ function wordsIn(value: unknown, depth = 0): string | undefined {
   return wordsIn(record.body, depth + 1)
 }
 
-/** An SDK error's message is its own words, then `Status code:` and `Body:` lines that dump the raw response. Only the words stay. */
+/**
+ * An SDK error's message is its own words, then `Status code:` and `Body:` lines that dump the raw
+ * response. Only the words stay, and the error's class name (`NotFoundError`) is not one of them.
+ */
 function ownWords(message: string): string {
   const lines = message.split('\n')
   const dump = lines.findIndex((line) => /^(Status code|Body):/.test(line))
-  return (dump === -1 ? lines : lines.slice(0, dump)).join(' ').trim()
+  const words = (dump === -1 ? lines : lines.slice(0, dump)).join(' ').trim()
+  return /^\w*Error$/.test(words) ? '' : words
 }
 
 /**
@@ -208,39 +363,4 @@ export function reason(error: unknown): string {
       .join(' ')
       .trim()
   return readable(text)
-}
-
-/**
- * Opens the workspace, trying again after each failure, so a host that is still starting or briefly
- * unreachable recovers without a reload. Every request waits on the same `ready`, and the person can
- * cut a wait short.
- */
-export function openUntilReady(
-  attempt: () => Promise<void>,
-  report: (state: OpeningState) => void,
-  delays = RETRY_DELAYS,
-): Opening {
-  let wake: (() => void) | undefined
-  const ready = (async () => {
-    for (let failures = 0; ; failures += 1) {
-      report({ state: 'opening' })
-      try {
-        await attempt()
-        report({ state: 'open' })
-        return
-      } catch (error) {
-        const retryInMs = delays[Math.min(failures, delays.length - 1)]!
-        report({ state: 'failed', error: reason(error), retryInMs })
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, retryInMs)
-          wake = () => {
-            clearTimeout(timer)
-            resolve()
-          }
-        })
-        wake = undefined
-      }
-    }
-  })()
-  return { ready, retryNow: () => wake?.() }
 }

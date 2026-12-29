@@ -22,6 +22,8 @@ export interface TerminalStreamTransport {
   canPipeline: () => boolean
   /** True when the persistent channel is open (even if momentarily at window capacity). */
   isOpen: () => boolean
+  /** Connect the persistent channel, once the workspace is open and whenever its host is back (`RW02`). */
+  enable: () => void
   input: (
     request: StreamInputRequest & InputBody & WriteClaim,
   ) => Promise<InputReply>
@@ -78,6 +80,17 @@ export interface TerminalStreamOptions {
   maxInFlightBytes?: number
   /** Initial output flow-control window advertised on connect. */
   initialCreditBytes?: number
+  /**
+   * When false, suppresses WebSocket creation until `enable()` is called after a verified
+   * successful workspace open (`RW02` `B02`). Defaults to `true` for direct transport tests.
+   */
+  autoConnect?: boolean
+  /**
+   * A channel this host has served ended unplanned, or could not be had again. It stays down until
+   * `enable()` is called: whoever owns the host decides when that is. One that was never served is not
+   * reported: the route is optional, so its absence says nothing about the host.
+   */
+  onDropped?: () => void
 }
 
 const DEFAULT_MAX_IN_FLIGHT = 16
@@ -100,12 +113,12 @@ export function createTerminalStream(
 
   let socket: WebSocket | undefined
   let ready = false
-  let unreadyCloses = 0
+  let served = false
+  let refusals = 0
   let seq = 0
   let inFlightBytes = 0
   let closed = false
-  let reconnectTimer: ReturnType<typeof setTimeout> | undefined
-  let backoffMs = 500
+  let enabled = options.autoConnect ?? true
   const pending = new Map<number, PendingEntry>()
 
   const failPending = (reason: string) => {
@@ -119,18 +132,17 @@ export function createTerminalStream(
     }
   }
 
-  const scheduleReconnect = () => {
-    if (closed || reconnectTimer !== undefined) return
-    const delay = backoffMs
-    backoffMs = Math.min(backoffMs * 2, 10_000)
-    reconnectTimer = setTimeout(() => {
-      reconnectTimer = undefined
-      connect()
-    }, delay)
+  /**
+   * Never served, the channel is tried once more when the host is next up, and after that the terminal
+   * stays cleanly on its HTTP fallback.
+   */
+  const ended = () => {
+    if (served) options.onDropped?.()
+    else if (++refusals >= 2) closed = true
   }
 
   const connect = () => {
-    if (closed || socket) return
+    if (closed || !enabled || socket) return
     if (typeof window === 'undefined' && !options.socketFactory) return
     const Ctor = options.socketFactory
       ? undefined
@@ -169,8 +181,7 @@ export function createTerminalStream(
         const kind = (parsed as { type?: unknown }).type
         if (kind === 'ready') {
           ready = true
-          unreadyCloses = 0
-          backoffMs = 500
+          served = true
           return
         }
         if (
@@ -199,32 +210,25 @@ export function createTerminalStream(
       })
       const onDrop = () => {
         if (socket !== ws) return
-        const wasReady = ready
         socket = undefined
         ready = false
         failPending('The terminal stream disconnected before acknowledging input')
-        if (!wasReady) {
-          unreadyCloses += 1
-          if (unreadyCloses >= 2) {
-            // Upstream does not offer `/terminal/stream`: stay cleanly on HTTP fallback.
-            closed = true
-            return
-          }
-        }
-        scheduleReconnect()
+        ended()
       }
       ws.addEventListener('close', onDrop)
       ws.addEventListener('error', onDrop)
     } catch {
       socket = undefined
       ready = false
-      scheduleReconnect()
+      ended()
     }
   }
 
-  // Open eagerly once constructed in a browser environment so the first keystroke
-  // can ride the persistent channel without waiting for an upgrade handshake.
-  connect()
+  // Open eagerly only when autoConnect is enabled; `connectTerminalHost` sets `autoConnect: false`
+  // and calls `enable()` strictly after `environment.availability.status === 'available'` (`B02`).
+  if (enabled) {
+    connect()
+  }
 
   const isOpen = () =>
     !closed && ready && socket !== undefined && socket.readyState === 1
@@ -239,7 +243,6 @@ export function createTerminalStream(
     byteCost: number,
   ): Promise<T> => {
     if (!isOpen() || !socket) {
-      connect()
       return Promise.reject(new Error('Terminal stream is not open'))
     }
     const id = ++seq
@@ -264,6 +267,11 @@ export function createTerminalStream(
   return {
     canPipeline,
     isOpen,
+    enable() {
+      if (closed) return
+      enabled = true
+      connect()
+    },
     input(request) {
       const byteCost =
         'bytes' in request ? request.bytes.length : request.bytes_base64.length
@@ -285,10 +293,6 @@ export function createTerminalStream(
     },
     close() {
       closed = true
-      if (reconnectTimer !== undefined) {
-        clearTimeout(reconnectTimer)
-        reconnectTimer = undefined
-      }
       const ws = socket
       socket = undefined
       failPending('The terminal stream was closed')

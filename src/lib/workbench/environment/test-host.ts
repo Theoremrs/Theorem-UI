@@ -153,7 +153,7 @@ export function testEnvironment(
       return host.client
     },
     createLive: () => live as unknown as LiveLike,
-    retryDelays: [5],
+    retryOptions: { delays: [5] },
     ...overrides,
   })
   return { environment, live, fetches: clients }

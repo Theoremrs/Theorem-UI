@@ -26,10 +26,20 @@ const effectOf = (annotations: Annotations | undefined): ToolEffect =>
 const summary = (description: string | undefined) =>
   description?.trim().split(/(?<=[.!?])\s/u)[0] || undefined
 
+/** How long an answer is kept before a return to the tab asks again, and a failure as well. */
+const KEPT_MS = 5 * 60_000
+/** A list that never came is always stale, so each return would ask a host that is away once more. */
+const notJustFailed = ({ state }: { state: { errorUpdatedAt: number } }) =>
+  Date.now() - state.errorUpdatedAt >= KEPT_MS
+
 export const toolCatalogQuery = queryOptions({
   queryKey: ['theorem', 'tools'],
-  queryFn: async () => {
-    const { tools } = await theorem().tools.list()
+  queryFn: async ({ signal }) => {
+    const { tools } = await theorem().tools.list({
+      abortSignal: signal,
+      timeoutInSeconds: 10,
+      maxRetries: 0,
+    })
     return tools
       .map((tool): NativeTool => ({
         name: tool.name,
@@ -40,8 +50,10 @@ export const toolCatalogQuery = queryOptions({
       }))
       .toSorted((a, b) => a.name.localeCompare(b.name))
   },
-  staleTime: 5 * 60_000,
+  staleTime: KEPT_MS,
   retry: (count, error) => !isNotServed(error) && count < 2,
+  refetchOnWindowFocus: notJustFailed,
+  refetchOnReconnect: notJustFailed,
 })
 
 export type ToolCatalogState =

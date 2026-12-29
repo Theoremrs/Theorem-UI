@@ -11,8 +11,10 @@ import {
 } from '@tanstack/react-router'
 import { act, useState } from 'react'
 import type { ReactNode } from 'react'
+import { readySession } from '../../../test/theorem-server'
 import { cleanup, render, waitFor } from '../../../test/workspace'
 import { useShell } from '@/components/shell/shell-state'
+import { resetSessionBootstrap } from '@/lib/theorem/client'
 import { organizationKey } from '@/lib/theorem/organization'
 import type { OrganizationRead, ThreadEntry } from '@/lib/theorem/organization'
 import { useActivityView } from '@/lib/workbench/activity/arrangement'
@@ -28,6 +30,8 @@ const thread = (id: string, running = true): ThreadEntry => ({
   memberships: [],
   attention: { reasons: [], running, runId: `run-${id}` },
 })
+
+const signedIn = readySession('p', 'epoch-1')
 
 const organization = (threads: ThreadEntry[]) =>
   ({
@@ -135,6 +139,7 @@ beforeEach(() => {
 afterEach(() => {
   restoreFetch?.()
   cleanup()
+  resetSessionBootstrap()
   window.location.href = originalUrl
 })
 
@@ -372,6 +377,7 @@ test('compact Activity lists a running host terminal before opening the drawer',
   ) => {
     const url = input instanceof Request ? input.url : String(input)
     calls.push({ url, method: init?.method ?? 'GET' })
+    if (url.endsWith('/api/chat/v1/bootstrap')) return Response.json(signedIn)
     if (!url.endsWith('/workspaces/p/terminals'))
       return new Response(null, { status: 404 })
     return Response.json({
@@ -623,6 +629,7 @@ test('an unmounted workspace lists a project run, its specialist and a host term
           },
         ],
       })
+    if (url.endsWith('/api/chat/v1/bootstrap')) return Response.json(signedIn)
     if (url.endsWith('/terminals'))
       return Response.json({
         adoption: { state: 'settled' },

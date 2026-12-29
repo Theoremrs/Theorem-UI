@@ -55,6 +55,9 @@ const EMPTY_FEEDBACK: readonly ReviewFeedbackItem[] = []
 
 export type ReviewSourceKind = ReviewContinuity['source']
 
+/** The branch compared against and the commit message, which outlive this panel. */
+export type ReviewWork = Pick<ReviewContinuity, 'baseBranch' | 'commitMessage'>
+
 const REVIEW_SOURCE_OPTIONS: ReadonlyArray<
   DropdownSelectOption<ReviewSourceKind>
 > = [
@@ -80,6 +83,9 @@ export interface CodeReviewPanelProps {
   onSourceChange?: (source: ReviewSourceKind) => void
   /** Incremented whenever the user saves a file in CodeEditorPane to refresh live diffs. */
   refreshSignal?: number
+  /** What was typed or chosen here before, read when the panel mounts; every change is handed back. */
+  work?: ReviewWork
+  onWorkChange?: (patch: ReviewWork) => void
   /** Paths currently holding unsaved edits in CodeEditorPane (never conflated with saved Git diffs). */
   unsavedPaths?: ReadonlySet<string>
   /** Opens the writable file in the native editor while preserving this review target. */
@@ -149,6 +155,7 @@ const NO_HASHES: ReadonlyMap<string, string> = new Map()
 const NO_SNAPSHOTS: ReadonlyMap<string, { before: string; after: string }> =
   new Map()
 const NO_PARTIAL: readonly ReviewGap[] = []
+const NO_WORK: ReviewWork = {}
 
 const ownerIds = new WeakMap<object, number>()
 let nextOwnerId = 0
@@ -189,6 +196,8 @@ export function CodeReviewPanel({
   source: controlledSource,
   onSourceChange,
   refreshSignal = 0,
+  work,
+  onWorkChange,
   unsavedPaths,
   onEditFile,
   onInspectHistorical,
@@ -207,7 +216,17 @@ export function CodeReviewPanel({
     [onSourceChange],
   )
 
-  const [baseBranch, setBaseBranch] = useState<string>('main')
+  const [held, setHeld] = useState<ReviewWork>(work ?? NO_WORK)
+  const keep = useCallback(
+    (patch: ReviewWork) => {
+      setHeld((previous) => ({ ...previous, ...patch }))
+      onWorkChange?.(patch)
+    },
+    [onWorkChange],
+  )
+  const { baseBranch: chosenBase, commitMessage = '' } = held
+  const [usualBase, setUsualBase] = useState('main')
+  const baseBranch = chosenBase ?? usualBase
   const [branches, setBranches] = useState<BranchInfo[]>([])
   const targetRunId = runTarget?.runId
   const targetDelegationId = runTarget?.delegationId
@@ -244,7 +263,6 @@ export function CodeReviewPanel({
     tone: 'error' | 'info'
     message: string
   } | null>(null)
-  const [commitMessage, setCommitMessage] = useState('')
   const [committing, setCommitting] = useState(false)
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   const [selectedFile, setSelectedFile] = useState<{
@@ -285,7 +303,7 @@ export function CodeReviewPanel({
       const preferred =
         res.value.find((b) => !b.current && (b.name === 'main' || b.name === 'master')) ??
         res.value.find((b) => !b.current)
-      if (preferred) setBaseBranch(preferred.name)
+      if (preferred) setUsualBase(preferred.name)
     })
     return () => {
       active = false
@@ -636,7 +654,7 @@ export function CodeReviewPanel({
         setScmNotice({ tone: 'error', message: res.reason })
         return
       }
-      setCommitMessage('')
+      keep({ commitMessage: '' })
       setScmNotice({ tone: 'info', message: 'Committed staged changes.' })
       await loadReview()
     } finally {
@@ -830,7 +848,7 @@ export function CodeReviewPanel({
           <DropdownSelect
             ariaLabel="Compare against branch"
             value={baseBranch}
-            onValueChange={setBaseBranch}
+            onValueChange={(value) => keep({ baseBranch: value })}
             options={
               branches.length === 0
                 ? [{ value: baseBranch, label: baseBranch }]
@@ -950,7 +968,9 @@ export function CodeReviewPanel({
             type="text"
             placeholder="Commit message…"
             value={commitMessage}
-            onChange={(event) => setCommitMessage(event.target.value)}
+            onChange={(event) =>
+              keep({ commitMessage: event.target.value })
+            }
             className="h-6 min-w-0 flex-1 rounded-md border border-separator bg-sheet px-2 text-xs tracking-normal text-ink outline-none focus-visible:outline-2 focus-visible:outline-focus"
           />
           <Button

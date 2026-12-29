@@ -98,4 +98,32 @@ describe('the account watch', () => {
     first.dispose()
     second.dispose()
   })
+
+  test('the other tabs hear of a new epoch even when whoever listens here lets go of the watch at once', async () => {
+    let epoch = 'epoch:1'
+    const identify = async () => ({ ...ONE, authorityEpoch: epoch })
+    const initial = await identify()
+    // The browser's own channel: posting on one that is closed throws, which no stub here does.
+    const here = createAccountWatch({ identify, initial })
+    const there = createAccountWatch({ identify, initial })
+    const heardHere: AccountChange[] = []
+    const heardThere: AccountChange[] = []
+    here.onChange((change) => {
+      heardHere.push(change)
+      here.dispose()
+    })
+    const told = new Promise<void>((resolve) =>
+      there.onChange((change) => {
+        heardThere.push(change)
+        resolve()
+      }),
+    )
+    epoch = 'epoch:2'
+    await here.refresh()
+    await told
+    const moved = { account: 't1:p1', previous: 't1:p1' }
+    expect(heardHere).toMatchObject([moved])
+    expect(heardThere).toMatchObject([moved])
+    there.dispose()
+  })
 })

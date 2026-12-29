@@ -179,7 +179,8 @@ export interface TerminalHost {
 }
 
 export function terminalHost(deps: TerminalDeps): TerminalHost {
-  const terminal = deps.client.ide.terminal
+  /** Read for each call: the environment's client changes when its lease moves to a new owner. */
+  const terminal = () => deps.client.ide.terminal
   const headers = async (key: string = crypto.randomUUID()) => ({
     workspaceId: deps.workspaceId,
     'X-CSRF-Token': await deps.csrfToken(),
@@ -188,7 +189,9 @@ export function terminalHost(deps: TerminalDeps): TerminalHost {
   const offers = (operation: string) =>
     deps.offers ? deps.offers(operation) : Promise.resolve(false)
   return {
-    ...(deps.stream ? { stream: deps.stream } : {}),
+    get stream() {
+      return deps.stream
+    },
     async agentOperation(operation, body, requestId) {
       const answers = { workspaceId: deps.workspaceId, requestId }
       if (!(await offers('terminal.control'))) {
@@ -300,43 +303,43 @@ export function terminalHost(deps: TerminalDeps): TerminalHost {
     // The generated `open`, `resize`, `paste`, `close`, `kill` and `list` take the body as a free
     // record; `input`, `inputBytes`, `attach` and `admit` are flat and typed.
     async open(body, key) {
-      return (await terminal.open({
+      return (await terminal().open({
         ...(await headers(key)),
         body: { ...body },
       })) as OpenReply
     },
     attach: async (request) =>
-      terminal.attach({ ...(await headers()), ...request }),
+      terminal().attach({ ...(await headers()), ...request }),
     async input(request) {
       if (deps.stream?.isOpen() && request.kind === 'human') {
         return await deps.stream.input(request)
       }
       const sent = { ...(await headers(request.input_id)), ...request }
       return await ('bytes_base64' in request
-        ? terminal.inputBytes(sent)
-        : terminal.input(sent))
+        ? terminal().inputBytes(sent)
+        : terminal().input(sent))
     },
     resize: async (request) => {
       if (deps.stream?.isOpen()) {
         return await deps.stream.resize(request)
       }
-      return terminal.resize({ ...(await headers()), body: { ...request } })
+      return terminal().resize({ ...(await headers()), body: { ...request } })
     },
     paste: async (request) => {
       if (deps.stream?.isOpen()) {
         return await deps.stream.paste(request)
       }
-      return terminal.paste({ ...(await headers()), body: { ...request } })
+      return terminal().paste({ ...(await headers()), body: { ...request } })
     },
     close: async (request) =>
-      terminal.close({ ...(await headers()), body: { ...request } }),
+      terminal().close({ ...(await headers()), body: { ...request } }),
     async kill(session) {
       return (
-        (await terminal.kill({ ...(await headers()), body: { session } })) ?? {}
+        (await terminal().kill({ ...(await headers()), body: { session } })) ?? {}
       )
     },
     async list() {
-      const listed = await terminal.list({ ...(await headers()), body: {} })
+      const listed = await terminal().list({ ...(await headers()), body: {} })
       return {
         ...listed,
         sessions: listed.sessions.map((row) => ({
@@ -358,7 +361,7 @@ export function terminalHost(deps: TerminalDeps): TerminalHost {
           : {}),
       }
     },
-    admit: async (session) => terminal.admit({ ...(await headers()), session }),
+    admit: async (session) => terminal().admit({ ...(await headers()), session }),
     canAdmit: () => offers('terminal.admit'),
     canKill: () => offers('terminal.kill'),
     canInputBytes: () => offers('terminal.input.bytes'),

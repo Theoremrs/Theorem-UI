@@ -2,11 +2,10 @@
 import { describe, expect, mock, test } from 'bun:test'
 import {
   isolateResyncListeners,
-  openUntilReady,
   reason,
   recoveringSend,
 } from './workspace-recovery'
-import type { OpeningState, Send } from './workspace-recovery'
+import type { Send } from './workspace-recovery'
 
 const refusal = (status: number, body: unknown) =>
   Response.json(body, { status })
@@ -32,6 +31,7 @@ const answering = (...answers: Response[]): Send & { calls: number } => {
 
 const recovery = () => ({
   reopen: mock(async () => undefined),
+  openings: () => 0,
   seat: mock(async (_resource: string) => undefined),
 })
 
@@ -50,6 +50,21 @@ describe('recoveringSend', () => {
     expect((await recoveringSend(send, steps)('/x')).status).toBe(200)
     expect(send.calls).toBe(2)
     expect(steps.reopen).toHaveBeenCalledTimes(1)
+  })
+
+  test('an answer that was on its way while the workspace was opened again opens nothing more', async () => {
+    let openings = 1
+    const send = answering(notOpen(), notOpen())
+    const steps = { ...recovery(), openings: () => openings }
+    const slow = recoveringSend(async (input, init) => {
+      const answer = await send(input, init)
+      openings = 2
+      return answer
+    }, steps)
+    // Repeated once and no more: the second refusal is the answer.
+    expect((await slow('/x')).status).toBe(404)
+    expect(send.calls).toBe(2)
+    expect(steps.reopen).not.toHaveBeenCalled()
   })
 
   test('seats a document whose authority is behind, and repeats the edit', async () => {
@@ -107,44 +122,6 @@ describe('isolateResyncListeners', () => {
   })
 })
 
-describe('openUntilReady', () => {
-  const failing = (times: number) => {
-    const attempt = mock(async () => {
-      if (attempt.mock.calls.length <= times) {
-        throw new Error(`refused ${attempt.mock.calls.length}`)
-      }
-    })
-    return attempt
-  }
-
-  test('tries again after each failure and resolves once one succeeds', async () => {
-    const states: OpeningState[] = []
-    const attempt = failing(2)
-    await openUntilReady(attempt, (state) => states.push(state), [1, 2]).ready
-    expect(attempt).toHaveBeenCalledTimes(3)
-    expect(states).toEqual([
-      { state: 'opening' },
-      { state: 'failed', error: 'refused 1', retryInMs: 1 },
-      { state: 'opening' },
-      { state: 'failed', error: 'refused 2', retryInMs: 2 },
-      { state: 'opening' },
-      { state: 'open' },
-    ])
-  })
-
-  test('retryNow cuts the wait short', async () => {
-    const attempt = failing(1)
-    let opened = false
-    const opening = openUntilReady(attempt, () => undefined, [60_000])
-    void opening.ready.then(() => (opened = true))
-    await Bun.sleep(5)
-    expect(opened).toBe(false)
-    opening.retryNow()
-    await opening.ready
-    expect(attempt).toHaveBeenCalledTimes(2)
-  })
-})
-
 describe('reason', () => {
   test("reads a problem body's detail, then its title, instead of the SDK's dump", () => {
     const failure = (body: unknown) =>
@@ -167,5 +144,13 @@ describe('reason', () => {
       'ServiceUnavailableError Status code: 503 Body: {...}',
     )
     expect(reason(new TypeError('Failed to fetch'))).toBe('Failed to fetch')
+    expect(
+      reason(
+        Object.assign(new Error('NotFoundError\nStatus code: 404\nBody: {}'), {
+          statusCode: 404,
+          body: { code: 'not_found' },
+        }),
+      ),
+    ).toBe('The host answered 404 (not_found)')
   })
 })

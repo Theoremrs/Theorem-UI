@@ -332,6 +332,7 @@ export function createLayout(options: {
     if (
       availability.status === 'unavailable' &&
       (availability.cause === 'signed_out' ||
+        availability.cause === 'account_changed' ||
         availability.cause === 'forbidden')
     ) {
       return rejected(

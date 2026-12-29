@@ -21,6 +21,7 @@ import { CodeReviewPanel } from '@/components/code/code-review-panel'
 import type {
   ActiveRunTarget,
   ReviewSourceKind,
+  ReviewWork,
 } from '@/components/code/code-review-panel'
 import { toComposerReference } from '@/components/code/review-comments'
 import type { ReviewFeedbackItem } from '@/components/code/review-comments'
@@ -41,7 +42,12 @@ import type {
   PanelHostEvent,
   PanelHostHandle,
 } from '@/components/workbench/panel-surface'
+import {
+  WorkspaceNotice,
+  WorkspaceUnavailable,
+} from '@/components/workbench/workspace-unavailable'
 import { useWorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
+import type { UseWorkspaceRuntimeResult } from '@/lib/workbench/workspace-runtime'
 
 /** A file-backed reference added from Code review or editor to the composer. */
 export type IdeFileReference = Extract<
@@ -58,6 +64,14 @@ export interface TerminalIdeSurfaceProps {
   onAddToChat?: (reference: ComposerReference) => void
 }
 
+/** Which run Review shows and what was typed into it, for one account and project. */
+interface HeldReview {
+  owner?: string
+  target?: ActiveRunTarget
+  implicitRunId?: string
+  work?: ReviewWork
+}
+
 /**
  * The canonical Theorem Code surface (`/code`):
  * - T3-derived Review panel (Working tree / Staged / Branch / Agent run)
@@ -66,16 +80,40 @@ export interface TerminalIdeSurfaceProps {
  * - Read-only historical snapshot sheet when inspecting immutable past revisions
  * - Wired native Reveal / Follow bridge, live workspace refresh, and draft-scoped Add to chat
  */
-export function TerminalIdeSurface({
+export function TerminalIdeSurface(props: TerminalIdeSurfaceProps) {
+  const { project } = useActiveProject()
+  const workspace = useWorkspaceRuntime(project?.projectId)
+  // What one account had open here is gone when another one's workspace arrives. The same account's
+  // workspace coming back under a new authority epoch finds it all again.
+  const account = workspace.runtime?.account
+  const [seen, setSeen] = useState<{ account?: string; turn: number }>({
+    turn: 0,
+  })
+  if (account && account !== seen.account) {
+    setSeen({ account, turn: seen.account ? seen.turn + 1 : seen.turn })
+  }
+  return (
+    <IdeSurface
+      key={seen.turn}
+      {...props}
+      {...workspace}
+      activeProjectId={project?.projectId}
+    />
+  )
+}
+
+function IdeSurface({
   docked = false,
   follows = 'chat',
   onAddToChat,
-}: TerminalIdeSurfaceProps) {
-  const { project } = useActiveProject()
+  activeProjectId,
+  runtime,
+  access,
+  retry,
+}: TerminalIdeSurfaceProps &
+  UseWorkspaceRuntimeResult & { activeProjectId?: string }) {
   const threadId = useShell((s) => s.chatThreadId)
-  const { runtime } = useWorkspaceRuntime(project?.projectId)
-
-  const projectId = runtime?.projectId ?? project?.projectId
+  const projectId = runtime?.projectId ?? activeProjectId
   const workspaceId =
     runtime?.workspaceId ?? (projectId ? workspaceIdOf(projectId) : undefined)
   const draftKey = threadId
@@ -89,24 +127,24 @@ export function TerminalIdeSurface({
   const [activeTab, setActiveTab] = useState<CodeTabId>('review')
   const [layoutMode, setLayoutMode] = useState<CodeLayoutMode>('tabbed')
   const [reviewSource, setReviewSource] = useState<ReviewSourceKind>('working')
-  // Review's run belongs to the runtime it was chosen in (TR-I04-03): another workspace never shows it.
-  const runtimeKey = runtime?.key
-  const [heldRun, setHeldRun] = useState<{
-    runtime?: string
-    target?: ActiveRunTarget
-    implicitRunId?: string
-  }>({})
-  const ownRun = heldRun.runtime === runtimeKey ? heldRun : {}
-  const runTarget = ownRun.target
-  const implicitRunId = ownRun.implicitRunId
+  // Review's run and typing belong to the account and project they were made in (TR-I04-03): another
+  // workspace never shows them, and a new authority epoch for the same one does not lose them.
+  const owner = runtime && `${runtime.account}\0${runtime.projectId}`
+  const [held, setHeld] = useState<HeldReview>({})
+  const own: HeldReview = held.owner === owner ? held : {}
+  const runTarget = own.target
+  const implicitRunId = own.implicitRunId
+  const keepReview = useCallback(
+    (patch: (before: HeldReview) => Omit<HeldReview, 'owner'>) =>
+      setHeld((latest) => {
+        const before = latest.owner === owner ? latest : {}
+        return { ...before, ...patch(before), owner }
+      }),
+    [owner],
+  )
   const setRunTarget = useCallback(
-    (target: ActiveRunTarget) =>
-      setHeldRun((held) => ({
-        ...(held.runtime === runtimeKey ? held : {}),
-        runtime: runtimeKey,
-        target,
-      })),
-    [runtimeKey],
+    (target: ActiveRunTarget) => keepReview(() => ({ target })),
+    [keepReview],
   )
   const [historicalTarget, setHistoricalTarget] = useState<
     EditorTarget | undefined
@@ -123,24 +161,20 @@ export function TerminalIdeSurface({
     { workspaceId: string; path: string; line?: number } | undefined
   >(undefined)
 
-  // The conversation's working run becomes the implicit run only when it starts while this runtime's
+  // The conversation's working run becomes the implicit run only when it starts while this workspace's
   // Review is mounted; a run already working when the workspace changes is not taken over.
   const firstChatRun = chatRuns.split(' ').filter(Boolean)[0]
-  const seenRuns = useRef<{ runtime?: string; runs: string }>({ runs: '' })
+  const seenRuns = useRef<{ owner?: string; runs: string }>({ runs: '' })
   useEffect(() => {
-    if (!runtimeKey) return
+    if (!owner) return
     const seen = seenRuns.current
-    seenRuns.current = { runtime: runtimeKey, runs: chatRuns }
-    if (seen.runtime !== runtimeKey || seen.runs === chatRuns) return
+    seenRuns.current = { owner, runs: chatRuns }
+    if (seen.owner !== owner || seen.runs === chatRuns) return
     let cancelled = false
     queueMicrotask(() => {
       if (cancelled) return
       if (firstChatRun) {
-        setHeldRun((held) => ({
-          ...(held.runtime === runtimeKey ? held : {}),
-          runtime: runtimeKey,
-          implicitRunId: firstChatRun,
-        }))
+        keepReview(() => ({ implicitRunId: firstChatRun }))
       } else if (seen.runs) {
         // Agent run just finished: refresh Review diff from the live checkout.
         setRefreshSignal((n) => n + 1)
@@ -149,7 +183,7 @@ export function TerminalIdeSurface({
     return () => {
       cancelled = true
     }
-  }, [runtimeKey, chatRuns, firstChatRun])
+  }, [owner, chatRuns, firstChatRun, keepReview])
 
   const effectiveRunTarget = useMemo(() => {
     if (runTarget) return runTarget
@@ -430,6 +464,17 @@ export function TerminalIdeSurface({
     ]
   }, [historicalTarget, editorTabMeta, activeFilePath])
 
+  if (access && !runtime) {
+    return (
+      <div
+        data-ide-surface="terminal-ide"
+        data-ide-docked={docked ? 'true' : 'false'}
+        className="h-full min-h-0 min-w-0 flex-1"
+      >
+        <WorkspaceUnavailable access={access} loading={false} retry={retry} />
+      </div>
+    )
+  }
   if (!projectId || !workspaceId || !runtime) {
     return (
       <div
@@ -455,6 +500,7 @@ export function TerminalIdeSurface({
       data-ide-docked={docked ? 'true' : 'false'}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-sheet"
     >
+      <WorkspaceNotice access={access} retry={retry} />
       <CodePanelTabs
         tabs={tabs}
         activeTab={activeTab}
@@ -501,6 +547,10 @@ export function TerminalIdeSurface({
             source={reviewSource}
             onSourceChange={setReviewSource}
             refreshSignal={refreshSignal}
+            work={own.work}
+            onWorkChange={(patch) =>
+              keepReview(({ work }) => ({ work: { ...work, ...patch } }))
+            }
             onEditFile={handleEditFile}
             onInspectHistorical={handleInspectHistorical}
             onAttachToDraft={handleAttachToDraft}

@@ -74,6 +74,33 @@ describe('opening the workspace', () => {
     expect(seen).toEqual(['available'])
   })
 
+  test('what is asked while the host is still being tried waits for its answer, not for the first failure', async () => {
+    const host = stubHost([op('scm.status')])
+    let failures = 2
+    host.on('open', () => {
+      if (failures-- > 0) throw new HttpError(503, { detail: 'Not yet' })
+      return { workspace_id: 'w1', active: true, durable: true }
+    })
+    const { environment } = testEnvironment(host)
+    expect(await environment.settled()).toEqual({ status: 'available' })
+    expect(host.count('open')).toBe(3)
+    expect(environment.has('scm.status')).toBe(true)
+  })
+
+  test('what is asked during a person’s retry waits for that retry', async () => {
+    const host = stubHost([])
+    let healthy = false
+    host.on('open', () => {
+      if (!healthy) throw new HttpError(503, { detail: 'Not yet' })
+      return { workspace_id: 'w1', active: true, durable: true }
+    })
+    const { environment } = testEnvironment(host)
+    expect((await environment.settled()).status).toBe('unavailable')
+    healthy = true
+    environment.retry()
+    expect(await environment.settled()).toEqual({ status: 'available' })
+  })
+
   test('availability names its cause from the status, not a thrown string', () => {
     const cause = (error: unknown) => {
       const availability = availabilityOf(error)
@@ -251,9 +278,10 @@ describe('recovery', () => {
       throw new HttpError(401)
     })
     await expect(environment.reopen()).rejects.toBeDefined()
+    // The session was read for it and holds, so nobody is signed out: the host refused them.
     expect(environment.availability).toMatchObject({
       status: 'unavailable',
-      cause: 'signed_out',
+      cause: 'forbidden',
     })
   })
 })

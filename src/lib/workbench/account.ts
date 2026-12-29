@@ -8,10 +8,14 @@
 import { statusOf } from './environment/result'
 import { reason as readableReason } from './environment/workspace-recovery'
 
-/** What the session says about who is signed in. `session.bootstrap` returns these two among others. */
+/** What the session says about who is signed in. `session.bootstrap` returns these among others. */
 export interface AccountIdentity {
   tenantId: string
   principalId: string
+  authorityEpoch?: string
+  environment?: {
+    authorityEpoch?: string
+  }
 }
 
 /** The key that scopes everything kept on this device: one tenant's one principal. */
@@ -19,6 +23,14 @@ export const accountKey = ({
   tenantId,
   principalId,
 }: AccountIdentity): string => `${tenantId}:${principalId}`
+
+/** Includes `authorityEpoch` when present so epoch rotation triggers immediate retirement (`RW02` `B04`). */
+export const authorityIdentityKey = (identity: AccountIdentity): string => {
+  const base = accountKey(identity)
+  const epoch =
+    identity.authorityEpoch ?? identity.environment?.authorityEpoch
+  return typeof epoch === 'string' && epoch ? `${base}@${epoch}` : base
+}
 
 export type AccountState =
   | { state: 'signed_in'; account: string }
@@ -64,6 +76,9 @@ const CHANNEL = 'theorem-workbench:account'
 export function createAccountWatch(options: AccountWatchOptions): AccountWatch {
   const listeners = new Set<(change: AccountChange) => void>()
   let current = options.initial ? accountKey(options.initial) : undefined
+  let currentAuthority = options.initial
+    ? authorityIdentityKey(options.initial)
+    : undefined
   let reading: Promise<AccountState> | undefined
   let disposed = false
   const channel =
@@ -73,10 +88,17 @@ export function createAccountWatch(options: AccountWatchOptions): AccountWatch {
         : new BroadcastChannel(CHANNEL)
       : options.channel
 
-  function apply(next: string | undefined, reason: string) {
-    if (next === current) return
+  function apply(
+    next: string | undefined,
+    nextAuthority: string | undefined,
+    reason: string,
+  ) {
+    if (next === current && nextAuthority === currentAuthority) return
     const change: AccountChange = { account: next, previous: current, reason }
     current = next
+    currentAuthority = nextAuthority
+    // The other tabs first: a listener that lets go of this account closes the channel with it.
+    channel?.postMessage({ account: next, authority: nextAuthority })
     for (const listener of [...listeners]) {
       try {
         listener(change)
@@ -84,25 +106,29 @@ export function createAccountWatch(options: AccountWatchOptions): AccountWatch {
         console.warn('An account listener failed', error)
       }
     }
-    channel?.postMessage({ account: next })
   }
 
   async function read(): Promise<AccountState> {
     try {
-      const account = accountKey(await options.identify())
+      const identity = await options.identify()
+      const account = accountKey(identity)
+      const authority = authorityIdentityKey(identity)
       if (!disposed) {
         apply(
           account,
+          authority,
           current === undefined
             ? 'Signed in'
-            : 'Another account is signed in on this device',
+            : account === current
+              ? 'Workspace authority epoch changed'
+              : 'Another account is signed in on this device',
         )
       }
       return { state: 'signed_in', account }
     } catch (error) {
       if (statusOf(error) === 401) {
         const reason = 'The session ended: sign in again'
-        if (!disposed) apply(undefined, reason)
+        if (!disposed) apply(undefined, undefined, reason)
         return { state: 'signed_out', reason }
       }
       return {
