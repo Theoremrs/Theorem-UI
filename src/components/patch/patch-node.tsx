@@ -113,11 +113,10 @@ function AttentionLabel({ mark }: { mark: Mark }) {
       <Badge
         data-slot="attention-label"
         variant={mark === 'failed' ? 'error' : 'warning'}
-        className="max-w-full bg-raised text-center whitespace-normal shadow-sm dark:bg-raised"
+        className="h-auto min-h-5 w-fit max-w-full overflow-visible bg-raised px-[0.5em] py-[0.2em] text-center whitespace-normal shadow-sm sm:h-auto dark:bg-raised"
         style={{
           fontSize: `${legibleFontPx(zoom, words)}px`,
           lineHeight: 1.15,
-          paddingInline: '0.5em',
         }}
       >
         {words}

@@ -226,6 +226,31 @@ async function renameNode(page, nodeLocator, newName) {
   await settle(page, 300)
 }
 
+/** Does the text of the far-out attention label sit inside its badge, on every line? */
+async function labelFitOf(page) {
+  return page.evaluate(() => {
+    const badge = document.querySelector('[data-slot="attention-label"]')
+    if (!badge) return null
+    const range = document.createRange()
+    range.selectNodeContents(badge)
+    const text = range.getBoundingClientRect()
+    const box = badge.getBoundingClientRect()
+    const lines = [...range.getClientRects()].length
+    const slack = 1
+    return {
+      inside:
+        text.left >= box.left - slack &&
+        text.right <= box.right + slack &&
+        text.top >= box.top - slack &&
+        text.bottom <= box.bottom + slack,
+      lines,
+      text: [text.left, text.top, text.right, text.bottom].map(Math.round),
+      box: [box.left, box.top, box.right, box.bottom].map(Math.round),
+      background: getComputedStyle(badge).backgroundColor,
+    }
+  })
+}
+
 /**
  * The canvas as another window of the same browser sees it, at a given size, after Fit view,
  * zooming far out, or Focus block (the sidebar's reveal of the block that needs you). A new
@@ -254,7 +279,9 @@ async function shotOpenedAt(page, name, viewport, { fit = false, far = false, fo
       await other.getByRole('button', { name: /Focus block/i }).first().click()
       await settle(other, 1200)
     }
+    const labelFit = far ? await labelFitOf(other) : undefined
     await shot(other, name)
+    return labelFit
   } finally {
     await other.close()
   }
@@ -264,8 +291,10 @@ const SMALL_WINDOW = { width: 1024, height: 640 }
 
 /** One screenshot of this page, and the same canvas zoomed far out in a smaller window. */
 async function shotAtTwoSizes(page, name) {
+  const desktop = await labelFitOf(page)
   await shot(page, name)
-  await shotOpenedAt(page, `${name}-small`, SMALL_WINDOW, { far: true })
+  const small = await shotOpenedAt(page, `${name}-small`, SMALL_WINDOW, { far: true })
+  return { desktop, small }
 }
 
 /** Focus block pressed in a desktop and a short window: where a tall block stands over the message box. */
@@ -1718,7 +1747,12 @@ try {
   const farBlock = page.locator(`[data-slot="patch-node"][data-node-id="${smallEditId}"]`)
   const farTier = await farBlock.getAttribute('data-zoom-tier')
   const awaitingWords = await farBlock.locator('[data-slot="attention-label"]').innerText().catch(() => '')
-  await shotAtTwoSizes(page, '14d-far-zoom-awaiting-approval')
+  const labelFits = await shotAtTwoSizes(page, '14d-far-zoom-awaiting-approval')
+  check(
+    'far out, the attention label grows with its words: its text sits inside its badge, in both windows',
+    labelFits.desktop?.inside === true && labelFits.small?.inside === true,
+    JSON.stringify(labelFits),
+  )
   await zoomBack()
   provider.delayMs = 5_000
   await smallApproval.getByRole('button', { name: /Approve and run/i }).click()

@@ -639,6 +639,13 @@ describe('patch canvas', () => {
       // W6: drawn so it measures about 13 px on screen at this zoom, not 12 px shrunk to a few.
       const drawn = Number.parseFloat(label.style.fontSize)
       expect(drawn * zoom).toBeGreaterThanOrEqual(12)
+      // X6: the badge grows with its text (the stock badge is a fixed 16-22 px tall, which a
+      // second line runs out of) and keeps a solid ground behind every line.
+      const tokens = label.className.split(/\s+/)
+      expect(tokens).toContain('h-auto')
+      expect(tokens).toContain('sm:h-auto')
+      expect(tokens).toContain('overflow-visible')
+      expect(tokens).toContain('bg-raised')
     },
   )
 
