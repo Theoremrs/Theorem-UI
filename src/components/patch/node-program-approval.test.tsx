@@ -791,7 +791,7 @@ describe('MG-P0-03: NodeProgramApproval inline canvas execution', () => {
       store.getState().setPendingProgram('gen', AWAITING_PENDING)
       release()
       await new Promise((resolve) => setTimeout(resolve, 200))
-      expect(fake!.at('POST', '/api/environment/v1/program-runs')).toHaveLength(0)
+      expect(fake.at('POST', '/api/environment/v1/program-runs')).toHaveLength(0)
       expect(store.getState().pendingPrograms.gen?.runId).toBeNull()
       expect(store.getState().isStarting('gen')).toBe(false)
     })
@@ -827,7 +827,7 @@ describe('MG-P0-03: NodeProgramApproval inline canvas execution', () => {
         const { container } = await mountLive(AWAITING_PENDING)
         await drawn(container)
         const grantButton = () =>
-          ready(buttonNamed(document.body as unknown as Element, 'Grant 5 runs & start'))
+          ready(buttonNamed(document.body, 'Grant 5 runs & start'))
         await click(await waitFor(() => buttonNamed(container, 'Auto-approve…')))
         await click(await waitFor(grantButton))
         await waitFor(() => container.textContent.includes('grant was not confirmed'))
@@ -837,7 +837,7 @@ describe('MG-P0-03: NodeProgramApproval inline canvas execution', () => {
           await click(await waitFor(() => buttonNamed(container, 'Auto-approve…')))
         await click(await waitFor(grantButton))
         await waitFor(() => fake!.at('POST', '/api/environment/v1/program-grants').length === 2)
-        const [first, second] = fake!.at('POST', '/api/environment/v1/program-grants')
+        const [first, second] = fake.at('POST', '/api/environment/v1/program-grants')
         expect((second!.body as { expires_at_ms: number }).expires_at_ms).toBe(
           (first!.body as { expires_at_ms: number }).expires_at_ms,
         )
