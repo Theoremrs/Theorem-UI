@@ -32,7 +32,9 @@ function lightnessBand<T extends { l: number }>(drawn: T[]): T[] {
 function blocks(css: string): Record<string, Record<string, string>> {
   return Object.fromEntries(
     [...css.matchAll(/^([^\n{]+) \{\n([\s\S]*?)\n\}/gm)].map((match) => [
-      match[1],
+      // A dark block also names its descendant form (scopedSelector); the
+      // mode is keyed by its own selector, the first of the list.
+      match[1]!.split(', ')[0],
       Object.fromEntries(
         [...match[2]!.matchAll(/--([\w-]+): ([^;]+);/g)].map((token) => [
           token[1],
@@ -58,6 +60,15 @@ const modes = Object.fromEntries(
 describe('palettes', () => {
   test('the stylesheet is what the rules make', () => {
     expect(css).toBe(palettesCss())
+  })
+
+  test('a dark palette also reaches a nested scope that names it', () => {
+    // Profile scopes repeat data-palette on inner elements without .dark; the
+    // light block must not repaint them (recovery, 2026-12-16).
+    for (const name of ['ember', 'stone', 'vitesse'])
+      expect(css).toContain(
+        `.dark[data-palette='${name}'], .dark [data-palette='${name}']`,
+      )
   })
 
   test('every mode sets every colour itself, so none falls back to another', () => {

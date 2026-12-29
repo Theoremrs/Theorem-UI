@@ -49,8 +49,8 @@ export function ChromeMenuPopup({
       {...dataAttributes}
       {...props}
       style={mergeCdfPortalStyle(scopeStyle, style)}
-      ref={scopeStyle ? undefined : attachGlass}
-      className={cn(scopeStyle ? menuPopup : glassClass, className)}
+      ref={attachGlass}
+      className={cn(glassClass, className)}
     />
   )
 }

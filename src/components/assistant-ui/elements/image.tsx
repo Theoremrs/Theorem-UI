@@ -1,5 +1,6 @@
 "use client";
 
+import { useCdfPortalAttributes } from '@/components/ui/cdf-profile-scope'
 import {
   memo,
   useState,
@@ -396,6 +397,7 @@ type ImageZoomProps = PropsWithChildren<{
 }>;
 
 function ImageZoom({ src, alt = "Image preview", children }: ImageZoomProps) {
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes()
   const [isOpen, setIsOpen] = useState(false);
   const triggerRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -473,6 +475,8 @@ function ImageZoom({ src, alt = "Image preview", children }: ImageZoomProps) {
         createPortal(
           <div
             ref={overlayRef}
+            {...dataAttributes}
+            style={scopeStyle}
             data-slot="image-zoom-overlay"
             role="dialog"
             aria-modal="true"

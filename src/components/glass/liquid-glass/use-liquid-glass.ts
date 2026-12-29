@@ -6,8 +6,11 @@ import {
   observeVisibility,
   onLifeFrame,
 } from '@/components/life/frames'
+import { contrastBoundary, relativeLuminanceSrgb } from '@/lib/cdf/color-material'
 import { GlassRenderer } from './renderer'
 import type { Material, Rgb, Scene } from './renderer'
+import { resolveAppearance, useAppearance } from '@/lib/appearance'
+import type { ResolvedAppearance } from '@/lib/appearance'
 
 export interface LiquidEdges {
   top: boolean
@@ -47,7 +50,8 @@ interface Entry {
   /** --lg-fillet, the radius of a join's fillets. */
   fillet: number
   material: Material
-  radius: number
+  radii: number[]
+  cornerExponent: number
   /** The sheet's gradient ends, --sheet-top and --sheet-shade. */
   from: Rgb
   shade: Rgb
@@ -55,6 +59,51 @@ interface Entry {
   drawn: number
   visible: boolean
   stopGeometry: (() => void) | null
+  /**
+   * The pane's own background fields, resolved for the workspace, surface family and view
+   * it sits in. Read once and kept until a material refresh, an appearance change or a
+   * change of its identity attributes clears it, never once per drawn frame.
+   */
+  backgrounds?: ResolvedAppearance['backgroundFields']
+}
+
+/** The attributes `<CdfProfileScope>` puts on its wrapper to say where a pane lives. */
+const IDENTITY_ATTRIBUTES = [
+  'data-cdf-workspace-id',
+  'data-cdf-surface-family',
+  'data-cdf-instance-id',
+] as const
+
+function identityOf(element: Element, attribute: string) {
+  return element.closest(`[${attribute}]`)?.getAttribute(attribute) || undefined
+}
+
+/**
+ * The background fields a pane draws on: the root's, unless the pane sits under a
+ * workspace, surface family or view of its own (each read from its own attribute, which an
+ * identity-only wrapper carries as well as a full scope).
+ */
+function resolveBackgrounds(
+  element: Element,
+): ResolvedAppearance['backgroundFields'] {
+  const state = useAppearance.getState()
+  const workspaceId = identityOf(element, 'data-cdf-workspace-id')
+  const surfaceFamily = identityOf(element, 'data-cdf-surface-family')
+  const instanceId = identityOf(element, 'data-cdf-instance-id')
+  if (!workspaceId && !surfaceFamily && !instanceId)
+    return state.appearance.backgroundFields
+  return resolveAppearance(
+    { preset: state.preset, overrides: state.overrides },
+    state.customProfiles,
+    {
+      environment: state.environment,
+      coarsePointer: state.coarsePointer,
+      safeMode: state.safeMode,
+      workspaceId: workspaceId || state.activeWorkspaceId || undefined,
+      surfaceFamily,
+      instanceId,
+    },
+  ).backgroundFields
 }
 
 const probe =
@@ -72,38 +121,83 @@ function rgb(value: string): Rgb {
 
 function readMaterial(element: Element) {
   const style = getComputedStyle(element)
-  const backdropBlur =
-    CSS.supports('backdrop-filter', 'blur(1px)') ||
-    CSS.supports('-webkit-backdrop-filter', 'blur(1px)')
   const value = (name: string) => style.getPropertyValue(name).trim()
   const number = (name: string, fallback: number) => {
     const parsed = Number.parseFloat(value(name))
     return Number.isFinite(parsed) ? parsed : fallback
   }
-  // A pane over something other than the sheet (the rail's tab, over the
-  // rail) has nothing of its own to show through: --lg-backdrop: none, and
-  // it draws what the thinned body would show, the field over the sheet.
-  const seen = backdropBlur ? number('--lg-show', 0) : 0
-  const thin = value('--lg-backdrop') === 'none' ? 1 - seen : 1
-  const show = thin === 1 ? seen : 0
-  const body = number('--lg-body', 0.7) * thin
+  const surfaceRole =
+    element.getAttribute('data-surface-role') ||
+    element.getAttribute('data-cdf-contour') ||
+    'composer'
+  const seen = number(
+    `--cdf-${surfaceRole}-transmission`,
+    number('--lg-show', 0),
+  )
+  // Transmit the shared scene inside WebGL. An alpha hole would expose
+  // unfiltered DOM text after the shader has already checked contrast.
+  const thin = 1 - Math.min(1, Math.max(0, seen))
+  const [r, g, b] = rgb(value('--glass-ink') || style.color)
+  const ink = relativeLuminanceSrgb([r / 255, g / 255, b / 255])
+  const rawBody = number(
+    `--cdf-${surfaceRole}-tint-alpha`,
+    number('--lg-body-override', number('--lg-body', 0.7)),
+  )
+  const body = rawBody * thin
+  const shapeAttr =
+    element.getAttribute('data-corner-shape') ||
+    (typeof document !== 'undefined'
+      ? document.documentElement.getAttribute(
+          `data-corner-shape-${surfaceRole}`,
+        ) || document.documentElement.dataset.cornerShape
+      : '') ||
+    'squircle'
+  const defaultExp = shapeAttr === 'round' ? 2 : 4
+  const effectiveRadiusAttr = Number.parseFloat(
+    element.getAttribute('data-effective-radius') || '',
+  )
+  const requestedZero =
+    element.getAttribute('data-requested-radius') === '0'
+  const cssRadius = Math.max(
+    Number.parseFloat(style.borderTopLeftRadius) || 0,
+    Number.parseFloat(style.borderTopRightRadius) || 0,
+  )
+  const radius =
+    Number.isFinite(effectiveRadiusAttr) &&
+    (effectiveRadiusAttr > 0 || requestedZero)
+      ? effectiveRadiusAttr
+      : cssRadius
+  const corners = element
+    .getAttribute('data-effective-radii')
+    ?.split(' ')
+    .map(Number)
   return {
-    // A pane attached on one side squares those corners; the others carry
-    // its radius.
-    radius: Math.max(
-      Number.parseFloat(style.borderTopLeftRadius) || 0,
-      Number.parseFloat(style.borderTopRightRadius) || 0,
+    radii:
+      shapeAttr === 'square'
+        ? [0, 0, 0, 0]
+        : corners?.length === 4 && corners.every(Number.isFinite)
+          ? corners
+          : [radius, radius, radius, radius],
+    cornerExponent: number(
+      `--cdf-${surfaceRole}-corner-exponent`,
+      number('--cdf-composer-corner-exponent', defaultExp),
     ),
     from: rgb(value('--sheet-top')),
     shade: rgb(value('--sheet-shade')),
     material: {
-      blur: number('--lg-blur', 12),
+      blur: number(
+        `--cdf-${surfaceRole}-blur-px`,
+        number('--lg-blur-override', number('--lg-blur', 12)),
+      ),
       bevel: number('--lg-bevel', 14),
-      refract: number('--lg-refract', 8),
+      refract: number(
+        `--cdf-${surfaceRole}-refract-px`,
+        number('--lg-refract-override', number('--lg-refract', 8)),
+      ),
       clarity: number('--lg-clarity', 0.8),
       tone: rgb(value('--lg-tone')),
       body,
-      bodyLow: number('--lg-body-low', body / thin) * thin,
+      bodyLow: number('--lg-body-low', rawBody) * thin,
       split: number('--lg-body-split', 1),
       rimBody: number('--lg-rim-body', 0.4),
       lift: number('--lg-lift', 0),
@@ -112,7 +206,8 @@ function readMaterial(element: Element) {
       sheen: number('--lg-sheen', 0),
       stroke: number('--lg-stroke', 0.1),
       shade: number('--lg-shade', 0.2),
-      show,
+      lighten: ink <= 0.18,
+      boundary: contrastBoundary(ink, number('--cdf-contrast-target', 4.5)),
     },
     fillet: number('--lg-fillet', 0),
   }
@@ -124,6 +219,9 @@ function available() {
   if (window.matchMedia('(prefers-reduced-transparency: reduce)').matches)
     return false
   if (window.matchMedia('(forced-colors: active)').matches) return false
+  const diag = document.documentElement.dataset.cdfOpticalDiagnostic
+  if (diag === 'neither' || diag === 'css-only' || diag === 'silhouette')
+    return false
   return true
 }
 
@@ -219,7 +317,10 @@ class Glass {
   refreshMaterials() {
     this.theme++
     for (const [element, entry] of this.entries)
-      Object.assign(entry, readMaterial(element), { key: '' })
+      Object.assign(entry, readMaterial(element), {
+        key: '',
+        backgrounds: undefined,
+      })
     this.wake()
   }
 
@@ -228,6 +329,7 @@ class Glass {
     if (!entry) return
     entry.canvas.remove()
     delete element.dataset.liquid
+    delete element.dataset.liquidSee
     entry.stopGeometry?.()
     this.entries.delete(element)
     if (!this.entries.size) this.stop()
@@ -249,7 +351,10 @@ class Glass {
         this.themeFrame = 0
         this.theme++
         for (const [element, entry] of this.entries)
-          Object.assign(entry, readMaterial(element), { key: '' })
+          Object.assign(entry, readMaterial(element), {
+            key: '',
+            backgrounds: undefined,
+          })
         this.wake()
       })
     })
@@ -261,6 +366,11 @@ class Glass {
         'data-palette',
         'data-appearance-preset',
         'data-glass-study',
+        'data-corner-shape',
+        'data-composer-corner-shape',
+        'data-background-field-preset',
+        'data-cdf-optical-diagnostic',
+        'data-cdf-legacy-gradient',
       ],
     })
     const scroll = () => {
@@ -303,7 +413,20 @@ class Glass {
     }
     const intersection = new IntersectionObserver(changed)
     intersection.observe(element)
-    const mutation = new MutationObserver(changed)
+    const mutation = new MutationObserver((records) => {
+      // Only a change of where the pane lives can change its backgrounds.
+      if (
+        records.some(
+          (record) =>
+            record.attributeName &&
+            (IDENTITY_ATTRIBUTES as readonly string[]).includes(
+              record.attributeName,
+            ),
+        )
+      )
+        entry.backgrounds = undefined
+      changed()
+    })
     // A pane also moves when the layout around it changes without resizing
     // it: a message expanding above the edit composer pushes the form down
     // while it stays fully visible and nothing scrolls. The pane is nested
@@ -323,7 +446,18 @@ class Glass {
     for (const target of targets)
       mutation.observe(target, {
         attributes: true,
-        attributeFilter: ['class', 'style', 'hidden'],
+        attributeFilter:
+          target === element
+            ? [
+                'class',
+                'style',
+                'hidden',
+                'data-effective-radius',
+                'data-effective-radii',
+                'data-requested-radius',
+                'data-corner-shape',
+              ]
+            : ['class', 'style', 'hidden', 'data-cdf-scope', ...IDENTITY_ATTRIBUTES],
         ...(target === element ? {} : { childList: true }),
       })
     // Structure and attributes alone miss a container that grows in place:
@@ -451,19 +585,29 @@ class Glass {
         )?.getBoundingClientRect() ??
         fieldRect ??
         new DOMRect(0, 0, window.innerWidth, window.innerHeight)
+      const isDark = document.documentElement.classList.contains('dark')
+      const appBg = (entry.backgrounds ??= resolveBackgrounds(element))
+      const activeThemeField = isDark ? appBg.dark : appBg.light
+      const legacyGradientComparison =
+        document.documentElement.dataset.cdfLegacyGradient === 'true'
       const scene: Scene = {
         field,
         fieldRect,
+        sheetLeft: sheet.left,
         sheetTop: sheet.top,
+        sheetWidth: sheet.width,
         sheetHeight: sheet.height,
         from: entry.from,
         shade: entry.shade,
+        themeField: activeThemeField,
+        legacyGradientComparison,
       }
       const { edges } = entry
       renderer.render(
         {
           rect,
-          radius: entry.radius,
+          radii: entry.radii,
+          cornerExponent: entry.cornerExponent,
           extend: [
             edges.left ? 0 : RUN_ON,
             edges.top ? 0 : RUN_ON,
@@ -480,6 +624,7 @@ class Glass {
       )
       // The frost stays until the pane has drawn, so it never shows empty.
       element.dataset.liquid = 'live'
+      element.dataset.liquidSee = 'none'
     }
     if (fresh && field && !sampled) {
       const delay = Math.max(
@@ -504,6 +649,14 @@ let glass: Glass | undefined
 /** Re-read computed CSS material tokens for every live liquid glass pane. */
 export function refreshLiquidGlass() {
   glass?.refreshMaterials()
+}
+
+if (typeof window !== 'undefined') {
+  useAppearance.subscribe((state, prev) => {
+    if (state.appearance !== prev.appearance) {
+      refreshLiquidGlass()
+    }
+  })
 }
 
 /**

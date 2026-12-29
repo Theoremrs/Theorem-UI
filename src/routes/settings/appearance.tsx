@@ -58,6 +58,7 @@ import { PaletteColors } from '@/components/settings/palette-colors'
 import { SidebarCustomizeControls } from '@/components/organize/customize-sidebar'
 import { SidebarRowLayoutDialog } from '@/components/settings/sidebar-row-layout-dialog'
 import { TerminalAppearanceSettings } from '@/components/settings/terminal-appearance-settings'
+import { AppearanceEditorControls } from '@/components/appearance/appearance-editor-controls'
 
 export const Route = createFileRoute('/settings/appearance')({
   component: AppearanceSettings,
@@ -103,17 +104,14 @@ function WorkspaceSection({ disabled }: { disabled: boolean }) {
   const attachment = useShell((s) => s.workbenchAttachment)
   const setAttachment = useShell((s) => s.setWorkbenchAttachment)
   return (
-    <SettingsSection
-      title={WORKBENCH_LABEL}
-      description={`How the ${WORKBENCH_LABEL} opens on the right or at the bottom. Kept on this device.`}
-    >
+    <SettingsSection title={WORKBENCH_LABEL}>
       <SettingsBox>
         <SettingsRow
           title="Opens as"
           description={
             attachment === 'drawer'
-              ? 'A drawer over the screen. Double-click outside it to close it.'
-              : 'Part of the screen, beside or under the conversation, which makes room for it. It stays open until you close it.'
+              ? 'Double-click outside the drawer to close it.'
+              : undefined
           }
         >
           <SegmentedControl
@@ -167,7 +165,6 @@ export function AppearanceSettings() {
   const page = (
     <SettingsPage
       title="Appearance"
-      description="How Theorem looks on this device."
       action={
         <Button variant="outline" onClick={reset}>
           Reset appearance
@@ -177,10 +174,7 @@ export function AppearanceSettings() {
       {saveError && <p role="alert">{saveError}</p>}
       <SettingsSection title="Display">
         <SettingsBox>
-          <SettingsRow
-            title="Preset"
-            description="Switch the overall look while keeping your appearance choices."
-          >
+          <SettingsRow title="Preset">
             <SegmentedControl size="sm" aria-label="Appearance preset">
               <Choice
                 label="Calm"
@@ -214,10 +208,7 @@ export function AppearanceSettings() {
               ))}
             </SegmentedControl>
           </SettingsRow>
-          <SettingsRow
-            title="Colors"
-            description="The palette for both display modes."
-          >
+          <SettingsRow title="Colors">
             <Select
               items={[
                 ...PALETTES,
@@ -263,10 +254,7 @@ export function AppearanceSettings() {
               </SelectPopup>
             </Select>
           </SettingsRow>
-          <SettingsRow
-            title="Text size"
-            description="Conversation, headings, and the message editor."
-          >
+          <SettingsRow title="Text size">
             <TextSizeControl
               label="Text size"
               value={appearance.scales.content}
@@ -304,20 +292,27 @@ export function AppearanceSettings() {
               </SelectPopup>
             </Select>
           </SettingsRow>
-          <SettingsRow
-            title="Reading width"
-            description="Preferred conversation width when there is room."
-          >
+          <SettingsRow title="Reading width">
             <SegmentedControl size="sm" aria-label="Reading width">
               <Choice
                 label="Comfortable"
                 pressed={appearance.reading === 'comfortable'}
-                onPress={() => setOverrides({ reading: 'comfortable' })}
+                onPress={() =>
+                  setOverrides({
+                    reading: 'comfortable',
+                    readingMeasure: { mode: 'comfortable' },
+                  })
+                }
               />
               <Choice
                 label="Wide"
                 pressed={appearance.reading === 'wide'}
-                onPress={() => setOverrides({ reading: 'wide' })}
+                onPress={() =>
+                  setOverrides({
+                    reading: 'wide',
+                    readingMeasure: { mode: 'wide' },
+                  })
+                }
               />
             </SegmentedControl>
           </SettingsRow>
@@ -333,6 +328,9 @@ export function AppearanceSettings() {
             />
           </SettingsRow>
         </SettingsBox>
+      </SettingsSection>
+      <SettingsSection title="Style & surfaces">
+        <AppearanceEditorControls embeddedInSettings />
       </SettingsSection>
       <PaletteColors />
       <SettingsSection
@@ -376,7 +374,7 @@ export function AppearanceSettings() {
         <SettingsBox>
           <SettingsRow
             title="Life field"
-            description="A Game of Life behind the chat that quickens as the model works. Right-click empty space for its controls."
+            description="Right-click empty background space for playback controls."
           >
             <Switch
               aria-label="Life field"
@@ -385,16 +383,7 @@ export function AppearanceSettings() {
               onCheckedChange={(shown) => useLifeControls.setState({ shown })}
             />
           </SettingsRow>
-          <SettingsRow
-            title="Background animation"
-            description={
-              lifeShown
-                ? lifePlaying
-                  ? 'Playing. Pause it to keep the field still behind the conversation.'
-                  : 'Paused. The field stays where it stopped until you play it again.'
-                : 'Turn the Life field on to play or pause it.'
-            }
-          >
+          <SettingsRow title="Background animation">
             <Switch
               aria-label="Background animation playing"
               checked={lifeShown && lifePlaying}
@@ -583,7 +572,7 @@ function CdfDesignProfileControls({
         <div className="flex flex-wrap items-center gap-2">
           {previewSelection ? (
             <>
-              <Button size="sm" onClick={commitPreview}>
+              <Button size="sm" onClick={() => commitPreview()}>
                 Keep changes
               </Button>
               <Button size="sm" variant="outline" onClick={cancelPreview}>
@@ -609,7 +598,7 @@ const CSS_EXAMPLE = `/* Applied after Theorem's own styles. Examples: */
 :root {
   --appearance-scale-ui: 1.1;     /* sidebar and controls, 1 = 14px */
   --appearance-scale-code: 0.95;  /* code, 1 = 13px */
-  --font-sans: 'Inter Variable', system-ui, sans-serif;
+  --font-sans: 'IBM Plex Sans Variable', system-ui, sans-serif;
 }
 :root.dark {
   --redwood: #e0703a;             /* the accent, in dark */
