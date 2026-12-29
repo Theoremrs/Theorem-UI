@@ -1729,3 +1729,32 @@ test('transcript refresh waits for the runtime remote id to catch up with the ro
     await mounted.unmount()
   }
 })
+
+test('a report callback captured before the conversation loads uses the current runtime', async () => {
+  const calls: string[] = []
+  let early!: () => void
+  function Probe({ runtime }: { runtime: string }) {
+    const refresh = useTranscriptRefresh(
+      'b',
+      false,
+      () => runtime !== 'b',
+      () => { calls.push(runtime) },
+      runtime,
+    )
+    return <button onClick={() => { early = refresh }}>Capture</button>
+  }
+  const mounted = await render(<Probe runtime="a" />)
+  try {
+    await act(async () => mounted.container.querySelector('button')!.click())
+    await mounted.rerender(<Probe runtime="b" />)
+    await act(async () => { early(); early() })
+    expect(calls).toEqual(['b'])
+    await mounted.rerender(<Probe runtime="c" />)
+    await act(async () => early())
+    expect(calls).toEqual(['b'])
+    await mounted.rerender(<Probe runtime="b" />)
+    expect(calls).toEqual(['b', 'b'])
+  } finally {
+    await mounted.unmount()
+  }
+})

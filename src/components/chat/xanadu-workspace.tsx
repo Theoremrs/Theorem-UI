@@ -2800,26 +2800,27 @@ export function useTranscriptRefresh(
   runtimeId: string | undefined,
 ) {
   const pending = useRef(new Set<string>())
+  const [requests, setRequests] = useState(0)
   useEffect(() => {
     if (
-      !isThreadRunning &&
       threadId &&
+      pending.current.has(threadId) &&
       runtimeId === threadId &&
-      !unavailableNow() &&
+      !isThreadRunning &&
+      !unavailableNow()
+    ) {
       pending.current.delete(threadId)
-    )
       reload()
-  }, [threadId, runtimeId, reload, isThreadRunning, unavailableNow])
+    }
+  }, [requests, threadId, runtimeId, reload, isThreadRunning, unavailableNow])
 
+  // A report may finish long after this callback was captured. Keep only its
+  // destination and let the current render check the live runtime.
   return useCallback(() => {
     if (!threadId) return
-    if (runtimeId !== threadId || unavailableNow()) {
-      pending.current.add(threadId)
-      return
-    }
-    pending.current.delete(threadId)
-    reload()
-  }, [threadId, runtimeId, unavailableNow, reload])
+    pending.current.add(threadId)
+    setRequests((count) => count + 1)
+  }, [threadId])
 }
 
 /**

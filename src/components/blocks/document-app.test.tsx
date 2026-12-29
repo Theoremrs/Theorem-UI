@@ -545,6 +545,9 @@ const reportCases = {
   refreshSelection: 'owns selections and reports made during token refresh',
   refreshOther: 'drops waiting reports when token refresh changes account',
   refreshPage: 'forgets the owner on page leave during token refresh',
+  refreshBackground: 'retains selections and receipts silently when background verification fails',
+  refreshRetry: 'keeps the finding and its key after temporary verification failure',
+  refreshSwitch: 'clears the finding if a different account returns after temporary failure',
   refreshLeave: 'clears reports on sign-out during token refresh',
   refreshRace: 'waits when token refresh overtakes dispatch',
   refreshConcurrent: 'shares token refresh for concurrent refusals',
@@ -577,6 +580,7 @@ async function exerciseReport(scenario: string) {
   const unsubscribe = subscribeProactiveRuns((id) => runs.push(id))
   let person = 1
   let refreshCount = 0
+  let unavailable = false
   let resume!: () => void
   const refreshGate = new Promise<void>((resolve) => {
     resume = resolve
@@ -622,6 +626,11 @@ async function exerciseReport(scenario: string) {
       await gate
       if (scenario.startsWith('refresh') && refreshCount++ > 0) {
         await refreshGate
+        if (
+          unavailable ||
+          (refreshCount === 2 && ['refreshRetry', 'refreshSwitch'].includes(scenario))
+        )
+          return new Response(null, { status: 503 })
         if (scenario === 'refreshLeave')
           return new Response(null, { status: 401 })
       }
@@ -748,6 +757,73 @@ async function exerciseReport(scenario: string) {
         const pending = denied()
         await waitFor(() => posts.length === 1)
         if (!delayResponse) await pending
+        if (scenario === 'refreshBackground') {
+          await click(buttonNamed(container, 'Preserve finding')!)
+          const receipt = () => container.querySelector('[data-slot="finding-preserved-receipt"]')
+          await waitFor(receipt)
+          await act(() => call<PageMethods, 'frame.selection'>(
+            mounted.frame.rpc, 'frame.selection', { text: 'Previous row', rowId: 'old' },
+          ))
+          unavailable = true
+          const refresh = client.bootstrap(true).catch(() => undefined)
+          await waitFor(() => refreshCount === 2)
+          const background = experiments()
+          await letRun()
+          resume()
+          await refresh
+          expect(await background).toEqual({ recorded: 0 })
+          expect(posts).toHaveLength(2)
+          expect(receipt()).toBeTruthy()
+          expect(buttonNamed(container, 'Ask about selection')).toBeTruthy()
+          expect(container.textContent).not.toMatch(/try again/i)
+          const select = container.querySelector<HTMLSelectElement>(
+            '[aria-label="Link finding to hypothesis"]',
+          )!
+          await act(async () => {
+            select.value = 'h1'
+            select.dispatchEvent(new Event('change', { bubbles: true }))
+          })
+          for (const action of ['Apply', 'Pin to activity', 'Start investigation']) {
+            const count = refreshCount
+            await click(buttonNamed(container, action)!)
+            await waitFor(() => refreshCount > count)
+            await letRun()
+            expect(container.textContent).toMatch(/try again/i)
+            expect(buttonNamed(container, action)?.disabled).toBe(false)
+          }
+          expect(snapshots).toHaveLength(0)
+          expect(posts).toHaveLength(2)
+          unavailable = false
+          person++
+          await act(async () => { await client.bootstrap(true) })
+          expect(receipt()).toBeFalsy()
+          expect(buttonNamed(container, 'Ask about selection')).toBeFalsy()
+          return
+        }
+        if (scenario === 'refreshRetry' || scenario === 'refreshSwitch') {
+          retry = true
+          await click(buttonNamed(container, 'Preserve finding')!)
+          await waitFor(() => refreshCount === 2)
+          resume()
+          await letRun()
+          expect(container.textContent).toMatch(/try again/i)
+          expect(posts).toHaveLength(2)
+          expect(client.captureReportOwner()?.owner.principalId).toBe('1')
+          if (scenario === 'refreshSwitch') person++
+          await click(buttonNamed(container, 'Preserve finding')!)
+          await letRun()
+          expect(refreshCount).toBe(3)
+          if (scenario === 'refreshSwitch') {
+            expect(posts).toHaveLength(2)
+            expect(buttonNamed(container, 'Preserve finding')).toBeFalsy()
+            expect(useXanaduInstrumentLinks.getState().getLink('thread-observe', app.documentId)?.latestObservation).toBeUndefined()
+          } else {
+            expect(posts).toHaveLength(3)
+            expect(keys[2]).toBe(keys[1])
+            expect(container.textContent).not.toMatch(/try again/i)
+          }
+          return
+        }
         const refreshing = client.bootstrap(true).catch(() => undefined)
         await waitFor(() => refreshCount === 2)
         if (delayResponse) {

@@ -2,7 +2,6 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import {
   bootstrap,
   isCurrentBootstrap,
-  subscribeSessionOwner,
   subscribeReportOwnerChange,
 } from '@/lib/theorem/client'
 import type { MutationGuard } from '@/lib/theorem/client'
@@ -25,20 +24,9 @@ export function useAutoDiscuss(documentId: string, threadId?: string) {
   }, [])
 
   useLayoutEffect(() => {
-    const unsubscribe = subscribeSessionOwner((session) => {
-      const owner = watch.current?.owner
-      if (
-        !session ||
-        (owner &&
-          (owner.tenantId !== session.tenantId ||
-            owner.principalId !== session.principalId))
-      )
-        stop()
-    })
-    window.addEventListener('pagehide', stop)
+    const unsubscribe = subscribeReportOwnerChange(stop)
     return () => {
       unsubscribe()
-      window.removeEventListener('pagehide', stop)
       stop()
     }
   }, [documentId, threadId, stop])

@@ -1760,7 +1760,7 @@ export function DocumentAppView({
           delivery: 'context_only',
           ...(link?.derivedFrom ? { derivedFrom: link.derivedFrom } : {}),
           ...(link?.placementId ? { placementId: link.placementId } : {}),
-        }, guard)
+        }, guard, 'explicit')
         if (!res) return
         setPreservedReceipt({
           guard,

@@ -171,6 +171,19 @@ function forgetSessionOnLeave() {
   window.addEventListener('pagehide', resetSessionBootstrap)
 }
 
+// Session subscribers still receive null for every failure. Only reports
+// retain their author while waiting for a new proof after a service outage.
+let unverifiedGeneration: number | undefined
+async function requestSession(generation: number) {
+  try {
+    return await theorem().session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 })
+  } catch (error) {
+    if (generation === bootstrapGeneration && !hasStatus(error, 401, 403))
+      unverifiedGeneration = generation
+    throw error
+  }
+}
+
 /** Session bootstrap carries the CSRF token. It lives in server memory, so refresh on 403. */
 export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
   forgetSessionOnLeave()
@@ -178,7 +191,7 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
     const generation = ++bootstrapGeneration
     authoritativeBootstrap = undefined
     bootstrapPromise = Promise.resolve()
-      .then(() => theorem().session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 }))
+      .then(() => requestSession(generation))
       .then((session) => {
         if (generation === bootstrapGeneration) {
           authoritativeBootstrap = session
@@ -203,6 +216,7 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
 // reports. A sign-out ends that continuity even if the same person returns.
 let reportOwner: Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'> | null = null
 sessionOwnerListeners.add((owner) => {
+  if (!owner && unverifiedGeneration === bootstrapGeneration) return
   if (!owner) reportOwner = null
   else if (
     reportOwner?.tenantId !== owner.tenantId ||
@@ -222,7 +236,6 @@ export class SessionOwnerChangedError extends Error {}
 export class StaleRequestError extends Error {}
 
 export type MutationGuard = {
-  sameOwner?: true
   owner: Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>
   isCurrent: () => boolean
 }
@@ -231,19 +244,17 @@ export type MutationGuard = {
 export function captureReportOwner(): MutationGuard | undefined {
   const owner = reportOwner
   if (!owner) return undefined
-  return { owner, sameOwner: true, isCurrent: () => reportOwner === owner }
+  return { owner, isCurrent: () => reportOwner === owner }
 }
 
 /** A token refresh for the same account keeps its App state. */
 export function subscribeReportOwnerChange(clear: () => void) {
   let previous = reportOwner
-  const unsubscribe = subscribeSessionOwner((owner) => {
-    const changed =
-      !owner ||
-      (previous &&
-        (previous.tenantId !== owner.tenantId ||
-          previous.principalId !== owner.principalId))
-    previous = owner
+  const unsubscribe = subscribeSessionOwner(() => {
+    // The report listener above runs first and preserves object identity for
+    // the same author, including across a temporary failure.
+    const changed = !reportOwner || (previous && previous !== reportOwner)
+    previous = reportOwner
     if (changed) clear()
   })
   if (typeof window !== 'undefined') window.addEventListener('pagehide', clear)
@@ -251,6 +262,56 @@ export function subscribeReportOwnerChange(clear: () => void) {
     unsubscribe()
     if (typeof window !== 'undefined')
       window.removeEventListener('pagehide', clear)
+  }
+}
+
+export class ReportVerificationError extends Error {
+  constructor() {
+    super('We could not verify your account. Your action was not sent. Try again.')
+  }
+}
+
+/** Follow superseded proofs, including rejected ones, until dispatch is safe. */
+async function verifiedReportSession(guard: MutationGuard, refresh: boolean) {
+  let request = bootstrap(refresh)
+  for (;;) {
+    const generation = bootstrapGeneration
+    const session = await request.catch(() => undefined)
+    if (!guard.isCurrent()) throw new SessionOwnerChangedError()
+    if (generation !== bootstrapGeneration && bootstrapPromise) {
+      request = bootstrapPromise
+      continue
+    }
+    if (!session || !isCurrentBootstrap(session)) throw new ReportVerificationError()
+    if (!session.tenantId || !session.principalId ||
+        session.tenantId !== guard.owner.tenantId ||
+        session.principalId !== guard.owner.principalId)
+      throw new SessionOwnerChangedError()
+    return session
+  }
+}
+
+export async function mutateReport<T>(
+  run: (headers: MutationHeaders) => Promise<T>,
+  guard: MutationGuard,
+  key: string = crypto.randomUUID(),
+): Promise<T> {
+  let refused: Theorem.Bootstrap | undefined
+  for (;;) {
+    if (!guard.isCurrent()) throw new SessionOwnerChangedError()
+    const session = await verifiedReportSession(guard, !!refused && isCurrentBootstrap(refused))
+    // A refresh may start in the microtask between verification and dispatch.
+    if (!isCurrentBootstrap(session)) continue
+    if (!guard.isCurrent()) throw new SessionOwnerChangedError()
+    try {
+      const result = await run({ 'X-CSRF-Token': session.csrfToken, 'Idempotency-Key': key })
+      if (!guard.isCurrent()) throw new SessionOwnerChangedError()
+      return result
+    } catch (error) {
+      if (!guard.isCurrent()) throw new SessionOwnerChangedError()
+      if (refused || !hasStatus(error, 403)) throw error
+      refused = session
+    }
   }
 }
 
@@ -275,49 +336,23 @@ export async function mutate<T>(
     if ((guard || verifiedSession) && !isCurrentBootstrap(session))
       throw new StaleRequestError('The canvas request is no longer current.')
   }
-  const dispatch = async (
-    session: Theorem.Bootstrap,
-    retry: boolean,
-  ): Promise<T> => {
-    // A newer bootstrap may have started while we awaited this one. Only
-    // reports can follow it, and only while their author remains current.
-    while (guard?.sameOwner && !isCurrentBootstrap(session)) {
-      checkCurrent()
-      session = await bootstrap()
-    }
+  const dispatch = async (session: Theorem.Bootstrap) => {
     checkSession(session)
-    if (
-      guard &&
-      (!guard.owner.tenantId ||
-        !guard.owner.principalId ||
-        session.tenantId !== guard.owner.tenantId ||
-        session.principalId !== guard.owner.principalId)
-    )
-      throw new SessionOwnerChangedError(
-        'The canvas account changed before the request could finish.',
-      )
-    const response = run({
-      'X-CSRF-Token': session.csrfToken,
-      'Idempotency-Key': key,
-    })
-    if (!retry) return response
-    return response.catch(async (error: unknown) => {
-      if (!hasStatus(error, 403)) throw error
-      if (guard?.sameOwner) checkCurrent()
-      else checkSession(session)
-      // Concurrent refusals share the refresh for the rejected token.
-      const force = !guard?.sameOwner || isCurrentBootstrap(session)
-      return dispatch(await bootstrap(force), false)
-    })
+    if (guard && (
+      !guard.owner.tenantId || !guard.owner.principalId ||
+      session.tenantId !== guard.owner.tenantId ||
+      session.principalId !== guard.owner.principalId
+    )) throw new SessionOwnerChangedError('The canvas account changed before the request could finish.')
+    return run({ 'X-CSRF-Token': session.csrfToken, 'Idempotency-Key': key })
   }
   checkCurrent()
-  let result: T
-  try {
-    result = await dispatch(verifiedSession ?? (await bootstrap()), true)
-  } catch (error) {
-    if (guard?.sameOwner) checkCurrent()
-    throw error
-  }
+  const session = verifiedSession ?? await bootstrap()
+  const result = await dispatch(session).catch((error: unknown) => {
+    // Only a refusal from the dispatch itself can trigger a retry.
+    if (!hasStatus(error, 403)) throw error
+    checkSession(session)
+    return bootstrap(true).then(dispatch)
+  })
   checkCurrent()
   if (verifiedSession) {
     // A successful write used a valid proof at dispatch. An unrelated refresh

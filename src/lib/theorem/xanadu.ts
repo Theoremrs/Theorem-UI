@@ -10,8 +10,8 @@ import type {
 import { TheoremError } from '@theoremharness/sdk'
 import { approvalOutcome, readApproval } from './approval'
 import type { TheoremApproval } from './approval'
-import { describeError, mutate, SessionOwnerChangedError, StaleRequestError, theorem } from './client'
-import type { MutationGuard } from './client'
+import { describeError, mutate, mutateReport, ReportVerificationError, SessionOwnerChangedError, StaleRequestError, theorem } from './client'
+import type { MutationGuard, MutationHeaders } from './client'
 import { isNotServed, theoremJson } from './passthrough'
 
 const BASE = '/api/xanadu/v1'
@@ -651,7 +651,8 @@ export function placeResourceOnThread(
   },
   guard?: MutationGuard,
 ): Promise<MutationEnvelope<ChatBlockPlacementRecord>> {
-  return mutate(
+  return submitReport(
+    ['placeResourceOnThread', input],
     (headers) =>
       theoremJson<MutationEnvelope<ChatBlockPlacementRecord>>(
         `${BASE}/placements`,
@@ -714,6 +715,37 @@ export function notifyProactiveRun(threadId: string) {
   for (const listener of proactiveRuns) listener(threadId)
 }
 
+// Only an unchanged, explicitly retried action reuses its original key.
+// The guard lives with the selection, finding or receipt that supplied it.
+const retryKeys = new WeakMap<MutationGuard, Map<string, string>>()
+
+async function submitReport<T>(
+  action: unknown[],
+  run: (headers: MutationHeaders) => Promise<T>,
+  guard?: MutationGuard,
+): Promise<T> {
+  if (!guard) return mutate(run)
+  const id = JSON.stringify(action)
+  const key = retryKeys.get(guard)?.get(id) ?? crypto.randomUUID()
+  try {
+    const result = await mutateReport(run, guard, key)
+    retryKeys.get(guard)?.delete(id)
+    return result
+  } catch (error) {
+    if (error instanceof ReportVerificationError) {
+      const keys = retryKeys.get(guard) ?? new Map<string, string>()
+      keys.set(id, key)
+      retryKeys.set(guard, keys)
+    }
+    throw error
+  }
+}
+
+function dropBackgroundFailure(error: unknown) {
+  if (error instanceof ReportVerificationError) return undefined
+  return dropStaleReport(error)
+}
+
 function dropStaleReport(error: unknown) {
   if (
     error instanceof SessionOwnerChangedError ||
@@ -727,7 +759,7 @@ export function recordEnvironmentObservation(
   threadId: string,
   input: RecordEnvironmentObservationInput,
   guard: MutationGuard | undefined,
-  watch?: MutationGuard,
+  watch?: MutationGuard | 'explicit',
 ): Promise<
   | undefined
   | {
@@ -737,10 +769,11 @@ export function recordEnvironmentObservation(
     }
 > {
   if (!guard?.isCurrent()) return Promise.resolve(undefined)
-  return mutate((headers) => {
+  const send = (headers: MutationHeaders) => {
     // Consent can expire between attempts. An accepted response still belongs
     // to the author even if the watch has since been turned off.
     const watched =
+      watch !== 'explicit' &&
       watch?.isCurrent() &&
       watch.owner.tenantId === guard.owner.tenantId &&
       watch.owner.principalId === guard.owner.principalId
@@ -760,7 +793,10 @@ export function recordEnvironmentObservation(
         ...(watched ? { ownerProactiveWatch: true } : {}),
       },
     })
-  }, guard).catch(dropStaleReport)
+  }
+  return watch === 'explicit'
+    ? submitReport([threadId, input], send, guard).catch(dropStaleReport)
+    : mutateReport(send, guard).catch(dropBackgroundFailure)
 }
 
 export async function listThreadObservations(
@@ -813,7 +849,8 @@ export function startActivityFromResource(
   input: StartActivityFromResourceInput,
   guard?: MutationGuard,
 ): Promise<MutationEnvelope<ResourceOriginatedActivityRecord>> {
-  return mutate(
+  return submitReport(
+    ['startActivityFromResource', input],
     (headers) =>
       theoremJson<MutationEnvelope<ResourceOriginatedActivityRecord>>(
         `${BASE}/activities/from-resource`,
@@ -863,7 +900,8 @@ export function updateHypothesis(
   input: UpdateHypothesisInput,
   guard?: MutationGuard,
 ): Promise<MutationEnvelope<ExecutableHypothesisRecord>> {
-  return mutate(
+  return submitReport(
+    ['updateHypothesis', hypothesisId, expectedRevision, input],
     (headers) =>
       theoremJson<MutationEnvelope<ExecutableHypothesisRecord>>(
         `${BASE}/hypotheses/${enc(hypothesisId)}`,
@@ -886,7 +924,7 @@ export function recordThreadExperiments(
   guard: MutationGuard | undefined,
 ): Promise<{ records: ExperimentRunRecord[]; replayed?: boolean } | undefined> {
   if (!guard?.isCurrent()) return Promise.resolve(undefined)
-  return mutate(
+  return mutateReport(
     (headers) =>
       theoremJson<{ records: ExperimentRunRecord[]; replayed?: boolean }>(
         `${BASE}/threads/${enc(threadId)}/experiments`,
@@ -897,7 +935,7 @@ export function recordThreadExperiments(
         },
       ),
     guard,
-  ).catch(dropStaleReport)
+  ).catch(dropBackgroundFailure)
 }
 
 export async function listThreadExperiments(
