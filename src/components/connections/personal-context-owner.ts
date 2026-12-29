@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react'
 import {
-  bootstrap,
+  refreshSessionOwner,
   isSignedOut,
   subscribeSessionOwner,
 } from '@/lib/theorem/client'
@@ -57,10 +57,7 @@ export function useSessionOwner(cacheRoots = PERSONAL_CACHE_ROOTS) {
   }, [])
   const check = useCallback(
     () =>
-      bootstrap(true)
-        // A newer check may have replaced this one; its answer is the one kept.
-        .then(() => bootstrap())
-        .then((session) => adopt(ownerOf(session)), fail),
+      refreshSessionOwner().then((session) => adopt(ownerOf(session)), fail),
     [adopt, fail],
   )
   useEffect(() => {

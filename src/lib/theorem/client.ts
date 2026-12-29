@@ -110,6 +110,9 @@ export const TERMINAL_RUN_EVENTS: ReadonlySet<string> = new Set([
 ])
 
 let bootstrapPromise: Promise<Theorem.Bootstrap> | undefined
+// Keep the latest outcome for overlapping identity checks even after a failed
+// request has been evicted from the cache. A new caller can still retry.
+let latestCheck: Promise<Theorem.Bootstrap> | undefined
 let latestCsrfToken: string | undefined
 let forgetsOnLeave = false
 let bootstrapGeneration = 0
@@ -156,6 +159,7 @@ export function resetSessionBootstrap(): void {
   bootstrapGeneration++
   authoritativeBootstrap = undefined
   bootstrapPromise = undefined
+  latestCheck = undefined
   latestCsrfToken = undefined
 }
 
@@ -175,7 +179,8 @@ function forgetSessionOnLeave() {
 // retain their author while waiting for a new proof after a service outage.
 let unverifiedGeneration: number | undefined
 function restorePageSession(event: PageTransitionEvent) {
-  if (event.persisted) void bootstrap().catch(() => {})
+  // Let synchronous return handlers start their forced check first.
+  if (event.persisted) queueMicrotask(() => void bootstrap().catch(() => {}))
 }
 
 async function requestSession(generation: number) {
@@ -205,12 +210,12 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
         pageOwner ??= verified ?? undefined
         if (verified && pageOwner && !samePerson(pageOwner, verified)) {
           // A superseded response cannot decide which page to load.
-          if (generation === bootstrapGeneration) {
-            leaving = true
-            reportOwner = null
-            latestCsrfToken = undefined
-            reloadPage()
-          }
+          if (generation !== bootstrapGeneration)
+            throw new Error('A newer session check replaced this one. Try again.')
+          leaving = true
+          reportOwner = null
+          latestCsrfToken = undefined
+          reloadPage()
           throw accountChanged()
         }
         if (generation === bootstrapGeneration) {
@@ -229,8 +234,25 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
         }
         throw error
       })
+    latestCheck = bootstrapPromise
   }
   return bootstrapPromise
+}
+
+/** Identity observers follow newer checks. Writes must use their own proof. */
+export async function refreshSessionOwner(): Promise<Theorem.Bootstrap> {
+  let check = bootstrap(true)
+  for (;;) {
+    try {
+      const session = await check
+      if (check === latestCheck) return session
+    } catch (error) {
+      if (leaving) throw accountChanged()
+      if (check === latestCheck) throw error
+    }
+    if (!latestCheck) throw new Error('The session check expired. Try again.')
+    check = latestCheck
+  }
 }
 
 // A token refresh replaces the session proof without ending ownership of App

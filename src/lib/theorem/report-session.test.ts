@@ -362,9 +362,11 @@ test.each([false, true])(
         release[0]!()
         expect(await write).toBeInstanceOf(Error)
       }
-      expect(isSignedOut(await write)).toBe(true)
+      expect(isSignedOut(await write)).toBe(olderFirst)
       expect(describeError(await write)).toBe(
-        'Another account is signed in. Reload this page to continue.',
+        olderFirst
+          ? 'Another account is signed in. Reload this page to continue.'
+          : 'A newer session check replaced this one. Try again.',
       )
       expect(attempts).toEqual(olderFirst ? ['first'] : [])
       expect(published).toEqual(olderFirst ? [] : ['other'])
@@ -377,3 +379,51 @@ test.each([false, true])(
     }
   },
 )
+
+test('a superseded 403 check refuses its write without waiting for the newer proof', async () => {
+  const old = Promise.withResolvers<void>()
+  const latest = Promise.withResolvers<void>()
+  let requests = 0
+  let attempts = 0
+  let reloads = 0
+  startSessionPage(() => {
+    reloads++
+  })
+  const restore = installFakeTheorem({
+    'GET /api/chat/v1/bootstrap': async () => {
+      const index = requests++
+      if (index === 1) {
+        await old.promise
+        return { ...session, principalId: 'bob' }
+      }
+      if (index === 2) await latest.promise
+      return session
+    },
+  })
+  try {
+    await bootstrap(true)
+    const write = mutate(async () => {
+      attempts++
+      throw new TheoremError({ statusCode: 403 })
+    }).catch((error: unknown) => error)
+    await waitFor(() => requests === 2)
+    const newer = bootstrap(true)
+    await waitFor(() => requests === 3)
+    old.resolve()
+    const failure = await write
+    expect(failure).toBeInstanceOf(Error)
+    expect(failure).not.toBeInstanceOf(TheoremError)
+    expect(describeError(failure)).toBe(
+      'A newer session check replaced this one. Try again.',
+    )
+    expect(attempts).toBe(1)
+    expect(reloads).toBe(0)
+    latest.resolve()
+    expect((await newer).principalId).toBe(session.principalId)
+    expect(requests).toBe(3)
+  } finally {
+    old.resolve()
+    latest.resolve()
+    restore()
+  }
+})

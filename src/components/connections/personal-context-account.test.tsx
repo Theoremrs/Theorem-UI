@@ -548,3 +548,63 @@ test('a retired page cannot start a private read or accept a delayed verificatio
   await expect(readProfile(owner)).rejects.toBeInstanceOf(AccountChanged)
   expect(fetch.mock.calls).toHaveLength(requests)
 })
+
+for (const latest of ['alice', 'bob', 'unavailable']) {
+  test.each([true, false])(
+    `a delayed Bob check follows ${latest} (old first %s)`,
+    async (oldFirst) => {
+      let reloads = 0
+      startSessionPage(() => {
+        reloads++
+      })
+      const { fetch, writes } = serve(undefined, { stay: true })
+      const container = await settings()
+      await tickSecondNote(container)
+      await reviewAnEdit(container)
+      const before = [...writes]
+      const requests = fetch.mock.calls.length
+      const gates = [
+        Promise.withResolvers<Response>(),
+        Promise.withResolvers<Response>(),
+      ] as const
+      for (const gate of gates) {
+        fetch.mockImplementationOnce(
+          Object.assign(() => gate.promise, {
+            preconnect: window.fetch.preconnect,
+          }),
+        )
+        await returnToTheTab()
+      }
+      const kept = () => {
+        expect(reloads).toBe(0)
+        expect(container.textContent).toContain('Alice private after')
+        expect(container.textContent).toContain('Selection not saved')
+        expect(buttonNamed(container, 'Apply reviewed changes')).toBeDefined()
+        expect(container.textContent).not.toMatch(
+          /sign-in changed|another account|reload this page/i,
+        )
+      }
+      for (const index of oldFirst ? [0, 1] : [1, 0]) {
+        const person = index === 0 ? 'bob' : latest
+        await act(async () => {
+          gates[index]!.resolve(
+            person === 'unavailable'
+              ? new Response(null, { status: 503 })
+              : Response.json({
+                  tenantId: 'tenant',
+                  principalId: person,
+                  csrfToken: person,
+                }),
+          )
+        })
+        if (index === 0 && oldFirst) kept()
+      }
+      if (latest === 'bob') {
+        expect(reloads).toBe(1)
+        nothingOfAlices(container)
+      } else kept()
+      expect(fetch.mock.calls).toHaveLength(requests + 2)
+      expect(writes).toEqual(before)
+    },
+  )
+}

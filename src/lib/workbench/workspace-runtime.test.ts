@@ -170,3 +170,80 @@ test.each([1, 2])(
     }
   },
 )
+
+for (const count of [2, 3]) {
+  for (const latest of ['alice', 'bob', 'unavailable']) {
+    test.each([true, false])(
+      `${count} watches follow ${latest} after Bob (old first %s)`,
+      async (oldFirst) => {
+        resetWorkspaceRuntimes()
+        const page = (
+          window as unknown as { happyDOM: { setURL: (url: string) => void } }
+        ).happyDOM
+        const previous = window.location.href
+        page.setURL('https://theorem.test/')
+        let reloads = 0
+        realClient.startSessionPage(() => {
+          reloads++
+        })
+        use.bootstrap = real.bootstrap
+        const gates = Array.from({ length: count }, () =>
+          Promise.withResolvers<Response>(),
+        )
+        let requests = 0
+        let checking = false
+        const result = (principalId: string) => ({
+          tenantId: 'tenant',
+          principalId,
+          csrfToken: principalId,
+        })
+        const restore = installFakeTheorem({
+          'GET /api/chat/v1/bootstrap': () =>
+            checking ? gates[requests++]!.promise : result('alice'),
+        })
+        try {
+          const runtimes = await Promise.all(
+            gates.map((_, i) => acquire('race-' + i)),
+          )
+          checking = true
+          window.dispatchEvent(new Event('focus'))
+          const states = runtimes.map((runtime) => runtime.watch.refresh())
+          await waitFor(() => requests === count)
+          const order = gates.map((_, i) => i)
+          for (const index of oldFirst ? order : order.reverse()) {
+            const person = index === count - 1 ? latest : 'bob'
+            gates[index]!.resolve(
+              person === 'unavailable'
+                ? new Response(null, { status: 503 })
+                : Response.json(result(person)),
+            )
+            await new Promise((resolve) => setTimeout(resolve, 0))
+            if (oldFirst && index < count - 1)
+              expect(runtimes.every((runtime) => !runtime.retired)).toBe(true)
+          }
+          for (const answer of await Promise.all(states))
+            expect(answer.state).toBe(
+              latest === 'bob'
+                ? 'signed_out'
+                : latest === 'alice'
+                  ? 'signed_in'
+                  : 'unknown',
+            )
+          for (const runtime of runtimes) {
+            expect(runtime.retired).toBe(latest === 'bob')
+            expect(runtime.watch.current).toBe(
+              latest === 'bob' ? undefined : 'tenant:alice',
+            )
+          }
+          expect(reloads).toBe(latest === 'bob' ? 1 : 0)
+          expect(requests).toBe(count)
+        } finally {
+          resetWorkspaceRuntimes()
+          use.bootstrap = fake.bootstrap
+          restore()
+          page.setURL(previous)
+        }
+      },
+    )
+  }
+}
