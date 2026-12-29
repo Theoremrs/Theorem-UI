@@ -544,7 +544,8 @@ const reportCases = {
   refreshFinding: 'preserves a finding during token refresh',
   refreshSelection: 'owns selections and reports made during token refresh',
   refreshOther: 'drops waiting reports when token refresh changes account',
-  refreshPage: 'forgets the owner on page leave during token refresh',
+  refreshPage: 'keeps findings but ends consent on return from history',
+  refreshHeld: 'blocks standalone investigation when the user stays after an account change',
   replayPin: 'a lost pin acknowledgement cannot recreate a placement after undo',
   refreshBackground: 'retains selections and receipts silently when background verification fails',
   refreshRetry: 'keeps the finding and its key after temporary verification failure',
@@ -638,7 +639,7 @@ async function exerciseReport(scenario: string) {
       return {
         tenantId: 't1',
         principalId: String(person),
-        ...(scenario === 'delivery' ? { personKey: 'same-person' } : {}),
+        ...(scenario === 'delivery' ? { personKey: 'sha256:' + 'a'.repeat(64) } : {}),
         csrfToken: 'csrf_test_token',
       }
     },
@@ -760,10 +761,41 @@ async function exerciseReport(scenario: string) {
           expect(posts).toHaveLength(1)
           return
         }
+        if (scenario === 'refreshHeld') {
+          resume()
+          person++
+          await act(async () => {
+            await expect(client.bootstrap(true)).rejects.toThrow('Reload this page')
+          })
+          await click(buttonNamed(container, 'Start investigation')!)
+          await waitFor(() => container.textContent.includes('Reload this page'))
+          expect(await denied()).toEqual({ accepted: false })
+          expect(snapshots).toHaveLength(0)
+          expect(posts).toHaveLength(0)
+          expect(refreshCount).toBe(2)
+          return
+        }
         delayResponse = scenario === 'refreshRun'
         const pending = denied()
         await waitFor(() => posts.length === 1)
         if (!delayResponse) await pending
+        if (scenario === 'refreshPage') {
+          await click(buttonNamed(container, 'Preserve finding')!)
+          await waitFor(() => buttonNamed(container, 'Pin to activity'))
+          resume()
+          await act(async () => {
+            window.dispatchEvent(new Event('pagehide'))
+            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+            await client.bootstrap()
+          })
+          expect(buttonNamed(container, 'Auto-discuss changes')).toBeDefined()
+          await click(buttonNamed(container, 'Pin to activity')!)
+          await waitFor(() => snapshots.length === 1)
+          await click(buttonNamed(container, 'Preserve finding')!)
+          await waitFor(() => posts.length === 3)
+          expect(posts.at(-1)?.kind).toBe('finding_preserved')
+          return
+        }
         if (scenario === 'refreshBackground') {
           await click(buttonNamed(container, 'Preserve finding')!)
           const receipt = () => container.querySelector('[data-slot="finding-preserved-receipt"]')
@@ -802,7 +834,7 @@ async function exerciseReport(scenario: string) {
           expect(posts).toHaveLength(2)
           unavailable = false
           person++
-          await act(async () => { await client.bootstrap(true) })
+          await act(async () => { await expect(client.bootstrap(true)).rejects.toThrow('Reload this page') })
           await click(buttonNamed(container, 'Pin to activity')!)
           expect(snapshots).toHaveLength(0)
           return
@@ -863,12 +895,6 @@ async function exerciseReport(scenario: string) {
         await click(buttonNamed(container, 'Preserve finding')!)
         expect(posts).toHaveLength(1)
         expect(client.captureReportOwner()?.owner.principalId).toBe('1')
-        if (scenario === 'refreshPage') {
-          act(() => {
-            window.dispatchEvent(new Event('pagehide'))
-          })
-          expect(client.captureReportOwner()).toBeUndefined()
-        }
         if (scenario === 'refreshOther') person++
         await act(async () => {
           resume()
@@ -927,7 +953,7 @@ async function exerciseReport(scenario: string) {
           person++
           const client = await import('@/lib/theorem/client')
           await act(async () => {
-            await client.bootstrap(true)
+            await expect(client.bootstrap(true)).rejects.toThrow('Reload this page')
           })
           finish()
           expect(await pending).toEqual({ accepted: false })

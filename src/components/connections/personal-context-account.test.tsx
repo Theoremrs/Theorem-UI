@@ -2,6 +2,7 @@
 // person may be shown to, or written for, the next.
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { act } from 'react'
+import { startSessionPage } from '@/lib/theorem/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   buttonNamed,
@@ -44,6 +45,17 @@ afterEach(async () => {
   window.location.href = originalUrl
 })
 
+// Exercise the section's own owner checks across page boundaries. Give each
+// credential a fresh page identity but deliberately keep React and the query
+// cache mounted, so neither can hide stale state by remounting.
+function pageForCredential() {
+  let previous: string | undefined
+  return (credential: string) => {
+    if (previous !== undefined && previous !== credential) startSessionPage(() => {})
+    previous = credential
+  }
+}
+
 /**
  * One server, two people; `signedIn` is what the browser's cookie says. A new
  * `token` is a refreshed sign-in, which changes `principalId`; with `personKey`
@@ -51,10 +63,11 @@ afterEach(async () => {
  */
 function serve(
   refuseSave?: () => void,
-  { personKey }: { personKey?: (person: Person) => unknown } = {},
+  { personKey, stay }: { personKey?: (person: Person) => unknown; stay?: boolean } = {},
 ) {
   const state = { signedIn: 'alice' as Person, token: 1 }
   const writes: Array<{ path: string; by: Person; csrf: string | null }> = []
+  const visit = pageForCredential()
   const fetch = spyOn(window, 'fetch').mockImplementation((async (
     input: RequestInfo | URL,
     init?: RequestInit,
@@ -64,6 +77,7 @@ function serve(
     const person = state.signedIn
     if (pathname.endsWith('/bootstrap')) {
       const token = state.token === 1 ? '' : `-${state.token}`
+      if (!stay) visit(ownerOf({ principalId: `${person}${token}`, personKey: personKey?.(person) }))
       return Response.json({
         csrfToken: `csrf-${person}${token}`,
         tenantId: 'tenant',
@@ -204,6 +218,23 @@ test('returning after someone else signed in clears the first person’s screen'
   await waitFor(() => container.textContent.includes('Selection saved'))
   expect(container.textContent).not.toContain('bob/')
   expect(container.textContent).not.toContain('Selection not saved')
+})
+
+test('staying on the old page cannot send the selection or load the new account', async () => {
+  let reloads = 0
+  startSessionPage(() => { reloads++ })
+  const { state, writes } = serve(undefined, { stay: true })
+  const container = await settings()
+  await tickSecondNote(container)
+  state.signedIn = 'bob'
+  await returnToTheTab()
+  await waitFor(() => reloads === 1)
+  const save = buttonNamed(container, 'Save selection')
+  if (save) await click(save)
+  await returnToTheTab()
+  expect(reloads).toBe(1)
+  expect(container.textContent).not.toContain('bob/')
+  expect(writes).toEqual([])
 })
 
 test('a save made after an unnoticed switch is not sent', async () => {
@@ -353,6 +384,7 @@ test('a person key never equals a principal id', () => {
 
 /** Answers every read with the text of whoever is signed in as it arrives. */
 function serveReads() {
+  const visit = pageForCredential()
   const state = { signedIn: 'alice' as Person, checkTakesMs: 0 }
   const fetch = spyOn(window, 'fetch').mockImplementation((async (
     input: RequestInfo | URL,
@@ -362,6 +394,7 @@ function serveReads() {
     const person = state.signedIn
     if (pathname.endsWith('/bootstrap')) {
       await new Promise((resolve) => setTimeout(resolve, state.checkTakesMs))
+      visit(person)
       return Response.json({
         csrfToken: `csrf-${person}`,
         tenantId: 'tenant',

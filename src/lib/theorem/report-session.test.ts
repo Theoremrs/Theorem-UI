@@ -4,6 +4,7 @@ import { TheoremError } from '@theoremharness/sdk'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import {
   bootstrap,
+  cachedCsrfToken,
   captureReportOwner,
   mutate,
   mutateReport,
@@ -184,6 +185,7 @@ test.each([
   ['rotate', 0, false],
   ['other', 1, false],
   ['no key', 0, true],
+  ['other malformed', 1, false],
   ['other no key', 1, false],
   ['different key', 1, false],
   ['tenant', 1, false],
@@ -191,16 +193,20 @@ test.each([
   ['failure then other', 1, false],
   ['401', 0, false],
   ['401 then other', 1, false],
-  ['restore', 0, false],
+  ['restore', 0, true],
   ['restore other', 1, false],
 ] as const)('page ownership after %s', async (scenario, expected, current) => {
   const events: string[] = []
   startSessionPage(() => { events.push('reload') })
-  const original = { ...session, personKey: 'first-key' }
+  const original = { ...session, personKey: scenario === 'other malformed' ? 'invalid' : 'sha256:' + 'a'.repeat(64) }
+  let requests = 0
   let next: typeof session & { personKey?: string } = original
   let status = 200
   const restore = installFakeTheorem({
-    'GET /api/chat/v1/bootstrap': () => status === 200 ? next : new Response(null, { status }),
+    'GET /api/chat/v1/bootstrap': () => {
+      requests++
+      return status === 200 ? next : new Response(null, { status })
+    },
   })
   const unsubscribe = subscribeSessionOwner((owner) => {
     if (owner) events.push('verified')
@@ -216,21 +222,33 @@ test.each([
       status = 200
     }
     if (scenario.startsWith('restore')) window.dispatchEvent(new Event('pagehide'))
-    if (scenario.includes('other')) next = { ...original, principalId: 'other', personKey: 'other-key' }
+    if (scenario.includes('other')) next = { ...original, principalId: 'other', personKey: 'sha256:' + 'b'.repeat(64) }
+    if (scenario === 'other malformed') next.personKey = 'invalid'
     if (scenario.endsWith('no key')) next = { ...session, principalId: next.principalId }
-    if (scenario === 'different key') next = { ...original, personKey: 'other-key' }
+    if (scenario === 'different key') next = { ...original, personKey: 'sha256:' + 'b'.repeat(64) }
     if (scenario === 'tenant') next = { ...original, tenantId: 'other' }
     if (scenario === 'rotate') next = { ...original, principalId: 'rotated' }
     if (scenario.startsWith('restore')) {
       window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
       await waitFor(() => events.length > 1)
-    } else await bootstrap(true)
-    expect(events).toEqual(expected ? ['verified', 'reload', 'verified'] : ['verified', 'verified'])
+    } else if (expected) await expect(bootstrap(true)).rejects.toThrow('Reload this page')
+    else await bootstrap(true)
+    expect(events).toEqual(expected ? ['verified', 'reload'] : ['verified', 'verified'])
     expect(guard.isCurrent()).toBe(current)
     let sent = 0
     await mutateReport(async () => ++sent, guard).catch(() => undefined)
     expect(sent).toBe(current ? 1 : 0)
-    await bootstrap(true)
+    if (expected) {
+      const before = requests
+      expect(cachedCsrfToken()).toBeUndefined()
+      await expect(bootstrap(true)).rejects.toThrow('Reload this page')
+      await expect(mutate(async () => ++sent)).rejects.toThrow('Reload this page')
+      expect(sent).toBe(0)
+      expect(requests).toBe(before)
+    } else {
+      await bootstrap(true)
+      expect(await mutate(async () => 'sent')).toBe('sent')
+    }
     expect(events.filter((event) => event === 'reload')).toHaveLength(expected)
     if (expected) {
       expect(captureReportOwner()).toBeUndefined()

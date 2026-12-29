@@ -156,7 +156,6 @@ export function resetSessionBootstrap(): void {
   authoritativeBootstrap = undefined
   bootstrapPromise = undefined
   latestCsrfToken = undefined
-  reportOwner = null
 }
 
 /**
@@ -191,6 +190,7 @@ async function requestSession(generation: number) {
 
 /** Session bootstrap carries the CSRF token. It lives in server memory, so refresh on 403. */
 export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
+  if (leaving) return Promise.reject(accountChanged())
   forgetSessionOnLeave()
   if (force || !bootstrapPromise) {
     const generation = ++bootstrapGeneration
@@ -198,7 +198,20 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
     bootstrapPromise = Promise.resolve()
       .then(() => requestSession(generation))
       .then((session) => {
+        if (leaving) throw accountChanged()
+        const verified = sessionOwner(session)
+        if (verified && pageOwner && !samePerson(pageOwner, verified)) {
+          // A superseded response cannot decide which page to load.
+          if (generation === bootstrapGeneration) {
+            leaving = true
+            reportOwner = null
+            latestCsrfToken = undefined
+            reloadPage()
+          }
+          throw accountChanged()
+        }
         if (generation === bootstrapGeneration) {
+          if (verified) pageOwner = verified
           authoritativeBootstrap = session
           latestCsrfToken = session.csrfToken
           publishSessionOwner(sessionOwner(session))
@@ -234,29 +247,29 @@ export function startSessionPage(reload: () => void) {
   reloadPage = reload
 }
 
+// As in Personal Context, malformed keys cannot establish continuity.
+const personKey = /^sha256:[0-9a-f]{64}$/
+
 function samePerson(previous: SessionOwner, next: SessionOwner) {
   if (previous.tenantId !== next.tenantId) return false
-  return typeof previous.personKey === 'string' && previous.personKey.trim() &&
-    typeof next.personKey === 'string' && next.personKey.trim()
+  return typeof previous.personKey === 'string' && personKey.test(previous.personKey) &&
+    typeof next.personKey === 'string' && personKey.test(next.personKey)
     ? previous.personKey === next.personKey
     : previous.principalId === next.principalId
 }
 
-// Registered before any view subscribes. Revoke the old guards before
-// requesting navigation, even if a beforeunload prompt cancels the reload.
-sessionOwnerListeners.add((owner) => {
-  if (!owner && unverifiedGeneration === bootstrapGeneration) return
-  if (!owner || leaving) {
+function accountChanged() {
+  return new Error('Another account is signed in. Reload this page to continue.')
+}
+
+// A page restored from history must verify its session again, but a finding
+// can still be used if the same principal returns.
+sessionOwnerListeners.add((owner, _unverified?: boolean, issue?: unknown) => {
+  if (!owner && (issue === 'pagehide' || unverifiedGeneration === bootstrapGeneration)) return
+  if (!owner) {
     reportOwner = null
     return
   }
-  if (pageOwner && !samePerson(pageOwner, owner)) {
-    leaving = true
-    reportOwner = null
-    reloadPage()
-    return
-  }
-  pageOwner = owner
   if (reportOwner?.principalId !== owner.principalId ||
       reportOwner.tenantId !== owner.tenantId)
     reportOwner = { tenantId: owner.tenantId, principalId: owner.principalId }
