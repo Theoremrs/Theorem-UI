@@ -165,34 +165,35 @@ const STATUS_DOT: Partial<Record<ThreadRowStatusKind, string>> = {
 
 /**
  * A ring while it works, a dot when it wants a look, a clock while it waits
- * for its time, and nothing at rest. The space stays, so titles line up.
+ * for its time, and nothing at rest (collapsing cleanly so leading icons align).
  */
 export function ThreadStatusMark({
   status,
 }: {
   readonly status?: ThreadRowStatusInfo | null
 }) {
-  const dot = status && STATUS_DOT[status.kind]
+  if (!status) return null
+  const dot = STATUS_DOT[status.kind]
   return (
     <span
       data-slot="thread-status"
-      data-status={status?.kind ?? 'idle'}
-      title={status?.label}
+      data-status={status.kind}
+      title={status.label}
       className="flex size-4 shrink-0 items-center justify-center"
     >
-      {status?.kind === 'working' && (
+      {status.kind === 'working' && (
         <span
           aria-hidden="true"
           className="size-3 animate-spin rounded-full border-[1.5px] border-link/25 border-t-link border-r-link motion-reduce:animate-none"
         />
       )}
-      {status?.kind === 'scheduled' && (
+      {status.kind === 'scheduled' && (
         <Clock aria-hidden="true" className="text-ink-faint size-3" />
       )}
       {dot && (
         <span aria-hidden="true" className={cn('size-2 rounded-full', dot)} />
       )}
-      {status && <span className="sr-only">{status.label}</span>}
+      <span className="sr-only">{status.label}</span>
     </span>
   )
 }
@@ -449,12 +450,12 @@ export function ComposableThreadRowContent({
           </span>
         )
       case 'status':
+        if (!status) return null
         if (compact) return <ThreadStatusMark status={status} />
-        return status ? <ThreadRunStatusBadge status={status} /> : null
+        return <ThreadRunStatusBadge status={status} />
       case 'provider': {
         const { providerVendor: vendor } = data
-        // Beside the lines its space stays, so titles line up.
-        if (!vendor) return beside ? <span className="size-3.5 shrink-0" /> : null
+        if (!vendor) return null
         const name = vendorName(vendor)
         return (
           <span

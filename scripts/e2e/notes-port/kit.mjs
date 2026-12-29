@@ -64,7 +64,7 @@ export async function until(fn, { timeout = SETTLE, every = 750, what = 'the con
 }
 
 /** The page snapshot a new note starts as (lib/theorem/note-canonical.ts encodeNote). */
-async function canonicalOf(markdown) {
+export async function canonicalOf(markdown) {
   const { encodeNote } = await import('../../../src/lib/theorem/note-canonical.ts')
   return encodeNote(markdown)
 }

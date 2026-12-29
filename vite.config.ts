@@ -10,6 +10,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { nitro } from 'nitro/vite'
 import svgr from 'vite-plugin-svgr'
 import { theoremVars } from './theorem-vars'
+import { bundledSource } from './vite-bundled-source'
 
 // `bun run deploy:cloudflare` builds for Workers; every other build is the Bun server.
 const cloudflare = process.env.NITRO_PRESET === 'cloudflare_module'
@@ -495,10 +496,31 @@ const config = defineConfig({
       {
         find: /^@theorem\/automerge-editorjs$/,
         replacement: fileURLToPath(
-          new URL(
-            './packages/automerge-editorjs/src/index.ts',
-            import.meta.url,
-          ),
+          new URL('./packages/automerge-editorjs/src/index.ts', import.meta.url),
+        ),
+      },
+      {
+        find: /^editorjs-cn\/style\.css$/,
+        replacement: fileURLToPath(
+          new URL('./packages/editorjs-cn/src/style.css', import.meta.url),
+        ),
+      },
+      {
+        find: /^editorjs-cn\/controller$/,
+        replacement: fileURLToPath(
+          new URL('./packages/editorjs-cn/src/controller/index.ts', import.meta.url),
+        ),
+      },
+      {
+        find: /^editorjs-cn\/react$/,
+        replacement: fileURLToPath(
+          new URL('./packages/editorjs-cn/src/react/index.ts', import.meta.url),
+        ),
+      },
+      {
+        find: /^editorjs-cn$/,
+        replacement: fileURLToPath(
+          new URL('./packages/editorjs-cn/src/index.ts', import.meta.url),
         ),
       },
       {
@@ -562,6 +584,7 @@ const config = defineConfig({
   },
   plugins: [
     automerge,
+    bundledSource(),
     workerEditorBoundary,
     puckHasEmpty,
     diffsServerStub,

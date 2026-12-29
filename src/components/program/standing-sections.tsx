@@ -4,12 +4,14 @@
 // and Frame, ui Button and ./effect-quotes. Theorem's runner fires programs and its agency
 // kernel holds approvals; everything shown here is what those said.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type {
   AgencyProposalRow,
   StreamEvent,
   TriggerState,
 } from '@/lib/program/api'
+import type { ProgramDefinition } from '@/lib/program/contracts'
+import { eachGraphemeCluster, visibleText } from '@/lib/theorem/visible-text'
 import { FramePanel } from '@/components/coss/frame'
 import {
   NumberField,
@@ -19,6 +21,8 @@ import {
   NumberFieldInput,
 } from '@/components/coss/number-field'
 import { Button } from '@/components/ui/button'
+import { useAllowSettle } from '@/components/ui/use-allow-settle'
+import { VisibleText } from '@/components/ui/visible-text'
 import {
   activateProgram,
   dismissProposal,
@@ -40,7 +44,12 @@ import {
   startProgramRun,
 } from '@/lib/program/run'
 import { useProgramDoc } from '@/lib/program/store'
-import { DOLLAR_DIGITS, EffectQuotes, dollars } from './effect-quotes'
+import {
+  DOLLAR_DIGITS,
+  EffectQuotes,
+  dollars,
+  shownTweakFields,
+} from './effect-quotes'
 import { formatDisplayLabel } from '@/lib/program/parameters'
 import { Choice, Labeled, Section, ToolError } from './section'
 
@@ -55,9 +64,9 @@ function Fact({ label, value }: { label: string; value: string | undefined }) {
   if (!value) return null
   return (
     <div className="flex justify-between gap-3">
-      <dt>{label}</dt>
-      <dd className="min-w-0 truncate text-ink" title={value}>
-        {value}
+      <dt className="shrink-0">{label}</dt>
+      <dd className="min-w-0 break-words text-ink">
+        <VisibleText text={value} />
       </dd>
     </div>
   )
@@ -262,6 +271,254 @@ export function ScheduleStatus() {
   )
 }
 
+const LONG_RUN_VALUE_CHARS = 120
+
+export type RunExtraItem =
+  | { kind: 'pin'; key: string; step: string }
+  | { kind: 'empty'; key: string; step: string }
+  | { kind: 'value'; key: string; step: string; field: string; value: string }
+
+function stepNameOf(program: ProgramDefinition | undefined, nodeId: string) {
+  const node = program?.nodes.find((candidate) => candidate.id === nodeId)
+  const label = (node as { contract?: { name?: string } } | undefined)?.contract
+    ?.name
+  return label && label !== nodeId ? `${label} (${nodeId})` : nodeId
+}
+
+function formatRunOptionValue(value: unknown): string {
+  if (typeof value === 'string') return value.length === 0 ? '""' : value
+  if (
+    typeof value === 'number' ||
+    typeof value === 'boolean' ||
+    value === null
+  ) {
+    return String(value)
+  }
+  return JSON.stringify(value)
+}
+
+function previewRunValue(raw: string): {
+  previewRaw: string
+  truncated: boolean
+} {
+  let out = ''
+  let visibleLen = 0
+  for (const cluster of eachGraphemeCluster(raw)) {
+    if (cluster.includes('\n')) {
+      return { previewRaw: out, truncated: true }
+    }
+    const renderedLen = visibleText(cluster).length
+    if (visibleLen > 0 && visibleLen + renderedLen > LONG_RUN_VALUE_CHARS) {
+      return { previewRaw: out, truncated: true }
+    }
+    out += cluster
+    visibleLen += renderedLen
+  }
+  return { previewRaw: out, truncated: false }
+}
+
+/**
+ * Builds the list of extra values and pinned steps that `openRunOptions()` will
+ * send on a manual run, omitting tweak fields already rendered by `EffectQuotes`.
+ * Walks every key returned by `openRunOptions()` so a later field cannot be sent
+ * unseen.
+ */
+export function buildRunExtras(
+  options: Record<string, unknown> | undefined,
+  program: ProgramDefinition | undefined,
+  alreadyShownTweaks: Set<string>,
+): Array<RunExtraItem> {
+  if (!options) return []
+  const items: Array<RunExtraItem> = []
+  for (const [key, value] of Object.entries(options)) {
+    if (value === undefined || value === null) continue
+    if (
+      key === 'tweaks' &&
+      typeof value === 'object' &&
+      !Array.isArray(value)
+    ) {
+      for (const [nodeId, tweak] of Object.entries(
+        value as Record<string, unknown>,
+      )) {
+        if (tweak === undefined) continue
+        const step = stepNameOf(program, nodeId)
+        if (
+          tweak !== null &&
+          typeof tweak === 'object' &&
+          !Array.isArray(tweak)
+        ) {
+          const entries = Object.entries(tweak as Record<string, unknown>)
+          if (entries.length === 0) {
+            items.push({
+              kind: 'empty',
+              key: `tweak\0${nodeId}`,
+              step,
+            })
+            continue
+          }
+          for (const [field, fieldVal] of entries) {
+            if (fieldVal === undefined) continue
+            if (alreadyShownTweaks.has(`${nodeId}\0${field}`)) continue
+            items.push({
+              kind: 'value',
+              key: `tweak\0${nodeId}\0${field}`,
+              step,
+              field,
+              value: formatRunOptionValue(fieldVal),
+            })
+          }
+        } else {
+          items.push({
+            kind: 'value',
+            key: `tweak\0${nodeId}`,
+            step,
+            field: 'value',
+            value: formatRunOptionValue(tweak),
+          })
+        }
+      }
+      continue
+    }
+    if (
+      key === 'pinned_nodes' &&
+      typeof value === 'object' &&
+      !Array.isArray(value)
+    ) {
+      for (const nodeId of Object.keys(value)) {
+        items.push({
+          kind: 'pin',
+          key: `pin\0${nodeId}`,
+          step: stepNameOf(program, nodeId),
+        })
+      }
+      continue
+    }
+    // Any other field added to `openRunOptions()` later is listed rather than hidden.
+    if (typeof value === 'object' && !Array.isArray(value)) {
+      for (const [entryKey, entryVal] of Object.entries(
+        value as Record<string, unknown>,
+      )) {
+        if (entryVal === undefined) continue
+        items.push({
+          kind: 'value',
+          key: `option\0${key}\0${entryKey}`,
+          step: key,
+          field: entryKey,
+          value: formatRunOptionValue(entryVal),
+        })
+      }
+    } else if (!(Array.isArray(value) && value.length === 0)) {
+      items.push({
+        kind: 'value',
+        key: `option\0${key}`,
+        step: key,
+        field: 'value',
+        value: formatRunOptionValue(value),
+      })
+    }
+  }
+  return items
+}
+
+const pinObjectTokens = new WeakMap<object, number>()
+let nextPinObjectToken = 0
+
+function pinTokenOf(pin: object): number {
+  let token = pinObjectTokens.get(pin)
+  if (token === undefined) {
+    nextPinObjectToken += 1
+    token = nextPinObjectToken
+    pinObjectTokens.set(pin, token)
+  }
+  return token
+}
+
+/**
+ * Compact fingerprint of `openRunOptions()` for the settle wait: identifies
+ * pinned results by `value_hash` (or object identity) without serializing
+ * potentially megabyte-scale pinned outputs.
+ */
+export function fingerprintRunOptions(
+  options: Record<string, unknown> | undefined,
+): unknown {
+  if (!options) return null
+  return Object.entries(options)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => {
+      if (
+        key === 'pinned_nodes' &&
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value)
+      ) {
+        const pins = Object.entries(value as Record<string, unknown>)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([nodeId, pin]) => {
+            if (pin && typeof pin === 'object') {
+              const record = pin as { value_hash?: unknown }
+              if (typeof record.value_hash === 'string') {
+                return [nodeId, record.value_hash]
+              }
+              return [nodeId, pinTokenOf(pin)]
+            }
+            return [nodeId, pin]
+          })
+        return [key, pins]
+      }
+      return [key, value]
+    })
+}
+
+function RunExtraRow({ item }: { item: RunExtraItem }) {
+  const [expanded, setExpanded] = useState(false)
+  const rawValue = item.kind === 'value' ? item.value : null
+  const preview = useMemo(
+    () => (rawValue !== null ? previewRunValue(rawValue) : null),
+    [rawValue],
+  )
+  if (item.kind === 'pin') {
+    return (
+      <li className="break-words text-ink">
+        <VisibleText text={item.step} /> uses its pinned result
+      </li>
+    )
+  }
+  if (item.kind === 'empty') {
+    return (
+      <li className="break-words text-ink">
+        <VisibleText text={item.step} />: no values
+      </li>
+    )
+  }
+  const { previewRaw, truncated } = preview!
+  const label = `${visibleText(item.step)} ${visibleText(item.field)}`
+  return (
+    <li className="break-words whitespace-pre-wrap text-ink">
+      <VisibleText text={item.step} /> · <VisibleText text={item.field} />:{' '}
+      <VisibleText text={truncated && !expanded ? previewRaw : item.value} />
+      {truncated && !expanded ? '…' : null}
+      {truncated && (
+        <>
+          {' '}
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-label={
+              expanded
+                ? `Show less for ${label}`
+                : `Show full value for ${label}`
+            }
+            onClick={() => setExpanded((was) => !was)}
+            className="text-xs text-link underline underline-offset-2"
+          >
+            {expanded ? 'Show less' : 'Show full value'}
+          </button>
+        </>
+      )}
+    </li>
+  )
+}
+
 function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
   // Theorem reads grants only for a program that runs within them; in the other two
   // modes a grant would allow nothing, so none is offered.
@@ -272,6 +529,8 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
   // The request is for the saved graph; unsaved edits are not what it would send.
   const program = useProgramDoc((doc) => doc.program)
   const tweaks = useProgramDoc((doc) => doc.tweaks)
+  // Subscribe to layout.pins so changes to what openRunOptions() returns re-render this row.
+  useProgramDoc((doc) => doc.layout.pins)
   const edited = useProgramDoc(
     (doc) => doc.definitionRevision !== doc.savedDefinition,
   )
@@ -282,8 +541,18 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
     void client.invalidateQueries({ queryKey: programKeys.triggers() })
   }
   // A triggered request resumes on its own once approved; a person's own run is started
-  // here. Theorem files that one under `manual:<when>`.
-  const manual = proposal.trigger_refs.every((ref) => ref.startsWith('manual:'))
+  // here. Theorem files that one under `manual:<when>`. Empty trigger_refs is not manual.
+  const manual =
+    proposal.trigger_refs.length > 0 &&
+    proposal.trigger_refs.every((ref) => ref.startsWith('manual:'))
+  // Manual approval would run the open graph on screen; hold it while unsaved edits exist.
+  const blockedByEdits = manual && edited
+  const quotes = proposal.effects ?? []
+  const quoted = program && !edited ? { program, tweaks } : undefined
+  const runOptions = manual ? openRunOptions() : undefined
+  const runExtras = manual
+    ? buildRunExtras(runOptions, program, shownTweakFields(quotes, quoted))
+    : []
   const approve = useMutation({
     mutationFn: async () => {
       // The graph as approved: it is the one that runs, even if closed meanwhile.
@@ -303,16 +572,44 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
     mutationFn: () => dismissProposal(proposal.id, 'Declined on the canvas'),
     onSettled: refresh,
   })
+  const settleFingerprint = JSON.stringify([
+    proposal.id,
+    proposal.what_changed,
+    quotes,
+    proposal.disclosures,
+    proposal.risk_tier,
+    proposal.reversibility,
+    proposal.expires_at_ms,
+    program && !edited ? [program.nodes, tweaks] : null,
+    manual ? fingerprintRunOptions(runOptions) : null,
+  ])
+  const { blocked, allowButtonProps } = useAllowSettle(true, settleFingerprint)
   return (
     <li>
       <FramePanel className="flex flex-col gap-2 border-separator bg-raised p-2">
-        <p className="text-ink">{proposal.what_changed}</p>
-        <EffectQuotes
-          quotes={proposal.effects ?? []}
-          quoted={program && !edited ? { program, tweaks } : undefined}
-        />
+        <p className="break-words whitespace-pre-wrap text-ink">
+          <VisibleText text={proposal.what_changed} />
+        </p>
+        <EffectQuotes quotes={quotes} quoted={quoted} />
+        {runExtras.length > 0 && (
+          <div className="flex flex-col gap-1">
+            <p className="text-xs font-medium text-ink-muted">
+              Also used by this run
+            </p>
+            <ul
+              aria-label="Also used by this run"
+              className="flex flex-col gap-1"
+            >
+              {runExtras.map((item) => (
+                <RunExtraRow key={item.key} item={item} />
+              ))}
+            </ul>
+          </div>
+        )}
         {proposal.disclosures.map((disclosure) => (
-          <p key={disclosure.id}>{disclosure.text}</p>
+          <p key={disclosure.id} className="break-words whitespace-pre-wrap">
+            <VisibleText text={disclosure.text} />
+          </p>
         ))}
         <dl className="flex flex-col gap-1">
           <Fact label="Risk" value={formatDisplayLabel(proposal.risk_tier)} />
@@ -323,11 +620,17 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
           <Fact label="Offer expires" value={when(proposal.expires_at_ms)} />
         </dl>
         <ToolError error={approve.error ?? dismiss.error} />
+        {blockedByEdits && (
+          <p role="status" className="text-xs text-ink-muted">
+            This graph has unsaved edits, so it no longer matches this request.
+          </p>
+        )}
         <div className="flex gap-1">
           <Button
             size="xs"
-            disabled={approve.isPending}
-            onClick={() => approve.mutate()}
+            {...allowButtonProps(() => {
+              if (!blockedByEdits) approve.mutate()
+            }, approve.isPending || blockedByEdits)}
           >
             {manual ? 'Approve and run' : 'Approve'}
           </Button>
@@ -340,7 +643,13 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
             Decline
           </Button>
         </div>
-        {withinGrants && <GrantForm proposal={proposal} />}
+        {withinGrants && (
+          <GrantForm
+            proposal={proposal}
+            settleBlocked={blocked}
+            allowButtonProps={allowButtonProps}
+          />
+        )}
       </FramePanel>
     </li>
   )
@@ -419,7 +728,15 @@ function Count({
 }
 
 /** Repeats this request's quote without asking again, within a count and a money limit. */
-function GrantForm({ proposal }: { proposal: AgencyProposalRow }) {
+function GrantForm({
+  proposal,
+  settleBlocked,
+  allowButtonProps,
+}: {
+  proposal: AgencyProposalRow
+  settleBlocked: boolean
+  allowButtonProps: ReturnType<typeof useAllowSettle>['allowButtonProps']
+}) {
   const approval = useProgramDoc((doc) => doc.program!.approval)
   const client = useQueryClient()
   const quotes = proposal.effects ?? []
@@ -449,11 +766,22 @@ function GrantForm({ proposal }: { proposal: AgencyProposalRow }) {
     onSettled: () =>
       client.invalidateQueries({ queryKey: programKeys.grants() }),
   })
+  const invalid = !(
+    Number(runs) > 0 &&
+    Number(days) > 0 &&
+    dollarsLimit !== null
+  )
   return (
     <form
       className="flex flex-col gap-2 border-t border-separator pt-2"
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && (event.repeat || settleBlocked)) {
+          event.preventDefault()
+        }
+      }}
       onSubmit={(event) => {
         event.preventDefault()
+        if (settleBlocked || issue.isPending || invalid) return
         issue.mutate()
       }}
     >
@@ -479,10 +807,7 @@ function GrantForm({ proposal }: { proposal: AgencyProposalRow }) {
         type="submit"
         size="xs"
         variant="outline"
-        disabled={
-          issue.isPending ||
-          !(Number(runs) > 0 && Number(days) > 0 && dollarsLimit !== null)
-        }
+        {...allowButtonProps(() => {}, issue.isPending || invalid)}
       >
         Allow repeats without asking
       </Button>

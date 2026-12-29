@@ -22,7 +22,7 @@
     "patches/@editorjs%2Feditorjs@2.31.7.patch",
     "patches/nitro@3.0.260903-beta.patch",
     "vendor/rustyreddb-browser-0.2.0.tgz",
-    "vendor/theoremharness-sdk-0.6.0-alpha.22.tgz"
+    "vendor/theoremharness-sdk-0.6.0-alpha.24.tgz"
   ],
   "builder": {
     "runner": "ubuntu-24.04",

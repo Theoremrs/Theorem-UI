@@ -1,5 +1,6 @@
 // SOURCING: none: one question and the reply to it in each state the activity line has, in the SDK's own message shape.
 import type { Theorem } from '@/lib/theorem/client'
+import libraryReads from './library-read-turn.json'
 
 export const ACTIVITY_STATES = [
   'working',
@@ -241,5 +242,219 @@ export function appCheckMessages(): Theorem.Message[] {
         'The total row is in, with two type problems left to fix.',
       ),
     ]),
+  ]
+}
+
+export const TRANSCRIPT_STATES = ['finished', 'live', 'approval'] as const
+export type TranscriptState = (typeof TRANSCRIPT_STATES)[number]
+
+const ran = (
+  id: string,
+  command: string,
+  stdout: string,
+  exitCode: number | null = 0,
+  stderr = '',
+): Theorem.StoredPart => ({
+  partId: id,
+  type: 'host_call',
+  payload: {
+    partId: id,
+    name: 'terminal',
+    effect: 'execute',
+    invocationId: `run-${id}`,
+    operationRole: 'logical_action',
+    state:
+      exitCode === null ? 'pending' : exitCode === 0 ? 'resolved' : 'failed',
+    workspaceId: 'ws-parser',
+    terminal: {
+      command,
+      cwd: '/work/dates',
+      stdout,
+      stderr,
+      exitCode,
+      sessionId: 'sess-parser',
+    },
+  },
+})
+
+const PYTEST = `============================= test session starts ==============================
+platform darwin -- Python 3.13.1, pytest-8.3.4, pluggy-1.5.0
+rootdir: /work/dates
+configfile: pyproject.toml
+collected 184 items
+
+tests/test_parse.py ........................................F..........  [ 28%]
+tests/test_zones.py ....................................................  [ 56%]
+tests/test_format.py ...............................................      [ 82%]
+tests/test_ranges.py ................................                     [100%]
+
+=================================== FAILURES ===================================
+______________________ test_offset_without_colon[+0530] ________________________
+E       AssertionError: assert datetime.timedelta(seconds=19800) == datetime.timedelta(seconds=18000)
+tests/test_parse.py:88: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_parse.py::test_offset_without_colon[+0530]
+======================== 1 failed, 183 passed in 2.41s =========================
+`
+
+/**
+ * A long piece of work in a repository: the agent says what it is about to
+ * do, runs commands, and says the next thing. Eight commands between six
+ * lines of prose, which used to be eight terminals in the reply.
+ */
+export function transcriptMessages(
+  state: TranscriptState = 'finished',
+): Theorem.Message[] {
+  // As the run records a call it has to ask about: the call, then the
+  // question that gates it, which says the command since the call has not run.
+  const install = 'python -m pip install --quiet --editable ".[test]"'
+  const hash = { argumentsHash: 'c7d1', redacted: true }
+  const gate = (status: string): Theorem.StoredPart => ({
+    partId: 'tr-install-gate',
+    type: 'tool_call',
+    payload: {
+      toolCallId: 'tr-install',
+      toolName: 'terminal',
+      status,
+      safeArguments: hash,
+      argumentsText: `${install}\n\nIt also asks for network access to pypi.org, files.pythonhosted.org.`,
+      gatesInvocationId: 'run-tr-install-call',
+    },
+  })
+  const asked = (
+    status: string,
+    more: Record<string, unknown> = {},
+  ): Theorem.StoredPart => ({
+    partId: 'tr-install-approval',
+    type: 'tool_approval',
+    payload: {
+      approvalId: 'approval-install',
+      toolCallId: 'tr-install',
+      toolName: 'terminal',
+      summary: 'Allow terminal to continue?',
+      risk: 'provider_declared',
+      status,
+      ...more,
+    },
+  })
+  const upToInstall: Theorem.StoredPart[] = [
+    said('tr-1', "I'll look at the parser and the test that fails first."),
+    ran('tr-status', 'git status --short && git log --oneline -3', ' M pyproject.toml\n4c1f0a2 Parse week dates\n90be7d1 Split zones from offsets\n17aa03c Add ranges\n'),
+    ran('tr-grep', 'grep -rn "offset" src/dates/parse.py | head -20', 'src/dates/parse.py:41:OFFSET = re.compile(r"([+-])(\\d{2}):?(\\d{2})?")\nsrc/dates/parse.py:97:    sign, hours, minutes = match.groups()\nsrc/dates/parse.py:98:    offset = timedelta(hours=int(hours))\n'),
+    said('tr-2', 'The pattern reads the minutes and nothing uses them. I need the test dependencies to confirm it.'),
+  ]
+  if (state === 'approval')
+    return transcript([
+      ...upToInstall,
+      {
+        partId: 'tr-install-call',
+        type: 'host_call',
+        payload: {
+          partId: 'tr-install-call',
+          name: 'terminal',
+          effect: 'execute',
+          state: 'pending',
+          invocationId: 'run-tr-install-call',
+          operationRole: 'logical_action',
+          safeArguments: hash,
+        },
+      },
+      gate('requires_action'),
+      asked('requires_action'),
+    ])
+  const rest: Theorem.StoredPart[] = [
+    ...upToInstall,
+    ran('tr-install-call', install, ''),
+    gate('complete'),
+    asked('complete', { approved: true, selectedOptionId: 'allow_once' }),
+    ran('tr-test', 'python -m pytest', PYTEST, 1),
+    said('tr-3', 'One failure, and it is the minutes. Fixing that line.'),
+    ran(
+      'tr-edit',
+      `python - <<'PY'\nfrom pathlib import Path\npath = Path("src/dates/parse.py")\ntext = path.read_text()\ntext = text.replace("offset = timedelta(hours=int(hours))", "offset = timedelta(hours=int(hours), minutes=int(minutes or 0))")\npath.write_text(text)\nPY`,
+      '',
+    ),
+  ]
+  if (state === 'live')
+    return transcript([
+      ...rest,
+      ran('tr-again', 'python -m pytest', PYTEST.split('\n').slice(0, 8).join('\n'), null),
+    ])
+  return transcript([
+    ...rest,
+    ran('tr-again', 'python -m pytest', PYTEST.split('=================================== FAILURES')[0]!.replace('F', '.') + '============================= 184 passed in 2.38s ==============================\n'),
+    said('tr-4', 'Everything passes. A last look at the change.'),
+    ran('tr-diff', 'git diff --stat', ' pyproject.toml       | 2 +-\n src/dates/parse.py   | 2 +-\n 2 files changed, 2 insertions(+), 2 deletions(-)\n'),
+    said(
+      'tr-answer',
+      'Offsets written without a colon, such as `+0530`, now keep their minutes.\n\nThe pattern already matched them; `parse_offset` built the offset from the hours alone. The fix is one line in `src/dates/parse.py`, and all 184 tests pass. `pyproject.toml` was already changed before I started, so I left it as it was.',
+    ),
+  ])
+}
+
+const transcript = (parts: Theorem.StoredPart[]): Theorem.Message[] => [
+  message('tr-ask', 'user', ASKED_AT, [
+    said('tr-ask-text', 'Why does +0530 parse as five hours?'),
+  ]),
+  message('tr-reply', 'assistant', ASKED_AT + 96_000, parts),
+]
+
+/** The same work as it arrives: `step` parts of the finished reply, its last command still printing. */
+export function transcriptUpTo(step: number): {
+  messages: Theorem.Message[]
+  done: boolean
+} {
+  const messages = transcriptMessages()
+  const reply = messages[1]!
+  // A command prints over four steps, then settles.
+  const frames = reply.parts.flatMap((part) => {
+    const payload = part.payload as Record<string, unknown>
+    const terminal = payload.terminal as { stdout: string } | undefined
+    if (!terminal) return [part]
+    const lines = terminal.stdout.split('\n')
+    return [1, 2, 3, 4].map((quarter) =>
+      quarter === 4
+        ? part
+        : {
+            ...part,
+            payload: {
+              ...payload,
+              state: 'pending',
+              terminal: {
+                ...terminal,
+                stdout: lines
+                  .slice(0, Math.floor((lines.length * quarter) / 4))
+                  .join('\n'),
+                exitCode: null,
+              },
+            },
+          },
+    )
+  })
+  const parts = new Map(
+    frames.slice(0, step).map((part) => [part.partId, part]),
+  )
+  return {
+    messages: [messages[0]!, { ...reply, parts: [...parts.values()] }],
+    done: step >= frames.length,
+  }
+}
+
+/**
+ * A turn that read 9 library files in 13 reads, as the engine recorded it
+ * (`library_read_flow_tests` in rustyred-thg-server writes the file). Its 45
+ * steps used to be 45 rows.
+ */
+export function libraryReadMessages(): Theorem.Message[] {
+  return [
+    message('reads-ask', 'user', ASKED_AT, [
+      said('reads-ask-text', 'Make a small 3D scene of a harbour.'),
+    ]),
+    message(
+      'reads-reply',
+      'assistant',
+      ASKED_AT + 38_000,
+      libraryReads,
+    ),
   ]
 }

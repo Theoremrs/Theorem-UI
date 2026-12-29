@@ -7,6 +7,7 @@ import {
   beforeEach,
   expect,
   test,
+  spyOn,
 } from 'bun:test'
 import {
   AssistantRuntimeProvider,
@@ -29,11 +30,22 @@ import {
   planningTurnOptions,
   useCodeMode,
   usePlanning,
-  useWebSearch,
-  webTurnOptions,
 } from './composer-tools'
-import { DRAFT, generationTurnOptions, useGenerationDefaults, useGenerationOverrides } from '@/lib/theorem/generation'
+import {
+  accessTurnOptions,
+  useAccessDefaults,
+  useAccessOverrides,
+  useProjectAccess,
+} from '@/lib/theorem/access'
+import {
+  DRAFT,
+  generationTurnOptions,
+  useGenerationDefaults,
+  useGenerationOverrides,
+} from '@/lib/theorem/generation'
+import { useChosenRuntime } from '@/lib/theorem/agent-runtime'
 import { usePickedModels } from '@/lib/theorem/models'
+import * as theoremClient from '@/lib/theorem/client'
 import { useShell } from '@/components/shell/shell-state'
 
 /** What GET /api/environment/v1/tools answers: MCP-shaped native descriptors. */
@@ -103,10 +115,20 @@ beforeEach(() => {
 afterEach(async () => {
   await cleanup()
   window.fetch = realFetch
-  useWebSearch.setState({ on: false })
+  useAccessDefaults.setState({
+    defaults: {},
+    onServer: undefined,
+    saved: undefined,
+  })
+  useProjectAccess.setState({ byProject: {} })
+  useAccessOverrides.setState({ byThread: {}, unsaved: {} })
   usePlanning.setState({ byThread: {} })
   useCodeMode.setState({ byThread: {} })
-  useShell.setState({ sideDrawer: undefined, workbench: undefined, lastCompanion: 'side' })
+  useShell.setState({
+    sideDrawer: undefined,
+    workbench: undefined,
+    lastCompanion: 'side',
+  })
   useGenerationOverrides.setState({ byThread: {}, unsaved: {} })
   useGenerationDefaults.setState({ defaults: {} })
   usePickedModels.setState({ selected: undefined, starred: [] })
@@ -215,7 +237,11 @@ async function type(input: HTMLElement, value: string) {
   })
 }
 
-const press = (input: HTMLElement, key: string, modifiers: KeyboardEventInit = {}) =>
+const press = (
+  input: HTMLElement,
+  key: string,
+  modifiers: KeyboardEventInit = {},
+) =>
   act(async () => {
     const target =
       input.querySelector<HTMLElement>(
@@ -239,13 +265,14 @@ const options = () => [
 test('a slash lists the native tools, with their first sentence and what they change', async () => {
   const { container } = await mount(<Harness text="" sent={[]} />)
   await type(inputOf(container), '/')
-  await waitFor(() => options().length === 12)
+  await waitFor(() => options().length === 13)
   // The rows say what the list holds; no heading explains it.
   expect(container.textContent).not.toContain('Theorem tools')
   const rows = options().map((option) => option.textContent)
   expect(rows).toEqual([
     'newStart a new chat.',
-    'webToggle web search for this conversation.',
+    'webToggle web research for this conversation (Auto / Research).',
+    'web-offBlock external web access for this conversation.',
     'planToggle Plan mode for this conversation.',
     'codeToggle Code mode and the workbench.',
     'read-aloudRead the latest reply aloud, or stop reading.',
@@ -266,7 +293,9 @@ test('a slash lists the native tools, with their first sentence and what they ch
       method: 'GET',
     },
   ])
-  expect(requests.some(({ pathname }) => pathname.startsWith('/mcp'))).toBe(false)
+  expect(requests.some(({ pathname }) => pathname.startsWith('/mcp'))).toBe(
+    false,
+  )
 })
 
 test('why the tools are missing shows only while the slash list is open', async () => {
@@ -275,7 +304,7 @@ test('why the tools are missing shows only while the slash list is open', async 
   const { container } = await mount(<Harness text="" sent={[]} />)
   expect(container.textContent).not.toContain(missing)
   await type(inputOf(container), '/')
-  await waitFor(() => options().length === 8)
+  await waitFor(() => options().length === 9)
   expect(container.textContent).toContain(missing)
   await type(inputOf(container), 'Hello')
   await waitFor(() => !options().length)
@@ -290,7 +319,11 @@ test('typing after the slash narrows the list, best name match first', async () 
   await type(inputOf(container), '/web')
   // The web action command ranks first; the search tool follows it.
   await waitFor(() => options()[0]?.textContent.startsWith('web'))
-  expect(options().some((option) => option.textContent.startsWith('rustyweb_search'))).toBe(true)
+  expect(
+    options().some((option) =>
+      option.textContent.startsWith('rustyweb_search'),
+    ),
+  ).toBe(true)
 })
 
 test('Enter picks the highlighted tool, and the message names it for the turn', async () => {
@@ -313,16 +346,18 @@ test('Enter picks the highlighted tool, and the message names it for the turn', 
 test('an action command runs and strips its trigger text, leaving no chip', async () => {
   const { container } = await mount(<Harness text="" sent={[]} />)
   const input = inputOf(container)
-  const before = useWebSearch.getState().on
   await type(input, '/web')
   await waitFor(() => options()[0]?.textContent.startsWith('web'))
   await press(input, 'Enter')
   await waitFor(() => !options().length)
-  expect(useWebSearch.getState().on).toBe(!before)
+  expect(Object.values(useAccessOverrides.getState().byThread)).toEqual([
+    { webMode: 'research' },
+  ])
   // No directive chip is left behind, and the draft holds only whitespace.
-  expect(container.querySelector('[data-slot="directive-text-chip"]')).toBeNull()
+  expect(
+    container.querySelector('[data-slot="directive-text-chip"]'),
+  ).toBeNull()
   expect(composerText().replace(/&#x20;|\s/g, '')).toBe('')
-  useWebSearch.setState({ on: before })
 })
 
 test('a slash typed at the end of bold text still lists and picks a tool', async () => {
@@ -395,11 +430,14 @@ test('output commands stay available when the tools route is unavailable', async
   toolsStatus = 404
   const { container } = await mount(<Harness text="" sent={[]} />)
   await type(inputOf(container), '/')
-  await waitFor(() => options().length === 8)
-  expect(container.textContent).toContain('This Theorem does not list its tools yet.')
+  await waitFor(() => options().length === 9)
+  expect(container.textContent).toContain(
+    'This Theorem does not list its tools yet.',
+  )
   expect(options().map((item) => item.textContent)).toEqual([
     'newStart a new chat.',
-    'webToggle web search for this conversation.',
+    'webToggle web research for this conversation (Auto / Research).',
+    'web-offBlock external web access for this conversation.',
     'planToggle Plan mode for this conversation.',
     'codeToggle Code mode and the workbench.',
     'read-aloudRead the latest reply aloud, or stop reading.',
@@ -442,7 +480,11 @@ for (const method of ['click', 'Ctrl+Enter'] as const) {
       '[aria-label="Send message"]',
     )!
     await waitFor(() => !send.disabled)
-    await act(() => (method === 'click' ? send.click() : press(input, 'Enter', { ctrlKey: true })))
+    await act(() =>
+      method === 'click'
+        ? send.click()
+        : press(input, 'Enter', { ctrlKey: true }),
+    )
     await waitFor(() => sent.length)
     expect(sent).toHaveLength(1)
     expect(sent[0]!.runConfig).toEqual({
@@ -491,19 +533,19 @@ test('the arrow keys move through the tools, and Escape closes the list and keep
   const { container } = await mount(<Harness text="" sent={[]} />)
   const input = inputOf(container)
   await type(input, '/')
-  await waitFor(() => options().length === 12)
+  await waitFor(() => options().length === 13)
   expect(input.getAttribute('aria-expanded')).toBe('true')
   const first = input.getAttribute('aria-activedescendant')
   await press(input, 'ArrowDown')
   await waitFor(() => input.getAttribute('aria-activedescendant') !== first)
   // The list opens on the action commands; step down to recall, the second tool.
-  for (let step = 0; step < 6; step++) await press(input, 'ArrowDown')
+  for (let step = 0; step < 7; step++) await press(input, 'ArrowDown')
   await press(input, 'Enter')
   await waitFor(() => !options().length)
   expect(composerText()).toStartWith(':tool[recall]')
 
   await type(input, 'see /')
-  await waitFor(() => options().length === 12)
+  await waitFor(() => options().length === 13)
   await press(input, 'Escape')
   await waitFor(() => !options().length)
   expect(input.hasAttribute('aria-expanded')).toBe(false)
@@ -511,8 +553,8 @@ test('the arrow keys move through the tools, and Escape closes the list and keep
 })
 
 const findItem = (text: string) =>
-  [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find((item) =>
-    item.textContent.includes(text),
+  [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(
+    (item) => item.textContent.includes(text),
   )
 
 /**
@@ -522,7 +564,9 @@ const findItem = (text: string) =>
 async function plusItem(container: HTMLElement, text: string, under?: string) {
   if (!document.querySelector('[role="menu"]'))
     await act(() =>
-      container.querySelector<HTMLButtonElement>('[aria-label="More options"]')!.click(),
+      container
+        .querySelector<HTMLButtonElement>('[aria-label="More options"]')!
+        .click(),
     )
   if (under && !findItem(text)) {
     const trigger = await waitFor(() => findItem(under))
@@ -533,24 +577,28 @@ async function plusItem(container: HTMLElement, text: string, under?: string) {
 const chipOf = (container: HTMLElement, mode: string) =>
   container.querySelector<HTMLButtonElement>(`[data-composer-chip="${mode}"]`)
 
-test('Web search in the + menu requests research without restricting the other tools', async () => {
+test('Web mode in the + menu supports Auto, Research, and Off with visible chips', async () => {
   const sent: AppendMessage[] = []
   const { container } = await mount(
     <Harness text="Latest Rust release" sent={sent} />,
   )
-  // Nothing is on until it is chosen, and no permanent button stands for it.
+  // Auto is the default with no distracting chip.
   expect(chipOf(container, 'web')).toBeNull()
-  expect(container.querySelector('[aria-label="Web search"]')).toBeNull()
-  const web = await plusItem(container, 'Web search')
-  expect(web.getAttribute('aria-checked')).toBe('false')
-  expect(webTurnOptions()).toEqual({})
+  expect(chipOf(container, 'web-off')).toBeNull()
 
-  await act(() => web.click())
-  expect(webTurnOptions()).toEqual({ webResearch: true })
+  // Pick Research from the Web submenu.
+  const research = await plusItem(container, 'Research', 'Web')
+  await act(() => research.click())
   await waitFor(() => chipOf(container, 'web'))
+  expect(chipOf(container, 'web')?.textContent).toContain('Research')
+  const [thread = ''] = Object.keys(useAccessOverrides.getState().byThread)
+  expect(accessTurnOptions(thread)).toEqual({
+    webMode: 'research',
+    permissionMode: 'auto',
+    webResearch: true,
+  })
 
-  // A send leaves it on and the message as typed: the scope, not a line of text, asks for the web.
-  await press(document.querySelector<HTMLElement>('[role="menu"]')!, 'Escape')
+  // Send preserves mode and clean prompt text.
   const send = container.querySelector<HTMLButtonElement>(
     '[aria-label="Send message"]',
   )!
@@ -560,15 +608,59 @@ test('Web search in the + menu requests research without restricting the other t
   expect(sentText(sent[0]!)).toBe('Latest Rust release')
   expect(chipOf(container, 'web')).not.toBeNull()
 
-  // The chip turns it off.
+  // Clicking the Research chip resets back to Auto.
   await act(() => chipOf(container, 'web')!.click())
-  expect(webTurnOptions()).toEqual({})
   await waitFor(() => !chipOf(container, 'web'))
+  expect(accessTurnOptions(thread).webMode).toBe('auto')
+
+  // Pick Off from the Web submenu: shows Web off chip.
+  const off = await plusItem(container, 'Off', 'Web')
+  await act(() => off.click())
+  await waitFor(() => chipOf(container, 'web-off'))
+  expect(chipOf(container, 'web-off')?.textContent).toContain('Web off')
+  expect(accessTurnOptions(thread)).toEqual({
+    webMode: 'off',
+    permissionMode: 'auto',
+  })
+})
+
+test('Permission mode in the + menu supports Ask, Auto, and revocable Full access boundary', async () => {
+  const { container } = await mount(<Harness text="Run tests" sent={[]} />)
+  expect(chipOf(container, 'full-access')).toBeNull()
+
+  // Pick Ask: shows subtle Ask permissions chip.
+  const ask = await plusItem(container, 'Ask', 'Permissions')
+  await act(() => ask.click())
+  await waitFor(() => chipOf(container, 'permissions-ask'))
+  const [thread = ''] = Object.keys(useAccessOverrides.getState().byThread)
+  expect(accessTurnOptions(thread).permissionMode).toBe('ask')
+
+  // Pick Full access: shows distinct revocable Full access pill.
+  const full = await plusItem(container, 'Full access', 'Permissions')
+  await act(() => full.click())
+  const pill = await waitFor(() => chipOf(container, 'full-access'))
+  expect(pill.textContent).toContain('Full access')
+  expect(accessTurnOptions(thread).permissionMode).toBe('full_access')
+
+  // Opening the Full access pill shows boundary scope and Revoke full access button.
+  await act(() => pill.click())
+  const boundary = await waitFor(() =>
+    document.querySelector('[data-slot="full-access-boundary"]'),
+  )
+  expect(boundary.textContent).toContain('Full access active')
+  expect(boundary.textContent).toContain('Conversation override')
+  const revoke = buttonNamed(boundary, 'Revoke full access')
+  if (!revoke) throw new Error('expected Revoke full access button')
+  await act(() => revoke.click())
+  await waitFor(() => !chipOf(container, 'full-access'))
+  expect(accessTurnOptions(thread).permissionMode).toBe('auto')
 })
 
 test('Plan in the + menu makes the next turns planning turns, and stays on across a send', async () => {
   const sent: AppendMessage[] = []
-  const { container } = await mount(<Harness text="Plan my move to Denver" sent={sent} />)
+  const { container } = await mount(
+    <Harness text="Plan my move to Denver" sent={sent} />,
+  )
   expect(chipOf(container, 'plan')).toBeNull()
   expect(usePlanning.getState().byThread).toEqual({})
 
@@ -577,11 +669,15 @@ test('Plan in the + menu makes the next turns planning turns, and stays on acros
   // Plan is this conversation's: the menu keeps it under the thread it sits in.
   const [thread] = Object.keys(usePlanning.getState().byThread)
   expect(planningTurnOptions(thread!, undefined)).toEqual({ planning: true })
-  expect((await plusItem(container, 'Plan', 'Skills')).getAttribute('aria-checked')).toBe('true')
+  expect(
+    (await plusItem(container, 'Plan', 'Skills')).getAttribute('aria-checked'),
+  ).toBe('true')
 
   // The message goes as typed; the turn option, not a line of text, asks for the plan.
   await press(document.querySelector<HTMLElement>('[role="menu"]')!, 'Escape')
-  const send = container.querySelector<HTMLButtonElement>('[aria-label="Send message"]')!
+  const send = container.querySelector<HTMLButtonElement>(
+    '[aria-label="Send message"]',
+  )!
   await waitFor(() => !send.disabled)
   await act(() => send.click())
   await waitFor(() => sent.length)
@@ -595,7 +691,9 @@ test('Plan in the + menu makes the next turns planning turns, and stays on acros
 
 test('Code mode in the + menu opens the workbench in the page and sends the next turns as coding tasks', async () => {
   const sent: AppendMessage[] = []
-  const { container } = await mount(<Harness text="Fix the flaky test" sent={sent} />)
+  const { container } = await mount(
+    <Harness text="Fix the flaky test" sent={sent} />,
+  )
   expect(chipOf(container, 'code')).toBeNull()
   const code = await plusItem(container, 'Code mode')
   expect(code.getAttribute('aria-checked')).toBe('false')
@@ -606,11 +704,15 @@ test('Code mode in the + menu opens the workbench in the page and sends the next
   expect(useShell.getState().workbench).toBe('side')
   expect(useShell.getState().sideDrawer).toBeUndefined()
   const [thread] = Object.keys(useCodeMode.getState().byThread)
-  expect(codingTurnOptions(thread!, undefined)).toEqual({ executionMode: 'coding' })
+  expect(codingTurnOptions(thread!, undefined)).toEqual({
+    executionMode: 'coding',
+  })
 
   // The message goes as typed, and the mode stays on across the send.
   await press(document.querySelector<HTMLElement>('[role="menu"]')!, 'Escape')
-  const send = container.querySelector<HTMLButtonElement>('[aria-label="Send message"]')!
+  const send = container.querySelector<HTMLButtonElement>(
+    '[aria-label="Send message"]',
+  )!
   await waitFor(() => !send.disabled)
   await act(() => send.click())
   await waitFor(() => sent.length)
@@ -624,18 +726,44 @@ test('Code mode in the + menu opens the workbench in the page and sends the next
   expect(useShell.getState().workbench).toBe('side')
 })
 
-test('the + menu lists Insert code block separately from Code mode', async () => {
+test('the + menu lists Web, Permissions, Connectors, Skills, Insert code block, Code mode, and Manage tools', async () => {
   const { container } = await mount(<Harness text="" sent={[]} />)
-  await plusItem(container, 'Web search')
-  const texts = [...document.querySelectorAll('[role="menu"] [role^="menuitem"]')].map(
-    (item) => item.textContent.trim(),
-  )
-  expect(texts).toEqual(['Web search', 'Connectors', 'Skills', 'Insert code block', 'Code mode', 'Manage tools'])
+  await plusItem(container, 'Web')
+  const texts = [
+    ...document.querySelectorAll('[role="menu"] [role^="menuitem"]'),
+  ].map((item) => item.textContent.trim())
+  expect(texts).toEqual([
+    'WebAuto',
+    'PermissionsAuto',
+    'Connectors',
+    'Skills',
+    'Insert code block',
+    'Code mode',
+    'Manage tools',
+  ])
   // Manage tools is a link to the tool and MCP settings, not a submenu.
   const manage = await plusItem(container, 'Manage tools')
   expect(manage.tagName).toBe('A')
   expect(manage.getAttribute('href')).toBe('/settings/connections')
   expect(manage.getAttribute('aria-haspopup')).toBeNull()
+})
+
+test('an agent runtime decides its own web access and permissions, so neither is offered', async () => {
+  const { container } = await mount(<Harness text="" sent={[]} />)
+  const research = await plusItem(container, 'Research', 'Web')
+  await act(() => research.click())
+  await waitFor(() => chipOf(container, 'web'))
+  const [thread = ''] = Object.keys(useAccessOverrides.getState().byThread)
+
+  await act(async () => useChosenRuntime.getState().choose(thread, 'codex'))
+  await waitFor(() => !chipOf(container, 'web'))
+  await plusItem(container, 'Connectors')
+  const texts = [
+    ...document.querySelectorAll('[role="menu"] [role^="menuitem"]'),
+  ].map((item) => item.textContent.trim())
+  expect(texts).toContain('Connectors')
+  expect(texts.some((text) => /^(Web|Permissions)/u.test(text))).toBe(false)
+  useChosenRuntime.setState({ chosen: {} })
 })
 
 const FLASH = {
@@ -645,14 +773,19 @@ const FLASH = {
   effort_levels: ['low', 'high', 'max'],
   effort_default: 'low',
 }
-const OPUS = { ref: 'anthropic/claude-opus-5', name: 'Claude Opus 5', source: 'catalog' }
+const OPUS = {
+  ref: 'anthropic/claude-opus-5',
+  name: 'Claude Opus 5',
+  source: 'catalog',
+}
 
 /** Effort lives in the model picker's popup: opens the picker unless it is open. */
 async function openPicker(container: HTMLElement) {
   const picker = await waitFor(() =>
     container.querySelector<HTMLButtonElement>('[data-model-picker-trigger]'),
   )
-  if (!document.querySelector('.appearance-model-popup')) await act(() => picker.click())
+  if (!document.querySelector('.appearance-model-popup'))
+    await act(() => picker.click())
   await waitFor(() => document.querySelector('.appearance-model-popup'))
 }
 const effortNow = () =>
@@ -663,28 +796,45 @@ async function effortTrigger(container: HTMLElement) {
 }
 
 test("the effort menu offers the default model's levels, and a pick goes out with the next send", async () => {
-  modelsBody = { defaultRef: FLASH.ref, models: [FLASH, OPUS], openrouter: { status: 'live' } }
+  modelsBody = {
+    defaultRef: FLASH.ref,
+    models: [FLASH, OPUS],
+    openrouter: { status: 'live' },
+  }
   const sent: AppendMessage[] = []
   const { container } = await mount(<Harness text="Think hard" sent={sent} />)
   const trigger = await effortTrigger(container)
   expect(trigger.textContent).toBe('Effort')
   await act(() => trigger.click())
   const items = await waitFor(() => {
-    const found = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+    const found = [
+      ...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+    ]
     return found.length ? found : undefined
   })
-  expect(items.map((item) => item.textContent)).toEqual(['DefaultLow', 'Low', 'High', 'Max'])
+  expect(items.map((item) => item.textContent)).toEqual([
+    'DefaultLow',
+    'Low',
+    'High',
+    'Max',
+  ])
   expect(generationTurnOptions().effort).toBeUndefined()
 
   await act(() => items[2]!.click())
   expect(generationTurnOptions().effort).toBe('high')
-  expect(useGenerationOverrides.getState().byThread[DRAFT]).toEqual({ effort: 'high' })
+  expect(useGenerationOverrides.getState().byThread[DRAFT]).toEqual({
+    effort: 'high',
+  })
   await openPicker(container)
   await waitFor(() => effortNow()?.textContent === 'High')
 })
 
 test('a model whose route sends no effort has no effort menu, and a level already chosen still goes out', async () => {
-  modelsBody = { defaultRef: OPUS.ref, models: [FLASH, OPUS], openrouter: { status: 'live' } }
+  modelsBody = {
+    defaultRef: OPUS.ref,
+    models: [FLASH, OPUS],
+    openrouter: { status: 'live' },
+  }
   useGenerationOverrides.getState().change(DRAFT, { effort: 'high' })
   const { container } = await mount(<Harness text="Hello" sent={[]} />)
   await openPicker(container)
@@ -693,29 +843,69 @@ test('a model whose route sends no effort has no effort menu, and a level alread
   expect(generationTurnOptions().effort).toBe('high')
 })
 
-const NARROW = { ref: 'openrouter/vendor/narrow', name: 'Narrow', source: 'catalog', effort_levels: ['low', 'high'], effort_default: 'low' }
-const mapped = (requested: string, effective: string): ThreadMessageLike[] => [{
-  role: 'assistant', id: 'last',
-  content: [{ type: 'data', name: 'theorem-limits', data: { limits: { effort: { requested, effective, reason: 'the model lists low, high' } } } }],
-}]
+const NARROW = {
+  ref: 'openrouter/vendor/narrow',
+  name: 'Narrow',
+  source: 'catalog',
+  effort_levels: ['low', 'high'],
+  effort_default: 'low',
+}
+const mapped = (requested: string, effective: string): ThreadMessageLike[] => [
+  {
+    role: 'assistant',
+    id: 'last',
+    content: [
+      {
+        type: 'data',
+        name: 'theorem-limits',
+        data: {
+          limits: {
+            effort: {
+              requested,
+              effective,
+              reason: 'the model lists low, high',
+            },
+          },
+        },
+      },
+    ],
+  },
+]
 
 test('a level the model does not list is kept and sent, and the menu names the level the last reply ran at', async () => {
-  modelsBody = { defaultRef: NARROW.ref, models: [NARROW], openrouter: { status: 'live' } }
+  modelsBody = {
+    defaultRef: NARROW.ref,
+    models: [NARROW],
+    openrouter: { status: 'live' },
+  }
   useGenerationOverrides.getState().change(DRAFT, { effort: 'max' })
-  const { container } = await mount(<Harness text="Hello" sent={[]} messages={mapped('max', 'high')} />)
+  const { container } = await mount(
+    <Harness text="Hello" sent={[]} messages={mapped('max', 'high')} />,
+  )
   const trigger = await effortTrigger(container)
   expect(trigger.textContent).toBe('High')
   expect(generationTurnOptions().effort).toBe('max')
   await act(() => trigger.click())
   const items = await waitFor(() => {
-    const found = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+    const found = [
+      ...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+    ]
     return found.length ? found : undefined
   })
-  expect(items.map((item) => item.textContent)).toEqual(['DefaultLow', 'Low', 'High', 'Max'])
+  expect(items.map((item) => item.textContent)).toEqual([
+    'DefaultLow',
+    'Low',
+    'High',
+    'Max',
+  ])
 })
 
 test('the account default effort stands in the menu until the conversation chooses its own', async () => {
-  modelsBody = { defaultRef: NARROW.ref, models: [NARROW], openrouter: { status: 'live' } }
+  modelsBody = {
+    defaultRef: NARROW.ref,
+    models: [NARROW],
+    openrouter: { status: 'live' },
+  }
   useGenerationDefaults.setState({ defaults: { effort: 'high' } })
   const { container } = await mount(<Harness text="Hello" sent={[]} />)
   const trigger = await effortTrigger(container)
@@ -725,9 +915,19 @@ test('the account default effort stands in the menu until the conversation choos
 })
 
 test("a conversation's own response limits can be dropped from the effort menu, keeping its effort", async () => {
-  modelsBody = { defaultRef: FLASH.ref, models: [FLASH, OPUS], openrouter: { status: 'live' } }
+  modelsBody = {
+    defaultRef: FLASH.ref,
+    models: [FLASH, OPUS],
+    openrouter: { status: 'live' },
+  }
   useGenerationOverrides.setState({
-    byThread: { [DRAFT]: { effort: 'high', responseDetail: 'concise', runBudget: { maxSteps: 4 } } },
+    byThread: {
+      [DRAFT]: {
+        effort: 'high',
+        responseDetail: 'concise',
+        runBudget: { maxSteps: 4 },
+      },
+    },
   })
   const { container } = await mount(<Harness text="Hello" sent={[]} />)
   const trigger = await effortTrigger(container)
@@ -738,11 +938,17 @@ test("a conversation's own response limits can be dropped from the effort menu, 
     ),
   )
   await act(() => reset.click())
-  expect(useGenerationOverrides.getState().byThread[DRAFT]).toEqual({ effort: 'high' })
+  expect(useGenerationOverrides.getState().byThread[DRAFT]).toEqual({
+    effort: 'high',
+  })
 })
 
 test('the effort menu offers no limits reset while the conversation has none of its own', async () => {
-  modelsBody = { defaultRef: FLASH.ref, models: [FLASH, OPUS], openrouter: { status: 'live' } }
+  modelsBody = {
+    defaultRef: FLASH.ref,
+    models: [FLASH, OPUS],
+    openrouter: { status: 'live' },
+  }
   useGenerationOverrides.setState({ byThread: { [DRAFT]: { effort: 'high' } } })
   const { container } = await mount(<Harness text="Hello" sent={[]} />)
   const trigger = await effortTrigger(container)
@@ -752,29 +958,111 @@ test('the effort menu offers no limits reset while the conversation has none of 
 })
 
 test('output settings open only through a slash command and preserve conversation overrides', async () => {
-  const { container } = await mount(<Harness text="Hello" sent={[]} messages={[{
-    role: 'assistant', id: 'last',
-    content: [{ type: 'data', name: 'theorem-limits', data: { limits: { maxOutputTokensPerCall: { value: 8000, source: 'default' } } } }],
-  }]} />)
-  expect(container.querySelector('[aria-label="Response length and detail"]')).toBeNull()
+  const { container } = await mount(
+    <Harness
+      text="Hello"
+      sent={[]}
+      messages={[
+        {
+          role: 'assistant',
+          id: 'last',
+          content: [
+            {
+              type: 'data',
+              name: 'theorem-limits',
+              data: {
+                limits: {
+                  maxOutputTokensPerCall: { value: 8000, source: 'default' },
+                },
+              },
+            },
+          ],
+        },
+      ]}
+    />,
+  )
+  expect(
+    container.querySelector('[aria-label="Response length and detail"]'),
+  ).toBeNull()
   const input = inputOf(container)
   await type(input, 'Hello /output-settings')
   await waitFor(() => options().length === 1)
   await press(input, 'Enter')
   await waitFor(() => document.querySelector('[role="dialog"]'))
   expect(composerText().trim()).toBe('Hello')
-  const panel = await waitFor(() => document.querySelector('[data-slot="response-control"]'))
+  const panel = await waitFor(() =>
+    document.querySelector('[data-slot="response-control"]'),
+  )
   // What the newest run ran under is shown beneath the fields.
   expect(panel.textContent).toContain('Last reply ran under')
   expect(panel.textContent).toContain("Theorem's default")
   expect(buttonNamed(panel, 'Reset')).toBeUndefined()
 
   await act(() => buttonNamed(panel, 'Concise')!.click())
-  expect(useGenerationOverrides.getState().byThread[DRAFT]).toEqual({ responseDetail: 'concise' })
+  expect(useGenerationOverrides.getState().byThread[DRAFT]).toEqual({
+    responseDetail: 'concise',
+  })
   expect(generationTurnOptions().responseDetail).toBe('concise')
   await waitFor(() => buttonNamed(panel, 'Reset'))
 
   await act(() => buttonNamed(panel, 'Reset')!.click())
   expect(useGenerationOverrides.getState().byThread[DRAFT]).toBeUndefined()
   await waitFor(() => !buttonNamed(panel, 'Reset'))
+})
+
+test('output settings access defaults use segmented controls and include project web access parity', async () => {
+  useShell.setState({ projectId: 'proj_access_1' })
+  useAccessDefaults.setState({ defaults: {} })
+  useProjectAccess.setState({ byProject: {} })
+  const saved = spyOn(theoremClient, 'mutateProject').mockResolvedValue({})
+
+  const { container } = await mount(<Harness text="" sent={[]} />)
+  const input = inputOf(container)
+  await type(input, '/output-settings')
+  await waitFor(() => options().length === 1)
+  await press(input, 'Enter')
+  const panel = await waitFor(() =>
+    document.querySelector('[data-slot="response-control"]'),
+  )
+
+  const segmentedGroups = [
+    ...panel.querySelectorAll<HTMLElement>('[data-slot="segmented-control"]'),
+  ]
+  const groupLabels = segmentedGroups.map((el) => el.getAttribute('aria-label'))
+  expect(groupLabels).toContain('Account default web access')
+  expect(groupLabels).toContain('Account default permissions')
+  expect(groupLabels).toContain('Project default web access')
+  expect(groupLabels).toContain('Project default permissions')
+  expect(groupLabels.indexOf('Project default web access')).toBeLessThan(
+    groupLabels.indexOf('Project default permissions'),
+  )
+
+  const accountWeb = panel.querySelector<HTMLElement>(
+    '[data-slot="segmented-control"][aria-label="Account default web access"]',
+  )!
+  await act(() => buttonNamed(accountWeb, 'Research')!.click())
+  expect(useAccessDefaults.getState().defaults.webMode).toBe('research')
+
+  const projectWeb = panel.querySelector<HTMLElement>(
+    '[data-slot="segmented-control"][aria-label="Project default web access"]',
+  )!
+  await act(() => buttonNamed(projectWeb, 'Off')!.click())
+  expect(useProjectAccess.getState().byProject.proj_access_1?.webMode).toBe(
+    'off',
+  )
+
+  await act(() => buttonNamed(projectWeb, 'Inherit')!.click())
+  expect(
+    useProjectAccess.getState().byProject.proj_access_1?.webMode,
+  ).toBeUndefined()
+
+  const projectPerm = panel.querySelector<HTMLElement>(
+    '[data-slot="segmented-control"][aria-label="Project default permissions"]',
+  )!
+  await act(() => buttonNamed(projectPerm, 'Full access')!.click())
+  expect(
+    useProjectAccess.getState().byProject.proj_access_1?.permissionMode,
+  ).toBe('full_access')  // Each choice is its own write.
+  expect(saved).toHaveBeenCalledTimes(3)
+  saved.mockRestore()
 })

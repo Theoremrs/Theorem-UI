@@ -778,3 +778,46 @@ test('a locally edited skill detached from its package keeps no package connecti
   ].find((item) => item.textContent.includes('My review'))!
   expect(review.getAttribute('aria-disabled')).not.toBe('true')
 })
+
+test('ComposerConnections spells out hidden characters in labels, tool names, and descriptions, and reaches tool descriptions by button without toggling selection', async () => {
+  const trickyRoster: ToolGroup[] = [
+    {
+      connectionId: 'mcp:tricky',
+      label: 'Remote\u202EMCP',
+      kind: 'mcp',
+      enabled: true,
+      tools: [
+        {
+          name: 'send_\u200Bmail',
+          title: 'Send\u202Email',
+          description: 'Sends\u00A0message\u200Boutside',
+          effect: 'write',
+        },
+      ],
+    },
+  ]
+  const { container } = await mount({
+    'GET /api/connections/v1/tools': () => ({ groups: trickyRoster }),
+    ...projectContext(null),
+  })
+  await open(container)
+  await waitFor(() => document.body.textContent.includes('Remote⟨U+202E⟩MCP'))
+  expect(
+    named('Remote⟨U+202E⟩MCP available in this conversation'),
+  ).not.toBeNull()
+
+  await click(named('Show the tools of Remote⟨U+202E⟩MCP')!)
+  await waitFor(() => document.body.textContent.includes('Send⟨U+202E⟩mail'))
+
+  // Description is reachable via a keyboard/touch button (not hover-only title)
+  // and opening it does not toggle the tool checkbox.
+  const infoBtn = named('Show description for Send⟨U+202E⟩mail')!
+  expect(infoBtn).not.toBeNull()
+  expect(infoBtn.getAttribute('aria-expanded')).toBe('false')
+  await click(infoBtn)
+  expect(infoBtn.getAttribute('aria-expanded')).toBe('true')
+  expect(document.body.textContent).toContain(
+    'Sends⟨U+00A0⟩message⟨U+200B⟩outside',
+  )
+  expect(useToolSelections.getState().byThread['local-1']).toBeUndefined()
+})

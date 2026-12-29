@@ -287,7 +287,9 @@ const settled = async (wanted) => {
   await page.waitForFunction(
     (count) =>
       document.querySelectorAll('[data-slot="app-problems"] li').length ===
-        count && !document.body.textContent.includes('Checking types'),
+        count &&
+      !document.body.textContent.includes('Checking types') &&
+      !document.querySelector('[data-slot="block-frame-standby"]'),
     wanted,
     { timeout: 60_000 },
   )

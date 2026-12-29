@@ -8,7 +8,7 @@
       "status": "pass",
       "expected": "every emitted/resolved color is finite, sRGB-displayable, and has alpha in [0,1]",
       "observed": {
-        "tokenCount": 66,
+        "tokenCount": 67,
         "invalid": [],
         "library": "culori@4.0.2",
         "precision": 0.000001
@@ -410,6 +410,12 @@
             "name": "term-error",
             "raw": "#e08a8f",
             "value": "#e08a8f",
+            "valid": true
+          },
+          {
+            "name": "term-canvas",
+            "raw": "#121924",
+            "value": "#121924",
             "valid": true
           }
         ]
@@ -6134,7 +6140,7 @@
       "status": "pass",
       "expected": "every emitted/resolved color is finite, sRGB-displayable, and has alpha in [0,1]",
       "observed": {
-        "tokenCount": 66,
+        "tokenCount": 67,
         "invalid": [],
         "library": "culori@4.0.2",
         "precision": 0.000001
@@ -6486,56 +6492,62 @@
           },
           {
             "name": "term-bg",
-            "raw": "#22272e",
-            "value": "#22272e",
+            "raw": "#1a1f26",
+            "value": "#1a1f26",
             "valid": true
           },
           {
             "name": "term-raised",
-            "raw": "#2a303b",
-            "value": "#2a303b",
+            "raw": "#212833",
+            "value": "#212833",
             "valid": true
           },
           {
             "name": "term-line",
-            "raw": "#3d4450",
-            "value": "#3d4450",
+            "raw": "#343b47",
+            "value": "#343b47",
             "valid": true
           },
           {
             "name": "term-ink",
-            "raw": "#cad0d4",
-            "value": "#cad0d4",
+            "raw": "#c1c6cb",
+            "value": "#c1c6cb",
             "valid": true
           },
           {
             "name": "term-bright",
-            "raw": "#e6eaec",
-            "value": "#e6eaec",
+            "raw": "#dcdfe2",
+            "value": "#dcdfe2",
             "valid": true
           },
           {
             "name": "term-muted",
-            "raw": "#92989c",
-            "value": "#92989c",
+            "raw": "#8a9094",
+            "value": "#8a9094",
             "valid": true
           },
           {
             "name": "term-sage",
-            "raw": "#8aa8a0",
-            "value": "#8aa8a0",
+            "raw": "#82a098",
+            "value": "#82a098",
             "valid": true
           },
           {
             "name": "term-gold",
-            "raw": "#d6bc8a",
-            "value": "#d6bc8a",
+            "raw": "#cdb381",
+            "value": "#cdb381",
             "valid": true
           },
           {
             "name": "term-error",
-            "raw": "#e08a8f",
-            "value": "#e08a8f",
+            "raw": "#d78287",
+            "value": "#d78287",
+            "valid": true
+          },
+          {
+            "name": "term-canvas",
+            "raw": "#0d1118",
+            "value": "#0d1118",
             "valid": true
           }
         ]
@@ -12260,7 +12272,7 @@
       "status": "pass",
       "expected": "every emitted/resolved color is finite, sRGB-displayable, and has alpha in [0,1]",
       "observed": {
-        "tokenCount": 66,
+        "tokenCount": 67,
         "invalid": [],
         "library": "culori@4.0.2",
         "precision": 0.000001
@@ -12662,6 +12674,12 @@
             "name": "term-error",
             "raw": "#e18a8f",
             "value": "#e18a8f",
+            "valid": true
+          },
+          {
+            "name": "term-canvas",
+            "raw": "#1a1915",
+            "value": "#1a1915",
             "valid": true
           }
         ]
@@ -18386,7 +18404,7 @@
       "status": "pass",
       "expected": "every emitted/resolved color is finite, sRGB-displayable, and has alpha in [0,1]",
       "observed": {
-        "tokenCount": 66,
+        "tokenCount": 67,
         "invalid": [],
         "library": "culori@4.0.2",
         "precision": 0.000001
@@ -18738,56 +18756,62 @@
           },
           {
             "name": "term-bg",
-            "raw": "#2b232c",
-            "value": "#2b232c",
+            "raw": "#231c24",
+            "value": "#231c24",
             "valid": true
           },
           {
             "name": "term-raised",
-            "raw": "#372b37",
-            "value": "#372b37",
+            "raw": "#2e242f",
+            "value": "#2e242f",
             "valid": true
           },
           {
             "name": "term-line",
-            "raw": "#4c3e4c",
-            "value": "#4c3e4c",
+            "raw": "#433643",
+            "value": "#433643",
             "valid": true
           },
           {
             "name": "term-ink",
-            "raw": "#d1ccd4",
-            "value": "#d1ccd4",
+            "raw": "#c7c4cb",
+            "value": "#c7c4cb",
             "valid": true
           },
           {
             "name": "term-bright",
-            "raw": "#e8e7ec",
-            "value": "#e8e7ec",
+            "raw": "#dfdee2",
+            "value": "#dfdee2",
             "valid": true
           },
           {
             "name": "term-muted",
-            "raw": "#98959d",
-            "value": "#98959d",
+            "raw": "#918e95",
+            "value": "#918e95",
             "valid": true
           },
           {
             "name": "term-sage",
-            "raw": "#89a79f",
-            "value": "#89a79f",
+            "raw": "#82a098",
+            "value": "#82a098",
             "valid": true
           },
           {
             "name": "term-gold",
-            "raw": "#d4bb89",
-            "value": "#d4bb89",
+            "raw": "#ccb381",
+            "value": "#ccb381",
             "valid": true
           },
           {
             "name": "term-error",
-            "raw": "#df898e",
-            "value": "#df898e",
+            "raw": "#d78287",
+            "value": "#d78287",
+            "valid": true
+          },
+          {
+            "name": "term-canvas",
+            "raw": "#150f16",
+            "value": "#150f16",
             "valid": true
           }
         ]
@@ -24512,7 +24536,7 @@
       "status": "pass",
       "expected": "every emitted/resolved color is finite, sRGB-displayable, and has alpha in [0,1]",
       "observed": {
-        "tokenCount": 66,
+        "tokenCount": 67,
         "invalid": [],
         "library": "culori@4.0.2",
         "precision": 0.000001
@@ -24914,6 +24938,12 @@
             "name": "term-error",
             "raw": "#cf7a7f",
             "value": "#cf7a7f",
+            "valid": true
+          },
+          {
+            "name": "term-canvas",
+            "raw": "#0b0706",
+            "value": "#0b0706",
             "valid": true
           }
         ]
@@ -30638,7 +30668,7 @@
       "status": "pass",
       "expected": "every emitted/resolved color is finite, sRGB-displayable, and has alpha in [0,1]",
       "observed": {
-        "tokenCount": 66,
+        "tokenCount": 67,
         "invalid": [],
         "library": "culori@4.0.2",
         "precision": 0.000001
@@ -30990,56 +31020,62 @@
           },
           {
             "name": "term-bg",
-            "raw": "#232120",
-            "value": "#232120",
+            "raw": "#201e1d",
+            "value": "#201e1d",
             "valid": true
           },
           {
             "name": "term-raised",
-            "raw": "#2d2a28",
-            "value": "#2d2a28",
+            "raw": "#2a2725",
+            "value": "#2a2725",
             "valid": true
           },
           {
             "name": "term-line",
-            "raw": "#413d3c",
-            "value": "#413d3c",
+            "raw": "#3d3a38",
+            "value": "#3d3a38",
             "valid": true
           },
           {
             "name": "term-ink",
-            "raw": "#cac9c8",
-            "value": "#cac9c8",
+            "raw": "#c6c5c4",
+            "value": "#c6c5c4",
             "valid": true
           },
           {
             "name": "term-bright",
-            "raw": "#e3e2e1",
-            "value": "#e3e2e1",
+            "raw": "#dfdede",
+            "value": "#dfdede",
             "valid": true
           },
           {
             "name": "term-muted",
-            "raw": "#939291",
-            "value": "#939291",
+            "raw": "#908f8e",
+            "value": "#908f8e",
             "valid": true
           },
           {
             "name": "term-sage",
-            "raw": "#85a39b",
-            "value": "#85a39b",
+            "raw": "#82a098",
+            "value": "#82a098",
             "valid": true
           },
           {
             "name": "term-gold",
-            "raw": "#d0b684",
-            "value": "#d0b684",
+            "raw": "#ccb381",
+            "value": "#ccb381",
             "valid": true
           },
           {
             "name": "term-error",
-            "raw": "#da858a",
-            "value": "#da858a",
+            "raw": "#d78287",
+            "value": "#d78287",
+            "valid": true
+          },
+          {
+            "name": "term-canvas",
+            "raw": "#12100f",
+            "value": "#12100f",
             "valid": true
           }
         ]
@@ -36764,7 +36800,7 @@
       "status": "pass",
       "expected": "every emitted/resolved color is finite, sRGB-displayable, and has alpha in [0,1]",
       "observed": {
-        "tokenCount": 66,
+        "tokenCount": 67,
         "invalid": [],
         "library": "culori@4.0.2",
         "precision": 0.000001
@@ -37116,56 +37152,62 @@
           },
           {
             "name": "term-bg",
-            "raw": "#242728",
-            "value": "#242728",
+            "raw": "#202020",
+            "value": "#202020",
             "valid": true
           },
           {
             "name": "term-raised",
-            "raw": "#2c3132",
-            "value": "#2c3132",
+            "raw": "#292929",
+            "value": "#292929",
             "valid": true
           },
           {
             "name": "term-line",
-            "raw": "#404546",
-            "value": "#404546",
+            "raw": "#3d3d3d",
+            "value": "#3d3d3d",
             "valid": true
           },
           {
             "name": "term-ink",
-            "raw": "#cdd0d0",
-            "value": "#cdd0d0",
+            "raw": "#c7c7c7",
+            "value": "#c7c7c7",
             "valid": true
           },
           {
             "name": "term-bright",
-            "raw": "#e8e9e9",
-            "value": "#e8e9e9",
+            "raw": "#e1e1e1",
+            "value": "#e1e1e1",
             "valid": true
           },
           {
             "name": "term-muted",
-            "raw": "#959898",
-            "value": "#959898",
+            "raw": "#919191",
+            "value": "#919191",
             "valid": true
           },
           {
             "name": "term-sage",
-            "raw": "#8aa8a0",
-            "value": "#8aa8a0",
+            "raw": "#84a19a",
+            "value": "#84a19a",
             "valid": true
           },
           {
             "name": "term-gold",
-            "raw": "#d6bc8a",
-            "value": "#d6bc8a",
+            "raw": "#ceb583",
+            "value": "#ceb583",
             "valid": true
           },
           {
             "name": "term-error",
-            "raw": "#e08a8f",
-            "value": "#e08a8f",
+            "raw": "#d98389",
+            "value": "#d98389",
+            "valid": true
+          },
+          {
+            "name": "term-canvas",
+            "raw": "#121212",
+            "value": "#121212",
             "valid": true
           }
         ]
@@ -42890,7 +42932,7 @@
       "status": "pass",
       "expected": "every emitted/resolved color is finite, sRGB-displayable, and has alpha in [0,1]",
       "observed": {
-        "tokenCount": 66,
+        "tokenCount": 67,
         "invalid": [],
         "library": "culori@4.0.2",
         "precision": 0.000001
@@ -43242,56 +43284,62 @@
           },
           {
             "name": "term-bg",
-            "raw": "#272726",
-            "value": "#272726",
+            "raw": "#202020",
+            "value": "#202020",
             "valid": true
           },
           {
             "name": "term-raised",
-            "raw": "#30302f",
-            "value": "#30302f",
+            "raw": "#292929",
+            "value": "#292929",
             "valid": true
           },
           {
             "name": "term-line",
-            "raw": "#444443",
-            "value": "#444443",
+            "raw": "#3d3d3d",
+            "value": "#3d3d3d",
             "valid": true
           },
           {
             "name": "term-ink",
-            "raw": "#d0d0cf",
-            "value": "#d0d0cf",
+            "raw": "#c7c7c7",
+            "value": "#c7c7c7",
             "valid": true
           },
           {
             "name": "term-bright",
-            "raw": "#eaeae9",
-            "value": "#eaeae9",
+            "raw": "#e1e1e1",
+            "value": "#e1e1e1",
             "valid": true
           },
           {
             "name": "term-muted",
-            "raw": "#989796",
-            "value": "#989796",
+            "raw": "#919191",
+            "value": "#919191",
             "valid": true
           },
           {
             "name": "term-sage",
-            "raw": "#8aa9a0",
-            "value": "#8aa9a0",
+            "raw": "#84a19a",
+            "value": "#84a19a",
             "valid": true
           },
           {
             "name": "term-gold",
-            "raw": "#d7bd8a",
-            "value": "#d7bd8a",
+            "raw": "#ceb583",
+            "value": "#ceb583",
             "valid": true
           },
           {
             "name": "term-error",
-            "raw": "#e18a8f",
-            "value": "#e18a8f",
+            "raw": "#d98389",
+            "value": "#d98389",
+            "valid": true
+          },
+          {
+            "name": "term-canvas",
+            "raw": "#121212",
+            "value": "#121212",
             "valid": true
           }
         ]
@@ -49016,7 +49064,7 @@
       "status": "pass",
       "expected": "every emitted/resolved color is finite, sRGB-displayable, and has alpha in [0,1]",
       "observed": {
-        "tokenCount": 66,
+        "tokenCount": 67,
         "invalid": [],
         "library": "culori@4.0.2",
         "precision": 0.000001
@@ -49418,6 +49466,12 @@
             "name": "term-error",
             "raw": "#e08a8f",
             "value": "#e08a8f",
+            "valid": true
+          },
+          {
+            "name": "term-canvas",
+            "raw": "#121924",
+            "value": "#121924",
             "valid": true
           }
         ]
@@ -55142,7 +55196,7 @@
       "status": "pass",
       "expected": "every emitted/resolved color is finite, sRGB-displayable, and has alpha in [0,1]",
       "observed": {
-        "tokenCount": 66,
+        "tokenCount": 67,
         "invalid": [],
         "library": "culori@4.0.2",
         "precision": 0.000001
@@ -55494,56 +55548,62 @@
           },
           {
             "name": "term-bg",
-            "raw": "#22272e",
-            "value": "#22272e",
+            "raw": "#1a1f26",
+            "value": "#1a1f26",
             "valid": true
           },
           {
             "name": "term-raised",
-            "raw": "#2a303b",
-            "value": "#2a303b",
+            "raw": "#212833",
+            "value": "#212833",
             "valid": true
           },
           {
             "name": "term-line",
-            "raw": "#3d4450",
-            "value": "#3d4450",
+            "raw": "#343b47",
+            "value": "#343b47",
             "valid": true
           },
           {
             "name": "term-ink",
-            "raw": "#cad0d4",
-            "value": "#cad0d4",
+            "raw": "#c1c6cb",
+            "value": "#c1c6cb",
             "valid": true
           },
           {
             "name": "term-bright",
-            "raw": "#e6eaec",
-            "value": "#e6eaec",
+            "raw": "#dcdfe2",
+            "value": "#dcdfe2",
             "valid": true
           },
           {
             "name": "term-muted",
-            "raw": "#92989c",
-            "value": "#92989c",
+            "raw": "#8a9094",
+            "value": "#8a9094",
             "valid": true
           },
           {
             "name": "term-sage",
-            "raw": "#8aa8a0",
-            "value": "#8aa8a0",
+            "raw": "#82a098",
+            "value": "#82a098",
             "valid": true
           },
           {
             "name": "term-gold",
-            "raw": "#d6bc8a",
-            "value": "#d6bc8a",
+            "raw": "#cdb381",
+            "value": "#cdb381",
             "valid": true
           },
           {
             "name": "term-error",
-            "raw": "#e08a8f",
-            "value": "#e08a8f",
+            "raw": "#d78287",
+            "value": "#d78287",
+            "valid": true
+          },
+          {
+            "name": "term-canvas",
+            "raw": "#0d1118",
+            "value": "#0d1118",
             "valid": true
           }
         ]

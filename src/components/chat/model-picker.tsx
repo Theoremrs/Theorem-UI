@@ -15,6 +15,7 @@ import {
 } from '@/components/coss/combobox'
 import { menuSearch } from '@/components/assistant-ui/elements/surfaces'
 import { useMenuGlass } from '@/components/glass/menu-glass'
+import { useCdfPortalAttributes } from '@/components/ui/cdf-profile-scope'
 import { EffortPicker } from '@/components/chat/effort-picker'
 import { ModelMark } from '@/components/chat/model-mark'
 import { Icon } from '@/components/icons'
@@ -106,6 +107,7 @@ export function ModelPicker() {
   const issue = modelCatalogIssue(list, error)
   const starred = usePickedModels((s) => s.starred)
   const glass = useMenuGlass('composer')
+  const portalAttrs = useCdfPortalAttributes()
   const selectedRef = usePickedModels((s) => s.selected)
   const select = usePickedModels((s) => s.select)
 
@@ -150,6 +152,8 @@ export function ModelPicker() {
         <span className="sr-only">{label}</span>
       </ComboboxTrigger>
       <ComboboxPopup
+        {...portalAttrs.dataAttributes}
+        style={portalAttrs.scopeStyle}
         side="bottom"
         align="end"
         surfaceRef={glass.attach}

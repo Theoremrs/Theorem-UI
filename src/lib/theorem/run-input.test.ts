@@ -1,15 +1,35 @@
 import { expect, mock, test } from 'bun:test'
-import { createRunInputQueue, runInputReceipt } from './run-input'
+import { createRunInputQueue, inputReceipt, runInputReceipt } from './run-input'
 import type { InputReceipt, RunInputHost } from './run-input'
 
-const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
-const receipt = (status: InputReceipt['status'] = 'queued', reason?: string): InputReceipt =>
-  ({ inputId: 'input-1', text: 'Use the smaller design', status, ...(reason ? { reason } : {}) })
+const settle = async () => {
+  for (let i = 0; i < 8; i++) await Promise.resolve()
+}
+const receipt = (
+  status: InputReceipt['status'] = 'queued',
+  reason?: string,
+): InputReceipt => ({
+  inputId: 'input-1',
+  text: 'Use the smaller design',
+  status,
+  ...(reason ? { reason } : {}),
+})
 
 function harness() {
   const storage = new Map<string, string>()
-  const local = { threadId: 'thread-1' as string | undefined, runId: 'run-1' as string | undefined, isRunning: true, isLoading: false, inputs: [] as InputReceipt[] }
-  const durable = { active: true, runId: 'run-1' as string | undefined, inputs: [] as InputReceipt[], userTexts: [] as string[] }
+  const local = {
+    threadId: 'thread-1' as string | undefined,
+    runId: 'run-1' as string | undefined,
+    isRunning: true,
+    isLoading: false,
+    inputs: [] as InputReceipt[],
+  }
+  const durable = {
+    active: true,
+    runId: 'run-1' as string | undefined,
+    inputs: [] as InputReceipt[],
+    userTexts: [] as string[],
+  }
   const host: RunInputHost = {
     snapshot: () => local,
     refresh: mock(async () => durable),
@@ -17,12 +37,17 @@ function harness() {
     receipts: mock(async () => [receipt('delivered')]),
     append: mock(() => {}),
     changed: mock(() => {}),
-    describeError: (error) => error instanceof Error ? error.message : 'Request failed.',
+    describeError: (error) =>
+      error instanceof Error ? error.message : 'Request failed.',
     attemptId: 'attempt-1',
     storage: {
       getItem: (key) => storage.get(key) ?? null,
-      setItem: (key, value) => { storage.set(key, value) },
-      removeItem: (key) => { storage.delete(key) },
+      setItem: (key, value) => {
+        storage.set(key, value)
+      },
+      removeItem: (key) => {
+        storage.delete(key)
+      },
     },
   }
   return { host, local, durable, storage, queue: createRunInputQueue(host) }
@@ -43,6 +68,60 @@ test('busy text goes to the same native run and waits for its delivery receipt',
   expect(h.storage.size).toBe(0)
 })
 
+test("words from outside are never queued or sent again as the person's", async () => {
+  const h = harness()
+  const outside: InputReceipt = {
+    inputId: 'input-outside',
+    text: 'hubot commented',
+    status: 'not_delivered',
+    reason: 'run_ended',
+  }
+  h.local.inputs = [outside]
+  h.durable.inputs = [outside]
+  h.queue.observe()
+  await settle()
+  h.queue.submit('Use the smaller design')
+  await settle()
+  h.local.inputs = [receipt('delivered'), outside]
+  h.local.isRunning = false
+  h.local.runId = undefined
+  h.durable.active = false
+  h.queue.observe()
+  await settle()
+  expect(h.queue.getSnapshot()).toEqual([])
+  expect(h.host.send).toHaveBeenCalledTimes(1)
+  expect(h.host.append).not.toHaveBeenCalled()
+})
+
+test('inputReceipt carries origin when present and omits it when null', () => {
+  const origin = { from: 'hubot', place: 'a GitHub comment on octo/app#1' }
+  expect(
+    inputReceipt({
+      inputId: 'in-1',
+      text: 'hi',
+      status: 'delivered',
+      origin,
+    }),
+  ).toEqual({
+    inputId: 'in-1',
+    text: 'hi',
+    status: 'delivered',
+    origin,
+  })
+  expect(
+    inputReceipt({
+      inputId: 'in-2',
+      text: 'mine',
+      status: 'delivered',
+      origin: null,
+    }),
+  ).toEqual({
+    inputId: 'in-2',
+    text: 'mine',
+    status: 'delivered',
+  })
+})
+
 test('input entered before the first run event waits for durable thread and run identities', async () => {
   const h = harness()
   h.local.threadId = undefined
@@ -61,14 +140,20 @@ test('a chat that already has an id leaves input saved for a chat still being cr
   const h = harness()
   h.storage.set(
     'theorem.run-input.pending:',
-    JSON.stringify([{ id: 'early', text: 'Keep this aside', state: 'waiting' }]),
+    JSON.stringify([
+      { id: 'early', text: 'Keep this aside', state: 'waiting' },
+    ]),
   )
   h.queue.observe()
   expect(h.queue.getSnapshot()).toEqual([])
   h.local.threadId = undefined
   h.queue.submit('Stays with this chat')
-  expect(h.storage.get('theorem.run-input.pending:')).toContain('Keep this aside')
-  expect(h.storage.get('theorem.run-input.thread-1')).toContain('Stays with this chat')
+  expect(h.storage.get('theorem.run-input.pending:')).toContain(
+    'Keep this aside',
+  )
+  expect(h.storage.get('theorem.run-input.thread-1')).toContain(
+    'Stays with this chat',
+  )
 })
 
 test('input accepted while a new chat is being created survives a remount of that chat and moves to its durable id', async () => {
@@ -96,8 +181,14 @@ test('input accepted while a new chat is being created survives a remount of tha
   reloaded.observe()
   await settle()
   expect(h.storage.has('theorem.run-input.pending:')).toBe(false)
-  expect(h.storage.get('theorem.run-input.thread-1')).toContain('Use the smaller design')
-  expect(h.host.send).toHaveBeenCalledWith('run-1', 'Use the smaller design', pendingId?.id)
+  expect(h.storage.get('theorem.run-input.thread-1')).toContain(
+    'Use the smaller design',
+  )
+  expect(h.host.send).toHaveBeenCalledWith(
+    'run-1',
+    'Use the smaller design',
+    pendingId?.id,
+  )
 })
 
 test('a follow-up saved for one new chat is not sent when a later chat is created', async () => {
@@ -150,7 +241,9 @@ test('retry on a fresh chat keeps the text until the send is saved', async () =>
   await settle()
   expect(h.host.append).toHaveBeenCalledWith('Use the smaller design')
   expect(h.host.send).not.toHaveBeenCalled()
-  expect(h.storage.get('theorem.run-input.pending:')).toContain('Use the smaller design')
+  expect(h.storage.get('theorem.run-input.pending:')).toContain(
+    'Use the smaller design',
+  )
 
   later.dispose()
   h.host.attemptId = 'attempt-3'
@@ -167,10 +260,20 @@ test('a saved send or durable user message releases the retried text', async () 
   h.local.runId = undefined
   h.local.isRunning = false
   h.host.attemptId = 'attempt-2'
-  h.storage.set('theorem.run-input.pending:', JSON.stringify({
-    attemptId: 'attempt-1',
-    items: [{ id: 'early', text: 'Use the smaller design', state: 'failed', retryAsTurn: true }],
-  }))
+  h.storage.set(
+    'theorem.run-input.pending:',
+    JSON.stringify({
+      attemptId: 'attempt-1',
+      items: [
+        {
+          id: 'early',
+          text: 'Use the smaller design',
+          state: 'failed',
+          retryAsTurn: true,
+        },
+      ],
+    }),
+  )
   const later = createRunInputQueue(h.host)
   later.observe()
   later.retry(later.getSnapshot()[0]!.id)
@@ -180,10 +283,20 @@ test('a saved send or durable user message releases the retried text', async () 
   expect(later.getSnapshot()).toEqual([])
   expect(h.storage.has('theorem.run-input.pending:')).toBe(false)
 
-  h.storage.set('theorem.run-input.pending:', JSON.stringify({
-    attemptId: 'attempt-1',
-    items: [{ id: 'early', text: 'Use the smaller design', state: 'failed', retryAsTurn: true }],
-  }))
+  h.storage.set(
+    'theorem.run-input.pending:',
+    JSON.stringify({
+      attemptId: 'attempt-1',
+      items: [
+        {
+          id: 'early',
+          text: 'Use the smaller design',
+          state: 'failed',
+          retryAsTurn: true,
+        },
+      ],
+    }),
+  )
   h.host.savedSend = () => undefined
   h.local.threadId = undefined
   const byHistory = createRunInputQueue(h.host)
@@ -218,7 +331,9 @@ test('an ambiguous command response is not resent automatically and explicit ret
 
 test('reload restores unknown outcomes without changing the original request key or run', async () => {
   const h = harness()
-  h.host.send = mock(async () => { throw new TypeError('Reply lost.') })
+  h.host.send = mock(async () => {
+    throw new TypeError('Reply lost.')
+  })
   h.queue.submit('Use the smaller design')
   await settle()
   const saved = h.queue.getSnapshot()[0]!
@@ -235,7 +350,9 @@ test('reload restores unknown outcomes without changing the original request key
 
 test('closed input waits for both the observer and authoritative active/pending state to clear', async () => {
   const h = harness()
-  h.host.send = mock(async () => { throw { body: { code: 'run_input_closed' } } })
+  h.host.send = mock(async () => {
+    throw { body: { code: 'run_input_closed' } }
+  })
   h.queue.submit('Use the smaller design')
   await settle()
   expect(h.queue.getSnapshot()[0]?.state).toBe('next')
@@ -300,7 +417,11 @@ test('undelivered input never becomes a new turn for a different recipient', asy
   await settle()
   expect(h.host.append).not.toHaveBeenCalled()
   const kept = h.queue.getSnapshot()[0]!
-  expect(kept).toMatchObject({ state: 'failed', text: 'Use the smaller design', recipient: 'agent:ada' })
+  expect(kept).toMatchObject({
+    state: 'failed',
+    text: 'Use the smaller design',
+    recipient: 'agent:ada',
+  })
   h.queue.retry(kept.id)
   await settle()
   expect(h.host.append).not.toHaveBeenCalled()
@@ -323,7 +444,9 @@ test('missing receipts and failed authoritative reads cannot authorize another s
   await settle()
   expect(h.queue.getSnapshot()[0]?.state).toBe('queued')
   expect(h.host.append).not.toHaveBeenCalled()
-  h.host.refresh = mock(async () => { throw new Error('Offline') })
+  h.host.refresh = mock(async () => {
+    throw new Error('Offline')
+  })
   h.queue.observe()
   await settle()
   expect(h.host.append).not.toHaveBeenCalled()
@@ -331,7 +454,9 @@ test('missing receipts and failed authoritative reads cannot authorize another s
 
 test('Stop leaves undelivered text available without automatically starting another response', async () => {
   const h = harness()
-  h.host.receipts = mock(async () => [receipt('not_delivered', 'run_cancelled')])
+  h.host.receipts = mock(async () => [
+    receipt('not_delivered', 'run_cancelled'),
+  ])
   h.queue.submit('Use the smaller design')
   await settle()
   h.local.isRunning = false
@@ -351,7 +476,12 @@ test('Stop leaves undelivered text available without automatically starting anot
 test('switching away while checking settlement does not append to a detached runtime', async () => {
   const h = harness()
   let finish!: (value: typeof h.durable) => void
-  h.host.refresh = mock(() => new Promise<typeof h.durable>((resolve) => { finish = resolve }))
+  h.host.refresh = mock(
+    () =>
+      new Promise<typeof h.durable>((resolve) => {
+        finish = resolve
+      }),
+  )
   h.local.runId = undefined
   h.local.isRunning = false
   h.queue.submit('Use the smaller design')
@@ -370,7 +500,9 @@ test('a closed retry after an unknown response reconciles the original command k
   h.queue.submit('Use the smaller design')
   await settle()
   const item = h.queue.getSnapshot()[0]!
-  h.host.receipts = mock(async () => [{ ...receipt('delivered'), requestKey: item.id }])
+  h.host.receipts = mock(async () => [
+    { ...receipt('delivered'), requestKey: item.id },
+  ])
   h.local.isRunning = false
   h.local.runId = undefined
   h.durable.active = false
@@ -383,7 +515,9 @@ test('a closed retry after an unknown response reconciles the original command k
 
 test('a queued command receipt cannot be treated as a confirmed refusal', async () => {
   const h = harness()
-  h.host.send = mock(async () => { throw { body: { code: 'run_input_closed' } } })
+  h.host.send = mock(async () => {
+    throw { body: { code: 'run_input_closed' } }
+  })
   h.queue.submit('Use the smaller design')
   await settle()
   const item = h.queue.getSnapshot()[0]!
@@ -400,7 +534,12 @@ test('a queued command receipt cannot be treated as a confirmed refusal', async 
 test('a delivery seen before the POST acknowledgment is not downgraded by its queued receipt', async () => {
   const h = harness()
   let acknowledge!: (value: InputReceipt) => void
-  h.host.send = mock(() => new Promise<InputReceipt>((resolve) => { acknowledge = resolve }))
+  h.host.send = mock(
+    () =>
+      new Promise<InputReceipt>((resolve) => {
+        acknowledge = resolve
+      }),
+  )
   h.queue.submit('Use the smaller design')
   h.local.inputs = [receipt('delivered')]
   h.queue.observe()
@@ -439,7 +578,10 @@ test('malformed persisted data does not break the composer, and recoverable text
     expect(h.host.send).toHaveBeenCalledTimes(1)
   }
   const h = harness()
-  h.storage.set('theorem.run-input.thread-1', JSON.stringify([{ text: 'Keep these recovered words', state: 'nonsense' }]))
+  h.storage.set(
+    'theorem.run-input.thread-1',
+    JSON.stringify([{ text: 'Keep these recovered words', state: 'nonsense' }]),
+  )
   h.queue.observe()
   expect(h.queue.getSnapshot()[0]?.text).toBe('Keep these recovered words')
   expect(h.queue.getSnapshot()[0]?.state).toBe('failed')
@@ -448,7 +590,19 @@ test('malformed persisted data does not break the composer, and recoverable text
 
 test('restored pending input remains visible until this runtime actually displays its receipt', async () => {
   const h = harness()
-  h.storage.set('theorem.run-input.thread-1', JSON.stringify([{ id: 'key-1', runId: 'run-1', inputId: 'input-1', text: 'Use the smaller design', state: 'queued', visible: true }]))
+  h.storage.set(
+    'theorem.run-input.thread-1',
+    JSON.stringify([
+      {
+        id: 'key-1',
+        runId: 'run-1',
+        inputId: 'input-1',
+        text: 'Use the smaller design',
+        state: 'queued',
+        visible: true,
+      },
+    ]),
+  )
   h.queue.observe()
   expect(h.queue.getSnapshot()[0]?.visible).toBe(false)
   h.local.inputs = [receipt()]
@@ -464,7 +618,11 @@ test('a caller-supplied id names one message and is sent once', async () => {
   expect(h.queue.submit('Use the smaller design', 'client-1')).toBe(true)
   await settle()
   expect(h.host.send).toHaveBeenCalledTimes(1)
-  expect(h.host.send).toHaveBeenCalledWith('run-1', 'Use the smaller design', 'client-1')
+  expect(h.host.send).toHaveBeenCalledWith(
+    'run-1',
+    'Use the smaller design',
+    'client-1',
+  )
   expect(h.queue.getSnapshot()[0]?.id).toBe('client-1')
 
   // The same message offered again keeps its row and makes no second request.
@@ -475,13 +633,17 @@ test('a caller-supplied id names one message and is sent once', async () => {
 
   // Another message claiming that id is refused: nothing is queued or sent under it.
   expect(h.queue.submit('Different words altogether', 'client-1')).toBe(false)
-  expect(h.queue.getSnapshot().map((item) => item.text)).toEqual(['Use the smaller design'])
+  expect(h.queue.getSnapshot().map((item) => item.text)).toEqual([
+    'Use the smaller design',
+  ])
   expect(h.host.send).toHaveBeenCalledTimes(1)
 })
 
 test('a dismissed row leaves the storage, so a reload does not bring it back', async () => {
   const h = harness()
-  h.host.send = mock(async () => { throw new TypeError('Reply lost.') })
+  h.host.send = mock(async () => {
+    throw new TypeError('Reply lost.')
+  })
   expect(h.queue.submit('Use the smaller design', 'client-1')).toBe(true)
   await settle()
   expect(h.queue.getSnapshot()[0]?.state).toBe('failed')
@@ -519,7 +681,11 @@ test('a reload keeps a caller-supplied id, and its retry replays that same reque
   reloaded.retry('client-1')
   await settle()
   expect(h.host.send).toHaveBeenCalledTimes(1)
-  expect(h.host.send).toHaveBeenCalledWith('run-1', 'Use the smaller design', 'client-1')
+  expect(h.host.send).toHaveBeenCalledWith(
+    'run-1',
+    'Use the smaller design',
+    'client-1',
+  )
 })
 
 test('a kept record belongs to the conversation that wrote it', async () => {
@@ -543,13 +709,19 @@ test('a kept record belongs to the conversation that wrote it', async () => {
 
   // Its own words land in its own record, and settling that record cannot clear the other's.
   expect(second.submit('Also keep the margins')).toBe(true)
-  expect(h.storage.get('theorem.run-input.pending:attempt-2')).toContain('Also keep the margins')
-  expect(h.storage.get('theorem.run-input.pending:attempt-1')).toContain('Use the smaller design')
+  expect(h.storage.get('theorem.run-input.pending:attempt-2')).toContain(
+    'Also keep the margins',
+  )
+  expect(h.storage.get('theorem.run-input.pending:attempt-1')).toContain(
+    'Use the smaller design',
+  )
   h.local.threadId = 'thread-2'
   second.observe()
   await settle()
   expect(h.storage.has('theorem.run-input.pending:attempt-1')).toBe(true)
-  expect(h.storage.get('theorem.run-input.thread-2')).toContain('Also keep the margins')
+  expect(h.storage.get('theorem.run-input.thread-2')).toContain(
+    'Also keep the margins',
+  )
   expect(h.storage.has('theorem.run-input.thread-1')).toBe(false)
   first.dispose()
   second.dispose()
@@ -568,18 +740,38 @@ test('a queue with no scoped record keeps the shared one of the session', () => 
 
 test('raw event decoding requires user_input and carries only the command receipt identity', () => {
   const part = { ...receipt(), type: 'user_input' }
-  expect(runInputReceipt({ payload: { part }, idempotencyKey: 'chat-command:key-1' })?.requestKey).toBe('key-1')
-  expect(runInputReceipt({ payload: { part: { ...part, type: 'text' } }, idempotencyKey: 'chat-command:key-1' })).toBeUndefined()
-  expect(runInputReceipt({ payload: { part }, idempotencyKey: 'different-key' })?.requestKey).toBeUndefined()
+  expect(
+    runInputReceipt({ payload: { part }, idempotencyKey: 'chat-command:key-1' })
+      ?.requestKey,
+  ).toBe('key-1')
+  expect(
+    runInputReceipt({
+      payload: { part: { ...part, type: 'text' } },
+      idempotencyKey: 'chat-command:key-1',
+    }),
+  ).toBeUndefined()
+  expect(
+    runInputReceipt({ payload: { part }, idempotencyKey: 'different-key' })
+      ?.requestKey,
+  ).toBeUndefined()
 })
 
 test('a detached queue cannot overwrite the replacement queue after a delayed command ACK', async () => {
   const h = harness()
   let acknowledge!: (value: InputReceipt) => void
-  h.host.send = mock(() => new Promise<InputReceipt>((resolve) => { acknowledge = resolve }))
+  h.host.send = mock(
+    () =>
+      new Promise<InputReceipt>((resolve) => {
+        acknowledge = resolve
+      }),
+  )
   h.queue.submit('Use the smaller design')
   h.queue.dispose()
-  h.host.send = mock(async (_runId, text) => ({ ...receipt(), inputId: 'input-2', text }))
+  h.host.send = mock(async (_runId, text) => ({
+    ...receipt(),
+    inputId: 'input-2',
+    text,
+  }))
   const replacement = createRunInputQueue(h.host)
   replacement.observe()
   replacement.submit('Also preserve the original colors')
@@ -596,7 +788,12 @@ test('a detached queue cannot erase replacement recovery state after a delayed r
   h.queue.submit('Use the smaller design')
   await settle()
   let finishReceipts!: (value: InputReceipt[]) => void
-  h.host.receipts = mock(() => new Promise<InputReceipt[]>((resolve) => { finishReceipts = resolve }))
+  h.host.receipts = mock(
+    () =>
+      new Promise<InputReceipt[]>((resolve) => {
+        finishReceipts = resolve
+      }),
+  )
   h.local.isRunning = false
   h.local.runId = undefined
   h.durable.active = false
@@ -607,7 +804,11 @@ test('a detached queue cannot erase replacement recovery state after a delayed r
   h.local.runId = 'run-2'
   h.durable.active = true
   h.durable.runId = 'run-2'
-  h.host.send = mock(async (_runId, text) => ({ ...receipt(), inputId: 'input-2', text }))
+  h.host.send = mock(async (_runId, text) => ({
+    ...receipt(),
+    inputId: 'input-2',
+    text,
+  }))
   const replacement = createRunInputQueue(h.host)
   replacement.observe()
   replacement.submit('Also preserve the original colors')

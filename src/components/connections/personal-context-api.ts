@@ -4,7 +4,12 @@
 // this module, for a regenerated SDK client to replace.
 import { TheoremError } from '@theoremharness/sdk'
 import { fromBase64 } from '@/lib/blocks/state'
-import { bootstrap, describeError, theorem } from '@/lib/theorem/client'
+import {
+  bootstrap,
+  describeError,
+  sessionPageChanged,
+  theorem,
+} from '@/lib/theorem/client'
 import type { Theorem } from '@/lib/theorem/client'
 import { theoremJson } from '@/lib/theorem/passthrough'
 
@@ -92,15 +97,21 @@ const unchecked = (error: unknown) =>
  * this person's is thrown away before it can be cached or shown. A switch and a
  * switch back within one read would not be seen.
  */
-async function readFor<T>(owner: string, read: () => Promise<T>): Promise<T> {
+export async function readFor<T>(
+  owner: string,
+  read: () => Promise<T>,
+): Promise<T> {
+  if (sessionPageChanged()) throw new AccountChanged()
   const confirm = async () => {
+    if (sessionPageChanged()) throw new AccountChanged()
     // Asked past the shared cache, which other work in the app relies on.
     const session = await theorem().session.bootstrap(
       {},
       { timeoutInSeconds: 30, maxRetries: 0 },
     )
+    if (sessionPageChanged()) throw new AccountChanged()
     if (ownerOf(session) === owner) return
-    // Tells the screen, which moves to whoever is signed in now.
+    // Ask the shared client to verify the switch and retire this page.
     void bootstrap(true).catch(() => undefined)
     throw new AccountChanged(
       'Your sign-in changed, so that answer was discarded.',

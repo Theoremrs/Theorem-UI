@@ -116,7 +116,26 @@ try {
               .selectPreset('calm'),
           )
           await settle()
-          assert.equal((await paint()).gradient, 'none')
+          if (dark) {
+            // Recovery (2026-12-16): dark Calm keeps the sheet's field when
+            // canvas material is inherited; an explicit flat canvas clears it.
+            assert((await paint()).gradient.startsWith('linear-gradient('))
+            await page.evaluate(async () =>
+              (await import('/src/lib/appearance.ts')).useAppearance
+                .getState()
+                .setOverrides({ materials: { canvas: 'flat' } }),
+            )
+            await settle()
+            assert.equal((await paint()).gradient, 'none')
+            await page.evaluate(async () =>
+              (await import('/src/lib/appearance.ts')).useAppearance
+                .getState()
+                .resetOverrideKey('materials.canvas'),
+            )
+            await settle()
+          } else {
+            assert.equal((await paint()).gradient, 'none')
+          }
           await page.evaluate(async () =>
             (await import('/src/lib/appearance.ts')).useAppearance
               .getState()

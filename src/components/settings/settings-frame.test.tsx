@@ -30,10 +30,7 @@ async function frame(path = '/settings/responses') {
     path,
     component: () => (
       <SettingsSection title="Output">
-        <SettingsRow
-          title="Response detail"
-          description="How much a reply says."
-        />
+        <SettingsRow title="Response detail" />
       </SettingsSection>
     ),
   })

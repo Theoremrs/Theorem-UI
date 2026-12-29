@@ -35,6 +35,9 @@ import {
 } from './collapsible-root'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { useAllowSettle } from '@/components/ui/use-allow-settle'
+import { VisibleText } from '@/components/ui/visible-text'
+import { visibleText } from '@/lib/theorem/visible-text'
 
 const ANIMATION_DURATION = 320
 
@@ -187,7 +190,14 @@ function ToolFallbackTrigger({
           isRunning && 'shimmer motion-reduce:animate-none',
         )}
       >
-        {label}: <b>{humanize(toolName)}</b>
+        {label}:{' '}
+        <b>
+          <VisibleText
+            text={
+              visibleText(toolName) === toolName ? humanize(toolName) : toolName
+            }
+          />
+        </b>
       </span>
       <ToolFallbackDuration />
       <Icon.Next
@@ -252,8 +262,13 @@ function ToolFallbackArgs({
       className={cn('aui-tool-fallback-args', className)}
       {...props}
     >
-      <pre className="aui-tool-fallback-args-value bg-muted/50 text-foreground/90 rounded-md p-2.5 text-xs break-words whitespace-pre-wrap">
-        {argsText}
+      <pre
+        tabIndex={0}
+        role="region"
+        aria-label="Tool arguments"
+        className="aui-tool-fallback-args-value bg-muted/50 text-foreground/90 max-h-[min(48dvh,24rem)] overflow-y-auto rounded-md p-2.5 text-xs break-words whitespace-pre-wrap focus-visible:outline-2 focus-visible:outline-focus"
+      >
+        <VisibleText text={argsText} />
       </pre>
     </div>
   )
@@ -482,8 +497,8 @@ function ToolFallbackApprovalReceipt({
       {...props}
     >
       {approval.prompt ? (
-        <p className="aui-tool-fallback-approval-prompt text-muted-foreground whitespace-pre-line">
-          {approval.prompt}
+        <p className="aui-tool-fallback-approval-prompt text-muted-foreground break-words whitespace-pre-wrap">
+          <VisibleText text={approval.prompt} />
         </p>
       ) : null}
       <p className="aui-tool-fallback-approval-receipt-label flex items-center gap-1.5">
@@ -493,7 +508,9 @@ function ToolFallbackApprovalReceipt({
         />
         <span className="font-medium">{receipt.label}</span>
         {receipt.option !== undefined ? (
-          <span className="text-muted-foreground">· {receipt.option}</span>
+          <span className="text-muted-foreground">
+            · <VisibleText text={receipt.option} />
+          </span>
         ) : null}
       </p>
       {approval.answers &&
@@ -508,21 +525,21 @@ function ToolFallbackApprovalReceipt({
           return (
             <p
               key={question.id}
-              className="aui-tool-fallback-approval-receipt-answer whitespace-pre-line"
+              className="aui-tool-fallback-approval-receipt-answer break-words whitespace-pre-wrap"
             >
               <span className="text-muted-foreground">
-                {question.header ?? question.prompt}
+                <VisibleText text={question.header ?? question.prompt} />
               </span>{' '}
-              · {labels.join(', ')}
+              · <VisibleText text={labels.join(', ')} />
             </p>
           )
         })}
       {notes.map((text) => (
         <p
           key={text}
-          className="aui-tool-fallback-approval-receipt-note text-muted-foreground whitespace-pre-line"
+          className="aui-tool-fallback-approval-receipt-note text-muted-foreground break-words whitespace-pre-wrap"
         >
-          {text}
+          <VisibleText text={text} />
         </p>
       ))}
     </div>
@@ -533,12 +550,14 @@ function ToolFallbackApprovalQuestions({
   questions,
   dismissible,
   locked,
+  allowButtonProps,
   onSend,
   onDismiss,
 }: {
   questions: readonly ToolApprovalQuestion[]
   dismissible: boolean
   locked: boolean
+  allowButtonProps: ReturnType<typeof useAllowSettle>['allowButtonProps']
   onSend: (answers: Record<string, ToolApprovalAnswer>) => void
   onDismiss: () => void
 }) {
@@ -600,13 +619,13 @@ function ToolFallbackApprovalQuestions({
             data-slot="tool-fallback-approval-question"
             className="aui-tool-fallback-approval-question flex flex-col gap-2"
           >
-            <p className="aui-tool-fallback-approval-question-prompt text-foreground whitespace-pre-line">
+            <p className="aui-tool-fallback-approval-question-prompt text-foreground break-words whitespace-pre-wrap">
               {question.header ? (
                 <span className="text-muted-foreground me-1.5 text-xs font-medium uppercase">
-                  {question.header}
+                  <VisibleText text={question.header} />
                 </span>
               ) : null}
-              {question.prompt}
+              <VisibleText text={question.prompt} />
             </p>
             {question.options && question.options.length > 0 ? (
               <div
@@ -632,10 +651,12 @@ function ToolFallbackApprovalQuestions({
                       onClick={() => toggle(question, option.id)}
                       disabled={locked}
                     >
-                      <span>{option.label}</span>
+                      <span>
+                        <VisibleText text={option.label} />
+                      </span>
                       {option.description ? (
-                        <span className="text-xs font-normal opacity-80">
-                          {option.description}
+                        <span className="text-xs font-normal break-words whitespace-pre-wrap opacity-80">
+                          <VisibleText text={option.description} />
                         </span>
                       ) : null}
                     </Button>
@@ -664,7 +685,7 @@ function ToolFallbackApprovalQuestions({
         )
       })}
       <div className="flex items-center gap-2">
-        <Button size="sm" onClick={send} disabled={locked || !complete}>
+        <Button size="sm" {...allowButtonProps(send, locked || !complete)}>
           Send
         </Button>
         {dismissible ? (
@@ -699,6 +720,8 @@ type ToolFallbackApprovalProps = React.ComponentPropsWithoutRef<'div'> &
       'addResult' | 'resume' | 'respondToApproval' | 'status'
     >
   > & {
+    toolName?: string | undefined
+    argsText?: string | undefined
     interrupt?: ToolCallMessagePart['interrupt']
     approval?: ToolCallMessagePart['approval']
   }
@@ -722,6 +745,8 @@ function ToolFallbackApprovalImpl({
   className,
   forwardedRef,
   carryFocusRef,
+  toolName,
+  argsText,
   addResult,
   resume,
   interrupt,
@@ -794,6 +819,25 @@ function ToolFallbackApprovalImpl({
     status !== undefined &&
     status.type !== 'requires-action' &&
     !(submitted && status.type === 'running')
+  const showingControls =
+    !(approval != null && isSettled(approval)) &&
+    !hidePendingApproval &&
+    offersInterruptAction(status, approval, interrupt) &&
+    canAnswer
+  const settleFingerprint = JSON.stringify([
+    toolName ?? '',
+    argsText ?? '',
+    approval?.id ?? '',
+    approval?.prompt ?? '',
+    approval?.options ?? null,
+    approval?.questions ?? null,
+    confirmingId ?? '',
+    interrupt ?? null,
+  ])
+  const { allowButtonProps } = useAllowSettle(
+    showingControls,
+    settleFingerprint,
+  )
   useLayoutEffect(() => {
     if (hidePendingApproval) focusReceiptRef.current = null
   }, [hidePendingApproval])
@@ -822,8 +866,8 @@ function ToolFallbackApprovalImpl({
     return null
 
   const promptText = approval?.prompt ? (
-    <p className="aui-tool-fallback-approval-prompt text-foreground whitespace-pre-line">
-      {approval.prompt}
+    <p className="aui-tool-fallback-approval-prompt text-foreground break-words whitespace-pre-wrap">
+      <VisibleText text={approval.prompt} />
     </p>
   ) : null
 
@@ -969,7 +1013,7 @@ function ToolFallbackApprovalImpl({
       />
       {question && (
         <div className="flex items-center gap-2">
-          <Button size="sm" onClick={submitAnswer} disabled={locked}>
+          <Button size="sm" {...allowButtonProps(submitAnswer, locked)}>
             Send
           </Button>
           {dismissButton}
@@ -995,6 +1039,7 @@ function ToolFallbackApprovalImpl({
           questions={approval.questions ?? []}
           dismissible={approval.dismissible === true}
           locked={locked}
+          allowButtonProps={allowButtonProps}
           onSend={(answers) => submit(() => respondToApproval({ answers }))}
           onDismiss={dismiss}
         />
@@ -1019,20 +1064,22 @@ function ToolFallbackApprovalImpl({
         {...props}
         ref={setPendingGroup}
       >
-        <p className="aui-tool-fallback-approval-confirm-title font-semibold">
-          {confirmMeta?.title ?? `${approvalOptionLabel(confirming)}?`}
+        <p className="aui-tool-fallback-approval-confirm-title font-semibold break-words whitespace-pre-wrap">
+          <VisibleText
+            text={confirmMeta?.title ?? `${approvalOptionLabel(confirming)}?`}
+          />
         </p>
         {confirmDescription && (
-          <p className="aui-tool-fallback-approval-confirm-description text-muted-foreground whitespace-pre-line">
-            {confirmDescription}
+          <p className="aui-tool-fallback-approval-confirm-description text-muted-foreground break-words whitespace-pre-wrap">
+            <VisibleText text={confirmDescription} />
           </p>
         )}
         {confirming.grants && confirming.grants.length > 0 && (
           <ul className="aui-tool-fallback-approval-confirm-grants flex flex-col gap-1">
             {confirming.grants.map((grant) => (
               <li key={grant}>
-                <code className="aui-tool-fallback-approval-confirm-grant bg-muted rounded px-1.5 py-0.5 text-xs">
-                  {grant}
+                <code className="aui-tool-fallback-approval-confirm-grant bg-muted rounded px-1.5 py-0.5 text-xs break-words whitespace-pre-wrap">
+                  <VisibleText text={grant} />
                 </code>
               </li>
             ))}
@@ -1041,8 +1088,7 @@ function ToolFallbackApprovalImpl({
         <div className="flex items-center gap-2">
           <Button
             size="sm"
-            onClick={() => respondWithOption(confirming)}
-            disabled={locked}
+            {...allowButtonProps(() => respondWithOption(confirming), locked)}
           >
             Confirm
           </Button>
@@ -1082,17 +1128,25 @@ function ToolFallbackApprovalImpl({
         {promptText}
         <div className="flex flex-wrap items-center gap-2">
           {[...allowOptions, ...customOptions, ...rejectOptions].map(
-            (option) => (
-              <Button
-                key={option.id}
-                size="sm"
-                variant={option === allowOptions[0] ? 'default' : 'outline'}
-                onClick={() => handleOption(option)}
-                disabled={locked}
-              >
-                {approvalOptionLabel(option)}
-              </Button>
-            ),
+            (option) => {
+              const isReject =
+                isKnownKind(option.kind) && !isAllowKind(option.kind)
+              return (
+                <Button
+                  key={option.id}
+                  size="sm"
+                  variant={option === allowOptions[0] ? 'default' : 'outline'}
+                  {...(isReject
+                    ? {
+                        onClick: () => handleOption(option),
+                        disabled: locked,
+                      }
+                    : allowButtonProps(() => handleOption(option), locked))}
+                >
+                  <VisibleText text={approvalOptionLabel(option)} />
+                </Button>
+              )
+            },
           )}
           {rejectOptions.length === 0 && !question && (
             <Button
@@ -1149,7 +1203,7 @@ function ToolFallbackApprovalImpl({
     >
       {promptText}
       <div className="flex items-center gap-2">
-        <Button size="sm" onClick={() => respond(true)} disabled={locked}>
+        <Button size="sm" {...allowButtonProps(() => respond(true), locked)}>
           Allow
         </Button>
         <Button
@@ -1253,6 +1307,8 @@ const ToolFallbackImpl = ({
         />
         {shouldRenderApproval && (
           <ToolFallbackApproval
+            toolName={toolName}
+            argsText={argsText}
             addResult={addResult}
             resume={resume}
             interrupt={interrupt}

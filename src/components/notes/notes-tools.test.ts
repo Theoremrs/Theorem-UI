@@ -59,7 +59,7 @@ test('a later install of the same id replaces a tool, and an old uninstall leave
   expect(useNotesTools.getState().tools.get('graph')).toBe(second)
 })
 
-test('the defaults are Insert, Format, Style, Info, Graph, Backlinks, Outgoing, Mentions, Calendar, Tags and Explore on a page and on an object page; a saved artifact has no page to write in', () => {
+test('the defaults are Insert, Format, Style, Info, Graph, Backlinks, Outgoing, Mentions, Calendar, Tags, Annotations and Explore on a page and on an object page; a saved artifact has no page to write in', () => {
   const tools = new Map(DEFAULT_NOTES_TOOLS.map((t) => [t.id, t]))
   expect(toolsFor(tools, page).map((t) => t.label)).toEqual([
     'Insert',
@@ -72,6 +72,7 @@ test('the defaults are Insert, Format, Style, Info, Graph, Backlinks, Outgoing, 
     'Mentions',
     'Calendar',
     'Tags',
+    'Annotations',
     'Explore',
   ])
   const record: ToolSubject = {
@@ -98,6 +99,7 @@ test('the defaults are Insert, Format, Style, Info, Graph, Backlinks, Outgoing, 
     'Mentions',
     'Calendar',
     'Tags',
+    'Annotations',
     'Explore',
   ])
 })
@@ -179,9 +181,9 @@ function fakeDock(documents: string[]) {
   return { api: api as unknown as DockviewApi, docs, groups, added }
 }
 
-test('the tools open as one group at the right, inactive, at the width Paper draws, and the documents are untouched', () => {
+test('the tools open as one group at the right, inactive, at the allocated width, and the documents are untouched', () => {
   const dock = fakeDock(['note:doc-1', 'note:doc-2'])
-  reconcileTools(dock.api, [tool('insert', 10), tool('info', 40)])
+  reconcileTools(dock.api, [tool('insert', 10), tool('info', 40)], undefined, 304)
   expect(dock.docs.panels.map((p) => p.id)).toEqual([
     'note:doc-1',
     'note:doc-2',
@@ -193,7 +195,7 @@ test('the tools open as one group at the right, inactive, at the width Paper dra
   ])
   expect(dock.added[0]).toMatchObject({
     position: { direction: 'right' },
-    initialWidth: 498,
+    initialWidth: 304,
     inactive: true,
   })
   expect(dock.added[1]).toMatchObject({

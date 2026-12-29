@@ -24,6 +24,7 @@ import type { PageEditor } from '../page/page-editors'
 import { headingsOf, moveSection } from '../page/page-headings'
 import type { Heading } from '../page/page-headings'
 import { APP_KIND } from '@/lib/theorem/notes'
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
 function Row({
@@ -49,23 +50,24 @@ function Row({
       style={{
         transform: CSS.Transform.toString(transform),
         transition: transition,
-        paddingInlineStart: `${(heading.level - 1) * 12}px`,
+        paddingInlineStart: `calc(${heading.level - 1} * var(--cdf-group))`,
       }}
       className={cn(isDragging && 'relative z-10 opacity-70')}
     >
-      <button
+      <Button
+        variant="ghost"
         type="button"
         onClick={onJump}
         aria-current={current ? 'location' : undefined}
         {...attributes}
         {...listeners}
         className={cn(
-          'w-full truncate rounded-md px-2 py-1 text-start text-sm outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-focus',
+          'h-auto min-h-(--appearance-navigation-min) w-full justify-start rounded-md px-2 py-1 text-start text-sm wrap-anywhere whitespace-normal hover:bg-hover',
           current && 'bg-muted font-medium',
         )}
       >
         {heading.text || 'Untitled'}
-      </button>
+      </Button>
     </li>
   )
 }
@@ -87,6 +89,13 @@ export function OutlineTool({ subject }: { subject: ToolSubject }) {
   )
   if (!editor) return null
   const headings = headingsOf(editor.page())
+  if (!headings.length) {
+    return (
+      <p className="p-4 text-sm text-ink-muted">
+        Add headings to this note to see them here.
+      </p>
+    )
+  }
   const current = headingAt(editor)?.id
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {

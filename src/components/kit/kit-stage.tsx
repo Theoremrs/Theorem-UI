@@ -54,6 +54,15 @@ export function KitStage() {
     )
     setKitDriver(driver)
     changeStage({ mounted: true })
+    // Inset slightly from the composer's outer squircle corner arc so Kit stays
+    // clear of corner controls and floating overlays when mounted in the shell.
+    if (
+      useKitStage.getState().perch === 'composer' &&
+      useKitStage.getState().at > 0.82 &&
+      document.querySelector('[data-kit-perch="rail"]')
+    ) {
+      changeStage({ at: 0.76 })
+    }
     return () => {
       setKitDriver(undefined)
       driver.destroy()
@@ -142,11 +151,14 @@ export function KitStage() {
         document.querySelector('[data-kit-perch="composer"]')
       )
         await driver
-          .moveTo('composer', 0.15 + Math.random() * 0.7, 'jump')
+          .moveTo('composer', 0.68 + Math.random() * 0.14, 'jump')
           .catch(() => false)
       else if (quiet && STROLLS.includes(state.perch) && Math.random() < 0.6) {
-        let at = 0.1 + Math.random() * 0.8
-        if (Math.abs(at - state.at) < 0.15)
+        let at =
+          state.perch === 'composer'
+            ? 0.66 + Math.random() * 0.16
+            : 0.12 + Math.random() * 0.76
+        if (state.perch !== 'composer' && Math.abs(at - state.at) < 0.15)
           at = state.at > 0.5 ? at - 0.3 : at + 0.3
         await driver.moveTo(state.perch, at, 'walk').catch(() => false)
       }
