@@ -12,11 +12,50 @@ import {
 /** The editable surface inside the editor track, either composer engine. */
 const EDITABLE = '.ProseMirror, .theorem-composer-engine'
 
-function focusEditor(track: HTMLElement | null) {
+function focusEditor(track: HTMLElement | null, then?: () => void) {
   requestAnimationFrame(() => {
     track
       ?.querySelector<HTMLElement>('[contenteditable="true"], textarea, input')
       ?.focus({ preventScroll: true })
+    then?.()
+  })
+}
+
+/**
+ * How far to scroll so the caret sits between the pinned header and toolbar:
+ * 0 while it already does, so a short draft stays at the top of the page.
+ */
+export function caretScrollDelta(
+  caret: { top: number; bottom: number },
+  visible: { top: number; bottom: number },
+): number {
+  if (caret.bottom > visible.bottom) return caret.bottom - visible.bottom
+  if (caret.top < visible.top) return caret.top - visible.top
+  return 0
+}
+
+/** Brings a caret below or above the writing view's visible page into it. */
+function revealCaret(shell: HTMLElement | null, track: HTMLElement | null) {
+  const viewport = shell?.closest<HTMLElement>('.appearance-thread-viewport')
+  const selection = window.getSelection()
+  if (!shell || !viewport || !track || !selection?.focusNode) return
+  if (!track.contains(selection.focusNode)) return
+  const node = selection.focusNode
+  const range = document.createRange()
+  range.setStart(node, selection.focusOffset)
+  let caret = range.getBoundingClientRect()
+  // An empty line has no caret box of its own; its block does.
+  if (caret.height === 0) {
+    const block = node instanceof Element ? node : node.parentElement
+    if (!block) return
+    caret = block.getBoundingClientRect()
+  }
+  const page = viewport.getBoundingClientRect()
+  const height = (selector: string) =>
+    shell.querySelector<HTMLElement>(selector)?.offsetHeight ?? 0
+  viewport.scrollTop += caretScrollDelta(caret, {
+    top: page.top + height('[data-composer-writing-header]') + 8,
+    bottom: page.bottom - height('.appearance-composer-toolbar') - 24,
   })
 }
 
@@ -140,8 +179,8 @@ export function useWritingView({
 
   useAuiEvent('composer.send', () => dispatch({ type: 'sent' }))
 
-  // Entering the writing view lays the draft at the top of the page, the
-  // caret where it was; leaving it docks the composer at the foot again.
+  // Entering the writing view lays the draft at the top of the page, or as far
+  // down as the caret needs, the caret where it was; leaving it docks the composer at the foot again.
   const previousView = useRef(state.view)
   useLayoutEffect(() => {
     const was = previousView.current
@@ -150,10 +189,12 @@ export function useWritingView({
     const shell = shellRef.current
     if (state.view === 'full') {
       shell?.scrollIntoView({ block: 'start', behavior: 'instant' })
-      focusEditor(trackRef.current)
+      focusEditor(trackRef.current, () => revealCaret(shell, trackRef.current))
     } else if (was === 'full') {
       const viewport = shell?.closest<HTMLElement>('.appearance-thread-viewport')
       if (viewport) viewport.scrollTop = viewport.scrollHeight
+      // A new chat has more below its composer; keep the composer in view.
+      shell?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
       if (state.view === 'compact') focusEditor(trackRef.current)
       // Focus moves to the way back in, never to the page.
       else

@@ -88,10 +88,12 @@ const COMPOSERS =
 /**
  * Measures where the visible composer starts, so the view ends above it however tall it grows.
  * Panels kept mounted while hidden have composers too, and a Compare pane can show its own: every
- * visible one counts, and the highest decides.
+ * visible one counts, and the highest decides. A composer in its writing view fills the page, so
+ * there is no room above it to keep: it is reported as `writing` and not cleared.
  */
 function useComposerClearance(frame: HTMLElement | null) {
   const [clearance, setClearance] = useState(GAP)
+  const [writing, setWriting] = useState(false)
   useLayoutEffect(() => {
     if (!frame) return
     let frameId = 0
@@ -99,9 +101,13 @@ function useComposerClearance(frame: HTMLElement | null) {
       frameId = 0
       const box = frame.getBoundingClientRect()
       let top = box.bottom
+      let full = false
       for (const composer of document.querySelectorAll<HTMLElement>(COMPOSERS))
-        if (composer.checkVisibility({ visibilityProperty: true }))
-          top = Math.min(top, composer.getBoundingClientRect().top)
+        if (composer.checkVisibility({ visibilityProperty: true })) {
+          if (composer.closest('[data-writing-view="full"]')) full = true
+          else top = Math.min(top, composer.getBoundingClientRect().top)
+        }
+      setWriting(full)
       setClearance(Math.max(GAP, Math.round(box.bottom - top + GAP)))
     }
     const schedule = () => {
@@ -138,7 +144,14 @@ function useComposerClearance(frame: HTMLElement | null) {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['hidden', 'inert', 'style', 'class', 'aria-hidden'],
+      attributeFilter: [
+        'hidden',
+        'inert',
+        'style',
+        'class',
+        'aria-hidden',
+        'data-writing-view',
+      ],
     })
     window.visualViewport?.addEventListener('resize', schedule)
     measure()
@@ -149,7 +162,7 @@ function useComposerClearance(frame: HTMLElement | null) {
       cancelAnimationFrame(frameId)
     }
   }, [frame])
-  return clearance
+  return { clearance, writing }
 }
 
 function useWidth(element: HTMLElement | null) {
@@ -416,12 +429,15 @@ const active = (item: ArrangedItem) =>
 function ActivityCompact({
   items,
   clearance,
+  writing,
   labelFor,
   notice,
 }: {
   items: ArrangedItem[]
   notice?: string
   clearance: number
+  /** The writing view covers the page: the preview waits until it closes. */
+  writing: boolean
   labelFor: (entry: ActivityEntry) => string | undefined
 }) {
   const view = useActivityView()
@@ -434,7 +450,7 @@ function ActivityCompact({
   const shown = items.filter(
     (item) => active(item) || item.entry.key === focus.row,
   )
-  const visible = shown.length > 0 || focus.within
+  const visible = (shown.length > 0 && !writing) || focus.within
   const { ref: surfaceRef, clipPath } = useTruncatedCircleClip(visible)
   if (!visible) return null
   const waiting = live.filter((i) => i.entry.execution === 'waiting').length
@@ -461,7 +477,8 @@ function ActivityCompact({
         if (!event.currentTarget.contains(event.relatedTarget))
           setFocus({ within: false })
       }}
-      className="absolute end-7 z-30 w-auto min-w-52 max-w-64 text-term-ink/90 opacity-90 shadow-sm transition-opacity hover:opacity-100 focus-within:opacity-100"
+      // Wide enough for both counts: the canvas clips a summary that does not fit.
+      className="absolute end-7 z-30 w-72 max-w-[calc(100%-3.5rem)] text-term-ink [filter:var(--filter-terminal-lift)]"
     >
       <div
         ref={surfaceRef}
@@ -518,7 +535,7 @@ export function ActivityView({
 }) {
   const view = useActivityView()
   const { arranged, completeness, projects, source } = useActivity(projectId)
-  const clearance = useComposerClearance(frame)
+  const { clearance, writing } = useComposerClearance(frame)
   const width = useWidth(frame)
   const region = useRef<HTMLElement>(null)
   const [revealAttempt, setRevealAttempt] = useState(0)
@@ -621,6 +638,7 @@ export function ActivityView({
       <ActivityCompact
         items={items}
         clearance={clearance}
+        writing={writing}
         labelFor={labelFor}
         notice={notice}
       />

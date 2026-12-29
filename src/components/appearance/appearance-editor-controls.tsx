@@ -409,6 +409,18 @@ function RangeAndNumber({
   unit?: string
   onChange: (next: number) => void
 }) {
+  // What is being typed while it is not a usable value: it may pass through values outside the range on the
+  // way to one inside it (340 starts with 3). It is clamped when typing ends.
+  const [typed, setTyped] = useState<string | null>(null)
+  const finish = () => {
+    if (typed === null) return
+    setTyped(null)
+    const v = Number(typed)
+    if (typed.trim() !== '' && Number.isFinite(v)) {
+      const clamped = Math.min(max, Math.max(min, v))
+      if (clamped !== value) onChange(clamped)
+    }
+  }
   return (
     <div className="flex flex-wrap items-center gap-2">
       <input
@@ -432,14 +444,20 @@ function RangeAndNumber({
         min={min}
         max={max}
         step={step}
-        value={Number.isFinite(value) ? Number(value.toFixed(3)) : min}
+        value={
+          typed ?? (Number.isFinite(value) ? Number(value.toFixed(3)) : min)
+        }
         onChange={(e) => {
           const raw = e.currentTarget.value
-          if (raw === '') return
           const v = Number(raw)
-          if (Number.isFinite(v)) {
-            onChange(Math.min(max, Math.max(min, v)))
-          }
+          if (raw !== '' && Number.isFinite(v) && v >= min && v <= max) {
+            setTyped(null)
+            onChange(v)
+          } else setTyped(raw)
+        }}
+        onBlur={finish}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') finish()
         }}
         className="w-16 rounded-md border border-control bg-background px-2 py-1 text-right text-xs tabular-nums text-ink [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
       />

@@ -442,8 +442,17 @@ const ThreadRoot: FC<{
     const footer = footerRef.current
     const vp = viewportRef.current
     if (!footer || !vp || typeof ResizeObserver === 'undefined') return
+    const writingView = () =>
+      footer.querySelector<HTMLElement>('[data-writing-view]')?.dataset
+        .writingView
     let prevFooterHeight = footer.offsetHeight
+    let prevView = writingView()
     const check = () => {
+      // Opening or leaving the writing view changes the height at a stroke and
+      // places the draft itself; only growth from typing is followed.
+      const view = writingView()
+      const switched = view !== prevView
+      prevView = view
       const vpHeight = Math.max(320, vp.clientHeight)
       const nextFooterHeight = footer.offsetHeight
       const delta = nextFooterHeight - prevFooterHeight
@@ -454,7 +463,12 @@ const ThreadRoot: FC<{
         const threshold = cur ? vpHeight * 0.44 : vpHeight * 0.52
         return nextFooterHeight > threshold
       })
-      if (delta > 2 && wasNearBottom && footer.contains(document.activeElement)) {
+      if (
+        !switched &&
+        delta > 2 &&
+        wasNearBottom &&
+        footer.contains(document.activeElement)
+      ) {
         vp.scrollTop += delta
       }
     }

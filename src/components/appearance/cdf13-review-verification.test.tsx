@@ -639,3 +639,33 @@ describe('CDF 1.3 Review Steps 1–3: Persistence/Concurrency, 4 Scopes & All 36
     expect(leaves().draft.effectiveFamily).toBe('Inter')
   })
 })
+
+describe('Typing in a paired number field', () => {
+  test('keeps what is typed until it is a usable value, and clamps when typing ends', async () => {
+    const { container } = await render(<AppearanceEditorControls />)
+    const field = () =>
+      container.querySelector(
+        '#corners-composer-radius-number',
+      ) as HTMLInputElement
+    const max = Number(field().max)
+    const saved = () =>
+      useAppearance.getState().overrides.corners?.composerRadiusPx
+    await setInputValue(field(), '12')
+    expect(saved()).toBe(12)
+    // Past the range: still what the person typed, and not applied.
+    await setInputValue(field(), String(max + 5))
+    expect(field().value).toBe(String(max + 5))
+    expect(saved()).toBe(12)
+    await act(async () => {
+      field().dispatchEvent(new Event('focusout', { bubbles: true }))
+    })
+    expect(saved()).toBe(max)
+    expect(field().value).toBe(String(max))
+    // Emptied and left: the value stands.
+    await setInputValue(field(), '')
+    await act(async () => {
+      field().dispatchEvent(new Event('focusout', { bubbles: true }))
+    })
+    expect(field().value).toBe(String(max))
+  })
+})

@@ -10,7 +10,7 @@ import {
 } from '@assistant-ui/react'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { cleanup, render } from '../../../test/blocks/render'
-import { useWritingView } from './use-writing-view'
+import { caretScrollDelta, useWritingView } from './use-writing-view'
 
 const LINE = 24
 
@@ -200,4 +200,11 @@ test('blocks added to the editor are observed and removed ones are released', as
     await Promise.resolve()
   })
   expect(observer().targets.has(one)).toBe(false)
+})
+
+test('the page scrolls only as far as the caret needs', () => {
+  const page = { top: 50, bottom: 800 }
+  expect(caretScrollDelta({ top: 300, bottom: 324 }, page)).toBe(0)
+  expect(caretScrollDelta({ top: 1476, bottom: 1500 }, page)).toBe(700)
+  expect(caretScrollDelta({ top: 10, bottom: 34 }, page)).toBe(-40)
 })
