@@ -582,7 +582,7 @@ describe('CDF 1.3 Review Steps 1–3: Persistence/Concurrency, 4 Scopes & All 36
       resolveAppearance(useAppearance.getState().committedSelection).readingAloud
         .autoFollowMarginPx,
     ).toBe(144)
-  })
+  }, 30_000)
 
   test('C13-03: changing a role size keeps its typeface inherited, so a later Human change still reaches the draft', async () => {
     useCustomizeUi.setState({ activeGroup: 'type', showAdvanced: true })

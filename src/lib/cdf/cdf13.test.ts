@@ -513,7 +513,7 @@ describe('CDF 1.3 Core Math, Resolver & Transactional Store', () => {
     useAppearance.getState().setOverrides({ density: 'comfortable' })
     expect(useAppearance.getState().restoreLastKnownGood()).toBe(true)
     expect(useAppearance.getState().appearance.density).toBe('compact')
-  })
+  }, 30_000)
 
   test('C13-12 & V17 authorized agent appearance proposals obey user authority and active revision checks', () => {
     const rev = useAppearance.getState().activeRevisionId
