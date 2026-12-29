@@ -26,6 +26,7 @@ import {
   listNotes,
   listRevisions,
   ownerOf,
+  personalKeys,
   readFor,
   readNote,
   readProfile,
@@ -70,6 +71,9 @@ function serve(
     signedIn: 'alice' as Person,
     token: 1,
     nextCheck: undefined as Promise<Response> | undefined,
+    profileReads: 0,
+    profileReply: undefined as Promise<Response> | undefined,
+    attempts: [] as Array<number | null>,
     nextSave: undefined as Promise<Response> | undefined,
     conflict: false,
   }
@@ -116,8 +120,17 @@ function serve(
         })),
       })
     // Both people are at the same selection revision.
-    if (pathname === ROOT && request.method === 'GET')
-      return Response.json({ revision: 2, documentIds: [`${person}-one`] })
+    if (pathname === ROOT && request.method === 'GET') {
+      state.profileReads++
+      return (
+        state.profileReply ??
+        Response.json({ revision: 2, documentIds: [`${person}-one`] })
+      )
+    }
+    if (pathname === ROOT) {
+      const body = (await request.json()) as { expectedRevision: number | null }
+      state.attempts.push(body.expectedRevision)
+    }
     writes.push({
       path: pathname,
       by: person,
@@ -972,5 +985,77 @@ test.each(['ended', 'suspended'])(
       })
       await waitFor(() => container.textContent.includes('Selection saved'))
     }
+  },
+)
+
+test.each(['before', 'after', 'newer answer', 'delayed read'])(
+  'selection save survives leaving Settings and returning (%s)',
+  async (mode) => {
+    const { state } = serve()
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    clients.push(client)
+    const screen = (show: boolean) => (
+      <QueryClientProvider client={client}>
+        {show && <PersonalContextSection />}
+      </QueryClientProvider>
+    )
+    const { container, rerender } = await render(screen(true))
+    await waitFor(() => buttonNamed(container, 'Choose notes'))
+    await tickSecondNote(container)
+    const save = Promise.withResolvers<Response>()
+    state.nextSave = save.promise
+    await click(buttonNamed(container, 'Save selection')!)
+    await waitFor(() => state.attempts.length === 1)
+    await rerender(screen(false))
+
+    const key = personalKeys(
+      ownerOf({ tenantId: 'tenant', principalId: 'alice' }),
+    ).profile
+    const saved = { revision: 3, documentIds: ['alice-one', 'alice-two'] }
+    const newer = { revision: 4, documentIds: ['alice-one'] }
+    const oldRead = Promise.withResolvers<Response>()
+    const back = async () => {
+      await rerender(screen(true))
+      await waitFor(() => state.profileReads === 2)
+      if (mode !== 'delayed read')
+        await waitFor(() => client.isFetching() === 0)
+    }
+    if (mode === 'delayed read') state.profileReply = oldRead.promise
+    if (mode === 'newer answer')
+      state.profileReply = Promise.resolve(Response.json(newer))
+    if (mode !== 'after') await back()
+    await act(async () => {
+      save.resolve(Response.json(saved))
+      await waitFor(() => client.isMutating() === 0)
+    })
+    if (mode === 'delayed read') {
+      await act(async () => {
+        oldRead.resolve(
+          Response.json({ revision: 2, documentIds: ['alice-one'] }),
+        )
+        await waitFor(() => client.isFetching() === 0)
+      })
+    }
+    const expected = mode === 'newer answer' ? newer : saved
+    expect(client.getQueryData(key)).toEqual({
+      available: true,
+      profile: expected,
+    })
+    if (mode === 'after') {
+      state.profileReply = Promise.resolve(Response.json(saved))
+      await back()
+    }
+    await click(await waitFor(() => buttonNamed(container, 'Choose notes')))
+    const second = await waitFor(
+      () => container.querySelectorAll<HTMLInputElement>('label input')[1],
+    )
+    expect(second.checked).toBe(mode !== 'newer answer')
+    state.nextSave = undefined
+    await click(second)
+    await click(buttonNamed(container, 'Save selection')!)
+    await waitFor(() => state.attempts.length === 2)
+    expect(state.attempts).toEqual([2, expected.revision])
   },
 )

@@ -245,6 +245,22 @@ function Journey({
         lastSave.current = { body: text, key: crypto.randomUUID() }
       return saveSelection(owner, body, lastSave.current.key)
     },
+    // The save can outlive Settings. Stop an older read before publishing it.
+    onSuccess: async (saved) => {
+      await client.cancelQueries({ queryKey: keys.profile, exact: true })
+      client.setQueryData<ProfileState>(keys.profile, (current) => {
+        // An ended owner has already cleared this query.
+        if (!current) return undefined
+        if (
+          current.available &&
+          current.profile &&
+          current.profile.revision > saved.revision
+        )
+          return undefined
+        justSavedRef.current = true
+        return { available: true, profile: saved }
+      })
+    },
   })
   // Saving replaces this journey, which would drop keyboard focus on the page.
   useEffect(() => {
@@ -376,17 +392,7 @@ function Journey({
             disabled={selection.isPending || (!!profile && !dirty)}
             onClick={() => {
               setOpen('selection')(true)
-              // A per-call callback belongs to this mounted observer. Suspension
-              // retains it; an ended owner cannot repopulate the cleared cache.
-              selection.mutate(undefined, {
-                onSuccess: (saved) => {
-                  justSavedRef.current = true
-                  client.setQueryData(keys.profile, {
-                    available: true,
-                    profile: saved,
-                  } satisfies ProfileState)
-                },
-              })
+              selection.mutate()
             }}
           >
             Save selection
