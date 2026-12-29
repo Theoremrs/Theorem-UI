@@ -1,6 +1,6 @@
 import { useAuiState } from '@assistant-ui/react'
 import { Button } from '@/components/ui/button'
-import { pendingSendBody } from '@/lib/theorem/client'
+import { pendingSendRequest } from '@/lib/theorem/client'
 import {
   PERMISSION_MODE_INFO,
   WEB_MODE_INFO,
@@ -56,6 +56,8 @@ export function ComposerSavedSend() {
   if ((!recovery && !refusedOrigin) || running) return null
   const saved = recovery === 'saved' || recovery === 'saved-readonly'
   const canRetry = recovery === 'saved' || recovery === 'unconfirmed'
+  const pending =
+    canRetry && threadId ? pendingSendRequest(threadId) : undefined
   const originParts = refusedOrigin
     ? originLabelParts(refusedOrigin.origin)
     : undefined
@@ -70,15 +72,13 @@ export function ComposerSavedSend() {
                 ? 'Checking the saved send…'
                 : 'Theorem has not confirmed this send.'}
           </span>
-          {canRetry && threadId && (
-            <RetryAccess body={pendingSendBody(threadId)} />
-          )}
-          {canRetry && (
+          {pending && <RetryAccess body={pending.body} />}
+          {pending && (
             <Button
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => void retry()}
+              onClick={() => void retry(pending.key)}
             >
               Retry saved send
             </Button>

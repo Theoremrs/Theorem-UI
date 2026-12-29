@@ -1,4 +1,5 @@
 import { TheoremError } from '@theoremharness/sdk'
+import { readDisplayOrigin } from './message-origin'
 
 const PREFIX = 'theorem.pending-send:'
 const REFUSED_PREFIX = 'theorem.refused-send:'
@@ -305,11 +306,16 @@ export function createSendRecovery(
       typeof parsed.retryKey !== 'string' ||
       !parsed.retryKey ||
       typeof parsed.retryBody !== 'string' ||
-      !isRecord(JSON.parse(parsed.retryBody)) ||
+      !readDisplayOrigin(parsed.origin) ||
       typeof parsed.text !== 'string' ||
       typeof parsed.reason !== 'string'
     )
       return undefined
+    try {
+      if (!isRecord(JSON.parse(parsed.retryBody))) return undefined
+    } catch {
+      return undefined
+    }
     return {
       ...(parsed.checkHistory === true ? { checkHistory: true } : {}),
       retryKey: parsed.retryKey,
@@ -328,11 +334,13 @@ export function createSendRecovery(
     try {
       const parsed = JSON.parse(raw) as unknown
       if (!isRecord(parsed)) return undefined
-      const first = parseItem(parsed)
+      const items = Array.isArray(parsed.waiting)
+        ? [parsed, ...parsed.waiting]
+        : [parsed]
+      const [first, ...waiting] = items
+        .map(parseItem)
+        .filter((item) => item !== undefined)
       if (!first) return undefined
-      const waiting = Array.isArray(parsed.waiting)
-        ? parsed.waiting.map(parseItem).filter((item) => item !== undefined)
-        : []
       const storedOwner =
         isRecord(parsed.owner) &&
         typeof parsed.owner.tenantId === 'string' &&
@@ -575,8 +583,9 @@ export function createSendRecovery(
     pendingOwner(threadId: string) {
       return read(threadId)?.owner
     },
-    pendingBody(threadId: string) {
-      return read(threadId)?.body
+    pendingRequest(threadId: string) {
+      const pending = read(threadId)
+      return pending && { key: pending.key, body: pending.body }
     },
     pendingResponseStyle(threadId: string) {
       const pending = read(threadId)

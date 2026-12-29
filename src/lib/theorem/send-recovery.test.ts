@@ -966,6 +966,43 @@ test('non-string JSON error fields do not throw or wedge session storage', async
   expect(recovery.has('thread-1')).toBe(false)
 })
 
+test('damaged refusals do not hide valid messages later in the queue', () => {
+  const storage = storageFixture()
+  const recovery = createSendRecovery(storage, fetch)
+  const owner = { tenantId: 't', principalId: 'person' }
+  const item = (text: string) => ({
+    text,
+    retryKey: text,
+    retryBody: JSON.stringify({ text }),
+    origin: { kind: 'app', name: 'Budget' },
+    reason: 'Refused',
+  })
+  const waiting = [
+    item('first'),
+    { ...item('broken'), retryBody: '{' },
+    { ...item('no origin'), origin: null },
+    item('second'),
+    { ...item('array'), retryBody: '[]' },
+    { ...item('no key'), retryKey: '' },
+    item('third'),
+  ]
+  for (const head of [item('head'), { ...item('head'), retryBody: '{' }]) {
+    storage.setItem(
+      'theorem.refused-origin-v1:id',
+      JSON.stringify({ ...head, owner, waiting }),
+    )
+    const queue = recovery.readRefusedOrigin('id', owner)
+    expect([
+      queue?.text,
+      ...(queue?.waiting ?? []).map((entry) => entry.text),
+    ]).toEqual(
+      head.retryBody === '{'
+        ? ['first', 'second', 'third']
+        : ['head', 'first', 'second', 'third'],
+    )
+  }
+})
+
 test('refused origin storage never throws, skips ownerless writes, removes unreadable records, and sweeps by owner', () => {
   const storage = storageFixture()
   const noopTransport = Object.assign(

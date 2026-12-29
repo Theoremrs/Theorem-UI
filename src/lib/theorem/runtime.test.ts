@@ -4034,6 +4034,53 @@ test('refused Retry survives another refusal and a lost response until its own r
   expect(retry()).toBeNull()
 })
 
+test.each(['pending', 'refused'] as const)(
+  'stale %s Retry shows the replacement before sending it',
+  async (kind) => {
+    const id = crypto.randomUUID()
+    const slot = 'theorem.pending-send:' + id
+    const save = (key: string, body: string) =>
+      window.sessionStorage.setItem(
+        slot,
+        JSON.stringify({ key, body, owner: retryOwner, revision: '1' }),
+      )
+    const body = JSON.stringify({
+      text: 'Replacement',
+      origin: retryOrigin,
+      branchId: 'branch-1',
+      permissionMode: 'auto',
+      webMode: 'auto',
+    })
+    let press
+    if (kind === 'pending') {
+      save('first', savedAppBody('First'))
+      const chat = await openChat(id)
+      await waitFor(chat.retryAvailable)
+      press = chat.retry
+      save('second', body)
+    } else {
+      const card = await openRefusedApp(id)
+      press = card.pressRetry
+      window.sessionStorage.setItem(
+        'theorem.refused-origin-v1:' + id,
+        JSON.stringify({
+          ...JSON.parse(card.stored()!),
+          text: 'Replacement',
+          retryBody: body,
+          retryKey: 'second',
+        }),
+      )
+    }
+    expect(document.body.textContent).toContain('Web Off')
+    await press()
+    await waitFor(() => document.body.textContent.includes('Web Auto'))
+    expect(wireSends).toHaveLength(0)
+    await press()
+    await waitFor(() => wireSends.length === 1)
+    expect(wireSends[0]).toMatchObject({ key: 'second', body })
+  },
+)
+
 test('stale dismissal preserves a replacement and its waiting successor', async () => {
   const id = crypto.randomUUID()
   const { stored } = await queueRefusals(id, 2)

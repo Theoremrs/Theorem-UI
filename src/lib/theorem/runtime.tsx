@@ -1077,16 +1077,18 @@ function advanceRefusal(threadId: string, current: StoredRefusedOriginSend) {
   const persisted = retireRefusedOrigin(threadId, owner, retryKey, successor)
   hiddenRefusals.delete(threadId)
   useRefusedOriginSends.setState({ [threadId]: undefined })
-  if (!persisted) {
-    const replacement = readRefusedOriginSend(threadId)
-    if (replacement && replacement.retryKey !== successor?.retryKey)
-      return displayRefusal(threadId, replacement)
-  }
   if (!successor) return
   if (matchesCurrentSession(owner))
     displayRefusal(threadId, successor, !persisted)
   else if (!persisted)
     hiddenRefusals.set(threadId, { ...successor, memoryOnly: true })
+}
+
+function refusalStillShown(threadId: string, shown: RefusedOriginSend) {
+  const stored = readRefusedOriginSend(threadId)
+  if (!stored || stored.retryKey === shown.retryKey) return true
+  displayRefusal(threadId, stored)
+  return false
 }
 
 export function dismissRefusedOriginSend(
@@ -1095,7 +1097,7 @@ export function dismissRefusedOriginSend(
 ) {
   const current = useRefusedOriginSends.getState()[threadId]
   if (shown && shown !== current) return
-  if (!current) return
+  if (!current || !refusalStillShown(threadId, current)) return
   const active = retryingSends.get(threadId)
   try {
     const cancelled = dismissPendingRetry(
@@ -1247,8 +1249,8 @@ export async function retrySavedSend(
   threadId: string,
   signal = new AbortController().signal,
   retry?: RefusedOriginSend,
+  savedKey = retry?.retryKey ?? pendingSendKey(threadId),
 ) {
-  const savedKey = retry ? retry.retryKey : pendingSendKey(threadId)
   if (!savedKey || retryingSends.has(threadId)) return
   const active: ActiveRetry = {
     key: savedKey,
@@ -1275,6 +1277,7 @@ export async function retrySavedSend(
     if (retry) {
       if (
         currentRefusal(threadId) !== retry ||
+        !refusalStillShown(threadId, retry) ||
         pendingSendKey(threadId) ||
         !retry.outgoing
       )
@@ -1414,17 +1417,17 @@ export function useRetryRefusedOriginSend(
       return
     }
     if (useSavedSends.getState()[remoteId]) return
-    void retrySaved(refused)
+    void retrySaved(refused.retryKey, refused)
   }
 }
 
 export function useRetrySavedSend() {
   const aui = useAui()
-  return async (retry?: RefusedOriginSend) => {
+  return async (key: string, retry?: RefusedOriginSend) => {
     const { remoteId, id } = aui.threadListItem.getState()
     if (!remoteId || aui.thread().getState().isRunning) return
     try {
-      const recovered = await retrySavedSend(remoteId, undefined, retry)
+      const recovered = await retrySavedSend(remoteId, undefined, retry, key)
       if (!recovered || aui.threads.getState().mainThreadId !== id ||
           aui.thread().getState().isRunning) return
       aui.thread().import(recovered.repository)

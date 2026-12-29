@@ -114,9 +114,9 @@ export function pendingSendHasOwner(threadId: string) {
   return pendingSendOwner(threadId) !== undefined
 }
 
-export function pendingSendBody(threadId: string) {
+export function pendingSendRequest(threadId: string) {
   theorem()
-  return sendRecovery?.pendingBody(threadId)
+  return sendRecovery?.pendingRequest(threadId)
 }
 
 export function pendingSendResponseStyle(threadId: string) {
