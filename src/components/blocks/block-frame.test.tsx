@@ -13,9 +13,14 @@ import type {
 } from '@/lib/blocks/sandbox/protocol'
 import { FrameConnection } from '@/lib/blocks/executor'
 import { StateReplica } from '@/lib/blocks/state'
-import type { FrameRoom, StandbyFailure } from './block-frame'
+import type {
+  FrameRoom,
+  StandbyFailure,
+  SwapStatusSnapshot,
+} from './block-frame'
 import { BlockFrame, handoffStandbyState } from './block-frame'
 import { StandbySwapController } from './standby-swap-controller'
+import { holdRestoreWrites } from '@/lib/blocks/sandbox/restore-writes'
 import { connectAppFrame } from '../../../test/blocks/app-frame'
 import { memoryWorkspace } from '../../../test/blocks/memory-workspace'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
@@ -785,6 +790,242 @@ test('a superseded standby stops after await in verifyReady and never restores p
   v2.close()
   v3.close()
 })
+
+test('open anyway during a running check stops the stale check so the new frame keeps working and saves later writes', async () => {
+  let releaseCheck!: () => void
+  let checkStarted = false
+  let v2Restores = 0
+  let v2Restoring = false
+  let status: SwapStatusSnapshot | undefined
+  const pushed: Array<number> = []
+  const state = new StateReplica({
+    load: async () => null,
+    push: async (update) => {
+      pushed.push(update.byteLength)
+    },
+    subscribe: () => () => {},
+  })
+  const bridge: BridgeHost = {
+    client: memoryWorkspace({}),
+    state,
+    run: async (target) => ({ status: 'not-wired', target, message: '' }),
+  }
+  const app = (src: string, verify?: () => Promise<{ ok: true }>) => (
+    <BlockFrame
+      src={src}
+      host={bridge}
+      title="App"
+      doubleBuffer
+      stallAfterMs={25}
+      verifyStandbyReady={verify}
+      onSwapStatus={(next) => {
+        status = next
+      }}
+    />
+  )
+  const { container, rerender } = await render(
+    app('https://blocks.test/v1.html'),
+  )
+  const v1 = await resized(container, { height: 300 })
+  serve<SandboxMethods, 'frame.read_place'>(v1.rpc, 'frame.read_place', () => ({
+    fields: [
+      { keys: ['id:q'], kind: 'input:text', changed: true, value: 'before' },
+    ],
+  }))
+
+  await rerender(
+    app('https://blocks.test/v2.html', async () => {
+      checkStarted = true
+      await new Promise<void>((resolve) => {
+        releaseCheck = resolve
+      })
+      return { ok: true }
+    }),
+  )
+  const standby = '[data-slot=block-frame-standby] iframe'
+  const v2 = await connectAppFrame(container, standby)
+  const abandoned = container.querySelector(standby)!
+  await act(() =>
+    call<PageMethods, 'frame.ready'>(v2.rpc, 'frame.ready', {
+      hydrated: true,
+      subjectRendered: true,
+      interactionReady: true,
+    }),
+  )
+  await waitFor(() => checkStarted && Boolean(status?.stalled))
+
+  // Person clicks "Open the new version anyway" while the first verifyReady is running.
+  await act(async () => {
+    status!.stalled!.openAnyway()
+  })
+  expect(abandoned.isConnected).toBe(false)
+  const fresh = await connectAppFrame(container, standby)
+  holdRestoreWrites(fresh.rpc, () => v2Restoring)
+  serve<SandboxMethods, 'frame.restore_place'>(
+    fresh.rpc,
+    'frame.restore_place',
+    () => {
+      v2Restores++
+      v2Restoring = true
+      return null
+    },
+  )
+  await waitFor(() => status?.preparing === false)
+  // Forced swap restored v2 once; simulate the person now using v2 (hold ended).
+  expect(v2Restores).toBe(1)
+  v2Restoring = false
+
+  // Now the stale first verifyReady resolves: it must NOT call restore_place again.
+  releaseCheck()
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  expect(v2Restores).toBe(1)
+  expect(v2Restoring).toBe(false)
+
+  // Later writes from the active v2 frame are saved cleanly.
+  await call<PageMethods, 'state.set'>(fresh.rpc, 'state.set', {
+    name: 'recent',
+    key: 'last',
+    value: 'after open anyway',
+  })
+  expect(state.snapshot('recent')).toEqual({ last: 'after open anyway' })
+  expect(pushed.length).toBeGreaterThanOrEqual(1)
+  v1.close()
+  v2.close()
+  fresh.close()
+})
+
+for (const ending of [
+  'timeout',
+  'deadline',
+  'cancel',
+  'dispose',
+  'supersede',
+  'success',
+]) {
+  test(`opening during adoption isolates old callbacks through ${ending}`, async () => {
+    let status: SwapStatusSnapshot | undefined
+    const bridge = host()
+    const app = (rev: number, cancelled = false) => (
+      <BlockFrame
+        src={`https://blocks.test/v${rev}.html`}
+        host={bridge}
+        title="App"
+        doubleBuffer
+        stallAfterMs={10}
+        cancelled={cancelled}
+        onSwapStatus={(next) => {
+          status = next
+        }}
+      />
+    )
+    const { container, rerender, unmount } = await render(app(1))
+    const old = await resized(container, { height: 300 })
+    const standby = '[data-slot=block-frame-standby] iframe'
+    const active = '[data-slot=block-frame-active] iframe'
+    const first = container.querySelector(active)
+    const release = Promise.withResolvers<void>()
+    const blocked = Promise.withResolvers<void>()
+    const forced = Promise.withResolvers<void>()
+    const frames = [old]
+    try {
+      serve<SandboxMethods, 'frame.export_state'>(
+        old.rpc,
+        'frame.export_state',
+        () => ({
+          hasExporter: true,
+          stateGeneration: 1,
+          state: { schema: 'scene', payload: { pos: 1 } },
+        }),
+      )
+      serve<SandboxMethods, 'frame.state_generation'>(
+        old.rpc,
+        'frame.state_generation',
+        () => ({ stateGeneration: 1 }),
+      )
+      await rerender(app(2))
+      const original = container.querySelector<HTMLIFrameElement>(standby)!
+      const next = await connectAppFrame(container, standby)
+      frames.push(next)
+      serve<SandboxMethods, 'frame.adopt_state'>(
+        next.rpc,
+        'frame.adopt_state',
+        async () => {
+          blocked.resolve()
+          await release.promise
+          original.dataset.position = '1'
+          return { ok: true }
+        },
+      )
+      await act(() =>
+        call<PageMethods, 'frame.ready'>(next.rpc, 'frame.ready', {
+          hydrated: true,
+        }),
+      )
+      await blocked.promise
+      await waitFor(() => status?.stalled)
+      const start = performance.now()
+      await act(async () => status!.stalled!.openAnyway())
+      expect(original.isConnected).toBe(false)
+      const fresh = container.querySelector<HTMLIFrameElement>(standby)!
+      expect(fresh.src).toBe(original.src)
+      const replacement = await connectAppFrame(container, standby)
+      frames.push(replacement)
+      if (ending === 'deadline')
+        serve<SandboxMethods, 'frame.await_adopter'>(
+          replacement.rpc,
+          'frame.await_adopter',
+          async () => {
+            await new Promise((resolve) => setTimeout(resolve, 2200))
+            return { waited: true }
+          },
+        )
+      serve<SandboxMethods, 'frame.adopt_state'>(
+        replacement.rpc,
+        'frame.adopt_state',
+        async () => {
+          forced.resolve()
+          if (ending !== 'success') await release.promise
+          fresh.dataset.position = '1'
+          return { ok: true }
+        },
+      )
+      await forced.promise
+      if (ending === 'cancel') await rerender(app(2, true))
+      if (ending === 'dispose') await unmount()
+      if (ending === 'supersede') await rerender(app(3))
+      if (
+        ending === 'timeout' ||
+        ending === 'deadline' ||
+        ending === 'success'
+      ) {
+        await waitFor(() => status?.preparing === false, 5500)
+        if (ending === 'deadline')
+          expect(performance.now() - start).toBeLessThan(4900)
+        const shown = container.querySelector<HTMLIFrameElement>(active)!
+        expect(shown.src).toBe(original.src)
+        expect(shown === fresh).toBe(ending === 'success')
+        shown.dataset.position = '99'
+        release.resolve()
+        await waitFor(() => original.dataset.position === '1')
+        expect(shown.dataset.position).toBe('99')
+      } else {
+        release.resolve()
+        await waitFor(() => fresh.dataset.position === '1')
+        expect(fresh.isConnected).toBe(false)
+        expect(container.querySelector(active) === first).toBe(
+          ending !== 'dispose',
+        )
+        if (ending === 'supersede')
+          expect(
+            container.querySelector<HTMLIFrameElement>(standby)?.src,
+          ).toContain('v3.html')
+      }
+    } finally {
+      release.resolve()
+      for (const frame of frames) frame.close()
+    }
+  }, 10000)
+}
 
 test('a queued state.open cannot subscribe after frame disposal', async () => {
   const bridge = host()

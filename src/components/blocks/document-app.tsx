@@ -104,6 +104,7 @@ import { cn } from '@/lib/utils'
 import { AppElement } from './app-element'
 import { AppProblems } from './app-problems'
 import { BlockFrame, detectExplicitReadinessPolicy } from './block-frame'
+import { RevisionNotReady } from './revision-not-ready'
 import type {
   FrameRoom,
   StandbyFailure,
@@ -571,6 +572,7 @@ function AppPreview({
   // the source's own problems only while that revision is the current one.
   const told = (
     <>
+      {swapStatus?.stalled && <RevisionNotReady stalled={swapStatus.stalled} />}
       {error && <BlockMessage tone="error">{error}</BlockMessage>}
       <AppProblems
         problems={problems}

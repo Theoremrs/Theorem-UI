@@ -19,6 +19,7 @@ import type {
   SwapStatusSnapshot,
   VisibleActivationReceipt,
 } from '@/components/blocks/block-frame'
+import { RevisionNotReady } from '@/components/blocks/revision-not-ready'
 import { BlockMessage } from '@/components/blocks/block-status'
 import { appDeclarations } from '@/components/blocks/html-app-handler'
 import { SOURCE_TYPE } from '@/lib/blocks/app-source'
@@ -214,9 +215,11 @@ export function PinnedAppFrame({
     () => detectExplicitReadinessPolicy(artifact.content),
     [artifact.content],
   )
+  const [stalled, setStalled] = useState<SwapStatusSnapshot['stalled']>()
   const [failed, setFailed] = useState(false)
   const swapped = useCallback(
     (status: SwapStatusSnapshot) => {
+      setStalled(status.stalled)
       setFailed(status.failedReason !== undefined)
       onSwapStatus?.(status)
     },
@@ -233,6 +236,7 @@ export function PinnedAppFrame({
     doubleBuffer ?? (interactive && artifact.content.includes(SOURCE_TYPE))
   return (
     <div inert={!interactive} className={className}>
+      {stalled && <RevisionNotReady stalled={stalled} />}
       {useStandby && failed && !onStandbyFailed && (
         <BlockMessage tone="error">
           The new version couldn’t open. The current version is still running.
