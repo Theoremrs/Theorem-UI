@@ -1820,9 +1820,11 @@ function useTheoremThreadRuntime() {
             readDisplayOrigin(messageMarked) !== undefined
           const draftText = options.messages.at(-1)?.content.map((part) => part.type === 'text' ? part.text : '').join('\n') ?? ''
           const projectId = useShell.getState().projectId
+          // An agent's own session decides these; see OnlyOnTheorem.
           const access = runtime === 'theorem' ? accessTurnOptions(remoteId, projectId) : undefined
           // App and card confirmations cover the message text. They do not
-          // grant command execution or extended web research.
+          // grant command execution or extended web research, so either falls
+          // back to the ordinary setting below it.
           const external = outgoingOrigin(configured?.origin) ?? inheritedOrigin
           const added = {
             ...(references.length ? { contextReferences: references } : {}),
@@ -1831,7 +1833,7 @@ function useTheoremThreadRuntime() {
               ? { permissionMode: 'ask' }
               : {}),
             ...(external && access
-              ? { webMode: access.webMode === 'research' ? 'off' : access.webMode, webResearch: undefined }
+              ? { webMode: access.webMode === 'research' ? 'auto' : access.webMode, webResearch: undefined }
               : {}),
             ...planningTurnOptions(localId, remoteId),
             ...codingTurnOptions(localId, remoteId),

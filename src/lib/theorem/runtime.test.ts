@@ -2575,7 +2575,7 @@ test.each(['app', 'card'] as const)('%s text does not request skills or inherit 
   expect(sends[0]?.origin).toEqual(origin)
   expect(sends[0]?.skills).toBeUndefined()
   const body = JSON.parse(wireSends[0]!.body)
-  expect(body).toMatchObject({ webMode: 'off', permissionMode: 'ask' })
+  expect(body).toMatchObject({ webMode: 'auto', permissionMode: 'ask' })
   expect(body.webResearch).toBeUndefined()
 })
 
