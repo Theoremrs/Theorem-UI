@@ -1187,7 +1187,7 @@ export function useSavedSendStatus() {
     () => threadId && status ? pendingSendAccess(threadId) : 'readonly',
     () => 'readonly',
   )
-  return access === 'hidden' ? undefined : status
+  return access === 'hidden' || access === 'unverified' ? undefined : status
 }
 
 type DurableHistory = Awaited<ReturnType<typeof durableHistory>>
@@ -1520,7 +1520,7 @@ export function createHistoryAdapter(
       const saved = pendingSendKey(remoteId) !== undefined
       if (saved) {
         noteSavedSend(remoteId, 'checking')
-        if (pendingSendOwner(remoteId) && !matchesCurrentSession())
+        if (pendingSendAccess(remoteId) === 'unverified')
           void bootstrap().catch(() => undefined)
       }
       // Opening a conversation is read-only, even if this tab holds its
@@ -1624,7 +1624,10 @@ export async function* runTurn(
   if (pendingSendKey(threadId)) {
     const history = await durableHistory(threadId, signal).catch(() => undefined)
     reportSavedSend(threadId, history)
-    if (pendingSendAccess(threadId) === 'hidden') throw new Error('This conversation is unavailable.')
+    const access = pendingSendAccess(threadId)
+    if (access === 'hidden') throw new Error('This conversation is unavailable.')
+    if (access === 'unverified')
+      throw new Error('Theorem could not verify your sign-in. Try again.')
     throw new Error('Use Retry saved send to finish the previous message.')
   }
   runFailures.delete(threadId)

@@ -52,6 +52,7 @@ import {
   mutateThread,
   pendingSendKey,
   pendingSendText,
+  pendingOrigin,
   pendingSendRequest,
   recoverPendingSend,
   subscribeSessionOwner,
@@ -110,6 +111,7 @@ let acpRequests: string[] = []
 let acpStartDelay = 0
 let bootstrapFailures = 0
 let bootstrapStatus: number | undefined
+let heldBootstrap: Promise<Response> | undefined
 let bootstrapRequests = 0
 let bootstrapTokens: string[] = []
 let bootstrapPrincipal = 'person'
@@ -265,6 +267,11 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
   const path = url.pathname
   if (path.endsWith('/bootstrap')) {
     bootstrapRequests++
+    if (heldBootstrap) {
+      const held = heldBootstrap
+      heldBootstrap = undefined
+      return held
+    }
     if (bootstrapStatus !== undefined) {
       const status = bootstrapStatus
       bootstrapStatus = undefined
@@ -689,8 +696,11 @@ test('with no composer to take it, a definitively refused retry stays held for i
 
 /** The real thread list on one chat, with a way to switch to another. */
 async function openChat(threadId: string) {
+  let redraw = () => {}
   let switchTo = (_: string) => {}
   function Composer() {
+    const [, setRevision] = useState(0)
+    redraw = () => setRevision((n) => n + 1)
     const text = useAuiState((s) => s.composer.text)
     const open = useAuiState((s) => s.threadListItem.remoteId)
     return createElement('div', {},
@@ -712,6 +722,7 @@ async function openChat(threadId: string) {
   const composer = () => container.querySelector('output')
   return {
     composer,
+    redraw: () => act(async () => redraw()),
     async retry() {
       await waitFor(() => container.querySelector('button')?.textContent === 'Retry saved send')
       await act(async () => container.querySelector('button')?.click())
@@ -1069,6 +1080,7 @@ test.each([
   ['a lost reply', false, true, false],
   ['a refused send', false, false, true],
 ] as const)('a new conversation keeps its style through %s', async (_, attachment, lost, refused) => {
+  await bootstrap(true)
   const created = `thread-${crypto.randomUUID()}`
   type Created = Awaited<
     ReturnType<ReturnType<typeof theorem>['chat']['threads']['create']>
@@ -1903,6 +1915,7 @@ test('a definitive stale CSRF refusal refreshes the same send on a healthy relay
 })
 
 test('a 502 with a committed pending message stays saved on reload until explicitly retried', async () => {
+  await bootstrap(true)
   const thread = 'committed-pending'
   pendingTextOnSend = 'This is the durable user message'
   answers = [new Response('Bad Gateway', { status: 502 })]
@@ -2831,6 +2844,7 @@ test('a saved send shows its original access after reload and replays its exact 
 })
 
 test('a refused send with an origin survives reload for its account and thread, never enters the composer, and retries with its own references and agent', async () => {
+  await bootstrap(true)
   clearRefusedOriginSends()
   const threadId = `thread-refused-origin-${crypto.randomUUID()}`
   const otherThreadId = `thread-other-${crypto.randomUUID()}`
@@ -4046,6 +4060,7 @@ test('refused Retry survives another refusal and a lost response until its own r
 test.each(['pending', 'refused'] as const)(
   'stale %s Retry shows the replacement before sending it',
   async (kind) => {
+    await bootstrap(true)
     const id = crypto.randomUUID()
     const slot = 'theorem.pending-send:' + id
     const save = (key: string, body: string) =>
@@ -5718,3 +5733,84 @@ test('a newly opened chat conceals another account’s journal through an outage
   await waitFor(ui.retryAvailable)
   expect(pendingSendText(id)).toBe('Private saved text')
 })
+
+test('pending display survives a refresh and outage without authorizing a retry', async () => {
+  const id = await threadWithLostSend('Private question')
+  const slot = 'theorem.pending-send:' + id
+  const record = JSON.parse(window.sessionStorage.getItem(slot)!)
+  const origin = { kind: 'app', name: 'Budget' }
+  record.body = JSON.stringify({
+    ...JSON.parse(record.body),
+    webMode: 'research',
+    webResearch: true,
+    origin,
+  })
+  const saved = JSON.stringify(record)
+  window.sessionStorage.setItem(slot, saved)
+  const ui = await openChat(id)
+  await waitFor(ui.retryAvailable)
+  const visible = () => {
+    expect(ui.retryAvailable()).toBe(true)
+    expect(ui.pendingLabel()).toBe('Theorem has not confirmed this send.')
+    expect(document.body.textContent).toContain('Retry uses the original settings')
+    expect(pendingSendText(id)).toBe('Private question')
+    expect(pendingOrigin(id)).toEqual(origin)
+    expect(pendingSendRequest(id)?.key).toBe(record.key)
+  }
+  visible()
+  const gate = Promise.withResolvers<Response>()
+  heldBootstrap = gate.promise
+  const refresh = bootstrap(true)
+  try {
+    await waitFor(() => !heldBootstrap)
+    await ui.redraw()
+    expect(matchesCurrentSession()).toBe(false)
+    visible()
+  } finally {
+    await act(async () => {
+      gate.resolve(Response.json({}, { status: 503 }))
+      await expect(refresh).rejects.toThrow()
+    })
+  }
+  visible()
+  await expect(drain(runTurn(id, options('New')))).rejects.toThrow('Retry saved send')
+  const checks = bootstrapRequests
+  bootstrapFailures = 1
+  await ui.retry()
+  await waitFor(() => bootstrapRequests > checks && ui.retryAvailable())
+  visible()
+  expect(wireSends).toHaveLength(1)
+  expect(window.sessionStorage.getItem(slot)).toBe(saved)
+})
+
+test.each(['pagehide', 'sign-out', '401'])(
+  'pending display ends immediately on %s until verified again',
+  async (event) => {
+    const id = await threadWithLostSend()
+    const ui = await openChat(id)
+    await waitFor(ui.retryAvailable)
+    await act(async () => {
+      if (event === 'pagehide') suspendPage()
+      else if (event === 'sign-out') clearSessionOnSignOut()
+      else {
+        bootstrapStatus = 401
+        await expect(bootstrap(true)).rejects.toThrow()
+      }
+    })
+    const hidden = () => {
+      expect(ui.retryAvailable()).toBe(false)
+      expect(pendingSendText(id)).toBeUndefined()
+      expect(pendingSendRequest(id)).toBeUndefined()
+      expect(pendingSendKey(id)).toBeDefined()
+    }
+    hidden()
+    await expect(drain(runTurn(id, options('New')))).rejects.toThrow('verify')
+    await act(async () => {
+      bootstrapStatus = 503
+      await expect(bootstrap(true)).rejects.toThrow()
+    })
+    hidden()
+    await act(async () => { await bootstrap(true) })
+    await waitFor(ui.retryAvailable)
+  },
+)

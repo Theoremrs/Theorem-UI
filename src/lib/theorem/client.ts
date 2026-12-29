@@ -115,7 +115,11 @@ export function pendingSendOwner(threadId: string) {
 export function pendingSendAccess(threadId: string) {
   const owner = pendingSendOwner(threadId)
   if (!owner) return 'readonly'
-  return matchesCurrentSession(owner) ? 'owned' : 'hidden'
+  const current = pageDisplayOwner()
+  if (!current) return 'unverified'
+  return owner.tenantId === current.tenantId && owner.principalId === current.principalId
+    ? 'owned'
+    : 'hidden'
 }
 
 export function pendingSendRequest(threadId: string) {
@@ -455,6 +459,9 @@ function publishSessionOwner(
   unverified = false,
   issue?: OwnerIssue,
 ): void {
+  // Only a temporary check failure preserves an earlier display decision.
+  // Publish it before notifying readers, even when there is no current token.
+  if (!unverified || !issue || issue === 'pagehide') canDisplayPage = !!owner
   for (const listener of sessionOwnerListeners)
     listener(owner, unverified, issue)
 }
@@ -473,6 +480,7 @@ export function resetSessionBootstrap(options?: { coldStart?: boolean }): void {
     sendRecovery = undefined
   }
   bootstrapGeneration++
+  canDisplayPage = false
   authoritativeBootstrap = undefined
   bootstrapPromise = undefined
   latestCheck = undefined
@@ -584,12 +592,21 @@ let reportOwner: SessionOwner | null = null
 // A session proof expires on leave or sign-out. The last verified person
 // stays with this document until navigation actually replaces it.
 let pageOwner: SessionOwner | undefined
+let canDisplayPage = false
+
+// For display only. A refresh invalidates the credential used for writes,
+// but the verified person stays with this page through a service outage.
+function pageDisplayOwner() {
+  return canDisplayPage && !leaving ? pageOwner : undefined
+}
+
 let leaving = false
 let reloadPage = () => window.location.reload()
 
 /** A test browser reuses this module across otherwise independent pages. */
 export function startSessionPage(reload: () => void) {
   pageOwner = undefined
+  canDisplayPage = false
   reportOwner = null
   leaving = false
   reloadPage = reload
