@@ -725,6 +725,14 @@ test('cancelled, rejected and unsaved apps are said in the reply itself', async 
   )
   const { rerender } = await render(show([progress()], true))
   await waitFor(stageNode)
+  expect(
+    document.querySelectorAll('[data-slot="artifact-draft-stage"]'),
+  ).toHaveLength(1)
+  expect(
+    document.querySelector(
+      '[data-slot="activity"] [data-slot="artifact-draft-stage"]',
+    ),
+  ).toBeNull()
   expect(outcomes()).toEqual([])
   // The person stops the reply: the last update still says it is streaming.
   await rerender(show([progress()], false))
@@ -1111,7 +1119,7 @@ test('a see-through background is not used to cover the page', async () => {
 
 for (const running of [true, false]) {
   for (const toolName of ['write_app', 'patch_app']) {
-    test(`Details shows failed and completed ${toolName} calls (live=${running})`, async () => {
+    test(`Activity counts failed and completed ${toolName} calls (live=${running})`, async () => {
       const parts = [
         older({ ...received, toolName }),
         olderCall('first'),
@@ -1149,21 +1157,28 @@ for (const running of [true, false]) {
           thread
         />,
       )
-      await click(
-        await waitFor(() =>
-          document.querySelector<HTMLElement>(
-            '[data-slot=activity] [aria-expanded]',
-          ),
+      const toggle = await waitFor(() =>
+        document.querySelector<HTMLElement>(
+          '[data-slot=activity] [aria-expanded]',
         ),
       )
-      const label = toolName === 'write_app' ? 'Write app' : 'Patch app'
-      const failed = await waitFor(() =>
-        buttonNamed(document.body, 'Failed tool: ' + label),
-      )
-      expect(buttonNamed(document.body, 'Used tool: ' + label)).toBeTruthy()
-      failed.focus()
-      expect(document.activeElement).toBe(failed)
-      expect(failed.tabIndex).toBe(0)
+      toggle.focus()
+      expect(document.activeElement).toBe(toggle)
+      expect(toggle.tabIndex).toBe(0)
+      await click(toggle)
+      const rows = await waitFor(() => {
+        const entries = document.querySelectorAll(
+          '[data-slot="activity-operation-row"]',
+        )
+        return entries.length > 0 && entries
+      })
+      expect(rows).toHaveLength(2)
+      for (const row of rows)
+        expect(row.textContent?.toLowerCase()).toContain(
+          toolName.replace('_', ' '),
+        )
+      expect(rows[0]?.textContent).toContain('Failed')
+      expect(rows[1]?.textContent).not.toContain('Failed')
       expect(outcomes()).toEqual([])
       if (!running)
         expect(document.body.textContent).not.toContain('Dune field')
@@ -1180,8 +1195,11 @@ test('an earlier refusal cannot reject the legacy draft that replaced it', async
   await render(<App reply={{ parts, running: false }} thread />)
   await waitFor(() => outcomes().length)
   expect(outcomes()).toEqual(['No app was saved from this draft of Map.'])
-  await click(await waitFor(() => buttonNamed(document.body, 'Details')))
-  expect(buttonNamed(document.body, 'Failed tool: Write app')).toBeTruthy()
+  await click(await waitFor(() => buttonNamed(document.body, 'Show activity')))
+  const row = await waitFor(() =>
+    document.querySelector('[data-slot="activity-operation-row"]'),
+  )
+  expect(row.textContent).toContain('Failed')
 })
 
 test('a saved script patch with a computed id leaves no unsaved notice', async () => {
@@ -1201,7 +1219,7 @@ test('a saved script patch with a computed id leaves no unsaved notice', async (
       resultOf(1, 'complete'),
     ]),
   )
-  await waitFor(() => buttonNamed(document.body, 'Details'))
+  await waitFor(() => buttonNamed(document.body, 'Show activity'))
   expect(outcomes()).toEqual([])
 })
 
@@ -1229,6 +1247,6 @@ test('a saved direct patch with a truncated padded id leaves no unsaved notice',
       },
     ]),
   )
-  await waitFor(() => buttonNamed(document.body, 'Details'))
+  await waitFor(() => buttonNamed(document.body, 'Show activity'))
   expect(outcomes()).toEqual([])
 })

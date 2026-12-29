@@ -24,7 +24,12 @@ import { publicationKinds } from '@/components/artifacts/artifact-model'
 import { progressParts, progressState, recordStale } from '@/components/artifacts/tool-progress'
 import type { ContentPart } from '@/components/artifacts/tool-progress'
 import { toHistoryMessages } from './message-history'
-import { usePlanning, useWebSearch } from '@/components/chat/composer-tools'
+import { usePlanning } from '@/components/chat/composer-tools'
+import {
+  useAccessDefaults,
+  useAccessOverrides,
+  useProjectAccess,
+} from './access'
 import { usePendingStyle } from './response-styles'
 import {
   acpTurnOptions,
@@ -437,7 +442,9 @@ beforeEach(() => {
   runSnapshotHandlers = []
   eventRequests = []
   cancels = []
-  useWebSearch.setState({ on: false })
+  useAccessDefaults.setState({ defaults: {}, onServer: undefined, saved: undefined })
+  useProjectAccess.setState({ byProject: {} })
+  useAccessOverrides.setState({ byThread: {}, unsaved: {} })
   usePlanning.setState({ byThread: {} })
   useToolSelections.setState({ byThread: {} })
   usePendingStyle.setState({ drafts: {}, held: {} })
@@ -795,8 +802,8 @@ test.each<[boolean, boolean]>([
   [false, true],
   [false, false],
 ])('a send with Web %p and Plan %p keeps research additive', async (on, planning) => {
-  useWebSearch.setState({ on })
   const threadId = `thread-${crypto.randomUUID()}`
+  if (on) useAccessOverrides.getState().change(threadId, { webMode: 'research' })
   usePlanning.getState().set(threadId, planning)
   function Sender() {
     const aui = useAui()
@@ -2192,6 +2199,61 @@ test('a replay after a dropped send shows nothing less than the reply already he
   }
 })
 
+test('replay restores approval state at the displayed cursor before showing new questions', async () => {
+  const identity = { toolCallId: 'tc', toolName: 'terminal' }
+  const request = {
+    ...identity,
+    partId: 'approval',
+    approvalId: 'one',
+    type: 'tool_approval',
+    status: 'requires_action',
+    summary: 'Allow this?',
+  }
+  const events = [
+    {
+      seq: 1,
+      sourceEventType: 'CHAT.MESSAGE.PART',
+      payload: {
+        part: {
+          ...identity,
+          partId: 'call',
+          type: 'tool_call',
+          safeArguments: {},
+        },
+      },
+    },
+    {
+      seq: 2,
+      sourceEventType: 'CHAT.APPROVAL.REQUESTED',
+      payload: { part: request },
+    },
+    { seq: 3, sourceEventType: 'CHAT.APPROVAL.REQUESTED', payload: request },
+    {
+      seq: 4,
+      sourceEventType: 'CHAT.APPROVAL.DECIDED',
+      payload: { approvalId: 'one', decision: 'allow' },
+    },
+    textPart(5, 'reply', 'Ready'),
+    { seq: 6, sourceEventType: 'RUN.CLOSED', payload: {} },
+  ]
+  for (const shownSeq of [2, 5]) {
+    runEventHandlers = [sse(events)]
+    const steps: ChatModelRunResult[] = []
+    for await (const step of tailRun('run-1', new AbortController().signal, {
+      recovering: true,
+      shownSeq,
+    })) {
+      if (step.content) steps.push(step)
+    }
+    const cursors = steps.map((step) => step.metadata?.custom?.theoremCursor)
+    expect(cursors[0]).toBe(shownSeq)
+    const first = steps[0]?.content?.[0]
+    if (first?.type !== 'tool-call') throw new Error('missing call')
+    if (shownSeq === 2) expect(first.interrupt).toBeDefined()
+    else expect(first.interrupt).toBeUndefined()
+  }
+})
+
 test('tailRun resets its disconnect budget whenever new durable events arrive', async () => {
   // Five separate drops across a long run; each wait (300ms) is under the
   // 500ms budget, while the total disconnected time (1500ms) exceeds it.
@@ -2564,6 +2626,194 @@ test('a model setup error is definitive even when reported as 503', async () => 
   expect(eventRequests).toEqual([])
 })
 
+test('tailRun settles tool_approval on CHAT.APPROVAL.DECIDED during live SSE and snapshot reconciliation', async () => {
+  const sseBody = [
+    {
+      seq: 1,
+      sourceEventType: 'CHAT.MESSAGE.PART',
+      payload: {
+        part: {
+          partId: 'call-1',
+          type: 'tool_call',
+          toolCallId: 'tc-1',
+          toolName: 'terminal',
+          safeArguments: { command: 'git status' },
+          status: 'requires_action',
+        },
+      },
+    },
+    {
+      seq: 2,
+      sourceEventType: 'CHAT.MESSAGE.PART',
+      payload: {
+        part: {
+          partId: 'appr-1',
+          type: 'tool_approval',
+          approvalId: 'approval-1',
+          toolCallId: 'tc-1',
+          toolName: 'terminal',
+          summary: 'Allow terminal to run git status?',
+          risk: 'provider_declared',
+          status: 'requires_action',
+          options: [
+            { optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' },
+          ],
+          acpPermission: { requestId: 'req-42' },
+        },
+      },
+    },
+    {
+      seq: 3,
+      sourceEventType: 'CHAT.APPROVAL.DECIDED',
+      payload: {
+        approvalId: 'approval-1',
+        toolCallId: 'tc-1',
+        decision: 'allow',
+        part: {
+          type: 'tool_approval',
+          partId: 'appr-1',
+          approvalId: 'approval-1',
+          toolCallId: 'tc-1',
+          risk: 'provider_declared',
+          status: 'complete',
+          approved: true,
+          selectedOptionId: 'allow_once',
+          reason: null,
+        },
+      },
+    },
+  ]
+    .map((e) => `data: ${JSON.stringify(e)}\n\n`)
+    .join('')
+
+  runEventHandlers = [
+    () =>
+      new Response(sseBody, {
+        headers: { 'content-type': 'text/event-stream' },
+      }),
+  ]
+  // Stream drops before terminal event; runs.get reconciles a second minimal CHAT.APPROVAL.DECIDED + RUN.CLOSED.
+  runSnapshotHandlers = [
+    () =>
+      Response.json({
+        runId: 'run-appr',
+        status: 'closed',
+        terminal: true,
+        hasMore: false,
+        events: [
+          {
+            seq: 4,
+            sourceEventType: 'CHAT.MESSAGE.PART',
+            payload: {
+              part: {
+                partId: 'appr-2',
+                type: 'tool_approval',
+                approvalId: 'approval-2',
+                toolCallId: 'tc-2',
+                toolName: 'terminal',
+                summary: 'Allow git push?',
+                status: 'requires_action',
+              },
+            },
+          },
+          {
+            seq: 5,
+            sourceEventType: 'CHAT.APPROVAL.DECIDED',
+            payload: {
+              approvalId: 'approval-2',
+              toolCallId: 'tc-2',
+              decision: 'reject',
+              reason: 'User declined',
+            },
+          },
+          { seq: 6, sourceEventType: 'RUN.CLOSED', payload: {} },
+        ],
+      }),
+  ]
+
+  const steps: ChatModelRunResult[] = []
+  for await (const step of tailRun('run-appr', new AbortController().signal, {
+    sleep: async () => {},
+  })) {
+    steps.push(step)
+  }
+  const afterDecided1 = steps.find(
+    (s) =>
+      (s.metadata?.custom as { theoremCursor?: number } | undefined)
+        ?.theoremCursor === 3,
+  )
+  expect(afterDecided1).toBeDefined()
+  const tool1 = afterDecided1?.content?.find(
+    (p) => p.type === 'tool-call' && p.toolCallId === 'tc-1',
+  )
+  expect(tool1?.type).toBe('tool-call')
+  if (tool1?.type === 'tool-call') {
+    expect(tool1.interrupt).toBeUndefined()
+    const appr = (
+      tool1.artifact as { theoremApproval?: Record<string, unknown> } | undefined
+    )?.theoremApproval
+    expect(appr?.status).toBe('complete')
+    expect(appr?.approved).toBe(true)
+    expect(appr?.selectedOptionId).toBe('allow_once')
+    expect(appr?.summary).toBe('Allow terminal to run git status?')
+    expect(appr?.acpPermission).toEqual({ requestId: 'req-42' })
+  }
+
+  const finalStep = steps.at(-1)
+  const tool2 = finalStep?.content?.find(
+    (p) => p.type === 'tool-call' && p.toolCallId === 'tc-2',
+  )
+  expect(tool2?.type).toBe('tool-call')
+  if (tool2?.type === 'tool-call') {
+    expect(tool2.interrupt).toBeUndefined()
+    const appr = (
+      tool2.artifact as { theoremApproval?: Record<string, unknown> } | undefined
+    )?.theoremApproval
+    expect(appr?.status).toBe('complete')
+    expect(appr?.approved).toBe(false)
+    expect(appr?.reason).toBe('User declined')
+  }
+})
+
+test('what one conversation chose is not what another sends', async () => {
+  for (const mode of ['off', 'auto', undefined] as const) {
+    sends = []
+    wireSends = []
+    // Another conversation, and a new one not sent yet, both opened wide.
+    for (const other of ['thread-other', '__LOCALID_draft', ''])
+      useAccessOverrides.getState().change(other, {
+        webMode: 'research',
+        permissionMode: 'full_access',
+      })
+    const threadId = `thread-${crypto.randomUUID()}`
+    if (mode) useAccessOverrides.getState().change(threadId, { webMode: mode })
+
+    function Sender() {
+      const aui = useAui()
+      useEffect(() => {
+        aui.composer.setText(`Check offline behavior (${mode})`)
+        aui.composer.send()
+      }, [aui])
+      return null
+    }
+
+    await render(
+      createElement(TheoremRuntimeProvider, {
+        projectId: 'project',
+        threadId,
+        onThreadIdChange: () => {},
+        children: createElement(Sender),
+      }),
+    )
+    await waitFor(() => wireSends.length === 1)
+    const payload = JSON.parse(wireSends[0]!.body) as Record<string, unknown>
+    expect(payload.webMode).toBe(mode ?? 'auto')
+    expect(payload.permissionMode).toBe('auto')
+    expect(payload.webResearch).toBeUndefined()
+    await cleanup()
+  }
+})
+
 // ── agent runtimes (Claude Code, Codex) ─────────────────────────────────────
 
 /** A mounted conversation whose composer can be driven; the runtime is the one the conversation chose. */
@@ -2632,6 +2882,21 @@ test('a Codex send leaves out the picked model, which the bound session owns', a
   } finally {
     usePickedModels.setState({ selected: undefined })
   }
+})
+
+test('a Codex send leaves out web and permission choices, which the bound session owns', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  useChosenRuntime.getState().choose(threadId, 'codex')
+  useAccessOverrides.getState().change(threadId, { webMode: 'research', permissionMode: 'full_access' })
+  const chat = await mountedConversation(threadId)
+  await chat.send('First')
+  await waitFor(() => wireSends.length === 1)
+  // live: chat_web_research_regime_unsupported when an ACP run asks for research
+  const payload = JSON.parse(wireSends[0]!.body) as Record<string, unknown>
+  expect(payload.regime).toBe('acp')
+  for (const field of ['webMode', 'webResearch', 'permissionMode'])
+    expect(payload[field]).toBeUndefined()
+  chat.queryClient.clear()
 })
 
 test('the second send reuses the conversation session instead of starting another', async () => {
