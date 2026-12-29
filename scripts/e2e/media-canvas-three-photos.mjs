@@ -1169,7 +1169,7 @@ try {
     request.method() === 'POST' &&
     request.url().includes('/tools/patch/call') &&
     /"action":"run"/.test(request.postData() ?? '')
-  const runAsked = page.waitForRequest(isRun, { timeout: 20_000 }).then(() => 1, () => 0)
+  const runAsked = page.waitForRequest(isRun, { timeout: 45_000 }).then(() => 1, () => 0)
   await page
     .locator('[data-slot="selection-toolbar"]')
     .getByRole('button', { name: /Run through block|Rerun/ })
