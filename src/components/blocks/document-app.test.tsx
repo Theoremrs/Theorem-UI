@@ -640,10 +640,7 @@ async function exerciseReport(scenario: string) {
       if (signedOut) return new Response(null, { status: 401 })
       if (scenario.startsWith('refresh') && refreshCount++ > 0) {
         await refreshGate
-        if (
-          unavailable ||
-          (refreshCount === 2 && ['refreshRetry', 'refreshSwitch'].includes(scenario))
-        )
+        if (unavailable)
           return new Response(null, { status: 503 })
         if (scenario === 'refreshLeave')
           return new Response(null, { status: 401 })
@@ -929,6 +926,9 @@ async function exerciseReport(scenario: string) {
           return
         }
         if (scenario === 'refreshRetry' || scenario === 'refreshSwitch') {
+          // A mounted canvas may also check the account on focus. Keep the
+          // outage in effect until the person actually retries the finding.
+          unavailable = true
           retry = true
           await click(buttonNamed(container, 'Preserve finding')!)
           await waitFor(() => refreshCount === 2)
@@ -940,10 +940,12 @@ async function exerciseReport(scenario: string) {
           expect(container.textContent).toMatch(/try again/i)
           expect(posts).toHaveLength(2)
           expect(client.captureReportOwner()?.owner.principalId).toBe('1')
+          const beforeRetry = refreshCount
+          unavailable = false
           if (scenario === 'refreshSwitch') person++
           await click(buttonNamed(container, 'Preserve finding')!)
           await letRun()
-          expect(refreshCount).toBe(3)
+          expect(refreshCount).toBe(beforeRetry + 1)
           if (scenario === 'refreshSwitch') {
             expect(posts).toHaveLength(2)
             expect(client.captureReportOwner()).toBeUndefined()

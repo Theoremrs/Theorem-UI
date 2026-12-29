@@ -260,6 +260,11 @@ function samePerson(previous: SessionOwner, next: SessionOwner) {
     : previous.principalId === next.principalId
 }
 
+// A canceled navigation leaves this document permanently retired.
+export function sessionPageChanged() {
+  return leaving
+}
+
 function accountChanged() {
   return new Error('Another account is signed in. Reload this page to continue.')
 }

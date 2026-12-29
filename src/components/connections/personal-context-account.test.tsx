@@ -1,5 +1,6 @@
 // Another tab can sign a different person in. Nothing read or typed for one
 // person may be shown to, or written for, the next.
+import { pageForCredential } from '../../../test/session-page'
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { act } from 'react'
 import {
@@ -47,18 +48,6 @@ afterEach(async () => {
   restore = undefined
   window.location.href = originalUrl
 })
-
-// Exercise the section's own owner checks across page boundaries. Give each
-// credential a fresh page identity but deliberately keep React and the query
-// cache mounted, so neither can hide stale state by remounting.
-function pageForCredential() {
-  let previous: string | undefined
-  return (credential: string) => {
-    if (previous !== undefined && previous !== credential)
-      startSessionPage(() => {})
-    previous = credential
-  }
-}
 
 /**
  * One server, two people; `signedIn` is what the browser's cookie says. A new

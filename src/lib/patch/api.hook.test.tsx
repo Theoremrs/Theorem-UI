@@ -1,3 +1,4 @@
+import { pageForCredential } from '../../../test/session-page'
 import { test, expect } from 'bun:test'
 import {
   onlineManager,
@@ -32,6 +33,7 @@ test.each([
     let owner = 'A'
     let tenant = 'original'
     const sent: string[] = []
+    const visit = pageForCredential()
     const effects: string[] = []
     function useProbe() {
       return usePatchWrite(
@@ -49,12 +51,14 @@ test.each([
     window.fetch = Object.assign(
       async (input: RequestInfo | URL, init?: RequestInit) => {
         const request = new Request(input, init)
-        if (new URL(request.url).pathname === '/api/chat/v1/bootstrap')
+        if (new URL(request.url).pathname === '/api/chat/v1/bootstrap') {
+          visit(JSON.stringify([tenant, owner]))
           return Response.json({
             tenantId: tenant,
             principalId: owner,
             csrfToken: 'fixture-csrf',
           })
+        }
         const body = await request.json()
         sent.push(body.title)
         return Response.json({

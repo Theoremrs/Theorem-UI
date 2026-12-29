@@ -9,7 +9,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { Alert, AlertDescription } from '@/components/coss/alert'
 import { Badge } from '@/components/coss/badge'
 import { Checkbox } from '@/components/coss/checkbox'
@@ -33,7 +33,9 @@ import {
   bootstrap,
   describeError,
   mutate,
+  sessionPageChanged,
   SessionOwnerChangedError,
+  subscribeSessionOwner,
   StaleRequestError,
 } from '@/lib/theorem/client'
 import type { MutationGuard } from '@/lib/theorem/client'
@@ -57,10 +59,13 @@ async function runAsLifeOwner<T>(
     throw new SessionOwnerChangedError(LIFE_ACCOUNT_CHANGED)
   }
   try {
-    return await run({
+    const result = await run({
       owner: { tenantId: session.tenantId, principalId: session.principalId },
-      isCurrent,
+      isCurrent: () => !sessionPageChanged() && isCurrent(),
     })
+    if (sessionPageChanged())
+      throw new SessionOwnerChangedError(LIFE_ACCOUNT_CHANGED)
+    return result
   } catch (error) {
     if (error instanceof SessionOwnerChangedError) {
       throw new SessionOwnerChangedError(LIFE_ACCOUNT_CHANGED)
@@ -92,6 +97,7 @@ const lifeKey = (owner: string, ...parts: Array<string>) => [
 ]
 /** Missing tools and account changes do not recover on retry. */
 const retry = (failures: number, error: Error) =>
+  !sessionPageChanged() &&
   !isMissingTool(error) &&
   !(error instanceof SessionOwnerChangedError) &&
   !(error instanceof StaleRequestError) &&
@@ -765,6 +771,7 @@ function useMailSync(owner: string, id: string) {
     }).data ?? IDLE_MAIL_SYNC
   const read = () => client.getQueryData<MailSyncState>(key) ?? IDLE_MAIL_SYNC
   const update = (next: (current: MailSyncState) => MailSyncState) => {
+    if (sessionPageChanged()) return
     client.setQueryData<MailSyncState>(key, (current = IDLE_MAIL_SYNC) =>
       next(current),
     )
@@ -1772,7 +1779,7 @@ function MailRow({
               : current,
           )
         }
-        if (!accountChanged) {
+        if (!sessionPageChanged() && !accountChanged) {
           void client.invalidateQueries({ queryKey: lifeKey(owner, 'jmap') })
           void client.invalidateQueries({ queryKey: lifeKey(owner, 'gate') })
         }
@@ -1902,6 +1909,27 @@ function MailRow({
 }
 
 export function LifePanel() {
+  const changed = useSyncExternalStore(
+    subscribeSessionOwner,
+    sessionPageChanged,
+    () => false,
+  )
+  const client = useQueryClient()
+  useEffect(() => {
+    if (changed)
+      for (const root of LIFE_CACHE_ROOTS)
+        client.removeQueries({ queryKey: [root] })
+  }, [changed, client])
+  if (changed)
+    return (
+      <p role="status" className="px-2 py-2 text-xs text-ink-muted">
+        {LIFE_ACCOUNT_CHANGED} Reload this page to continue.
+      </p>
+    )
+  return <SignedInLifePanel />
+}
+
+function SignedInLifePanel() {
   const session = useSessionOwner(LIFE_CACHE_ROOTS)
   return (
     <>

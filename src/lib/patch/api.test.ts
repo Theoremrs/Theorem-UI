@@ -1,3 +1,4 @@
+import { pageForCredential } from '../../../test/session-page'
 import { describe, expect, test } from 'bun:test'
 import { bootstrap, subscribeSessionOwner } from '@/lib/theorem/client'
 import { NativeToolError } from '@/lib/theorem/native'
@@ -54,6 +55,7 @@ describe('bound native patch transport', () => {
       happyDOM: { setURL: (url: string) => void }
     }
     happyDOM.setURL('https://patch.test/')
+    const visit = pageForCredential()
     let principal = 'alice'
     let csrf = 'first'
     let afterBootstrap = () => {}
@@ -74,6 +76,7 @@ describe('bound native patch transport', () => {
               { title: 'Bootstrap refused' },
               { status: 503 },
             )
+          const person = principal
           const session = Response.json({
             schema: 'theorem.chat.bootstrap.v1',
             tenantId: 'fixture',
@@ -86,6 +89,7 @@ describe('bound native patch transport', () => {
           bootstrapGate = undefined
           afterBootstrap()
           await gate
+          visit(person)
           return session
         }
         const call = {
