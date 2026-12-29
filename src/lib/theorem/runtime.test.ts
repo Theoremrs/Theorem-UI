@@ -68,6 +68,7 @@ import {
   tailRun,
   draftedPlan,
 } from './runtime'
+import { createSideChatModel } from '../workbench/conversation/side-chat-model'
 import { ORIGIN_METADATA } from './message-origin'
 
 type Send = {
@@ -2518,6 +2519,139 @@ test('draft local runtime folder fallback works before adopt moves it to durable
   useChosenRuntime.getState().adopt(local, durable)
   expect(useChosenRuntime.getState().chosen[durable]?.folder).toBe('/Users/me/draft')
   expect(useChosenRuntime.getState().chosen[local]).toBeUndefined()
+})
+
+test.each(['research', 'off'] as const)(
+  'side card applies conversation access with Web %s',
+  async (webMode) => {
+    const id = crypto.randomUUID()
+    useAccessOverrides
+      .getState()
+      .change(id, { permissionMode: 'full_access', webMode })
+    const side = await createSideChatModel('project', {
+      scope: 'fresh',
+      reopen: id,
+    })
+    const origin = { kind: 'card', name: 'Totals' }
+    const steps = side.adapter.run({
+      ...options('Check totals'),
+      runConfig: { custom: { theoremTurnOptions: { origin } } },
+    })
+    if (!(Symbol.asyncIterator in steps))
+      throw new Error('Expected a streamed reply')
+    await drain(steps)
+    const body = JSON.parse(wireSends[0]!.body)
+    expect(body).toMatchObject({
+      origin,
+      permissionMode: 'ask',
+      webMode: webMode === 'off' ? 'off' : 'auto',
+    })
+    expect(body).not.toHaveProperty('webResearch')
+  },
+)
+
+test.each(['retry', 'edit'] as const)(
+  'stored card access on message %s',
+  async (operation) => {
+    const id = crypto.randomUUID()
+    titleThreads.set(id, { revision: 1, title: 'Example', text: 'Original' })
+    const origin = { kind: 'card', name: 'Totals' }
+    const turn = options(operation === 'retry' ? 'Original' : 'Changed')
+    Object.assign(turn.messages[0]!, {
+      metadata: { custom: { [ORIGIN_METADATA]: origin } },
+    })
+    const original = globalThis.fetch
+    let body: unknown
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      const request = new Request(input, init)
+      if (!request.url.endsWith('/first-user/' + operation))
+        return original(request)
+      body = await request.json()
+      return Response.json({
+        record: { messageId: 'first-user' },
+        run: { runId: 'run-1' },
+      })
+    }) as typeof fetch
+    try {
+      await drain(
+        runTurn(id, turn, {
+          permissionMode: 'full_access',
+          webMode: 'research',
+          webResearch: true,
+        }),
+      )
+      expect(body).toMatchObject({ permissionMode: 'ask', webMode: 'auto' })
+      expect(body).not.toHaveProperty('webResearch')
+      if (operation === 'retry') expect(body).not.toHaveProperty('origin')
+      else expect(body).toMatchObject({ origin, text: 'Changed' })
+    } finally {
+      globalThis.fetch = original
+    }
+  },
+)
+
+test.each(['override', 'reset'] as const)(
+  'adopting access preserves a destination %s',
+  async (choice) => {
+    const id = crypto.randomUUID()
+    const create = spyOn(theorem().chat.threads, 'create').mockResolvedValue({
+      record: { threadId: id },
+    } as Awaited<
+      ReturnType<ReturnType<typeof theorem>['chat']['threads']['create']>
+    >)
+    titleThreads.set(id, { revision: 1, title: 'Example', text: '' })
+    try {
+      const chat = await chatWithPlanChip(undefined)
+      const local = chat.localId()
+      const store = useAccessOverrides.getState()
+      store.change(local, {
+        permissionMode: 'full_access',
+        webMode: 'research',
+      })
+      const strict = { permissionMode: 'ask', webMode: 'off' } as const
+      if (choice === 'reset') store.reset(id)
+      else store.take(id, strict)
+      await chat.initialize()
+      await waitFor(() => !useAccessOverrides.getState().byThread[local])
+      expect(useAccessOverrides.getState().unsaved[local]).toBeUndefined()
+      expect(useAccessOverrides.getState().unsaved[id]).toBe(
+        choice === 'reset' ? true : undefined,
+      )
+      await chat.send('Review')
+      const body = JSON.parse(wireSends[0]!.body)
+      expect(body).toMatchObject(
+        choice === 'reset'
+          ? { permissionMode: 'auto', webMode: 'auto' }
+          : strict,
+      )
+      expect(body).not.toHaveProperty('webResearch')
+    } finally {
+      create.mockRestore()
+    }
+  },
+)
+
+test('legacy retry shows and sends Ask and Web Off', async () => {
+  const id = crypto.randomUUID()
+  useAccessOverrides
+    .getState()
+    .change(id, { permissionMode: 'full_access', webMode: 'research' })
+  const ui = await openRefusedApp(id)
+  const card = document.querySelector('[data-slot="refused-origin-send"]')
+  expect(card?.textContent).toContain('Ask · Web Off')
+  await ui.pressRetry()
+  await waitFor(() => wireSends.length > 0)
+  const body = JSON.parse(wireSends[0]!.body)
+  expect(body).toMatchObject({
+    text: 'Recalculate',
+    origin: { kind: 'app', name: 'Budget' },
+    permissionMode: 'ask',
+    webMode: 'off',
+  })
+  expect(body).not.toHaveProperty('webResearch')
 })
 
 test('retrying a user message inherits an app or card origin from its metadata and sends no origin for other stored origins', async () => {

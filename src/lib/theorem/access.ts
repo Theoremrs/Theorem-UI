@@ -243,7 +243,14 @@ export const useAccessOverrides = create<AccessOverridesState>()(
       adopt: (thread, from) =>
         set(({ byThread, unsaved }) => {
           const draft = byThread[from]
-          if (!draft || thread === from) return {}
+          if (thread === from || (!draft && !unsaved[from])) return {}
+          if (!draft || byThread[thread] || unsaved[thread]) {
+            // A pending reset is a choice too. Retire only the local draft.
+            return {
+              byThread: without(byThread, from),
+              unsaved: without(unsaved, from),
+            }
+          }
           return {
             byThread: { ...without(byThread, from), [thread]: draft },
             unsaved: { ...without(unsaved, from), [thread]: true },

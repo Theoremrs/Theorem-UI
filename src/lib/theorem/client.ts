@@ -241,6 +241,12 @@ export function pendingOrigin(threadId: string) {
   return sendRecovery?.pendingOrigin(threadId)
 }
 
+// Older refused messages predate the saved request and its access settings.
+export const legacyRetryAccess = {
+  permissionMode: 'ask',
+  webMode: 'off',
+} as const
+
 export function stageRefusedRetry(
   threadId: string,
   record: StoredRefusedOriginSend,
@@ -261,6 +267,7 @@ export function stageRefusedRetry(
     record.retryBody ??
     JSON.stringify({
       branchId,
+      ...legacyRetryAccess,
       text: record.text,
       origin: record.origin,
       agent: record.agent,

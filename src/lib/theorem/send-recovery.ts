@@ -389,6 +389,21 @@ export function createSendRecovery(
       await rememberOwner(response)
       return response
     }
+    // The adapter decides between edit and regenerate after reading history.
+    // Regenerate uses the stored message's attribution, so send only turn options.
+    if (
+      request.method === 'POST' &&
+      /^\/api\/chat\/v1\/messages\/[^/]+\/retry$/.test(path)
+    ) {
+      const payload = (await request.clone().json()) as Record<string, unknown>
+      if ('origin' in payload) {
+        delete payload.origin
+        return transport(
+          new Request(request, { body: JSON.stringify(payload) }),
+        )
+      }
+      return transport(request)
+    }
     const match = /^\/api\/chat\/v1\/threads\/([^/]+)\/messages$/.exec(path)
     if (request.method !== 'POST' || !match?.[1]) return transport(request)
     const body = await request.clone().text()

@@ -1,6 +1,6 @@
 import { useAuiState } from '@assistant-ui/react'
 import { Button } from '@/components/ui/button'
-import { pendingSendBody } from '@/lib/theorem/client'
+import { legacyRetryAccess, pendingSendBody } from '@/lib/theorem/client'
 import {
   PERMISSION_MODE_INFO,
   WEB_MODE_INFO,
@@ -133,9 +133,17 @@ export function ComposerSavedSend() {
               ) : null}
             </>
           )}
-          {refusedOrigin.outgoing && (
-            <RetryAccess body={refusedOrigin.retryBody} />
-          )}
+          {refusedOrigin.outgoing &&
+            (refusedOrigin.retryBody === undefined ? (
+              <span className="text-ink">
+                Retry uses{' '}
+                {PERMISSION_MODE_INFO[legacyRetryAccess.permissionMode].label}
+                {' · Web '}
+                {WEB_MODE_INFO[legacyRetryAccess.webMode].label}
+              </span>
+            ) : (
+              <RetryAccess body={refusedOrigin.retryBody} />
+            ))}
           {refusedOrigin.outgoing && recovery && (
             <span role="status">
               Finish the saved send before retrying this message.

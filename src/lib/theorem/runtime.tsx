@@ -241,10 +241,14 @@ async function alignWithDurableBranch(
 ): Promise<{
   messages: ChatModelRunOptions['messages']
   uploadIds: string[]
+  projectId?: string
 }> {
   const user = messages.at(-1)
   if (!user || user.role !== 'user') return { messages, uploadIds: [] }
-  const { messages: durable } = await theorem().chat.threads.get({ threadId }, admissionReadOptions(abortSignal))
+  const { messages: durable, thread } = await theorem().chat.threads.get(
+    { threadId },
+    admissionReadOptions(abortSignal),
+  )
   const slot = durable[messages.length - 1]
   const id = durable.some((message) => message.messageId === user.id)
     ? user.id
@@ -269,6 +273,7 @@ async function alignWithDurableBranch(
       ...messages.slice(0, -1),
       { ...user, id, content: [...quoted, ...content], attachments: [] },
     ],
+    projectId: thread.projectId,
     uploadIds: turnUploads(
       text,
       user.attachments.map((attachment) => attachment.id),
@@ -1629,7 +1634,7 @@ export async function* runTurn(
   }
   runFailures.delete(threadId)
   await recoverAdmission(() => titleUntitledThread(threadId, options.messages, signal), signal)
-  const { messages, uploadIds } = await recoverAdmission(
+  const { messages, uploadIds, projectId } = await recoverAdmission(
     () => alignWithDurableBranch(threadId, options.messages, signal),
     signal,
   )
@@ -1640,12 +1645,19 @@ export async function* runTurn(
     custom.theoremTurnOptions && typeof custom.theoremTurnOptions === 'object'
       ? (custom.theoremTurnOptions as Record<string, unknown>)
       : undefined
-  const messageMarked = messageOriginFrom(messages)
-  const inheritedOrigin =
-    configured?.origin === undefined &&
-    (turnOptions as { origin?: unknown } | undefined)?.origin === undefined
-      ? outgoingOrigin(messageMarked)
-      : undefined
+  const turn: Record<string, unknown> = { ...turnOptions, ...configured }
+  const mark = outgoingOrigin(messageOriginFrom(messages))
+  if (turn.origin === undefined && mark) turn.origin = mark
+  // Confirming App or card text does not grant command execution or research.
+  // Apply this after every surface has supplied its options, including on retry.
+  if (turn.regime !== 'acp' && (mark || outgoingOrigin(turn.origin))) {
+    const access = accessTurnOptions(threadId, projectId)
+    const permission = turn.permissionMode ?? access.permissionMode
+    const web = turn.webMode ?? access.webMode
+    turn.permissionMode = permission === 'full_access' ? 'ask' : permission
+    turn.webMode = web === 'research' ? 'auto' : web
+    delete turn.webResearch
+  }
   const result = chatAdapterFor(threadId).run({
     ...options,
     messages,
@@ -1654,9 +1666,7 @@ export async function* runTurn(
       custom: {
         ...custom,
         theoremTurnOptions: {
-          ...turnOptions,
-          ...configured,
-          ...(inheritedOrigin ? { origin: inheritedOrigin } : {}),
+          ...turn,
           ...(uploadIds.length ? { uploadIds } : {}),
         },
       },
@@ -1809,10 +1819,6 @@ function useTheoremThreadRuntime() {
           const custom = options.runConfig.custom ?? {}
           const configured = custom.theoremTurnOptions as Record<string,unknown> | undefined
           const messageMarked = messageOriginFrom(options.messages)
-          const inheritedOrigin =
-            configured?.origin === undefined
-              ? outgoingOrigin(messageMarked)
-              : undefined
           // Only messages written by the person carry skill directives from
           // their text; App/card text must not trigger skill requests.
           const originated =
@@ -1822,25 +1828,14 @@ function useTheoremThreadRuntime() {
           const projectId = useShell.getState().projectId
           // An agent's own session decides these; see OnlyOnTheorem.
           const access = runtime === 'theorem' ? accessTurnOptions(remoteId, projectId) : undefined
-          // App and card confirmations cover the message text. They do not
-          // grant command execution or extended web research, so either falls
-          // back to the ordinary setting below it.
-          const external = outgoingOrigin(configured?.origin) ?? inheritedOrigin
           const added = {
             ...(references.length ? { contextReferences: references } : {}),
             ...access,
-            ...(external && access?.permissionMode === 'full_access'
-              ? { permissionMode: 'ask' }
-              : {}),
-            ...(external && access
-              ? { webMode: access.webMode === 'research' ? 'auto' : access.webMode, webResearch: undefined }
-              : {}),
             ...planningTurnOptions(localId, remoteId),
             ...codingTurnOptions(localId, remoteId),
             ...clientSurfaceTurnOptions(),
             ...connectionTurnOptions(localId, remoteId),
             ...(originated ? {} : skillTurnOptions(draftText)),
-            ...(inheritedOrigin ? { origin: inheritedOrigin } : {}),
             ...generationTurnOptions(remoteId),
             ...(configured?.agent !== undefined ? {} : recipient),
             ...acp,
