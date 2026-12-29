@@ -33,6 +33,8 @@ export function issueText(code: string, scope: SearchScope): string {
       return 'Access to a source expired. Start a new search to see what is available now.'
     case 'plan_changed':
       return 'Search sources changed before the search started. Try again.'
+    case 'search_run_not_found':
+      return 'These results are no longer available. Start a new search.'
     case 'cancelled':
       return 'Search stopped.'
     case 'deadline':

@@ -20,8 +20,11 @@ function SearchWorkspace({
 }: {
   search: ReturnType<typeof useWebSearch>
 }) {
-  const [query, setQuery] = useState('')
-  const [scope, setScope] = useState<SearchScope>('saved')
+  const [draftQuery, setQuery] = useState<string>()
+  const [draftScope, setScope] = useState<SearchScope>()
+  const recalled = search.result?.resume ? search.result.intent : undefined
+  const query = draftQuery ?? recalled?.query ?? ''
+  const scope = draftScope ?? recalled?.scope ?? 'saved'
   const id = useId()
   const input = useRef<HTMLInputElement>(null)
   const intent = { query, scope }
@@ -48,6 +51,7 @@ function SearchWorkspace({
 
   return (
     <section
+      data-search-scroll=""
       aria-labelledby={`${id}-title`}
       className="h-full overflow-y-auto text-foreground"
     >
@@ -177,13 +181,15 @@ function SearchWorkspace({
             ? 'Checking search sources…'
             : search.pending === 'run'
               ? 'Searching…'
-              : !search.catalogError && !search.catalogReady
-                ? 'Checking search availability…'
-                : search.catalogReady && !canSearch
-                  ? 'Search is unavailable on this server.'
-                  : search.error
-                    ? issueText(search.error.code, search.error.intent.scope)
-                    : null}
+              : search.pending === 'inspect'
+                ? 'Reopening results…'
+                : !search.catalogError && !search.catalogReady
+                  ? 'Checking search availability…'
+                  : search.catalogReady && !canSearch
+                    ? 'Search is unavailable on this server.'
+                    : search.error
+                      ? issueText(search.error.code, search.error.intent.scope)
+                      : null}
         </div>
         {search.result && (
           <SearchResults

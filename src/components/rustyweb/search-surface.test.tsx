@@ -10,6 +10,7 @@ import SearchSurface from './search-surface'
 const plan = {
   schema: 'rustyweb.plan/3',
   digest: 'preview-digest',
+  semantic: { question: 'reviewed search' },
   physical: {
     retained: true,
     providers: [],
@@ -25,6 +26,7 @@ const catalog = (run = true) =>
     operations: [
       { operation: 'preview', supported: true },
       { operation: 'run', supported: run },
+      { operation: 'inspect', supported: true },
     ],
   })
 const sourceUrl = 'https://example.test/research'
@@ -219,4 +221,52 @@ test('an account change drops late results and clears the previous query', async
     ui.container.querySelector<HTMLInputElement>('input[type=search]')?.value,
   ).toBe('')
   expect(ui.container.querySelector('ol')).toBeNull()
+})
+
+test('returning from a source restores the same authorized run through Inspect', async () => {
+  const ui = await open(({ operation }) => {
+    if (operation === 'preview') return Response.json(plan)
+    if (operation === 'inspect') {
+      return Response.json({
+        run_id: 'run-01',
+        status: 'completed',
+        result: {
+          run_id: 'run-01',
+          plan,
+          rows,
+          hits: [],
+          observation: { reason: 'matched' },
+        },
+      })
+    }
+    return runResult()
+  })
+  try {
+    await ui.type('reviewed search')
+    await ui.submit()
+    const link = await waitFor(() => ui.container.querySelector('ol a'))
+    await act(() => {
+      link.addEventListener('click', (event) => event.preventDefault(), {
+        once: true,
+      })
+      link.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true }),
+      )
+    })
+    await act(() => ui.root.render(null))
+    await act(() => ui.root.render(<SearchSurface />))
+    const restored = await waitFor(() => ui.container.querySelector('ol a'))
+    expect(restored.textContent).toBe('A post')
+    expect(document.activeElement).toBe(restored)
+    expect(
+      ui.container.querySelector<HTMLInputElement>('input[type=search]')?.value,
+    ).toBe('reviewed search')
+    expect(
+      ui.server
+        .sent(operationsPath, 'POST')
+        .map(({ text }) => JSON.parse(text).operation),
+    ).toEqual(['preview', 'run', 'inspect'])
+  } finally {
+    window.history.replaceState(null, '')
+  }
 })

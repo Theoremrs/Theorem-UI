@@ -1,17 +1,35 @@
-import { useId, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import type { SearchRun, SearchScope } from '@/lib/theorem/rustyweb'
 import { facetOptions, facets, filteredResults } from './search-results'
 import type { Facet, Filters, SearchResult } from './search-results'
 import { scopeNames } from './search-text'
+import { rememberSearch } from './search-bookmark'
+import type { SearchBookmark } from './search-bookmark'
 
 const pageSize = 10
 const facetNames = Object.keys(facets) as Facet[]
 const linkStyle =
   'font-medium text-foreground underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring'
 
-function SourceRow({ row }: { row: SearchResult }) {
-  const [open, setOpen] = useState(false)
+function SourceRow({
+  row,
+  bookmark,
+  restore,
+}: {
+  row: SearchResult
+  bookmark: (details: boolean) => void
+  restore?: SearchBookmark
+}) {
+  const [open, setOpen] = useState(restore?.details ?? false)
+  const link = useRef<HTMLAnchorElement>(null)
+  useLayoutEffect(() => {
+    if (!restore || !link.current) return
+    link.current
+      .closest('[data-search-scroll]')
+      ?.scrollTo({ top: restore.offset })
+    link.current.focus({ preventScroll: true })
+  }, [restore])
   const [copyStatus, setCopyStatus] = useState('')
   const detailId = useId()
   const source = row.domain || row.providers.join(', ')
@@ -20,7 +38,22 @@ function SourceRow({ row }: { row: SearchResult }) {
     <li className="grid min-w-0 gap-1.5 border-b border-border py-4 [overflow-wrap:anywhere]">
       <h3 className="text-base">
         {row.href ? (
-          <a href={row.href} rel="noreferrer" className={linkStyle}>
+          <a
+            ref={link}
+            href={row.href}
+            rel="noreferrer"
+            className={linkStyle}
+            onClick={(event) => {
+              if (
+                event.button === 0 &&
+                !event.metaKey &&
+                !event.ctrlKey &&
+                !event.shiftKey &&
+                !event.altKey
+              )
+                bookmark(open)
+            }}
+          >
             {row.title}
           </a>
         ) : (
@@ -187,21 +220,50 @@ export function SearchResults({
   result: {
     run: SearchRun
     intent: { query: string; scope: SearchScope; broad?: boolean }
+    resume?: SearchBookmark
   }
   status: string
   onBroaden?: () => void
 }) {
   const id = useId()
-  const [view, setView] = useState<'results' | 'evidence'>('results')
-  const [filters, setFilters] = useState<Filters>({})
-  const [shown, setShown] = useState(pageSize)
+  const { run, intent, resume } = result
+  const container = useRef<HTMLElement>(null)
+  const [view, setView] = useState(resume?.view ?? 'results')
+  const [shown, setShown] = useState(resume?.visible ?? pageSize)
   const pool =
     view === 'evidence'
       ? rows.filter((row) => row.snapshot && row.evidence === 'Passage located')
       : rows
+  const [filters, setFilters] = useState<Filters>(() =>
+    Object.fromEntries(
+      (resume?.filters ?? []).map(([facet, index]) => [
+        facet,
+        facetOptions(pool, facet)[index]?.[0],
+      ]),
+    ),
+  )
   const filtered = filteredResults(pool, filters)
   const visible = filtered.slice(0, shown)
-  const { run, intent } = result
+
+  function bookmark(row: SearchResult, details: boolean) {
+    rememberSearch({
+      runId: run.run_id,
+      scope: intent.scope,
+      broad: intent.broad ?? false,
+      offset:
+        container.current?.closest('[data-search-scroll]')?.scrollTop ?? 0,
+      row: rows.indexOf(row),
+      view,
+      visible: shown,
+      filters: facetNames.flatMap((facet) => {
+        const index = facetOptions(pool, facet).findIndex(
+          ([value]) => value === filters[facet],
+        )
+        return index < 0 ? [] : [[facet, index] as const]
+      }),
+      details,
+    })
+  }
 
   function changeView(next: typeof view) {
     setView(next)
@@ -210,7 +272,11 @@ export function SearchResults({
   }
 
   return (
-    <section aria-labelledby={id} className="grid min-w-0 gap-4">
+    <section
+      ref={container}
+      aria-labelledby={id}
+      className="grid min-w-0 gap-4"
+    >
       <div className="grid gap-1">
         <h2 id={id} className="text-base font-medium [overflow-wrap:anywhere]">
           Results for “{intent.query}”
@@ -275,7 +341,12 @@ export function SearchResults({
           className="-mt-2 min-w-0"
         >
           {visible.map((row) => (
-            <SourceRow key={row.id} row={row} />
+            <SourceRow
+              key={row.id}
+              row={row}
+              bookmark={(open) => bookmark(row, open)}
+              restore={resume && rows[resume.row] === row ? resume : undefined}
+            />
           ))}
         </ol>
       )}

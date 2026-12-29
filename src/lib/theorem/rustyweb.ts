@@ -30,7 +30,7 @@ export function searchRequest(
   return {
     program: {
       schema: programSchema,
-      id: 'theorem.search',
+      id: `theorem.search.${scope}${broad ? '.broader' : ''}`,
       revision: 1,
       parameters: { query: 'string' },
       query: '${query}',
@@ -61,6 +61,7 @@ const catalog = z.object({
 const planSchema = z.looseObject({
   schema: z.literal('rustyweb.plan/3'),
   digest: z.string().min(1),
+  semantic: z.looseObject({ question: z.string() }),
   physical: z
     .object({
       providers: z.array(z.string()),
@@ -120,6 +121,7 @@ type Request = ReturnType<typeof searchRequest>
 type Operation =
   | ({ operation: 'preview' } & Request)
   | ({ operation: 'run'; plan: SearchPlan; idempotency_key: string } & Request)
+  | { operation: 'inspect'; run_id: string }
 
 async function operations(
   signal: AbortSignal,
@@ -193,6 +195,30 @@ export async function searchRun(
   if (run.plan.digest !== plan.digest)
     throw new SearchUnavailable('plan_changed')
   return run
+}
+
+/** Reopen an existing authorized run; inspection cannot acquire sources. */
+export async function inspectSearch(runId: string, signal: AbortSignal) {
+  const answer = z
+    .object({
+      run_id: z.string(),
+      status: z.string(),
+      result: runSchema.optional(),
+      error: z
+        .object({ reason: z.string().optional(), error: z.string().optional() })
+        .optional(),
+    })
+    .parse(await operations(signal, { operation: 'inspect', run_id: runId }))
+  if (
+    answer.status !== 'completed' ||
+    answer.run_id !== runId ||
+    answer.result?.run_id !== runId
+  ) {
+    throw new SearchUnavailable(
+      answer.error?.reason ?? answer.error?.error ?? 'search_run_not_found',
+    )
+  }
+  return answer.result
 }
 
 /** Refusal codes are diagnostic; the view translates them into ordinary copy. */
