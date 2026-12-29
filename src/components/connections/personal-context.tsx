@@ -10,7 +10,10 @@ import {
   SettingsSection,
 } from '@/components/settings/settings-frame'
 import { Button } from '@/components/ui/button'
-import { useAllowSettle } from '@/components/ui/use-allow-settle'
+import {
+  ApprovalVisible,
+  useAllowSettle,
+} from '@/components/ui/use-allow-settle'
 import { VisibleText } from '@/components/ui/visible-text'
 import { visibleText } from '@/lib/theorem/visible-text'
 import { useOpenFolder } from '@/lib/workspace/workspaces'
@@ -120,7 +123,9 @@ function RetainedSelection({
     >
       {createPortal(
         <OwnerContext.Provider value={owner}>
-          <Selection />
+          <ApprovalVisible.Provider value={visible}>
+            <Selection />
+          </ApprovalVisible.Provider>
         </OwnerContext.Provider>,
         screen,
       )}
@@ -239,13 +244,6 @@ function Journey({
       if (lastSave.current?.body !== text)
         lastSave.current = { body: text, key: crypto.randomUUID() }
       return saveSelection(owner, body, lastSave.current.key)
-    },
-    onSuccess: (saved) => {
-      justSavedRef.current = true
-      client.setQueryData(keys.profile, {
-        available: true,
-        profile: saved,
-      } satisfies ProfileState)
     },
   })
   // Saving replaces this journey, which would drop keyboard focus on the page.
@@ -378,7 +376,17 @@ function Journey({
             disabled={selection.isPending || (!!profile && !dirty)}
             onClick={() => {
               setOpen('selection')(true)
-              selection.mutate()
+              // A per-call callback belongs to this mounted observer. Suspension
+              // retains it; an ended owner cannot repopulate the cleared cache.
+              selection.mutate(undefined, {
+                onSuccess: (saved) => {
+                  justSavedRef.current = true
+                  client.setQueryData(keys.profile, {
+                    available: true,
+                    profile: saved,
+                  } satisfies ProfileState)
+                },
+              })
             }}
           >
             Save selection

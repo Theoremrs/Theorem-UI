@@ -1,11 +1,14 @@
 'use client'
 
-import { useState } from 'react'
+import { createContext, useContext, useState } from 'react'
 import { useVisibleSettle } from '@/components/assistant-ui/utils/use-visible-settle'
 import { usePressGuard } from './use-press-guard'
 
 /** Milliseconds a decision stays drawn unchanged on a visible page before Allow unlocks. */
 export const ALLOW_SETTLE_MS = 500
+
+/** Retained screens can stay mounted while their controls are off the page. */
+export const ApprovalVisible = createContext(true)
 
 /**
  * Shared visible-settle guard built on `useVisibleSettle` and `usePressGuard`:
@@ -33,7 +36,8 @@ export function useAllowSettle(active: boolean, fingerprint: string) {
     })
   }
 
-  const ready = useVisibleSettle(active ? asked.revision : null)
+  const visible = useContext(ApprovalVisible)
+  const ready = useVisibleSettle(active && visible ? asked.revision : null)
   const blocked = active && !ready
   const { pressButtonProps } = usePressGuard(asked.revision, !blocked)
 

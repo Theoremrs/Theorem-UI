@@ -70,6 +70,8 @@ function serve(
     signedIn: 'alice' as Person,
     token: 1,
     nextCheck: undefined as Promise<Response> | undefined,
+    nextSave: undefined as Promise<Response> | undefined,
+    conflict: false,
   }
   const writes: Array<{ path: string; by: Person; csrf: string | null }> = []
   const visit = pageForCredential()
@@ -121,6 +123,7 @@ function serve(
       by: person,
       csrf: request.headers.get('x-csrf-token'),
     })
+    if (pathname === ROOT && state.nextSave) return state.nextSave
     if (pathname === ROOT && refuseSave) {
       refuseSave()
       return Response.json({ code: 'csrf' }, { status: 403 })
@@ -142,7 +145,9 @@ function serve(
           creations: [],
           deletions: [],
           renames: {},
-          conflicts: [],
+          conflicts: state.conflict
+            ? [{ path: 'other.md', detail: 'changed' }]
+            : [],
         },
       })
     return Response.json({ revision: 3, documentIds: [] })
@@ -858,3 +863,114 @@ test('a suspended selection keeps unsaved ticks after a verified return', async 
     container.querySelectorAll<HTMLInputElement>('label input')[1]?.checked,
   ).toBe(true)
 })
+
+test.each(['quick', 'slow', 'outage', 'confirmation'])(
+  'retained approval needs a fresh visible delay after %s return',
+  async (mode) => {
+    const { state, writes } = serve()
+    state.conflict = mode === 'confirmation'
+    const container = await settings()
+    await reviewAnEdit(container)
+    if (state.conflict)
+      await click(buttonNamed(container, 'Apply 1 and hold 1')!)
+    const apply = buttonNamed(
+      container,
+      state.conflict ? 'Apply and hold' : 'Apply reviewed changes',
+    )!
+    await waitFor(() => apply.getAttribute('aria-disabled') !== 'true')
+    const before = [...writes]
+    const space = (type: string) =>
+      apply.dispatchEvent(
+        new KeyboardEvent(type, { key: ' ', bubbles: true, cancelable: true }),
+      )
+    expect(space('keydown')).toBe(true)
+    await act(async () => window.dispatchEvent(new Event('pagehide')))
+    const gate = Promise.withResolvers<Response>()
+    state.nextCheck = gate.promise
+    await act(async () => {
+      window.dispatchEvent(
+        Object.assign(new Event('pageshow'), { persisted: true }),
+      )
+      await waitFor(() => !state.nextCheck)
+      if (mode !== 'quick')
+        await new Promise((resolve) => setTimeout(resolve, 550))
+    })
+    expect(apply.isConnected).toBe(false)
+    const timers: Array<() => void> = []
+    const schedule = globalThis.setTimeout
+    const timer = spyOn(globalThis, 'setTimeout').mockImplementation(((
+      fn: (...args: unknown[]) => void,
+      ms?: number,
+      ...args: unknown[]
+    ) => {
+      if (ms !== 500) return schedule(fn, ms, ...args)
+      timers.push(() => fn(...args))
+      return undefined
+    }) as typeof setTimeout)
+    try {
+      await act(async () => {
+        gate.resolve(
+          mode === 'outage'
+            ? new Response(null, { status: 503 })
+            : Response.json({
+                tenantId: 'tenant',
+                principalId: 'alice',
+                csrfToken: 'a',
+              }),
+        )
+        await bootstrap().catch(() => undefined)
+      })
+      if (mode === 'outage') await click(buttonNamed(container, 'Retry')!)
+      await waitFor(() => apply.isConnected)
+      expect(apply.getAttribute('aria-disabled')).toBe('true')
+      await click(apply)
+      expect(writes).toEqual(before)
+      expect(timers).toHaveLength(1)
+    } finally {
+      timer.mockRestore()
+    }
+    await act(async () => timers[0]!())
+    expect(apply.getAttribute('aria-disabled')).not.toBe('true')
+    expect(space('keyup')).toBe(false)
+    expect(writes).toEqual(before)
+  },
+)
+
+test.each(['ended', 'suspended'])(
+  'late selection save while %s',
+  async (mode) => {
+    const { state, writes } = serve(undefined, { stay: true })
+    const container = await settings()
+    await tickSecondNote(container)
+    const gate = Promise.withResolvers<Response>()
+    state.nextSave = gate.promise
+    await click(buttonNamed(container, 'Save selection')!)
+    await waitFor(() => writes.length > 0)
+    await act(async () => window.dispatchEvent(new Event('pagehide')))
+    const client = clients.at(-1)!
+    const cached = () =>
+      client.getQueriesData({ queryKey: ['personal-context'] })
+    if (mode === 'ended') {
+      state.signedIn = 'bob'
+      await act(async () => {
+        await expect(bootstrap(true)).rejects.toThrow('Reload this page')
+      })
+      expect(cached()).toEqual([])
+    }
+    await act(async () => {
+      gate.resolve(
+        Response.json({ revision: 3, documentIds: ['alice-one', 'alice-two'] }),
+      )
+      await waitFor(() => client.isMutating() === 0)
+    })
+    nothingOfAlices(container)
+    if (mode === 'ended') expect(cached()).toEqual([])
+    else {
+      expect(JSON.stringify(cached())).toContain('"revision":3')
+      await act(async () => {
+        await bootstrap(true)
+      })
+      await waitFor(() => container.textContent.includes('Selection saved'))
+    }
+  },
+)
