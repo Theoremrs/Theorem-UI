@@ -92,7 +92,8 @@ function SourceRow({
         <Button
           type="button"
           size="sm"
-          variant="ghost"
+          variant="link"
+          className="max-sm:min-h-11 aria-expanded:underline"
           aria-label={`Source details for ${row.title}`}
           aria-expanded={open}
           aria-controls={detailId}
