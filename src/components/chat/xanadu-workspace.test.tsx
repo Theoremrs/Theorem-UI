@@ -1759,44 +1759,41 @@ test('a report callback captured before the conversation loads uses the current 
   }
 })
 
-test('a new tenant reopens the workspace without prior choices, cached claims or instrument provenance', async () => {
+test('sign-out and unsuccessful page restore keep the conversation and draft mounted', async () => {
   const { bootstrap } = await import('@/lib/theorem/client')
-  const { xanaduKeys } = await import('@/lib/theorem/xanadu')
-  let tenantId = 'one'
+  let status = 200
   const restore = installFakeTheorem({
-    'GET /api/chat/v1/bootstrap': () => ({ tenantId, principalId: 'same', csrfToken: 'token' }),
+    'GET /api/chat/v1/bootstrap': () =>
+      status === 200 ? BOOTSTRAP['GET /api/chat/v1/bootstrap']() : new Response(null, { status }),
   })
-  const client = makeQueryClient()
-  const links = useXanaduInstrumentLinks.getState()
   await bootstrap()
-  const key = xanaduKeys.hypotheses('same')
-  client.setQueryData(key, [])
-  links.bindInstrument('same', 'a', { artifactId: 'private' })
-  links.setLayoutProposal('same', { artifactId: 'private', title: 'First' })
+  const client = makeQueryClient()
   const mounted = await render(
     <QueryClientProvider client={client}>
-      <XanaduThreadWorkspaceView settledBlocks={[]} onNavigateThread={() => {}}>
-        <input aria-label="Private draft" />
+      <XanaduThreadWorkspaceView settledBlocks={[]}>
+        <p>Current conversation</p>
+        <input aria-label="Draft" />
       </XanaduThreadWorkspaceView>
     </QueryClientProvider>,
   )
   try {
-    const draft = () => mounted.container.querySelector<HTMLInputElement>('[aria-label="Private draft"]')!
-    draft().value = 'Private'
-    await act(async () => { await bootstrap(true) })
-    expect(draft().value).toBe('Private')
-    expect(client.getQueryData(xanaduKeys.hypotheses('same'))).toEqual([])
-    expect(useXanaduInstrumentLinks.getState().getLink('same', 'a')).toBeDefined()
-    tenantId = 'two'
-    await act(async () => { await bootstrap(true) })
-    expect(draft().value).toBe('')
-    expect(client.getQueryData(xanaduKeys.hypotheses('same'))).toBeUndefined()
-    expect(useXanaduInstrumentLinks.getState().getLink('same', 'a')).toBeUndefined()
-    expect(useXanaduInstrumentLinks.getState().layoutProposalByThread).toEqual({})
+    const draft = mounted.container.querySelector('input')!
+    draft.value = 'Unsent text'
+    for (status of [401, 503]) {
+      await act(async () => {
+        if (status === 503) {
+          window.dispatchEvent(new Event('pagehide'))
+          window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        }
+        await bootstrap(status === 401).catch(() => undefined)
+      })
+      expect(mounted.container.textContent).toContain('Current conversation')
+      expect(mounted.container.querySelector('input')).toBe(draft)
+      expect(draft.value).toBe('Unsent text')
+    }
   } finally {
     await mounted.unmount()
     client.clear()
-    links.reset()
     restore()
   }
 })

@@ -157,8 +157,6 @@ export function resetSessionBootstrap(): void {
   bootstrapPromise = undefined
   latestCsrfToken = undefined
   reportOwner = null
-  reportHidden = false
-  reportEpoch++
 }
 
 /**
@@ -176,7 +174,12 @@ function forgetSessionOnLeave() {
 // Session subscribers still receive null for every failure. Only reports
 // retain their author while waiting for a new proof after a service outage.
 let unverifiedGeneration: number | undefined
+function restorePageSession(event: PageTransitionEvent) {
+  if (event.persisted) void bootstrap().catch(() => {})
+}
+
 async function requestSession(generation: number) {
+  if (typeof window !== 'undefined') window.addEventListener('pageshow', restorePageSession)
   try {
     return await theorem().session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 })
   } catch (error) {
@@ -217,25 +220,46 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
 // A token refresh replaces the session proof without ending ownership of App
 // reports. A sign-out ends that continuity even if the same person returns.
 let reportOwner: Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'> | null = null
-let reportEpoch = 0
-let reportHidden = false
-export function reportScope() {
-  return reportHidden ? null : reportEpoch
+// A session proof expires on leave or sign-out. The last verified person
+// stays with this document until navigation actually replaces it.
+let pageOwner: SessionOwner | undefined
+let leaving = false
+let reloadPage = () => window.location.reload()
+
+/** A test browser reuses this module across otherwise independent pages. */
+export function startSessionPage(reload: () => void) {
+  pageOwner = undefined
+  reportOwner = null
+  leaving = false
+  reloadPage = reload
 }
 
-sessionOwnerListeners.add((owner, _unverified?: boolean, issue?: unknown) => {
+function samePerson(previous: SessionOwner, next: SessionOwner) {
+  if (previous.tenantId !== next.tenantId) return false
+  return typeof previous.personKey === 'string' && previous.personKey.trim() &&
+    typeof next.personKey === 'string' && next.personKey.trim()
+    ? previous.personKey === next.personKey
+    : previous.principalId === next.principalId
+}
+
+// Registered before any view subscribes. Revoke the old guards before
+// requesting navigation, even if a beforeunload prompt cancels the reload.
+sessionOwnerListeners.add((owner) => {
   if (!owner && unverifiedGeneration === bootstrapGeneration) return
-  if (!owner || (reportOwner && (reportOwner.tenantId !== owner.tenantId ||
-      reportOwner.principalId !== owner.principalId))) reportEpoch++
-  // A departing page hides its mounted views locally. A new page can start cold.
-  reportHidden = !owner && issue !== 'pagehide'
-  if (!owner) reportOwner = null
-  else if (
-    reportOwner?.tenantId !== owner.tenantId ||
-    reportOwner.principalId !== owner.principalId
-  ) {
-    reportOwner = { tenantId: owner.tenantId, principalId: owner.principalId }
+  if (!owner || leaving) {
+    reportOwner = null
+    return
   }
+  if (pageOwner && !samePerson(pageOwner, owner)) {
+    leaving = true
+    reportOwner = null
+    reloadPage()
+    return
+  }
+  pageOwner = owner
+  if (reportOwner?.principalId !== owner.principalId ||
+      reportOwner.tenantId !== owner.tenantId)
+    reportOwner = { tenantId: owner.tenantId, principalId: owner.principalId }
 })
 
 export type MutationHeaders = {
@@ -257,24 +281,6 @@ export function captureReportOwner(): MutationGuard | undefined {
   const owner = reportOwner
   if (!owner) return undefined
   return { owner, isCurrent: () => reportOwner === owner }
-}
-
-/** A token refresh for the same account keeps its App state. */
-export function subscribeReportOwnerChange(clear: () => void) {
-  let previous = reportOwner
-  const unsubscribe = subscribeSessionOwner(() => {
-    // The report listener above runs first and preserves object identity for
-    // the same author, including across a temporary failure.
-    const changed = !reportOwner || (previous && previous !== reportOwner)
-    previous = reportOwner
-    if (changed) clear()
-  })
-  if (typeof window !== 'undefined') window.addEventListener('pagehide', clear)
-  return () => {
-    unsubscribe()
-    if (typeof window !== 'undefined')
-      window.removeEventListener('pagehide', clear)
-  }
 }
 
 export class ReportVerificationError extends Error {

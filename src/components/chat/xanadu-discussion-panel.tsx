@@ -1,4 +1,3 @@
-import { useReportScope } from '@/lib/theorem/use-report-scope'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useMemo } from 'react'
@@ -49,12 +48,7 @@ function instrumentObjectId(
     : undefined
 }
 
-export function XanaduDiscussionPanel(props: Parameters<typeof AccountDiscussion>[0]) {
-  const scope = useReportScope()
-  return scope === null ? null : <AccountDiscussion key={scope} {...props} />
-}
-
-function AccountDiscussion({
+export function XanaduDiscussionPanel({
   discussionThreadId,
   parentThreadId,
   projectId,
@@ -125,7 +119,7 @@ function AccountDiscussion({
 
   const sourceQueries = useQueries({
     queries: sourceThreadIds.map((srcThreadId) => ({
-      queryKey: [...xanaduKeys.all, 'source-blocks', srcThreadId] as const,
+      queryKey: ['xanadu', 'source-blocks', srcThreadId] as const,
       queryFn: async () => {
         const snap = await theorem().chat.threads.get({ threadId: srcThreadId })
         const blocks: ResponseBlock[] = []

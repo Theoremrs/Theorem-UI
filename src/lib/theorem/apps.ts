@@ -3,7 +3,7 @@
 import * as A from '@automerge/automerge'
 import { Mutex } from 'async-mutex'
 import type { Theorem } from './client'
-import { describeError, hasStatus, mutate, reportScope, theorem } from './client'
+import { describeError, hasStatus, mutate, theorem } from './client'
 import { fromBase64, toBase64 } from '../sync/base64'
 import { parseNotebookForm } from '../notebooks/forms'
 import type { MarimoNotebook, ObservableNotebook } from '../notebooks/forms'
@@ -201,23 +201,6 @@ export class AppDocument {
     ) => DocumentEventSourceLike | null,
   ) {}
 
-  private readonly scope = reportScope()
-  private replacement?: AppDocument
-
-  isCurrentAccount() {
-    return this.scope !== null && this.scope === reportScope()
-  }
-
-  /** A new account must read its own snapshot and start with no pending edits. */
-  forCurrentAccount(): AppDocument {
-    if (this.scope === reportScope()) return this
-    if (!this.replacement || this.replacement.scope !== reportScope())
-      this.replacement = new AppDocument(
-        this.documentId, this.suppliedApi, this.change, this.suppliedEventSource,
-      )
-    return this.replacement
-  }
-
   private get api(): AppDocuments {
     return this.suppliedApi ?? theorem().documents
   }
@@ -232,7 +215,7 @@ export class AppDocument {
 
   hasPendingState = (): boolean => this.pending.length > 0
 
-  getSnapshot = (): AppSnapshot | null => this.isCurrentAccount() ? this.current : null
+  getSnapshot = (): AppSnapshot | null => this.current
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
     return () => {
@@ -384,9 +367,8 @@ export class AppDocument {
         digest: await contentDigest(canonical),
       },
     }
-    const receipt = await this.change((headers) => {
-      if (!this.isCurrentAccount()) throw new Error('The App account changed.')
-      return this.api.revise({
+    const receipt = await this.change((headers) =>
+      this.api.revise({
         ...headers,
         'If-Match': String(base.revision.position),
         documentIdPath: this.documentId,
@@ -395,8 +377,8 @@ export class AppDocument {
         idempotencyKey: headers['Idempotency-Key'],
         expectedRevision: base.revision,
         body,
-      })
-    })
+      }),
+    )
     this.publish({
       ...base,
       html: source,
@@ -488,7 +470,7 @@ export function ownAppDocumentsThrough(
 }
 
 export function appDocumentFor(id: string): AppDocument {
-  let app = documents.get(id)?.forCurrentAccount()
+  let app = documents.get(id)
   if (!app) {
     app = new AppDocument(id, owner.api, owner.change)
     documents.set(id, app)
@@ -508,12 +490,10 @@ export async function createAppDocument(
 ): Promise<{ documentId: string; revision: Theorem.DocumentRevision }> {
   // A page with one code block (the source) and its appState map founded, as
   // the server's own App writer lays one out.
-  const scope = reportScope()
   const canonical = encodeAppPage(html, 'html-app')
   const digest = await contentDigest(canonical)
-  const { document } = await mutate((headers) => {
-    if (scope === null || scope !== reportScope()) throw new Error('The App account changed.')
-    return theorem().documents.create({
+  const { document } = await mutate((headers) =>
+    theorem().documents.create({
       ...headers,
       schema: 'theorem-document/2',
       idempotencyKey: headers['Idempotency-Key'],
@@ -529,7 +509,7 @@ export async function createAppDocument(
           digest,
         },
       },
-    })
-  })
+    }),
+  )
   return { documentId: document.documentId, revision: document.revision }
 }

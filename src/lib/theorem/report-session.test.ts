@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { waitFor } from '../../../test/blocks/render'
 import { TheoremError } from '@theoremharness/sdk'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import {
@@ -6,6 +7,7 @@ import {
   captureReportOwner,
   mutate,
   mutateReport,
+  startSessionPage,
   subscribeSessionOwner,
 } from './client'
 import { recordEnvironmentObservation, recordThreadExperiments } from './xanadu'
@@ -177,21 +179,67 @@ test('a stream of newer session checks eventually asks for an explicit retry', a
   }
 })
 
-test('leaving the page revokes old guards without blocking a fresh mount', async () => {
-  const { reportScope } = await import('./client')
+test.each([
+  ['same', 0, true],
+  ['rotate', 0, false],
+  ['other', 1, false],
+  ['no key', 0, true],
+  ['other no key', 1, false],
+  ['different key', 1, false],
+  ['tenant', 1, false],
+  ['failure', 0, true],
+  ['failure then other', 1, false],
+  ['401', 0, false],
+  ['401 then other', 1, false],
+  ['restore', 0, false],
+  ['restore other', 1, false],
+] as const)('page ownership after %s', async (scenario, expected, current) => {
+  const events: string[] = []
+  startSessionPage(() => { events.push('reload') })
+  const original = { ...session, personKey: 'first-key' }
+  let next: typeof session & { personKey?: string } = original
+  let status = 200
   const restore = installFakeTheorem({
-    'GET /api/chat/v1/bootstrap': () => session,
+    'GET /api/chat/v1/bootstrap': () => status === 200 ? next : new Response(null, { status }),
+  })
+  const unsubscribe = subscribeSessionOwner((owner) => {
+    if (owner) events.push('verified')
   })
   try {
     await bootstrap()
-    const before = reportScope()
-    const author = captureReportOwner()!
-    window.dispatchEvent(new Event('pagehide'))
-    expect(author.isCurrent()).toBe(false)
-    expect(reportScope()).not.toBe(before)
-    expect(reportScope()).not.toBeNull()
-    expect(captureReportOwner()).toBeUndefined()
+    expect(events).toEqual(['verified'])
+    const guard = captureReportOwner()!
+    if (scenario.startsWith('failure') || scenario.startsWith('401')) {
+      status = scenario.startsWith('401') ? 401 : 503
+      await expect(bootstrap(true)).rejects.toThrow()
+      expect(events).toEqual(['verified'])
+      status = 200
+    }
+    if (scenario.startsWith('restore')) window.dispatchEvent(new Event('pagehide'))
+    if (scenario.includes('other')) next = { ...original, principalId: 'other', personKey: 'other-key' }
+    if (scenario.endsWith('no key')) next = { ...session, principalId: next.principalId }
+    if (scenario === 'different key') next = { ...original, personKey: 'other-key' }
+    if (scenario === 'tenant') next = { ...original, tenantId: 'other' }
+    if (scenario === 'rotate') next = { ...original, principalId: 'rotated' }
+    if (scenario.startsWith('restore')) {
+      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+      await waitFor(() => events.length > 1)
+    } else await bootstrap(true)
+    expect(events).toEqual(expected ? ['verified', 'reload', 'verified'] : ['verified', 'verified'])
+    expect(guard.isCurrent()).toBe(current)
+    let sent = 0
+    await mutateReport(async () => ++sent, guard).catch(() => undefined)
+    expect(sent).toBe(current ? 1 : 0)
+    await bootstrap(true)
+    expect(events.filter((event) => event === 'reload')).toHaveLength(expected)
+    if (expected) {
+      expect(captureReportOwner()).toBeUndefined()
+      startSessionPage(() => { throw new Error('Reload loop') })
+      await bootstrap(true)
+    }
+    expect(captureReportOwner()?.owner.principalId).toBe(next.principalId)
   } finally {
+    unsubscribe()
     restore()
   }
 })

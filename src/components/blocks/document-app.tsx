@@ -1,4 +1,3 @@
-import { useReportScope } from '@/lib/theorem/use-report-scope'
 // Reuse the HTML App sandbox, CodeMirror source editor, and native document owner.
 import {
   useCallback,
@@ -117,7 +116,7 @@ import { appDeclarations } from './html-app-handler'
 import { SourceEditor } from './source-editor'
 import type { MutationGuard } from '@/lib/theorem/client'
 import { threadTreeKey } from '@/lib/theorem/thread-tree'
-import { captureReportOwner, observeReportSession, useAutoDiscuss } from './use-auto-discuss'
+import { captureReportOwner, useAutoDiscuss } from './use-auto-discuss'
 
 /** What the running App shows, as a runtime host reports it (artifact-runtime-revisions). */
 export type AppRunReport = {
@@ -1256,13 +1255,7 @@ function useAppDossier(
   return dossier
 }
 
-export function DocumentAppView(props: Parameters<typeof AccountAppView>[0]) {
-  const scope = useReportScope()
-  if (scope === null) return null
-  return <AccountAppView key={scope} {...props} app={props.app.forCurrentAccount()} />
-}
-
-function AccountAppView({
+export function DocumentAppView({
   app,
   pinnedPosition,
   initiallyRunning = false,
@@ -1365,22 +1358,13 @@ function AccountAppView({
   useEffect(() => {
     if (!activeThreadId || !queryClient) return
     let active = true
-    let requested = false
-    const unsubscribe = observeReportSession((session) => {
-      if (!session || requested) return
-      const author = captureReportOwner()
-      if (!author) return
-      requested = true
-      void listThreadHypotheses(activeThreadId)
-        .then((list) => {
-          if (active && author.isCurrent())
-            setLoadedHypotheses({ threadId: activeThreadId, items: list })
-        })
-        .catch(() => {})
-    })
+    void listThreadHypotheses(activeThreadId)
+      .then((list) => {
+        if (active) setLoadedHypotheses({ threadId: activeThreadId, items: list })
+      })
+      .catch(() => {})
     return () => {
       active = false
-      unsubscribe()
     }
   }, [activeThreadId, queryClient])
 
@@ -1425,7 +1409,7 @@ function AccountAppView({
   }, [activeThreadId, app, queryClient, reciprocalReceipt])
 
   const handleUndoReciprocalControl = useCallback(() => {
-    if (!reciprocalReceipt) return
+    if (!reciprocalReceipt || (reciprocalReceipt.guard && !reciprocalReceipt.guard.isCurrent())) return
     const rpc = runningApp(app.documentId)
     if (!rpc) {
       useReciprocalControl.getState().clearReceipt(app.documentId)
@@ -1459,7 +1443,6 @@ function AccountAppView({
 
   const handleObservation = useCallback(
     async (observation: SandboxObservation) => {
-      if (!app.isCurrentAccount()) return false
       const owner = captureReportOwner()
       if (!owner) return false
       setLatestObservation({ ...observation, guard: owner })
@@ -1545,7 +1528,7 @@ function AccountAppView({
           instrument: instrumentLocation,
           warrant: 'app_reported',
         })),
-      }, app.isCurrentAccount() ? captureReportOwner() : undefined)
+      }, captureReportOwner())
       if (!res) return 0
       void queryClient?.invalidateQueries({
         queryKey: xanaduKeys.experiments(targetThreadId),
@@ -1559,10 +1542,8 @@ function AccountAppView({
     Array<SandboxExperimentRecord>
   > => {
     const targetThreadId = activeThreadIdRef.current
-    const author = captureReportOwner()
-    if (!targetThreadId || !author) return []
+    if (!targetThreadId) return []
     const records = await listThreadExperiments(targetThreadId, app.documentId)
-    if (!author.isCurrent()) return []
     return records.map((record) => ({
       experimentId: record.experimentId,
       threadId: record.threadId,
@@ -1938,6 +1919,7 @@ function AccountAppView({
             ? undefined
             : () =>
                 void attempt(async () => {
+                  if (selectionOwner && !selectionOwner.isCurrent()) return
                   askAbout(appContextReference(app.getSnapshot()!, selection))
                 })
         }

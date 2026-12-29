@@ -1,6 +1,5 @@
 // SOURCING: zustand store linking active interactive instruments (`theorem.app` / views) to their originating Xanadu passage provenance and latest environment observation.
 import { create } from 'zustand'
-import { subscribeReportOwnerChange } from './client'
 import type { SandboxObservation } from '@/lib/blocks/sandbox/protocol'
 import type { ResourceLocationRecord } from './xanadu'
 
@@ -175,6 +174,3 @@ export const useXanaduInstrumentLinks = create<XanaduInstrumentLinksState>()(
       set({ links: {}, pendingByThread: {}, layoutProposalByThread: {} }),
   }),
 )
-
-// Provenance and layout titles belong to the same account as observations.
-subscribeReportOwnerChange(() => useXanaduInstrumentLinks.getState().reset())

@@ -1,4 +1,3 @@
-import { useReportScope } from '@/lib/theorem/use-report-scope'
 // SOURCING: @tanstack/react-query, @tanstack/react-router, @assistant-ui/react, lib/theorem/xanadu (native /api/xanadu/v1/*), and components/chat/xanadu-surface
 import {
   useMutation,
@@ -33,8 +32,6 @@ import {
 } from '@/lib/cdf/surface-commands'
 import {
   bootstrap,
-  reportScope,
-  subscribeReportOwnerChange,
   describeError,
   theorem,
 } from '@/lib/theorem/client'
@@ -304,12 +301,6 @@ function usePrefersReducedMotion(): boolean {
   return reduced
 }
 
-subscribeReportOwnerChange(() => {
-  const dock = useXanaduDock.getState()
-  for (const threadId of Object.keys(dock.openDiscussions)) dock.closeDiscussion(threadId)
-  useXanaduDock.setState({ attentionMode: 'balanced' })
-})
-
 export type XanaduThreadWorkspaceViewProps = PropsWithChildren<{
   threadId?: string
   threadTitle?: string
@@ -334,12 +325,7 @@ export type XanaduThreadWorkspaceViewProps = PropsWithChildren<{
  * selected seeds, it renders only `<XanaduSurfaceProvider>` around `children`
  * so ordinary single-agent chat keeps its exact uncluttered layout.
  */
-export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = (props) => {
-  const scope = useReportScope()
-  return scope === null ? null : <AccountWorkspaceView key={scope} {...props} />
-}
-
-const AccountWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
+export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   threadId,
   threadTitle,
   projectId,
@@ -357,14 +343,13 @@ const AccountWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   children,
 }) => {
   const queryClient = useQueryClient()
-  const account = reportScope()
   useEffect(() => subscribeProactiveRuns((target) => {
     if (target === threadId) onActivityTranscriptChange?.()
   }), [threadId, onActivityTranscriptChange])
   const cdfProfile = useScopedCdfProfile()
   const reducedMotion = usePrefersReducedMotion()
   const seedKey = useMemo(
-    () => [...xanaduKeys.all, 'selected-seeds', currentPrincipal, projectId],
+    () => ['xanadu-selected-seeds', currentPrincipal, projectId],
     [currentPrincipal, projectId],
   )
   const { data: selectedSeeds = EMPTY_SEEDS } = useQuery({
@@ -532,7 +517,7 @@ const AccountWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
 
   const sourceThreadQueries = useQueries({
     queries: externalSourceThreadIds.map((srcThreadId) => ({
-      queryKey: [...xanaduKeys.all, 'source-blocks', srcThreadId] as const,
+      queryKey: ['xanadu', 'source-blocks', srcThreadId] as const,
       queryFn: async () => {
         const snap = await theorem().chat.threads.get({ threadId: srcThreadId })
         const blocks: ResponseBlock[] = []
@@ -725,7 +710,7 @@ const AccountWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
           throw err
         }
       }
-      if (account === reportScope() && projector.transcriptTouches > prevTouches) {
+      if (projector.transcriptTouches > prevTouches) {
         void queryClient.invalidateQueries({
           queryKey: xanaduKeys.lanes(threadId),
         })
@@ -876,7 +861,6 @@ const AccountWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       return { envelope, placement }
     },
     onSuccess: ({ envelope, placement }) => {
-      if (account !== reportScope()) return
       void queryClient.invalidateQueries({ queryKey: xanaduKeys.all })
       const createdId = envelope.record.thread.threadId
       const docked = useXanaduDock.getState().openDiscussionBeside({
@@ -1605,7 +1589,7 @@ const AccountWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   )
 
   const originKey = useMemo(
-    () => [...xanaduKeys.all, 'source-focus', currentPrincipal, projectId],
+    () => ['xanadu-source-focus', currentPrincipal, projectId],
     [currentPrincipal, projectId],
   )
   const { data: origin } = useQuery<SelectedSeed | null>({
@@ -2842,12 +2826,7 @@ export function useTranscriptRefresh(
 /**
  * Router- and shell-connected wrapper mounted around `<Thread />` in `modes.tsx`.
  */
-export const XanaduThreadWorkspace: FC<PropsWithChildren> = (props) => {
-  const scope = useReportScope()
-  return scope === null ? null : <AccountWorkspace key={scope} {...props} />
-}
-
-const AccountWorkspace: FC<PropsWithChildren> = ({ children }) => {
+export const XanaduThreadWorkspace: FC<PropsWithChildren> = ({ children }) => {
   const { threadId: routeThreadId } = useParams({ strict: false })
   const shellThreadId = useShell((s) => s.chatThreadId)
   const shellProjectId = useShell((s) => s.projectId)
@@ -2932,7 +2911,6 @@ const AccountWorkspace: FC<PropsWithChildren> = ({ children }) => {
       }
       return null
     }
-    const account = reportScope()
     const immediate = findDockedView()
     if (immediate) {
       if (!immediate.alreadyHeld) {
@@ -2950,7 +2928,7 @@ const AccountWorkspace: FC<PropsWithChildren> = ({ children }) => {
       unsub()
       if (!found.alreadyHeld) {
         queueMicrotask(() => {
-          if (account === reportScope()) useArtifactRuntimes.getState().moveHere(found.viewId)
+          useArtifactRuntimes.getState().moveHere(found.viewId)
         })
       }
     })
@@ -3089,7 +3067,7 @@ const AccountWorkspace: FC<PropsWithChildren> = ({ children }) => {
     organization?.projects[0]?.projectId
 
   const sessionQuery = useQuery({
-    queryKey: [...xanaduKeys.all, 'principal'] as const,
+    queryKey: ['xanadu', 'principal'] as const,
     queryFn: async () => {
       const session = await bootstrap()
       return session.principalId || 'human'

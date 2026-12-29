@@ -56,7 +56,7 @@ test('a new App is a page with its source code block and appState map', async ()
       }
     | undefined
   const restore = installFakeTheorem({
-    'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'csrf', tenantId: 't', principalId: 'person' }),
+    'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'csrf', tenantId: 't' }),
     'POST /api/documents/v2/documents': async (_params, request) => {
       body = (await request.json()) as typeof body
       return {
@@ -351,32 +351,4 @@ test('anywidget and module-view publications roundtrip and watchHead reloads on 
 
   unsub()
   expect(closed).toBe(true)
-})
-
-test('an old App cannot publish its source under the next account', async () => {
-  const { bootstrap } = await import('./client')
-  let principalId = 'first'
-  const restore = installFakeTheorem({
-    'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'csrf', tenantId: 't', principalId }),
-  })
-  try {
-    await bootstrap()
-    const server = await fixture()
-    const first = new AppDocument('app-document', server.api, server.change)
-    const original = await first.load()
-    await bootstrap(true)
-    expect(first.forCurrentAccount()).toBe(first)
-    principalId = 'next'
-    await bootstrap(true)
-    expect(first.getSnapshot()).toBeNull()
-    const next = first.forCurrentAccount()
-    expect(next.getSnapshot()).toBeNull()
-    await expect(first.saveSource('<p>Private</p>', original.revision)).rejects.toThrow(/account changed/)
-    const current = await next.load()
-    expect(current.html).toBe(original.html)
-    await next.saveSource('<p>Next</p>', current.revision)
-    expect(next.getSnapshot()?.html).toBe('<p>Next</p>')
-  } finally {
-    restore()
-  }
 })

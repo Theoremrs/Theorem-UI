@@ -1,15 +1,13 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import {
   bootstrap,
+  captureReportOwner,
   isCurrentBootstrap,
-  subscribeReportOwnerChange,
+  subscribeSessionOwner,
 } from '@/lib/theorem/client'
-import { useDossierQueue } from '@/lib/theorem/dossier-queue'
 import type { MutationGuard } from '@/lib/theorem/client'
 
-export { captureReportOwner, subscribeSessionOwner as observeReportSession } from '@/lib/theorem/client'
-
-subscribeReportOwnerChange(() => useDossierQueue.setState({ buckets: {} }))
+export { captureReportOwner } from '@/lib/theorem/client'
 
 /** Consent belongs to one person watching one App in one conversation. */
 export function useAutoDiscuss(documentId: string, threadId?: string) {
@@ -27,9 +25,13 @@ export function useAutoDiscuss(documentId: string, threadId?: string) {
   }, [])
 
   useLayoutEffect(() => {
-    const unsubscribe = subscribeReportOwnerChange(stop)
+    const unsubscribe = subscribeSessionOwner(() => {
+      if (watch.current && !watch.current.isCurrent()) stop()
+    })
+    window.addEventListener('pagehide', stop)
     return () => {
       unsubscribe()
+      window.removeEventListener('pagehide', stop)
       stop()
     }
   }, [documentId, threadId, stop])
@@ -46,9 +48,11 @@ export function useAutoDiscuss(documentId: string, threadId?: string) {
       }
     })
     if (request !== generation.current || !isCurrentBootstrap(session)) return
+    const author = captureReportOwner()
+    if (!author) return
     watch.current = {
-      owner: { tenantId: session.tenantId, principalId: session.principalId },
-      isCurrent: () => request === generation.current,
+      owner: author.owner,
+      isCurrent: () => request === generation.current && author.isCurrent(),
     }
     setEnabled(true)
   }

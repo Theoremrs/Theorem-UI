@@ -1,4 +1,6 @@
 // Gives bun test a browser DOM, which Milkdown's editor view needs.
+import { beforeEach } from 'bun:test'
+import { startSessionPage } from '../src/lib/theorem/client'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { MotionGlobalConfig } from 'framer-motion'
 
@@ -58,6 +60,9 @@ MotionGlobalConfig.skipAnimations = true
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
 ).happyDOM
+// Each test gets a fresh page identity. Navigation in this DOM must not fetch
+// a real page, and tests of the reload boundary supply their own recorder.
+beforeEach(() => startSessionPage(() => {}))
 const setURL = page.setURL.bind(page)
 page.setURL = (url: string) => {
   const from = new URL(window.location.href)

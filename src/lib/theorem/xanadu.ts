@@ -10,7 +10,7 @@ import type {
 import { TheoremError } from '@theoremharness/sdk'
 import { approvalOutcome, readApproval } from './approval'
 import type { TheoremApproval } from './approval'
-import { describeError, mutate, mutateReport, reportScope, ReportVerificationError, SessionOwnerChangedError, StaleRequestError, theorem } from './client'
+import { describeError, mutate, mutateReport, ReportVerificationError, SessionOwnerChangedError, StaleRequestError, theorem } from './client'
 import type { MutationGuard, MutationHeaders } from './client'
 import { isNotServed, theoremJson } from './passthrough'
 
@@ -473,7 +473,7 @@ export type ExperimentRunRecord = {
 }
 
 export const xanaduKeys = {
-  get all() { return ['xanadu', reportScope()] as const },
+  all: ['xanadu'] as const,
   placements: (threadId: string) =>
     [...xanaduKeys.all, 'placements', threadId] as const,
   traces: (blockId: string) => [...xanaduKeys.all, 'traces', blockId] as const,

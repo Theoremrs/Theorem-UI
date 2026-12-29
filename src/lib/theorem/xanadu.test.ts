@@ -819,10 +819,9 @@ describe('lib/theorem/xanadu native HTTP client', () => {
       expect(exps[0]!.instrumentId).toBe('app_thermal')
       expect(await listThreadExperiments('missing')).toEqual([])
 
-      expect(xanaduKeys.hypotheses('t1')).toEqual(['xanadu', expect.any(Number), 'hypotheses', 't1'])
+      expect(xanaduKeys.hypotheses('t1')).toEqual(['xanadu', 'hypotheses', 't1'])
       expect(xanaduKeys.experiments('t1', 'app_1')).toEqual([
         'xanadu',
-        expect.any(Number),
         'experiments',
         't1',
         'app_1',

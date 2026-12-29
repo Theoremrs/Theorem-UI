@@ -546,18 +546,16 @@ const reportCases = {
   refreshOther: 'drops waiting reports when token refresh changes account',
   refreshPage: 'forgets the owner on page leave during token refresh',
   replayPin: 'a lost pin acknowledgement cannot recreate a placement after undo',
-  refreshHypotheses: 'reloads private hypotheses and stance for the next verified owner',
-  refreshLate: 'rejects a previous owner’s late hypotheses',
   refreshBackground: 'retains selections and receipts silently when background verification fails',
   refreshRetry: 'keeps the finding and its key after temporary verification failure',
-  refreshSwitch: 'clears the finding if a different account returns after temporary failure',
-  refreshLeave: 'clears reports on sign-out during token refresh',
+  refreshSwitch: 'blocks the finding if another account returns after temporary failure',
+  refreshLeave: 'revokes reports on sign-out during token refresh',
   refreshRace: 'waits when token refresh overtakes dispatch',
   refreshConcurrent: 'shares token refresh for concurrent refusals',
   delivery: 'changes delivery without changing who reported the observation',
   accepted: 'accepts a started run after switching off',
   retry: 'rechecks consent on retry',
-  selection: 'uses only the new account selection',
+  selection: 'refuses stale selections and pins while navigation is held',
   evaluation: 'holds hypothesis evaluation to the receipt owner',
   dispatch: 'checks consent before first dispatch',
   changed: 'ignores a started run after switching accounts',
@@ -640,14 +638,13 @@ async function exerciseReport(scenario: string) {
       return {
         tenantId: 't1',
         principalId: String(person),
+        ...(scenario === 'delivery' ? { personKey: 'same-person' } : {}),
         csrfToken: 'csrf_test_token',
       }
     },
-    'GET /api/xanadu/v1/threads/:threadId/hypotheses': async () => {
-      const owner = person
-      if (scenario === 'refreshLate' && owner === 1) await response
-      return { hypotheses: [{ hypothesisId: 'h1', claim: owner === 1 ? 'Heat rises' : 'Second claim', revision: 1 }] }
-    },
+    'GET /api/xanadu/v1/threads/:threadId/hypotheses': () => ({
+      hypotheses: [{ hypothesisId: 'h1', claim: 'Heat rises', revision: 1 }],
+    }),
     'PATCH /api/xanadu/v1/hypotheses/:id': storeReport,
     'POST /api/xanadu/v1/threads/:threadId/observations': storeReport,
     'POST /api/xanadu/v1/threads/:threadId/experiments': storeReport,
@@ -680,10 +677,6 @@ async function exerciseReport(scenario: string) {
     const mounted = { view, frame: await connectAppFrame(view.container) }
     frame = mounted.frame
     const { container } = mounted.view
-    const reconnect = async () => {
-      frame?.close()
-      frame = mounted.frame = await connectAppFrame(container)
-    }
     const toggle = () =>
       click(container.querySelector('[data-action="toggle-proactive-watch"]')!)
     const report = async (delivery: 'proactive_turn' | 'context_only') => {
@@ -742,43 +735,6 @@ async function exerciseReport(scenario: string) {
             },
             client.captureReportOwner(),
           )
-        if (scenario === 'refreshHypotheses' || scenario === 'refreshLate') {
-          const preserve = async () => {
-            await report('context_only')
-            await click(buttonNamed(container, 'Preserve finding')!)
-            await waitFor(() => container.querySelector('[data-slot="finding-preserved-receipt"]'))
-          }
-          const choose = async () => {
-            const select = container.querySelector<HTMLSelectElement>('[aria-label="Link finding to hypothesis"]')!
-            await act(async () => {
-              select.value = 'h1'
-              select.dispatchEvent(new Event('change', { bubbles: true }))
-            })
-            return container.querySelector<HTMLSelectElement>('[aria-label="Hypothesis evaluation stance"]')!
-          }
-          await preserve()
-          if (scenario === 'refreshHypotheses') {
-            expect(container.textContent).toContain('Heat rises')
-            const stance = await choose()
-            await act(async () => {
-              stance.value = 'challenges'
-              stance.dispatchEvent(new Event('change', { bubbles: true }))
-            })
-          }
-          const oldFrame = container.querySelector('iframe')
-          person++
-          resume()
-          await act(async () => { await client.bootstrap(true) })
-          if (container.querySelector('iframe') !== oldFrame) await reconnect()
-          await preserve()
-          finish()
-          await letRun()
-          expect(container.textContent).not.toContain('Heat rises')
-          expect(container.textContent).toContain('Second claim')
-          expect((await choose()).value).toBe('supports')
-          expect(container.querySelector('iframe')).not.toBe(oldFrame)
-          return
-        }
         if (scenario === 'refreshConcurrent') {
           const both = Promise.all([send('First'), send('Second')])
           await waitFor(() => posts.length === 2 && refreshCount >= 2)
@@ -847,8 +803,8 @@ async function exerciseReport(scenario: string) {
           unavailable = false
           person++
           await act(async () => { await client.bootstrap(true) })
-          expect(receipt()).toBeFalsy()
-          expect(buttonNamed(container, 'Ask about selection')).toBeFalsy()
+          await click(buttonNamed(container, 'Pin to activity')!)
+          expect(snapshots).toHaveLength(0)
           return
         }
         if (scenario === 'refreshRetry' || scenario === 'refreshSwitch') {
@@ -869,8 +825,7 @@ async function exerciseReport(scenario: string) {
           expect(refreshCount).toBe(3)
           if (scenario === 'refreshSwitch') {
             expect(posts).toHaveLength(2)
-            expect(buttonNamed(container, 'Preserve finding')).toBeFalsy()
-            expect(useXanaduInstrumentLinks.getState().getLink('thread-observe', app.documentId)?.latestObservation).toBeUndefined()
+            expect(client.captureReportOwner()).toBeUndefined()
           } else {
             expect(posts).toHaveLength(3)
             expect(keys[2]).toBe(keys[1])
@@ -924,17 +879,8 @@ async function exerciseReport(scenario: string) {
           expect(posts.at(-1)?.kind).toBe('finding_preserved')
         } else {
           expect(posts).toHaveLength(1)
-          expect(client.captureReportOwner()?.owner.principalId).toBe(
-            scenario === 'refreshOther' ? '2' : undefined,
-          )
-          expect(Boolean(buttonNamed(container, 'Preserve finding'))).toBe(
-            false,
-          )
-          expect(
-            useXanaduInstrumentLinks
-              .getState()
-              .getLink('thread-observe', app.documentId)?.latestObservation,
-          ).toBeUndefined()
+          expect(client.captureReportOwner()).toBeUndefined()
+          expect(buttonNamed(container, 'Auto-discuss changes')).toBeDefined()
         }
         return
       }
@@ -1042,34 +988,12 @@ async function exerciseReport(scenario: string) {
       await act(async () => {
         expect(await denied()).toEqual({ accepted: false })
       })
-      expect(
-        Boolean(
-          container.querySelector('[data-slot="finding-preserved-receipt"]'),
-        ),
-      ).toBe(false)
-      expect(Boolean(buttonNamed(container, 'Ask about selection'))).toBe(false)
-      expect(Boolean(buttonNamed(container, 'Preserve finding'))).toBe(false)
-      expect(
-        useXanaduInstrumentLinks
-          .getState()
-          .getLink('thread-observe', app.documentId)?.latestObservation,
-      ).toBeUndefined()
-      await reconnect()
-      await act(() =>
-        call<PageMethods, 'frame.selection'>(
-          mounted.frame.rpc,
-          'frame.selection',
-          { text: 'New row', rowId: 'new' },
-        ),
-      )
+      const before = posts.length
       await click(buttonNamed(container, 'Preserve finding')!)
-      await waitFor(() => posts.at(-1)?.kind === 'finding_preserved')
-      expect(posts.at(-1)?.summary).toBe('New row')
-      expect(posts.at(-1)?.state).toBeUndefined()
-      await click(buttonNamed(container, 'Start investigation')!)
-      await waitFor(() => snapshots.length === 1)
-      expect(snapshots[0]?.excerpt).toBe('App-reported: New row')
-      expect(snapshots[0]).not.toHaveProperty('state')
+      await click(buttonNamed(container, 'Pin to activity')!)
+      await letRun()
+      expect(posts).toHaveLength(before)
+      expect(snapshots).toHaveLength(0)
       return
     }
     expect(await denied()).toEqual({ accepted: false })
@@ -1163,7 +1087,6 @@ async function exerciseReport(scenario: string) {
     await act(async () => {
       expect(await denied()).toEqual({ accepted: false })
     })
-    await reconnect()
     expect(posts).toHaveLength(before + 1)
     expect(posts.at(-1)?.ownerProactiveWatch).toBe(true)
     expect(buttonNamed(container, 'Auto-discuss changes')).toBeDefined()
@@ -1174,7 +1097,6 @@ async function exerciseReport(scenario: string) {
       await act(action)
       await waitFor(() => !changeAccount)
       await letRun()
-      await reconnect()
       expect(posts).toHaveLength(count + 1)
     }
     await refuseOnce(async () => {
@@ -1200,9 +1122,7 @@ async function exerciseReport(scenario: string) {
       })
     })
     expect(posts.at(-1)?.summary).toBe('Theo: Set Heat to 6')
-    expect(
-      useReciprocalControl.getState().receiptsByDocument[app.documentId],
-    ).toBeUndefined()
+    expect(useReciprocalControl.getState().receiptsByDocument[app.documentId]?.guard?.isCurrent()).toBe(false)
     await toggle()
     expect(buttonNamed(container, 'Auto-discuss: on')).toBeDefined()
     act(() => useArtifactView.setState({ threadId: 'another-thread' }))
@@ -1212,8 +1132,7 @@ async function exerciseReport(scenario: string) {
     act(() => {
       window.dispatchEvent(new Event('pagehide'))
     })
-    expect(container.querySelector('iframe')).toBeNull()
-    expect(buttonNamed(container, 'Auto-discuss: on')).toBeUndefined()
+    expect(buttonNamed(container, 'Auto-discuss changes')).toBeDefined()
   } finally {
     resume()
     finish()
