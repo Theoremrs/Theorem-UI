@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { bootstrap, captureReportOwner } from './client'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import {
   amendXanaduAnnotation,
@@ -572,6 +573,7 @@ describe('lib/theorem/xanadu native HTTP client', () => {
     })
 
     try {
+      await bootstrap()
       const obs = await recordEnvironmentObservation('t1', {
         source: {
           resource: {
@@ -585,8 +587,8 @@ describe('lib/theorem/xanadu native HTTP client', () => {
         summary: 'Peak delayed by 4.8 h',
         state: { wallThicknessMm: 240 },
         delivery: 'context_only',
-      })
-      expect(obs.record.observationId).toBe('obs_1')
+      }, captureReportOwner())
+      expect(obs?.record.observationId).toBe('obs_1')
 
       const list = await listThreadObservations('t1')
       expect(list).toHaveLength(1)
@@ -809,8 +811,8 @@ describe('lib/theorem/xanadu native HTTP client', () => {
             executorKind: 'deterministic_program',
           },
         ],
-      })
-      expect(expRes.records).toHaveLength(1)
+      }, captureReportOwner())
+      expect(expRes?.records).toHaveLength(1)
 
       const exps = await listThreadExperiments('thread_origin_1', 'app_thermal')
       expect(exps).toHaveLength(1)

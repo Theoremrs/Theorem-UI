@@ -147,6 +147,8 @@ export interface BridgeHost {
   /** `fills`: the page is laid out by its viewport, so the page chooses its height. */
   onResize?: (height: number, fills?: boolean) => void
   onSelection?: (selection: AppSelection) => void
+  /** Only the host can authorize automatic discussion for this App. */
+  isProactiveWatchEnabled?: () => boolean
   /** The frame emitted an environment observation (parameter change, finding, constraint violation). */
   onObservation?: (
     observation: SandboxObservation,
@@ -554,7 +556,9 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
     // Proactive-turn authority fence (Spec §2.2): an untrusted sandbox iframe
     // MUST NOT self-authorize LLM inference spend via `proactive_turn`.
     const clampedDelivery: EnvironmentObservationDelivery | undefined =
-      parsed.delivery === 'proactive_turn' ? 'safe_checkpoint' : parsed.delivery
+      parsed.delivery === 'proactive_turn' && !host.isProactiveWatchEnabled?.()
+        ? 'safe_checkpoint'
+        : parsed.delivery
     const fenced: SandboxObservation = {
       ...parsed,
       ...(clampedDelivery !== undefined ? { delivery: clampedDelivery } : {}),

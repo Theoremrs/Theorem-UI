@@ -1,5 +1,6 @@
 // SOURCING: none — bun:test over the Life panel, with test/media-theorem's fake server.
 // It shows what the panel says for the answers given here, not what Theorem produces.
+import { pageForCredential } from '../../../test/session-page'
 import { afterEach, beforeAll, expect, test } from 'bun:test'
 import {
   onlineManager,
@@ -20,7 +21,8 @@ import {
 } from '../../../test/blocks/render'
 import type { FakeRoutes } from '@/stories/fake-theorem'
 import { SidebarProvider } from '@/components/coss/sidebar'
-import { bootstrap } from '@/lib/theorem/client'
+import { ownerOf } from '@/components/connections/personal-context-api'
+import { bootstrap, startSessionPage } from '@/lib/theorem/client'
 import { LifePanel } from './life-panel'
 
 const page = (
@@ -62,14 +64,35 @@ async function open(
     Frame = Fragment,
     calendar = 'not_connected',
     routes,
+    onReload,
     gcTime,
   }: {
     Frame?: ComponentType<{ children: ReactNode }>
     calendar?: string
+    onReload?: () => void
     routes?: FakeRoutes
     gcTime?: number
   } = {},
 ) {
+  startSessionPage(onReload ?? (() => {}))
+  const visit = pageForCredential()
+  const path = 'GET /api/chat/v1/bootstrap'
+  const answer = routes?.[path]
+  const pages: FakeRoutes =
+    answer && !onReload
+      ? {
+          [path]: async (params, request) => {
+            const session = await answer(params, request)
+            if (
+              session &&
+              typeof session === 'object' &&
+              !(session instanceof Response)
+            )
+              visit(ownerOf(session))
+            return session
+          },
+        }
+      : {}
   fake = installMediaFake({
     tools: { ...present, ...tools },
     routes: {
@@ -84,6 +107,7 @@ async function open(
         ],
       }),
       ...routes,
+      ...pages,
     },
   })
   const { container } = await render(
@@ -4270,3 +4294,161 @@ test('LifePanel spells out hidden characters in inbox account labels and JMAP ma
   await click(buttonNamed(container, 'Find mailboxes')!)
   await says(container, 'In⟨U+200B⟩box⟨U+202E⟩Mail')
 })
+
+test.each([
+  'first call',
+  'tenant',
+  'next batch',
+  'late batch',
+  'disconnect',
+  'late disconnect',
+  'connectors',
+  'late connectors',
+])(
+  'staying on the old page retires Life after a switch during %s',
+  async (scenario) => {
+    let reloads = 0
+    let requestsAtReload = -1
+    let switched = false
+    let disconnects = 0
+    const captured: { client?: QueryClient } = {}
+    function Capture({ children }: { children: ReactNode }) {
+      const client = useQueryClient()
+      useEffect(() => {
+        captured.client = client
+      }, [client])
+      return <>{children}</>
+    }
+    const sync = held()
+    const late = held()
+    const container = await open(
+      {
+        jmap_connections: oneAccount,
+        jmap_sync: sync.tool,
+        jmap_disconnect: () => {
+          disconnects++
+          if (scenario === 'late disconnect') return late.tool()
+          switched = true
+          return problem(403, 'csrf_invalid', 'stale csrf')
+        },
+      },
+      {
+        Frame: Capture,
+        onReload: () => {
+          reloads++
+          requestsAtReload = fake!.calls.length
+        },
+        routes: {
+          'GET /api/chat/v1/bootstrap': () => ({
+            tenantId: switched && scenario === 'tenant' ? 'other' : 'tenant',
+            principalId: switched && scenario !== 'tenant' ? 'bob' : 'alice',
+            csrfToken: switched ? 'second' : 'first',
+          }),
+          'GET /api/chat/v1/connectors': () =>
+            switched && scenario === 'late connectors'
+              ? late.tool()
+              : {
+                  providers: [
+                    {
+                      provider: 'gmail',
+                      status: 'connected',
+                      account: {
+                        label: switched
+                          ? 'bob@example.com'
+                          : 'alice@example.com',
+                      },
+                    },
+                  ],
+                },
+        },
+      },
+    )
+    await says(container, 'alice@example.com')
+    await waitFor(() => row(container, 'a'))
+    const client = captured.client!
+    await waitFor(() => !client.isFetching())
+    const running = scenario === 'late batch' || scenario === 'next batch'
+    if (running) await syncAccount(container, sync)
+    const disconnect =
+      scenario === 'disconnect' || scenario === 'late disconnect'
+    if (disconnect) {
+      await click(buttonNamed(row(container, 'a')!, 'Disconnect')!)
+      if (scenario === 'late disconnect') {
+        await waitFor(() => late.answers.length === 1)
+        switched = true
+        await act(async () => {
+          window.dispatchEvent(new Event('focus'))
+        })
+      }
+    } else {
+      switched = true
+      if (scenario === 'connectors')
+        await act(async () => {
+          await client.invalidateQueries({
+            predicate: (q) => q.queryKey.at(-1) === 'connectors',
+          })
+        })
+      else if (scenario === 'next batch')
+        await answerLast(sync, { more: true, ingested: 10 })
+      else if (scenario === 'late batch' || scenario === 'late connectors') {
+        if (scenario === 'late connectors') {
+          void client.invalidateQueries({
+            predicate: (q) => q.queryKey.at(-1) === 'connectors',
+          })
+          await waitFor(() => late.answers.length === 1)
+        }
+        await act(async () => {
+          window.dispatchEvent(new Event('focus'))
+        })
+      } else {
+        if (scenario === 'first call')
+          window.dispatchEvent(new Event('pagehide'))
+        await click(buttonNamed(row(container, 'a')!, 'Sync')!)
+      }
+    }
+    await says(
+      container,
+      'The signed-in account changed. Reload this page to continue.',
+    )
+    if (scenario === 'late connectors')
+      await answerLast(late, {
+        providers: [
+          {
+            provider: 'gmail',
+            status: 'connected',
+            account: { label: 'bob@example.com' },
+          },
+        ],
+      })
+    expect(reloads).toBe(1)
+    expect(container.textContent).not.toContain('@example.com')
+    expect(row(container, 'a')).toBeFalsy()
+    expect(buttonNamed(container, 'Try again')).toBeUndefined()
+    if (scenario === 'late disconnect') await answerLast(late, {})
+    if (scenario === 'late batch')
+      await answerLast(sync, {
+        more: true,
+        ingested: 10,
+        skipped: 1,
+        item_errors: [tooLarge('Private title')],
+      })
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+      window.dispatchEvent(new Event('focus'))
+      await client.invalidateQueries()
+    })
+    expect(reloads).toBe(1)
+    expect(fake!.calls).toHaveLength(requestsAtReload)
+    expect(disconnects).toBe(disconnect ? 1 : 0)
+    expect(sync.answers).toHaveLength(running ? 1 : 0)
+    expect(container.textContent).not.toMatch(
+      /@example.com|Private title|messages saved/,
+    )
+    expect(
+      client
+        .getQueryCache()
+        .getAll()
+        .filter((q) => String(q.queryKey[0]).startsWith('life')),
+    ).toEqual([])
+  },
+)

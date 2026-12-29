@@ -7,7 +7,7 @@
 // panel moves, splits, and closes.
 import { createContext, useContext, useEffect, useState } from 'react'
 import type { Theorem } from '@theoremharness/sdk'
-import { bootstrap, theorem } from '@/lib/theorem/client'
+import { bootstrap, refreshSessionOwner, theorem } from '@/lib/theorem/client'
 import { accountKey, createAccountWatch } from './account'
 import type { AccountWatch } from './account'
 import { createDelegations } from './delegations/delegations'
@@ -216,7 +216,7 @@ function createRuntimeEntry(
   const documents = createDocuments(environment, { drafts })
   const scm = createScm(environment)
   const watch = createAccountWatch({
-    identify: () => bootstrap(true),
+    identify: refreshSessionOwner,
     initial: identity,
   })
   const delegations = createDelegations({
@@ -463,7 +463,11 @@ export function useWorkspaceRuntime(
     return { runtime: provided, access: undefined, loading: false }
   }
   if (!projectId || state.projectId !== projectId) {
-    return { runtime: undefined, access: undefined, loading: Boolean(projectId) }
+    return {
+      runtime: undefined,
+      access: undefined,
+      loading: Boolean(projectId),
+    }
   }
   return {
     runtime: state.runtime,

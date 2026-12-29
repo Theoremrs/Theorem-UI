@@ -213,7 +213,7 @@
   --term-canvas: #1a1915;
 }
 
-.dark[data-palette='ember'] {
+.dark[data-palette='ember'], .dark [data-palette='ember'] {
   --surface-neutral: #1e1c1f;
   --surface-sidebar: #1e1c1f;
   --surface-frame: #0d0c0e;
@@ -355,7 +355,7 @@
   --term-canvas: #0b0706;
 }
 
-.dark[data-palette='stone'] {
+.dark[data-palette='stone'], .dark [data-palette='stone'] {
   --surface-neutral: #141312;
   --surface-sidebar: #1a1818;
   --surface-frame: #0d0c0b;
@@ -496,7 +496,7 @@
   --term-canvas: #121212;
 }
 
-.dark[data-palette='vitesse'] {
+.dark[data-palette='vitesse'], .dark [data-palette='vitesse'] {
   --surface-neutral: #222222;
   --surface-sidebar: #222222;
   --surface-frame: #121212;
@@ -747,7 +747,7 @@
   --series-4: var(--custom-light-series-4);
   --series-5: var(--custom-light-series-5);
 }
-.dark[data-palette="custom"] {
+.dark[data-palette="custom"], .dark [data-palette="custom"] {
   --surface-neutral: var(--custom-dark-surface-neutral);
   --surface-sidebar: var(--custom-dark-surface-sidebar);
   --surface-composer: var(--custom-dark-surface-composer);

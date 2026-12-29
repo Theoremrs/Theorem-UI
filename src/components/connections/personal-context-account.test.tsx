@@ -1,5 +1,6 @@
 // Another tab can sign a different person in. Nothing read or typed for one
 // person may be shown to, or written for, the next.
+import { pageForCredential } from '../../../test/session-page'
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { act } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -12,6 +13,7 @@ import {
 } from '../../../test/blocks/render'
 import {
   bootstrap,
+  startSessionPage,
   readRefusedOriginSend,
   resetSessionBootstrap,
   subscribeSessionOwner,
@@ -24,6 +26,7 @@ import {
   listNotes,
   listRevisions,
   ownerOf,
+  readFor,
   readNote,
   readProfile,
   readRevision,
@@ -58,7 +61,10 @@ afterEach(async () => {
  */
 function serve(
   refuseSave?: () => void,
-  { personKey }: { personKey?: (person: Person) => unknown } = {},
+  {
+    personKey,
+    stay,
+  }: { personKey?: (person: Person) => unknown; stay?: boolean } = {},
 ) {
   const state = {
     signedIn: 'alice' as Person,
@@ -66,6 +72,7 @@ function serve(
     nextCheck: undefined as Promise<Response> | undefined,
   }
   const writes: Array<{ path: string; by: Person; csrf: string | null }> = []
+  const visit = pageForCredential()
   const fetch = spyOn(window, 'fetch').mockImplementation((async (
     input: RequestInfo | URL,
     init?: RequestInit,
@@ -80,6 +87,13 @@ function serve(
         return reply
       }
       const token = state.token === 1 ? '' : `-${state.token}`
+      if (!stay)
+        visit(
+          ownerOf({
+            principalId: `${person}${token}`,
+            personKey: personKey?.(person),
+          }),
+        )
       return Response.json({
         csrfToken: `csrf-${person}${token}`,
         tenantId: 'tenant',
@@ -134,7 +148,7 @@ function serve(
     return Response.json({ revision: 3, documentIds: [] })
   }) as typeof window.fetch)
   restore = () => fetch.mockRestore()
-  return { state, writes }
+  return { state, writes, fetch }
 }
 
 async function mountSettings() {
@@ -295,6 +309,25 @@ test('returning after someone else signed in clears the first person’s screen'
   expect(container.textContent).not.toContain('Selection not saved')
 })
 
+test('staying on the old page cannot send the selection or load the new account', async () => {
+  let reloads = 0
+  startSessionPage(() => {
+    reloads++
+  })
+  const { state, writes } = serve(undefined, { stay: true })
+  const container = await settings()
+  await tickSecondNote(container)
+  state.signedIn = 'bob'
+  await returnToTheTab()
+  await waitFor(() => reloads === 1)
+  const save = buttonNamed(container, 'Save selection')
+  if (save) await click(save)
+  await returnToTheTab()
+  expect(reloads).toBe(1)
+  expect(container.textContent).not.toContain('bob/')
+  expect(writes).toEqual([])
+})
+
 test('a save made after an unnoticed switch is not sent', async () => {
   const { state, writes } = serve()
   const container = await settings()
@@ -442,6 +475,7 @@ test('a person key never equals a principal id', () => {
 
 /** Answers every read with the text of whoever is signed in as it arrives. */
 function serveReads() {
+  const visit = pageForCredential()
   const state = { signedIn: 'alice' as Person, checkTakesMs: 0 }
   const fetch = spyOn(window, 'fetch').mockImplementation((async (
     input: RequestInfo | URL,
@@ -451,6 +485,7 @@ function serveReads() {
     const person = state.signedIn
     if (pathname.endsWith('/bootstrap')) {
       await new Promise((resolve) => setTimeout(resolve, state.checkTakesMs))
+      visit(person)
       return Response.json({
         csrfToken: `csrf-${person}`,
         tenantId: 'tenant',
@@ -508,6 +543,8 @@ test('every read refuses an answer made for another account', async () => {
         answer.status === 'rejected' && answer.reason instanceof AccountChanged,
     ),
   ).toEqual([true, true, true, true, true, true])
+  // Let the last check triggered by readFor finish on this simulated page.
+  expect((await bootstrap()).principalId).toBe('bob')
 })
 
 test('a read answered for the next person is neither shown nor cached for the first', async () => {
@@ -642,3 +679,117 @@ test.each([401, 503])(
     expect(container.textContent).toContain('Selection saved')
   },
 )
+
+test.each(['focus', 'another view'])(
+  'a cancelled reload clears the private review and its queries after %s',
+  async (trigger) => {
+    let reloads = 0
+    startSessionPage(() => {
+      reloads++
+    })
+    const { state, writes } = serve(undefined, { stay: true })
+    const container = await settings()
+    await reviewAnEdit(container)
+    const client = clients.at(-1)!
+    const cached = () =>
+      client.getQueriesData({ queryKey: ['personal-context'] })
+    expect(cached().length).toBeGreaterThan(0)
+    expect(buttonNamed(container, 'Apply reviewed changes')).toBeDefined()
+    const beforeSwitch = [...writes]
+    state.signedIn = 'bob'
+    if (trigger === 'focus') await returnToTheTab()
+    else
+      await act(async () => {
+        await expect(bootstrap(true)).rejects.toThrow('Reload this page')
+      })
+    await waitFor(() => reloads === 1)
+    nothingOfAlices(container)
+    expect(container.textContent).toContain(
+      'Another account is signed in. Reload this page to continue.',
+    )
+    expect(cached()).toEqual([])
+    await returnToTheTab()
+    expect(reloads).toBe(1)
+    expect(writes).toEqual(beforeSwitch)
+    expect(container.textContent).not.toContain('bob/')
+  },
+)
+
+test('a retired page cannot start a private read or accept a delayed verification', async () => {
+  const { state, fetch } = serve(undefined, { stay: true })
+  const original = await bootstrap(true)
+  const owner = ownerOf(original)
+  const gate = Promise.withResolvers<Response>()
+  fetch.mockImplementationOnce(
+    Object.assign(() => gate.promise, { preconnect: window.fetch.preconnect }),
+  )
+  const late = readFor(owner, async () => 'private')
+  await waitFor(() => fetch.mock.calls.length === 2)
+  state.signedIn = 'bob'
+  await expect(bootstrap(true)).rejects.toThrow('Reload this page')
+  gate.resolve(Response.json(original))
+  await expect(late).rejects.toBeInstanceOf(AccountChanged)
+  const requests = fetch.mock.calls.length
+  await expect(readProfile(owner)).rejects.toBeInstanceOf(AccountChanged)
+  expect(fetch.mock.calls).toHaveLength(requests)
+})
+
+for (const latest of ['alice', 'bob', 'unavailable']) {
+  test.each([true, false])(
+    `a delayed Bob check follows ${latest} (old first %s)`,
+    async (oldFirst) => {
+      let reloads = 0
+      startSessionPage(() => {
+        reloads++
+      })
+      const { fetch, writes } = serve(undefined, { stay: true })
+      const container = await settings()
+      await tickSecondNote(container)
+      await reviewAnEdit(container)
+      const before = [...writes]
+      const requests = fetch.mock.calls.length
+      const gates = [
+        Promise.withResolvers<Response>(),
+        Promise.withResolvers<Response>(),
+      ] as const
+      for (const gate of gates) {
+        fetch.mockImplementationOnce(
+          Object.assign(() => gate.promise, {
+            preconnect: window.fetch.preconnect,
+          }),
+        )
+        await returnToTheTab()
+      }
+      const kept = () => {
+        expect(reloads).toBe(0)
+        expect(container.textContent).toContain('Alice private after')
+        expect(container.textContent).toContain('Selection not saved')
+        expect(buttonNamed(container, 'Apply reviewed changes')).toBeDefined()
+        expect(container.textContent).not.toMatch(
+          /sign-in changed|another account|reload this page/i,
+        )
+      }
+      for (const index of oldFirst ? [0, 1] : [1, 0]) {
+        const person = index === 0 ? 'bob' : latest
+        await act(async () => {
+          gates[index]!.resolve(
+            person === 'unavailable'
+              ? new Response(null, { status: 503 })
+              : Response.json({
+                  tenantId: 'tenant',
+                  principalId: person,
+                  csrfToken: person,
+                }),
+          )
+        })
+        if (index === 0 && oldFirst) kept()
+      }
+      if (latest === 'bob') {
+        expect(reloads).toBe(1)
+        nothingOfAlices(container)
+      } else kept()
+      expect(fetch.mock.calls).toHaveLength(requests + 2)
+      expect(writes).toEqual(before)
+    },
+  )
+}

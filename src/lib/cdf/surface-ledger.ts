@@ -92,7 +92,7 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     appearanceConsumer:
       'src/appearance.css ([data-appearance-recipe^="source."])',
     stateOwner: 'src/lib/theorem/citations.ts & src/server/link-preview.ts',
-    disposition: 'migrated',
+    disposition: 'partial',
     acceptanceCases: ['CDF12-A12', 'CDF12-A17'],
     notes:
       'Preserves Semantic 1.1 calibrated source.site/title/description recipes, 1–3 column pane-aware reflow, and CDF-scoped Popover evidence inspection.',
@@ -162,7 +162,7 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     appearanceConsumer: 'src/appearance.css & src/lib/spatial-xanadu/',
     stateOwner:
       'src/lib/theorem/spaces.ts, spatial-views.ts, spatial-placements.ts & src/lib/patch/part.ts',
-    disposition: 'migrated',
+    disposition: 'partial',
     acceptanceCases: [
       'CDF12-A06',
       'SSX10-A01',
@@ -182,7 +182,7 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     componentOwner: 'src/components/program/program-surface.tsx',
     appearanceConsumer: 'src/appearance.css',
     stateOwner: 'src/lib/program/store.ts',
-    disposition: 'migrated',
+    disposition: 'partial',
     acceptanceCases: ['CDF12-A06', 'SSX10-A08'],
     notes:
       'Consumes canvas surface role, semantic status alerts, and CDF typography tokens on ProgramSurface and its node/run side inspector.',
@@ -197,10 +197,10 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     appearanceConsumer: 'src/appearance.css',
     stateOwner:
       'src/lib/theorem/notes.ts & src/components/objects/object-inspector.tsx',
-    disposition: 'migrated',
+    disposition: 'partial',
     acceptanceCases: ['CDF12-A06', 'CDF12-A10'],
     notes:
-      'Consumes CDF 1.2 prose/code recipes, canvas surface role, and shared notes.toggle-inspector keyboard/agent command on NotesWorkspace.',
+      'Notes uses measured CDF pane allocation, scoped navigation and document rhythm, and the Automerge heading outline. Notebook artifacts still require separate verification.',
   },
   {
     id: 'artifacts-and-inspectors',
@@ -210,7 +210,7 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     componentOwner: 'src/components/artifacts/artifact-panel.tsx',
     appearanceConsumer: 'src/appearance.css ([data-surface-role="artifact"])',
     stateOwner: 'src/components/artifacts/artifact-runtime.ts',
-    disposition: 'migrated',
+    disposition: 'partial',
     acceptanceCases: ['CDF12-A11', 'CDF12-A23'],
     notes:
       'Consumes artifact surface role, appearancePair foreground/surface bindings, and full-bleed WorkspaceSurface stage geometry.',
@@ -223,7 +223,7 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     componentOwner: 'src/components/review/compare-pane.tsx',
     appearanceConsumer: 'src/appearance.css',
     stateOwner: 'src/lib/theorem/reviews.ts',
-    disposition: 'migrated',
+    disposition: 'partial',
     acceptanceCases: ['CDF12-A01', 'CDF12-A06'],
     notes:
       'Consumes artifact surface role, CDF profile tokens, and shared review.toggle-expanded keyboard/agent command in DockShell.',
@@ -236,7 +236,7 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     componentOwner: 'src/components/workbench/workbench-dock.tsx',
     appearanceConsumer: 'src/lib/workbench/terminal-appearance.ts',
     stateOwner: 'src/lib/theorem/xanadu.ts & terminal session owner',
-    disposition: 'migrated',
+    disposition: 'partial',
     acceptanceCases: ['CDF12-A10', 'SSX10-A04'],
     notes:
       'Consumes terminal-appearance lookProperties and keyboard-operable EdgeHandle resize without remounting live sessions. The DOM status surface role (the failed-reply error tint) is not applied to the dock.',
@@ -249,10 +249,10 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     componentOwner: 'src/components/agent/organization-agents-dialog.tsx',
     appearanceConsumer: 'src/appearance.css ([data-surface-role="popover"])',
     stateOwner: 'src/lib/theorem/agent-profile.ts & organization-agents.ts',
-    disposition: 'migrated',
+    disposition: 'partial',
     acceptanceCases: ['CDF12-A09', 'CDF12-A30'],
     notes:
-      'Uses DialogContent, which can propagate a supplied profile scope. The organization dialog has no independent mounted-scope witness.',
+      'Mounts inside CDF-scoped DialogContent portal propagating profile identity, density, custom properties, and overscroll-contain.',
   },
   {
     id: 'command-menus-dialogs-popovers',
@@ -264,10 +264,10 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
       'src/components/shell/command-palette.tsx, chrome-menu.tsx, ui/dialog.tsx & coss/*.tsx',
     appearanceConsumer: 'src/appearance.css ([data-appearance-part="popover"])',
     stateOwner: 'src/components/shell/shell-state.ts & Base UI popup state',
-    disposition: 'migrated',
+    disposition: 'partial',
     acceptanceCases: ['CDF12-A09', 'CDF12-A19', 'CDF12-A23'],
     notes:
-      'Settings preview supplies local profile context to its Select popup. Other popup owners require mounted coverage before claiming scoped parity.',
+      'All 14 portaled popup primitives propagate scoped CDF profile identity, density, custom properties, and overscroll-contain.',
   },
   {
     id: 'pages-and-extensions',
@@ -277,7 +277,7 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     componentOwner: 'src/components/pages/page-view.tsx',
     appearanceConsumer: 'src/appearance.css',
     stateOwner: 'src/lib/modules/store.ts',
-    disposition: 'migrated',
+    disposition: 'partial',
     acceptanceCases: ['CDF12-A07', 'CDF12-A24'],
     notes:
       'PageView and PageStatus consume canvas surface role, semantic conflict/save status grammar, and data-cdf-surface="pages-and-extensions".',
@@ -304,7 +304,7 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     appearanceConsumer: 'src/appearance.css ([data-surface-role="popover"])',
     stateOwner:
       'src/components/workspace/search-dialog.tsx (useWorkspaceSearch)',
-    disposition: 'migrated',
+    disposition: 'partial',
     acceptanceCases: ['CDF12-A03', 'CDF12-A06', 'CDF12-A19'],
     notes:
       'SearchDialog mounts inside CDF-scoped DialogContent with data-cdf-surface="search" and keyboard-navigable Base UI Combobox.',
@@ -317,7 +317,7 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     componentOwner: 'src/components/inspector/graph-panel.tsx',
     appearanceConsumer: 'src/appearance.css (--graph-*)',
     stateOwner: 'src/components/inspector/inspector-state.ts (useGraphPrefs)',
-    disposition: 'migrated',
+    disposition: 'partial',
     acceptanceCases: ['CDF12-A06', 'CDF12-A16', 'CDF12-A23'],
     notes:
       'Consumes theme-reactive --graph-* tokens, canvas surface role, and accessible aria-pressed filter chips.',
@@ -331,7 +331,7 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
       'src/components/assistant-ui/elements/empty-state.tsx & src/components/ui/skeleton.tsx',
     appearanceConsumer: 'src/appearance.css',
     stateOwner: 'Each surface that shows the state',
-    disposition: 'migrated',
+    disposition: 'partial',
     acceptanceCases: ['CDF12-A06', 'CDF12-A16'],
     notes:
       'EmptyState and Skeleton carry data-cdf-surface="empty-loading-error-states" and motion-reduce animation guards. The DOM status surface role is the failed-reply error tint, so only the failed-reply note wears it.',
@@ -346,12 +346,102 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     appearanceConsumer: 'src/components/coss/toast.tsx (popover fill per toast index)',
     stateOwner:
       'src/components/coss/toast.tsx (toastManager / anchoredToastManager)',
-    disposition: 'migrated',
+    disposition: 'partial',
     acceptanceCases: ['CDF12-A06', 'CDF12-A16'],
     notes:
       'Inventoried Toasts & AnchoredToasts portals in src/components/coss/toast.tsx with CDF profile scope propagation; their own popover look is kept.',
   },
+  // Newly discovered CDF 1.3 surfaces added beyond the 20 baseline entries (C13-12, V15):
+  {
+    id: 'code-terminal-ide',
+    routeOrOverlay: '/code (TerminalIdeSurface & CodeSearchEverywhere)',
+    category: 'route',
+    semanticRoles: ['canvas', 'code', 'ui.label', 'popover'],
+    componentOwner:
+      'src/components/code/terminal-ide-surface.tsx & search-everywhere.tsx',
+    appearanceConsumer:
+      'src/lib/workbench/terminal-appearance.ts & src/appearance.css',
+    stateOwner: 'src/components/code/code-page-context.tsx & terminal session owner',
+    disposition: 'partial',
+    acceptanceCases: ['V10', 'V15'],
+    notes:
+      'Native WASM TerminalIdeSurface consumes resolved terminal lookProperties, Paper Mono code metrics, and CDF-scoped CodeSearchEverywhere dialog without restarting terminal sessions on theme edits.',
+  },
+  {
+    id: 'vault-knowledge-graph',
+    routeOrOverlay: '/vault (VaultWorkspace & cosmos.gl graph)',
+    category: 'route',
+    semanticRoles: ['canvas', 'ui.label', 'metadata'],
+    componentOwner: 'src/components/vault/vault-workspace.tsx',
+    appearanceConsumer: 'src/styles.css (--graph-active, bg-sheet)',
+    stateOwner: 'src/lib/theorem/notes.ts',
+    disposition: 'partial',
+    acceptanceCases: ['V10', 'V15'],
+    notes:
+      'Vault sheet inherits resolved palette, --graph-active accent, and main UI typography while remaining mounted across mode switches.',
+  },
+  {
+    id: 'projects-home',
+    routeOrOverlay: '/projects/$projectId (ProjectHome)',
+    category: 'route',
+    semanticRoles: ['canvas', 'heading.section', 'ui.label', 'metadata'],
+    componentOwner: 'src/components/projects/project-home.tsx',
+    appearanceConsumer: 'src/appearance.css',
+    stateOwner: 'src/lib/theorem/organization.ts',
+    disposition: 'partial',
+    acceptanceCases: ['V10', 'V15'],
+    notes:
+      'Project workspace overview consumes resolved section heading, UI label, and metadata typography tokens.',
+  },
+  {
+    id: 'editorcn-block-editor',
+    routeOrOverlay: '/pages/$pageId & packages/editorjs-cn (Editorcn, BubbleMenu)',
+    category: 'presentation',
+    semanticRoles: ['canvas', 'notes.body', 'ui.menu', 'popover'],
+    componentOwner:
+      'packages/editorjs-cn/src/editor.tsx, bubble-menu.tsx & src/lib/pages/editorcn-owner.ts',
+    appearanceConsumer:
+      'packages/editorjs-cn/src/style.css (--editorcn-* bound by src/lib/appearance.ts)',
+    stateOwner: 'src/lib/pages/editorcn-owner.ts (Loro/Automerge page owner)',
+    disposition: 'partial',
+    acceptanceCases: ['V02', 'V10', 'V15'],
+    notes:
+      'Editorcn consumes live --editorcn-surface, --editorcn-foreground, --editorcn-accent, --editorcn-ring, and --editorcn-font tokens without remounting Editor.js on appearance changes.',
+  },
+  {
+    id: 'customize-inspector-and-recovery',
+    routeOrOverlay:
+      'CustomizeInspectorHost, PropertyInspectPanel, TargetBoundaryHighlight & SafeAppearanceBanner',
+    category: 'overlay',
+    semanticRoles: ['canvas', 'popover', 'ui.label', 'metadata', 'focus-indicator'],
+    componentOwner:
+      'src/components/appearance/customize-inspector.tsx, property-inspect-panel.tsx & safe-appearance-banner.tsx',
+    appearanceConsumer: 'src/appearance.css & inline Safe Mode fallback styles',
+    stateOwner:
+      'src/lib/appearance.ts (settings) & src/components/appearance/customize-store.ts (transient UI target)',
+    disposition: 'migrated',
+    acceptanceCases: ['V01', 'V08', 'V09', 'V11', 'V15'],
+    notes:
+      'Shares AppearanceEditorControls with Settings -> Appearance, docks outer-right when >= minMainCssPx remains, switches to temporary sheet at 320px, and exposes unstyled Safe Appearance recovery.',
+  },
+  {
+    id: 'auth-and-published-sites',
+    routeOrOverlay:
+      '/login, /auth/*, /s/$shareId/$entryId, /site/$slug/$, /story/$id & /app-host',
+    category: 'route',
+    semanticRoles: ['canvas', 'prose', 'ui.label', 'primary-action'],
+    componentOwner:
+      'src/routes/login.tsx, s.$shareId.$entryId.tsx, site.$slug.$.tsx & app-host.tsx',
+    appearanceConsumer: 'src/styles.css & appearanceScript early paint',
+    stateOwner: 'Auth session & independent artifact/site owners',
+    disposition: 'compat-retained',
+    acceptanceCases: ['V15', 'V17'],
+    notes:
+      'Auth routes consume root palette/typography tokens; published sites and standalone app-host iframes preserve their independently authored themes per C13-12.',
+  },
 ] as const
+
+export const CDF13_SURFACE_LEDGER = CDF12_SURFACE_LEDGER
 
 export function summarizeSurfaceLedger(
   entries: readonly CdfSurfaceLedgerEntry[] = CDF12_SURFACE_LEDGER,

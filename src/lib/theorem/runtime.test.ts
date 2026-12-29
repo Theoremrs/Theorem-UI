@@ -41,6 +41,8 @@ import {
 import { usePickedModels } from './models'
 import {
   bootstrap,
+  startSessionPage,
+  sessionPageChanged,
   cachedCsrfToken,
   clearRefusedOriginSend,
   clearSessionOnSignOut,
@@ -1937,6 +1939,8 @@ test('a fresh tab shows the durable pending user message without inventing a ret
 test('an explicit retry cannot send another principal’s saved request', async () => {
   const thread = await threadWithLostSend()
   const savedKey = pendingSendKey(thread)
+  // Exercise recovery on the next page, where bootstrap itself succeeds.
+  startSessionPage(() => {})
   bootstrapPrincipal = 'different-person'
   bootstrapTokens = ['different-session-csrf']
   await expect(retrySavedSend(thread)).rejects.toThrow('signed-in account')
@@ -3086,6 +3090,8 @@ test('refused origin send survives throwing storage in memory, drops on conversa
   expect(document.body.querySelector('[data-slot="refused-origin-send"]')).toBeNull()
   await cleanup()
 
+  expect(sessionPageChanged()).toBe(true)
+  startSessionPage(() => {})
   // 4. Deleting a thread via clearRefusedOriginSend removes a live mounted refused-origin card via subscribeRefusedOriginCleared.
   bootstrapPrincipal = 'person'
   await bootstrap(true)
@@ -3269,6 +3275,7 @@ test('refused origin send survives throwing storage in memory, drops on conversa
     expect(lateCard === null).toBe(true)
 
     // Also verify holdRefusedOriginSend refuses a mismatched owner when Account B is live.
+    startSessionPage(() => {})
     bootstrapPrincipal = 'other-person'
     await bootstrap(true)
     expect(
@@ -3440,7 +3447,7 @@ test('recoverPendingSend installs the session via bootstrap(true), avoids races 
     expect(recovered).toBe('run-race')
     expect(cachedCsrfToken()).toBe('csrf-fresh-person')
     releaseStaleBoot()
-    await staleBoot
+    await expect(staleBoot).rejects.toThrow('A newer session check')
     expect(cachedCsrfToken()).toBe('csrf-fresh-person')
     expect(matchesCurrentSession({ tenantId: 't', principalId: 'person' })).toBe(true)
     expect(matchesCurrentSession({ tenantId: 't', principalId: 'alice-stale' })).toBe(false)
@@ -4880,7 +4887,7 @@ test('switch account after dismiss before late refusal', async () => {
   await act(async () => dismissRefusedOriginSend(id))
   bootstrapPrincipal = 'other'
   await act(async () => {
-    await bootstrap(true)
+    await expect(bootstrap(true)).rejects.toThrow('Reload this page')
     resolve(revisionConflict())
   })
   expect(ui.stored()).toBeNull()
@@ -5263,6 +5270,7 @@ test.each([
                 bootstrapFailures = 1
                 await bootstrap(true).catch(() => undefined)
               } else if (session === 'changed') {
+                startSessionPage(() => {})
                 bootstrapPrincipal = 'other'
                 await bootstrap(true)
               } else if (session === 'signed out') clearSessionOnSignOut()
@@ -5303,6 +5311,7 @@ test.each([
               expect(currentRefusal(id)).toBeUndefined()
             const left =
               (session === 'changed' || session === 'signed out') && !cancelled
+            if (session === 'changed') startSessionPage(() => {})
             bootstrapPrincipal = 'person'
             if (session === 'suspended' && !cancelled) await restorePage()
             else await bootstrap(true)
@@ -5500,6 +5509,8 @@ test.each([
       expect(currentRefusal(id)).toBeUndefined()
       await bootstrap(true)
     } else if (mode === 'reload') await bootstrap(true)
+    else if (mode === 'other account')
+      await expect(restorePage()).rejects.toThrow('Reload this page')
     else await restorePage()
   })
   if (mode === 'reload') await openChat(id)

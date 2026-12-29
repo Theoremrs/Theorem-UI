@@ -4,13 +4,17 @@ import {
   Bold,
   Columns2,
   Copy,
+  Eye,
   Italic,
   Link2,
   Lightbulb,
   ScanSearch,
+  SlidersHorizontal,
   Sparkles,
   Telescope,
 } from 'lucide-react'
+import { useCustomizeUi } from '@/components/appearance/customize-store'
+import { useContextMenu } from './context-actions'
 import { useComposer } from '@/components/canvas/composer-state'
 import { MenuRadioGroup, MenuRadioItem } from '@/components/coss/menu'
 import {
@@ -213,6 +217,40 @@ export const DEFAULT_CONTEXT_ACTIONS: readonly ContextAction[] = [
   theorem('evidence', 'Find evidence', ScanSearch, 30),
   theorem('connections', 'Find connections', Telescope, 40),
   theorem('improve', 'Suggest improvements', Sparkles, 50),
+  {
+    id: 'appearance.customize-this',
+    group: 'appearance',
+    label: 'Customize this…',
+    icon: SlidersHorizontal,
+    order: 10,
+    applies: () => true,
+    run: ({ target }) => {
+      const restore = useContextMenu.getState().restore
+      useCustomizeUi
+        .getState()
+        .openCustomizeForElement(target.domElement ?? restore, {
+          returnFocus: restore,
+          tab: 'controls',
+        })
+    },
+  },
+  {
+    id: 'appearance.inspect',
+    group: 'appearance',
+    label: 'Inspect appearance…',
+    icon: Eye,
+    order: 20,
+    applies: () => true,
+    run: ({ target }) => {
+      const restore = useContextMenu.getState().restore
+      useCustomizeUi
+        .getState()
+        .openCustomizeForElement(target.domElement ?? restore, {
+          returnFocus: restore,
+          tab: 'inspect',
+        })
+    },
+  },
 ]
 
 let installed = false

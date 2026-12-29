@@ -5,11 +5,12 @@ import { render, waitFor } from '../../../test/blocks/render'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import { useArtifactView } from '@/components/artifacts/artifact-view'
 import { useComposerReferences } from './composer-references'
+import { notifyProactiveRun } from '@/lib/theorem/xanadu'
 import { useXanaduDock } from '@/lib/theorem/xanadu-dock'
 import { useXanaduInstrumentLinks } from '@/lib/theorem/xanadu-instruments'
 import type { ResponseBlock } from './response-blocks'
 import { useXanaduSurface } from './xanadu-surface'
-import { XanaduThreadWorkspaceView } from './xanadu-workspace'
+import { useTranscriptRefresh, XanaduThreadWorkspaceView } from './xanadu-workspace'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -1167,7 +1168,8 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
             },
             selectionSnapshot: {
               title: 'Thermal model',
-              excerpt: 'Pinned thermal response curve',
+              label: 'App-reported finding: Thermal model',
+              excerpt: 'App-reported finding: Pinned thermal response curve',
               state: { wallThicknessMm: 240 },
             },
           },
@@ -1280,6 +1282,14 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
         },
         revision: SAMPLE_BLOCK.revisionId,
       })
+
+      const quotePin = resCard.querySelector<HTMLButtonElement>(
+        '[data-slot="xanadu-reintroduce-placement"]',
+      )!
+      await act(async () => quotePin.click())
+      const pin = useComposerReferences.getState().take().at(-1)
+      expect(pin?.label).toBe('App-reported finding: Thermal model')
+      expect(pin?.excerpt).toContain('App-reported finding: Pinned thermal response curve')
 
       // Explore interactively registers pending provenance and triggers callback.
       const exploreBtn = mounted.container.querySelector<HTMLButtonElement>(
@@ -1434,6 +1444,8 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
   })
 
   test('renders addressable hypotheses, experiment ledger, epistemic warrant badges, and non-committal layout proposal chip (Xanadu 1.1 Amended)', async () => {
+    let refreshes = 0
+    const quotes: string[] = []
     const acceptedProposals: string[] = []
     const restore = installFakeTheorem({
       ...BOOTSTRAP,
@@ -1533,6 +1545,7 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
         experiments: [
           {
             experimentId: 'exp_brick_240',
+            warrant: 'app_reported',
             threadId: 'thread_x',
             instrumentId: 'app_thermal',
             label: 'Brick 240mm',
@@ -1559,6 +1572,8 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
             documentId: 'app_thermal',
             title: 'Thermal Response Explorer',
           }}
+          onActivityTranscriptChange={() => { refreshes++ }}
+          onReintroduceIdea={(text) => quotes.push(text)}
           onAcceptLayoutProposal={(p) => acceptedProposals.push(p.artifactId)}
         >
           <div>Thread body</div>
@@ -1583,6 +1598,11 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
       )
       expect(expSection.textContent).toContain('Experiments (1)')
       expect(expSection.textContent).toContain('Brick 240mm')
+      expect(expSection.textContent).toContain('App-reported')
+      notifyProactiveRun('other-thread')
+      expect(refreshes).toBe(0)
+      notifyProactiveRun('thread_x')
+      expect(refreshes).toBe(1)
 
       // Epistemic warrant badges clearly distinguish App-reported from Verified run.
       const appBadge = mounted.container.querySelector(
@@ -1593,6 +1613,17 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
       )
       expect(appBadge?.textContent).toBe('App-reported')
       expect(verifiedBadge?.textContent).toBe('Verified run')
+
+      const cite = mounted.container.querySelector<HTMLButtonElement>(
+        '[data-observation-id="obs_app"] [data-action="cite-observation"]',
+      )!
+      await act(async () => cite.click())
+      expect(useComposerReferences.getState().take().at(-1)?.label).toContain(
+        'App-reported finding',
+      )
+      expect(quotes).toEqual([
+        'App-reported finding: Diminishing lag returns beyond 260 mm concrete',
+      ])
 
       // Non-committal layout proposal chip lets the user accept without hijacking layout.
       const proposal = mounted.container.querySelector(
@@ -1638,4 +1669,131 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
       restore()
     }
   })
+})
+
+test('deferred transcript refresh follows the thread that requested it', async () => {
+  const calls: string[] = []
+  function Probe({ id, busy }: { id: string; busy: boolean }) {
+    const refresh = useTranscriptRefresh(
+      id,
+      busy,
+      () => busy,
+      () => {
+        calls.push(id)
+      },
+      id,
+    )
+    return <button onClick={refresh}>Refresh</button>
+  }
+  const mounted = await render(<Probe id="a" busy />)
+  const request = () =>
+    act(async () => mounted.container.querySelector('button')!.click())
+  try {
+    await request()
+    await mounted.rerender(<Probe id="b" busy={false} />)
+    expect(calls).toEqual([])
+    await mounted.rerender(<Probe id="b" busy />)
+    await request()
+    await mounted.rerender(<Probe id="a" busy />)
+    await request()
+    await mounted.rerender(<Probe id="b" busy={false} />)
+    expect(calls).toEqual(['b'])
+  } finally {
+    await mounted.unmount()
+  }
+})
+
+test('transcript refresh waits for the runtime remote id to catch up with the route', async () => {
+  const calls: string[] = []
+  function Probe({ runtime }: { runtime: string }) {
+    const refresh = useTranscriptRefresh(
+      'b',
+      false,
+      () => false,
+      () => {
+        calls.push(runtime)
+      },
+      runtime,
+    )
+    return <button onClick={refresh}>Refresh</button>
+  }
+  const mounted = await render(<Probe runtime="a" />)
+  try {
+    await act(async () => mounted.container.querySelector('button')!.click())
+    expect(calls).toEqual([])
+    await mounted.rerender(<Probe runtime="a" />)
+    expect(calls).toEqual([])
+    await mounted.rerender(<Probe runtime="b" />)
+    expect(calls).toEqual(['b'])
+  } finally {
+    await mounted.unmount()
+  }
+})
+
+test('a report callback captured before the conversation loads uses the current runtime', async () => {
+  const calls: string[] = []
+  let early!: () => void
+  function Probe({ runtime }: { runtime: string }) {
+    const refresh = useTranscriptRefresh(
+      'b',
+      false,
+      () => runtime !== 'b',
+      () => { calls.push(runtime) },
+      runtime,
+    )
+    return <button onClick={() => { early = refresh }}>Capture</button>
+  }
+  const mounted = await render(<Probe runtime="a" />)
+  try {
+    await act(async () => mounted.container.querySelector('button')!.click())
+    await mounted.rerender(<Probe runtime="b" />)
+    await act(async () => { early(); early() })
+    expect(calls).toEqual(['b'])
+    await mounted.rerender(<Probe runtime="c" />)
+    await act(async () => early())
+    expect(calls).toEqual(['b'])
+    await mounted.rerender(<Probe runtime="b" />)
+    expect(calls).toEqual(['b', 'b'])
+  } finally {
+    await mounted.unmount()
+  }
+})
+
+test('sign-out and unsuccessful page restore keep the conversation and draft mounted', async () => {
+  const { bootstrap } = await import('@/lib/theorem/client')
+  let status = 200
+  const restore = installFakeTheorem({
+    'GET /api/chat/v1/bootstrap': () =>
+      status === 200 ? BOOTSTRAP['GET /api/chat/v1/bootstrap']() : new Response(null, { status }),
+  })
+  await bootstrap()
+  const client = makeQueryClient()
+  const mounted = await render(
+    <QueryClientProvider client={client}>
+      <XanaduThreadWorkspaceView settledBlocks={[]}>
+        <p>Current conversation</p>
+        <input aria-label="Draft" />
+      </XanaduThreadWorkspaceView>
+    </QueryClientProvider>,
+  )
+  try {
+    const draft = mounted.container.querySelector('input')!
+    draft.value = 'Unsent text'
+    for (status of [401, 503]) {
+      await act(async () => {
+        if (status === 503) {
+          window.dispatchEvent(new Event('pagehide'))
+          window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        }
+        await bootstrap(status === 401).catch(() => undefined)
+      })
+      expect(mounted.container.textContent).toContain('Current conversation')
+      expect(mounted.container.querySelector('input')).toBe(draft)
+      expect(draft.value).toBe('Unsent text')
+    }
+  } finally {
+    await mounted.unmount()
+    client.clear()
+    restore()
+  }
 })

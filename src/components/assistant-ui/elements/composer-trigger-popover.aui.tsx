@@ -25,6 +25,7 @@ import {
   useFloating,
 } from '@floating-ui/react-dom'
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react'
+import { caretRect } from '@/lib/caret-rect'
 import { useComposedRefs } from '@/lib/composition'
 import { cn } from '@/lib/utils'
 
@@ -199,6 +200,8 @@ const MIN_HEIGHT = 160
  * Places the popover over the element that holds it, no taller or wider than
  * the space its scroll container leaves, and below only when less than
  * MIN_HEIGHT is left above (Floating UI's size-before-flip arrangement).
+ * A composer in its writing view is the page, with nothing above it, so there
+ * the popover stands by the caret's line, still as wide as the composer.
  */
 function usePlacement() {
   const { refs, floatingStyles } = useFloating({
@@ -220,7 +223,20 @@ function usePlacement() {
   })
   const ref = useCallback(
     (popover: HTMLDivElement | null) => {
-      refs.setReference(popover?.parentElement ?? null)
+      const holder = popover?.parentElement ?? null
+      refs.setReference(
+        holder && {
+          contextElement: holder,
+          getBoundingClientRect: () => {
+            const box = holder.getBoundingClientRect()
+            const page = holder.closest('[data-writing-view="full"]')
+            const caret = page && caretRect(page)
+            return caret
+              ? new DOMRect(box.x, caret.top, box.width, caret.height)
+              : box
+          },
+        },
+      )
       refs.setFloating(popover)
     },
     [refs],

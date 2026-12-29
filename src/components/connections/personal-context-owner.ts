@@ -2,7 +2,10 @@
 // (lib/theorem/client), which the canvas already re-reads on return.
 import { useQueryClient } from '@tanstack/react-query'
 import { createContext, useReducer, useContext, useEffect, useRef } from 'react'
-import { bootstrap, subscribeSessionOwner } from '@/lib/theorem/client'
+import {
+  refreshSessionOwner,
+  subscribeSessionOwner,
+} from '@/lib/theorem/client'
 import { ownerOf } from './personal-context-api'
 
 export const OwnerContext = createContext('')
@@ -43,7 +46,7 @@ export function ownerTransition(
 
 // Only the client publishes the winning check, including checks started
 // elsewhere. Never apply an individual promise's potentially stale answer.
-const check = () => bootstrap(true).catch(() => undefined)
+const check = () => refreshSessionOwner().catch(() => undefined)
 
 export function useSessionOwner(cacheRoots = PERSONAL_CACHE_ROOTS) {
   const [{ owner, error, switched }, dispatch] = useReducer(ownerTransition, {

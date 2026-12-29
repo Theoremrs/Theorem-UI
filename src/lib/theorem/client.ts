@@ -354,10 +354,7 @@ function noticeSignOut(fromStorageEvent = false): boolean {
 }
 
 function clearCurrentSession(sweepStorage: boolean) {
-  bootstrapGeneration++
-  authoritativeBootstrap = undefined
-  bootstrapPromise = undefined
-  latestCsrfToken = undefined
+  resetSessionBootstrap()
   if (sweepStorage) clearStoredRefusals()
   publishSessionOwner(
     null,
@@ -401,6 +398,9 @@ export const TERMINAL_RUN_EVENTS: ReadonlySet<string> = new Set([
 ])
 
 let bootstrapPromise: Promise<Theorem.Bootstrap> | undefined
+// Keep the latest outcome for overlapping identity checks even after a failed
+// request has been evicted from the cache. A new caller can still retry.
+let latestCheck: Promise<Theorem.Bootstrap> | undefined
 let latestCsrfToken: string | undefined
 let forgetsOnLeave = false
 let bootstrapGeneration = 0
@@ -431,7 +431,8 @@ const sessionOwnerListeners = new Set<OwnerListener>()
 export function subscribeSessionOwner(listener: OwnerListener): () => void {
   forgetSessionOnLeave()
   sessionOwnerListeners.add(listener)
-  if (authoritativeBootstrap) {
+  if (leaving) listener(null, false, { error: accountChanged() })
+  else if (authoritativeBootstrap) {
     const owner = sessionOwner(authoritativeBootstrap)
     listener(owner, !owner)
   }
@@ -469,6 +470,7 @@ export function resetSessionBootstrap(options?: { coldStart?: boolean }): void {
   bootstrapGeneration++
   authoritativeBootstrap = undefined
   bootstrapPromise = undefined
+  latestCheck = undefined
   latestCsrfToken = undefined
 }
 
@@ -481,17 +483,34 @@ export function resetSessionBootstrap(options?: { coldStart?: boolean }): void {
 function forgetSessionOnLeave() {
   if (forgetsOnLeave || typeof window === 'undefined') return
   forgetsOnLeave = true
+  window.addEventListener('pageshow', restorePageSession)
   window.addEventListener('pagehide', () => clearCurrentSession(false))
-  window.addEventListener('pageshow', (event) => {
-    if (event.persisted) void bootstrap(true).catch(() => undefined)
-  })
   window.addEventListener('storage', (event) => {
     if (event.key === SIGN_OUT_SIGNAL_KEY) noticeSignOut(true)
   })
 }
 
+// Session subscribers still receive null for every failure. Only reports
+// retain their author while waiting for a new proof after a service outage.
+let unverifiedGeneration: number | undefined
+function restorePageSession(event: PageTransitionEvent) {
+  // Let synchronous return handlers start their forced check first.
+  if (event.persisted) queueMicrotask(() => void bootstrap().catch(() => {}))
+}
+
+async function requestSession(generation: number) {
+  try {
+    return await theorem().session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 })
+  } catch (error) {
+    if (generation === bootstrapGeneration && !hasStatus(error, 401, 403))
+      unverifiedGeneration = generation
+    throw error
+  }
+}
+
 /** Session bootstrap carries the CSRF token. It lives in server memory, so refresh on 403. */
 export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
+  if (leaving) return Promise.reject(accountChanged())
   forgetSessionOnLeave()
   if (force || !bootstrapPromise) {
     // Clearing the owner can synchronously start a new check in a listener.
@@ -499,14 +518,28 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
     const generation = ++bootstrapGeneration
     authoritativeBootstrap = undefined
     bootstrapPromise = Promise.resolve()
-      .then(() => theorem().session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 }))
+      .then(() => requestSession(generation))
       .then((session) => {
+        if (leaving) throw accountChanged()
+        const verified = sessionOwner(session)
+        // Even a superseded first response can be used by its caller.
+        pageOwner ??= verified ?? undefined
+        if (verified && pageOwner && !samePerson(pageOwner, verified)) {
+          // A superseded response cannot decide which page to load.
+          if (generation !== bootstrapGeneration)
+            throw new Error('A newer session check replaced this one. Try again.')
+          leaving = true
+          reportOwner = null
+          latestCsrfToken = undefined
+          reloadPage()
+          throw accountChanged()
+        }
         if (generation === bootstrapGeneration) {
+          if (verified) pageOwner = verified
           authoritativeBootstrap = session
           latestCsrfToken = session.csrfToken
-          const owner = sessionOwner(session)
-          if (owner) sendRecovery?.sweepRefusedOrigins(owner)
-          publishSessionOwner(owner, !owner)
+          if (verified) sendRecovery?.sweepRefusedOrigins(verified)
+          publishSessionOwner(verified, !verified)
         }
         return session
       })
@@ -519,9 +552,77 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
         }
         throw error
       })
+    latestCheck = bootstrapPromise
   }
   return bootstrapPromise
 }
+
+/** Identity observers follow newer checks. Writes must use their own proof. */
+export async function refreshSessionOwner(): Promise<Theorem.Bootstrap> {
+  let check = bootstrap(true)
+  for (;;) {
+    try {
+      const session = await check
+      if (check === latestCheck) return session
+    } catch (error) {
+      if (leaving) throw accountChanged()
+      if (check === latestCheck) throw error
+    }
+    if (!latestCheck) throw new Error('The session check expired. Try again.')
+    check = latestCheck
+  }
+}
+
+// A token refresh replaces the session proof without ending ownership of App
+// reports. A sign-out ends that continuity even if the same person returns.
+let reportOwner: SessionOwner | null = null
+// A session proof expires on leave or sign-out. The last verified person
+// stays with this document until navigation actually replaces it.
+let pageOwner: SessionOwner | undefined
+let leaving = false
+let reloadPage = () => window.location.reload()
+
+/** A test browser reuses this module across otherwise independent pages. */
+export function startSessionPage(reload: () => void) {
+  pageOwner = undefined
+  reportOwner = null
+  leaving = false
+  reloadPage = reload
+}
+
+// As in Personal Context, malformed keys cannot establish continuity.
+const personKey = /^sha256:[0-9a-f]{64}$/
+
+function samePerson(previous: SessionOwner, next: SessionOwner) {
+  if (previous.tenantId !== next.tenantId) return false
+  return typeof previous.personKey === 'string' && personKey.test(previous.personKey) &&
+    typeof next.personKey === 'string' && personKey.test(next.personKey)
+    ? previous.personKey === next.personKey
+    : previous.principalId === next.principalId
+}
+
+// A canceled navigation leaves this document permanently retired.
+export function sessionPageChanged() {
+  return leaving
+}
+
+function accountChanged() {
+  const title = 'Another account is signed in. Reload this page to continue.'
+  const error = new TheoremError({ statusCode: 401, body: { title } })
+  // Some owners read Error.message directly. The SDK includes the raw body there.
+  error.message = title
+  return error
+}
+
+// A page restored from history must verify its session again, but a finding
+// can still be used if the same person returns.
+sessionOwnerListeners.add((owner, _unverified, issue) => {
+  if (issue === 'pagehide' || (!owner && unverifiedGeneration === bootstrapGeneration)) return
+  // Keep the guard identity while updating the credential it describes.
+  if (owner && reportOwner && samePerson(reportOwner, owner))
+    Object.assign(reportOwner, owner)
+  else reportOwner = owner && { ...owner }
+})
 
 export type MutationHeaders = {
   'X-CSRF-Token': string
@@ -535,6 +636,65 @@ export class StaleRequestError extends Error {}
 export type MutationGuard = {
   owner: Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>
   isCurrent: () => boolean
+}
+
+/** Capture the signed-in author synchronously, before any wait or retry. */
+export function captureReportOwner(): MutationGuard | undefined {
+  const owner = reportOwner
+  if (!owner) return undefined
+  return { owner, isCurrent: () => reportOwner === owner }
+}
+
+export class ReportVerificationError extends Error {
+  constructor() {
+    super('We could not verify your account. Your action was not sent. Try again.')
+  }
+}
+
+/** Follow superseded proofs, including rejected ones, until dispatch is safe. */
+async function verifiedReportSession(guard: MutationGuard, refresh: boolean, budget: { remaining: number }) {
+  let request = bootstrap(refresh)
+  for (;;) {
+    const generation = bootstrapGeneration
+    const session = await request.catch(() => undefined)
+    if (!guard.isCurrent()) throw new SessionOwnerChangedError()
+    if (--budget.remaining < 0) throw new ReportVerificationError()
+    if (generation !== bootstrapGeneration && bootstrapPromise) {
+      request = bootstrapPromise
+      continue
+    }
+    if (!session || !isCurrentBootstrap(session)) throw new ReportVerificationError()
+    const verified = sessionOwner(session)
+    if (!verified || !samePerson(guard.owner, verified))
+      throw new SessionOwnerChangedError()
+    return session
+  }
+}
+
+export async function mutateReport<T>(
+  run: (headers: MutationHeaders) => Promise<T>,
+  guard: MutationGuard,
+  key: string = crypto.randomUUID(),
+): Promise<T> {
+  // Share the limit across supersessions, the dispatch gap and the 403 retry.
+  const budget = { remaining: 8 }
+  let refused: Theorem.Bootstrap | undefined
+  for (;;) {
+    if (!guard.isCurrent()) throw new SessionOwnerChangedError()
+    const session = await verifiedReportSession(guard, !!refused && isCurrentBootstrap(refused), budget)
+    // A refresh may start in the microtask between verification and dispatch.
+    if (!isCurrentBootstrap(session)) continue
+    if (!guard.isCurrent()) throw new SessionOwnerChangedError()
+    try {
+      const result = await run({ 'X-CSRF-Token': session.csrfToken, 'Idempotency-Key': key })
+      if (!guard.isCurrent()) throw new SessionOwnerChangedError()
+      return result
+    } catch (error) {
+      if (!guard.isCurrent()) throw new SessionOwnerChangedError()
+      if (refused || !hasStatus(error, 403)) throw error
+      refused = session
+    }
+  }
 }
 
 /**
@@ -652,7 +812,7 @@ export async function mutateProject<T>(
   }
 }
 
-/** The proxy answers 401 when nobody is signed in or the session has lapsed. */
+/** A 401 ends this page’s session, including a verified change of account. */
 export const isSignedOut = (error: unknown) =>
   error instanceof TheoremError && error.statusCode === 401
 

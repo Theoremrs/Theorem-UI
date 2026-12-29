@@ -15,8 +15,26 @@ const page = (
 ).happyDOM
 const realFetch = window.fetch
 const shipped = useNotesTools.getState().tools
-beforeAll(() => page.setURL('http://localhost:3000/'))
-afterAll(() => page.setURL('about:blank'))
+// happy-dom lays nothing out, so the workspace would measure a zero-width window and
+// fold its tools into an overlay (it sizes the tools from the width it has). The test
+// is about which tab mounts, so it is given a desktop-width window to measure.
+const realClientWidth = Object.getOwnPropertyDescriptor(
+  HTMLElement.prototype,
+  'clientWidth',
+)
+beforeAll(() => {
+  page.setURL('http://localhost:3000/')
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+    configurable: true,
+    get: () => 1280,
+  })
+})
+afterAll(() => {
+  page.setURL('about:blank')
+  if (realClientWidth)
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', realClientWidth)
+  else delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth
+})
 afterEach(async () => {
   await cleanup()
   window.fetch = realFetch

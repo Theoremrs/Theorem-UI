@@ -266,7 +266,8 @@ function refreshCanvasViewportOwner(freshAfterReturn = false): Promise<void> {
 export function startCanvasViewportOwner(): Promise<void> {
   if (!observingPageLifecycle) {
     observingPageLifecycle = true
-    subscribeSessionOwner((owner) => {
+    subscribeSessionOwner((owner, _unverified, issue) => {
+      if (issue === 'pagehide') return invalidateCanvasViewportOwner()
       useScopedCanvasViews.setState((state) => {
         if (state.owner === owner ||
             (state.owner && owner &&
@@ -275,7 +276,6 @@ export function startCanvasViewportOwner(): Promise<void> {
         return { owner, epoch: state.epoch + 1, views: {} }
       })
     })
-    window.addEventListener('pagehide', invalidateCanvasViewportOwner)
     window.addEventListener('pageshow', (event) => {
       if (event.persisted) void refreshCanvasViewportOwner(true)
     })

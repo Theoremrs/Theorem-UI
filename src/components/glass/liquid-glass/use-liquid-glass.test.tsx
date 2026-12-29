@@ -2,6 +2,8 @@ import { afterEach, expect, mock, spyOn, test } from 'bun:test'
 import { act, useRef } from 'react'
 import { cleanup, render } from '../../../../test/blocks/render'
 import { publishLifeFrame } from '@/components/life/frames'
+import * as appearanceModule from '@/lib/appearance'
+import { DEFAULT_APPEARANCE, useAppearance } from '@/lib/appearance'
 import type { Pane, Scene } from './renderer'
 import type { LiquidJoin } from './use-liquid-glass'
 
@@ -882,4 +884,126 @@ test('T-05 / T-04: forced-colors: active suppresses the WebGL canvas and restore
   expect(pane.dataset.liquid).toBe('live')
   expect(pane.querySelectorAll('[data-liquid-canvas]')).toHaveLength(1)
   expect(renders.at(-1)?.pane.light).toBe(box)
+})
+
+function ScopedPane({ children }: { children: React.ReactNode }) {
+  return <div>{children}</div>
+}
+
+async function mountScoped(wrapperAttributes: Record<string, string>) {
+  const field = document.createElement('canvas')
+  document.body.append(field)
+  measure(field, rect(0, 0, 800, 600))
+  const view = await render(
+    <ScopedPane>
+      <div data-testid="wrapper" {...wrapperAttributes}>
+        <Pane />
+      </div>
+    </ScopedPane>,
+  )
+  const pane = view.container.querySelector<HTMLElement>(
+    '[data-testid="pane"]',
+  )!
+  measure(pane, rect(10, 20, 300, 120))
+  publishLifeFrame(field)
+  flush(0)
+  return { view, pane, wrapper: view.container.querySelector<HTMLElement>('[data-testid="wrapper"]')! }
+}
+
+async function scopedBackgrounds() {
+  // The store is shared with every other file in the run: start it from rest.
+  window.localStorage.clear()
+  useAppearance.setState({
+    ...useAppearance.getState(),
+    safeMode: false,
+    conflictNotice: null,
+    storageError: null,
+    agentProposals: [],
+    committedCustomProfiles: {},
+    customProfiles: {},
+    profileImports: [],
+    previewSelection: null,
+    previewTransaction: null,
+    previewBackup: null,
+  })
+  useAppearance.getState().loadSelection(DEFAULT_APPEARANCE)
+  await act(async () => {
+    useAppearance.getState().setActiveWorkspaceId('project:alpha')
+    useAppearance
+      .getState()
+      .setOverrides(
+        { backgroundField: { depth: 1.7 } },
+        { level: 'this-workspace', workspaceId: 'project:beta' },
+      )
+    useAppearance
+      .getState()
+      .setOverrides(
+        { backgroundField: { depth: 0.4 } },
+        { level: 'this-view', instanceId: 'composer:beta:1' },
+      )
+  })
+}
+
+test('a workspace-scoped background reaches the glass through an identity-only wrapper', async () => {
+  instrument()
+  await scopedBackgrounds()
+  await mountScoped({ 'data-cdf-workspace-id': 'project:beta' })
+  expect(renders.at(-1)?.scene.themeField?.depth).toBe(1.7)
+})
+
+test('an instance-scoped background reaches the glass', async () => {
+  instrument()
+  await scopedBackgrounds()
+  await mountScoped({
+    'data-cdf-workspace-id': 'project:beta',
+    'data-cdf-instance-id': 'composer:beta:1',
+  })
+  expect(renders.at(-1)?.scene.themeField?.depth).toBe(0.4)
+})
+
+test('a pane outside any scope draws the root background', async () => {
+  instrument()
+  await scopedBackgrounds()
+  await mountScoped({})
+  expect(renders.at(-1)?.scene.themeField?.depth).toBe(
+    useAppearance.getState().appearance.backgroundFields.light.depth,
+  )
+})
+
+test('scoped backgrounds are resolved once per refresh, not once per frame', async () => {
+  instrument()
+  await scopedBackgrounds()
+  const resolve = spyOn(appearanceModule, 'resolveAppearance')
+  try {
+    const { pane } = await mountScoped({ 'data-cdf-workspace-id': 'project:beta' })
+    expect(resolve).toHaveBeenCalledTimes(1)
+    renders.length = 0
+    resolve.mockClear()
+    for (let size = 320; size < 330; size++) {
+      measure(pane, rect(10, 20, size, 120))
+      window.dispatchEvent(new Event('resize'))
+      flush()
+      flush()
+    }
+    expect(renders.length).toBeGreaterThan(5)
+    expect(resolve).toHaveBeenCalledTimes(0)
+  } finally {
+    resolve.mockRestore()
+  }
+})
+
+test('light and dark use the scoped field of the current mode', async () => {
+  instrument()
+  await scopedBackgrounds()
+  const { pane } = await mountScoped({ 'data-cdf-workspace-id': 'project:beta' })
+  const light = renders.at(-1)?.scene.themeField
+  renders.length = 0
+  document.documentElement.classList.add('dark')
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  measure(pane, rect(10, 20, 301, 120))
+  flush()
+  flush()
+  const dark = renders.at(-1)?.scene.themeField
+  expect(dark?.depth).toBe(1.7)
+  expect(dark).not.toBe(light)
 })
