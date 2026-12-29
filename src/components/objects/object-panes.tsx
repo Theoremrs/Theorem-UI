@@ -138,7 +138,10 @@ function LibraryPane({ api, params }: Props) {
 function RecordPane({ api, params }: Props) {
   useTitle(api, specOf('record', params.key))
   return (
-    <ObjectPage objectRef={params.key} inspector={false} toolsKey={api.id} />
+    // Names the pane, so the tools beside it act on the record's page.
+    <div data-note-pane={api.id} className="h-full">
+      <ObjectPage objectRef={params.key} inspector={false} />
+    </div>
   )
 }
 

@@ -1,6 +1,7 @@
 // Real SDK request bodies with an in-process HTTP fixture; no hosted backend is running.
 import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test'
 import { noteSource } from '@/components/canvas/composer-state'
+import { useNoteStatus } from './notes'
 import type { Note } from './notes'
 import { askOnCanvas } from './canvas-agent'
 
@@ -10,7 +11,6 @@ const note = (overrides: Partial<Note> = {}): Note => ({
   documentId: 'note-42',
   title: 'Evidence',
   markdown: 'Saved paragraph.',
-  savedMarkdown: 'Saved paragraph.',
   revision: { position: 17, contentDigest: 'digest' },
   canonical: undefined,
   documentKind: 'authored',
@@ -133,14 +133,15 @@ test('a placed selection preserves its Space locator alongside canonical context
   })
 })
 
-test('unsaved selected source text is refused before creating a conversation', async () => {
-  const source = noteSource(
-    note({ markdown: 'Unsaved paragraph.' }),
-    undefined,
-    'paragraph',
-  )
-  await expect(send([source])).rejects.toThrow('Save or refresh')
-  expect(requests).toHaveLength(0)
+test('a note whose edits are still on their way is refused before creating a conversation', async () => {
+  useNoteStatus.getState().set('note-42', 'pending')
+  try {
+    const source = noteSource(note(), undefined, 'paragraph')
+    await expect(send([source])).rejects.toThrow('Save or refresh')
+    expect(requests).toHaveLength(0)
+  } finally {
+    useNoteStatus.getState().set('note-42', 'saved')
+  }
 })
 
 test('a canonical revision refusal is preserved instead of retrying against newer text', async () => {
@@ -160,7 +161,6 @@ test('a rendered selection without a literal Markdown range remains an annotatio
   const source = noteSource(
     note({
       markdown: '**Saved** paragraph.',
-      savedMarkdown: '**Saved** paragraph.',
     }),
     'placement-1',
     'Saved paragraph',

@@ -39,6 +39,11 @@ interface Wrapper {
   readonly attrs: readonly (readonly [string, string])[]
   /** The mark this element expresses, or null for an opaque element. */
   readonly mark: string | null
+  /**
+   * The element an opaque wrapper was read from. Two `<li>`s (or `<div>`s) look alike but are two elements:
+   * only the same one is the same wrapper, or a list's items are written back as one.
+   */
+  readonly source?: Element
 }
 
 type Run =
@@ -78,7 +83,9 @@ function wrapperOf(element: Element, specs: readonly MarkSpec[]): Wrapper {
   for (const attribute of Array.from(element.attributes)) {
     attrs.push([attribute.name, attribute.value])
   }
-  return { tag: element.tagName, attrs, mark: spec?.name ?? null }
+  return spec === null
+    ? { tag: element.tagName, attrs, mark: null, source: element }
+    : { tag: element.tagName, attrs, mark: spec.name }
 }
 
 function isAtom(element: Element): boolean {
@@ -111,6 +118,23 @@ export function readRuns(root: Element, specs: readonly MarkSpec[]): Run[] {
     for (const child of Array.from(element.childNodes)) visit(child, next)
   }
   for (const child of Array.from(root.childNodes)) visit(child, [])
+  return runs
+}
+
+const sharedRuns = new WeakMap<Element, { readonly html: string; readonly specs: readonly MarkSpec[]; readonly runs: Run[] }>()
+
+/**
+ * What `readRuns` says, for a reader that only looks: read once for as long as the element's markup is the same, then
+ * handed out again. (A caret asks a block for each mark's state and for its text on every key; for a list of a thousand
+ * items each of those reads walked all of it.) The runs are not to be written back: whoever changes the markup reads
+ * with `readRuns`, which holds the element's own nodes.
+ */
+export function readRunsShared(root: Element, specs: readonly MarkSpec[]): Run[] {
+  const html = root.innerHTML
+  const held = sharedRuns.get(root)
+  if (held !== undefined && held.html === html && held.specs === specs) return held.runs
+  const runs = readRuns(root, specs)
+  sharedRuns.set(root, { html, specs, runs })
   return runs
 }
 
@@ -148,7 +172,7 @@ function splitAt(runs: Run[], offset: number): boolean {
 }
 
 function sameWrapper(a: Wrapper, b: Wrapper): boolean {
-  if (a.tag !== b.tag || a.mark !== b.mark) return false
+  if (a.tag !== b.tag || a.mark !== b.mark || a.source !== b.source) return false
   if (a.attrs.length !== b.attrs.length) return false
   return a.attrs.every(
     ([name, value], index) =>
@@ -210,17 +234,25 @@ export function writeRuns(root: Element, runs: readonly Run[]): void {
   root.replaceChildren(fragment)
 }
 
-function runsIn(runs: readonly Run[], start: number, end: number): Run[] {
-  const covered: Run[] = []
-  let position = 0
-  for (const run of runs) {
-    const length = runLength(run)
-    if (position >= start && position + length <= end && length > 0) {
-      covered.push(run)
-    }
-    position += length
-  }
-  return covered
+/**
+ * Write runs back only if the block keeps the elements it had. A mark changes the text's wrappers, never the
+ * block's own structure: if the elements the person did not touch (list items, lines) are not all still
+ * there, the write is undone and refused, so a fault in the writer cannot cost the person their text.
+ */
+function writeKeeping(root: Element, runs: readonly Run[]): MarkEditResult {
+  const before = root.innerHTML
+  const opaque = (element: Element) =>
+    Array.from(element.querySelectorAll('*')).filter((child) => isStructure(child)).length
+  const had = opaque(root)
+  writeRuns(root, runs)
+  if (opaque(root) === had) return { ok: true }
+  root.innerHTML = before
+  return { ok: false, reason: 'the change would have joined or split the block\'s own elements' }
+}
+
+/** An element that is not inline formatting: a list item, a line, a box. */
+function isStructure(element: Element): boolean {
+  return ['LI', 'DIV', 'P', 'UL', 'OL'].includes(element.tagName)
 }
 
 export type InlineMarkState = 'on' | 'off' | 'mixed'
@@ -239,7 +271,7 @@ export function markState(
   start: number,
   end: number,
 ): InlineMarkState {
-  const runs = readRuns(root, specs)
+  const runs = readRunsShared(root, specs)
   const has = (run: Run) => run.wrappers.some((w) => w.mark === mark)
   if (start === end) {
     let position = 0
@@ -253,13 +285,24 @@ export function markState(
     }
     return 'off'
   }
-  if (!splitAt(runs, start) || !splitAt(runs, end)) return 'mixed'
-  const covered = runsIn(runs, start, end)
-  if (covered.length === 0) return 'off'
-  const count = covered.filter(has).length
-  if (count === 0) return 'off'
-  if (count === covered.length) return 'on'
-  return 'mixed'
+  // Read, never split: these runs are shared with every reader of the element while its markup is the same.
+  let position = 0
+  let covered = 0
+  let count = 0
+  for (const run of runs) {
+    const length = runLength(run)
+    const from = Math.max(start, position)
+    const to = Math.min(end, position + length)
+    if (to > from) {
+      // A range that ends inside an atom (a mention, a box) is neither on nor off.
+      if (run.kind === 'atom' && (from > position || to < position + length)) return 'mixed'
+      covered += 1
+      if (has(run)) count += 1
+    }
+    position += length
+  }
+  if (covered === 0 || count === 0) return 'off'
+  return count === covered ? 'on' : 'mixed'
 }
 
 /** The value attributes of a valued mark at a range, when uniform. */
@@ -336,8 +379,7 @@ export function applyMark(
         : normalise(without, specs)
     return { ...run, wrappers }
   })
-  writeRuns(root, next)
-  return { ok: true }
+  return writeKeeping(root, next)
 }
 
 /** Remove every mark in `names` across [start, end). */
@@ -366,8 +408,7 @@ export function clearMarks(
       ),
     }
   })
-  writeRuns(root, next)
-  return { ok: true }
+  return writeKeeping(root, next)
 }
 
 /** UTF-16 offset of a DOM point inside `root`, or null when outside it. */
@@ -398,6 +439,9 @@ export function pointAt(
     }
     if (node.nodeType === 1 && node !== root && isAtom(node as Element)) {
       const length = node.textContent?.length ?? 0
+      // A box with no text (a checklist item's check box) is no place to put a caret: the point after it is
+      // the same offset, and the one before it is where text typed goes before the box.
+      if (length === 0 && (node as Element).getAttribute('contenteditable') === 'false') return null
       const parent = node.parentNode!
       const index = Array.from(parent.childNodes).indexOf(node as ChildNode)
       if (remaining === 0) return { node: parent, offset: index }

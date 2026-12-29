@@ -16,40 +16,52 @@ import {
   loadPage,
   mountPage,
   pageCapabilities,
-  projectPage,
-  type EditorFactory,
-  type PageBinding,
-  type RegistrationLike,
+  projectPage
+  
+  
+  
 } from '@theorem/automerge-editorjs'
+import type { PageBinding, RegistrationLike } from '@theorem/automerge-editorjs'
 import {
-  createEditorJsController,
-  type EditorChange,
-  type EditorJsController,
-  type EditorJsLike,
+  createEditorJsController
+  
+  
+  
 } from 'editorjs-cn/controller'
-import { pageOwner, type PageOwner } from './editorcn-owner'
+import type {EditorChange, EditorJsController, EditorJsLike} from 'editorjs-cn/controller';
+import { pageOwner  } from './editorcn-owner'
+import type {PageOwner} from './editorcn-owner';
 
 const root = new URL('../../../', import.meta.url)
 const fixture = new Uint8Array(
   readFileSync(new URL('packages/automerge-editorjs/test/fixtures/rust-page.am', root)),
 )
 const registration = JSON.parse(
-  readFileSync(new URL('packages/document-engine/fixtures/blocks-registration.json', root), 'utf8'),
+  readFileSync(new URL('src/lib/pages/registry/blocks-registration.json', root), 'utf8'),
 ) as RegistrationLike
 const caps = pageCapabilities(registration)
 
 /**
  * The Rust fixture page (paragraphs a, b, c; heading h; `x-future-widget` u, which the registration does
- * not declare) plus a quote q handled by the pageQuote tool.
+ * not declare) plus an embed q, which it declares but this binding has no tool for. So q and u share
+ * Editor.js's `pageUnknown` renderer and differ only by the page's kind.
  */
 function seedBytes(): Uint8Array {
   const seed = new PageSession(loadPage(fixture, 'seed'))
-  seed.createBlock('q', { kind: 'quote', text: 'quoted' }, null, { at: 'last' })
+  seed.createBlock('q', { kind: 'embed', text: '' }, null, { at: 'last' })
   return seed.save()
 }
 
 const VARIANTS = [
   { id: 'paragraph', kind: 'paragraph', tool: 'paragraph', label: 'Text', textBearing: true },
+  {
+    id: 'heading-1',
+    kind: 'heading',
+    tool: 'header',
+    data: { level: 1 },
+    label: 'Heading 1',
+    textBearing: true,
+  },
   {
     id: 'heading-2',
     kind: 'heading',
@@ -58,6 +70,16 @@ const VARIANTS = [
     label: 'Heading 2',
     textBearing: true,
   },
+  {
+    id: 'heading-3',
+    kind: 'heading',
+    tool: 'header',
+    data: { level: 3 },
+    label: 'Heading 3',
+    textBearing: true,
+  },
+  // Registered, but this binding has no tool for it here: the owner refuses to insert it.
+  { id: 'embed', kind: 'embed', tool: 'pageUnknown', data: { url: 'https://example.com' }, label: 'Embed', textBearing: false },
 ] as const
 
 interface Opened {
@@ -90,13 +112,17 @@ interface Mounted {
 }
 
 /** Hydrate, attach at the painted cursor, mount the owner's binding, put the controller on its editor. */
-async function mountAttached(opened: Opened): Promise<Mounted> {
+async function mountAttached(
+  opened: Opened,
+  convert = false,
+  insert = false,
+): Promise<Mounted> {
   const hydration = opened.page.hydrate(opened.bytes, 'person')
   const painted = hydration.projection ?? opened.page.projection
   const session = opened.adapter.attach(painted.cursor)
   const holder = document.createElement('div')
   document.body.append(holder)
-  const binding = await mountPage({ session, holder, EditorJS: EditorJS as unknown as EditorFactory })
+  const binding = await mountPage({ session, holder, EditorJS: EditorJS })
   opened.adapter.bind(binding)
   const controller = createEditorJsController({
     editor: binding.editor as unknown as EditorJsLike,
@@ -106,6 +132,21 @@ async function mountAttached(opened: Opened): Promise<Mounted> {
     owner: opened.adapter.owner,
     capabilities: opened.adapter.capabilities,
     history: opened.adapter.history,
+    ...(convert
+      ? {
+          convertBlock: (id: string, kind: string, data?: Readonly<Record<string, unknown>>) =>
+            opened.adapter.changeKind(id, kind, { ...(data ?? {}) }),
+        }
+      : {}),
+    ...(insert
+      ? {
+          insertBlock: (
+            kind: string,
+            data: Readonly<Record<string, unknown>> | undefined,
+            at: { after: string | null; replace: string | null },
+          ) => opened.adapter.insert(kind, { ...(data ?? {}) }, at),
+        }
+      : {}),
   })
   cleanups.push(() => {
     controller.dispose()
@@ -116,6 +157,15 @@ async function mountAttached(opened: Opened): Promise<Mounted> {
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
+
+/** Waits for a condition the editor reaches on its own clock (Editor.js batches reports for 400 ms). */
+async function until(done: () => boolean, ms = 3000): Promise<void> {
+  const by = Date.now() + ms
+  while (!done()) {
+    if (Date.now() > by) return
+    await settle()
+  }
+}
 
 const contentOf = (holder: HTMLElement, id: string) =>
   holder.querySelector<HTMLElement>(`.ce-block[data-id="${id}"] [contenteditable="true"]`)
@@ -147,15 +197,15 @@ const action = (controller: EditorJsController, id: string) =>
   controller.describeActions().find((candidate) => candidate.id === id)
 
 describe('block id -> the page kind (real session, real registration)', () => {
-  test('a bound quote is editable while unknown and stale renderers stay read-only', async () => {
+  test('two kinds sharing the pageUnknown renderer stay distinct, and both are read-only for their own reason', async () => {
     const opened = open()
     await mountAttached(opened)
     const policy = opened.adapter.capabilities
-    const quote = policy({ id: 'q', tool: 'pageQuote' })
+    const embed = policy({ id: 'q', tool: 'pageUnknown' })
     const future = policy({ id: 'u', tool: 'pageUnknown' })
-    expect(quote).toMatchObject({ kind: 'quote', editable: true, movable: true })
+    expect(embed).toMatchObject({ kind: 'embed', editable: false, movable: false })
     expect(future).toMatchObject({ kind: 'x-future-widget', editable: false, movable: false })
-    expect(policy({ id: 'q', tool: 'pageUnknown' })).toMatchObject({ editable: false, movable: false })
+    expect(embed.reason).toBe('embed blocks are read-only here')
     expect(future.reason).toBe('The page does not register x-future-widget blocks')
   })
 
@@ -165,7 +215,16 @@ describe('block id -> the page kind (real session, real registration)', () => {
     const paragraph = opened.adapter.capabilities({ id: 'a', tool: 'paragraph' })
     expect(paragraph.kind).toBe('paragraph')
     expect(paragraph.editable).toBe(true)
-    expect(paragraph.convertsTo).toEqual(['heading', 'list', 'checklist', 'quote', 'code'])
+    // Every target the registration allows and this binding draws editable; a divider holds no text.
+    expect(paragraph.convertsTo).toEqual([
+      'heading',
+      'list',
+      'checklist',
+      'quote',
+      'code',
+      'callout',
+      'toggle',
+    ])
     expect(paragraph.marks).toEqual(caps.kinds.get('paragraph')!.marks.map((mark) => mark.key))
     expect(paragraph.marks).toContain('bold')
     // The registration declares no marks for code: a code block holds none, whatever the renderer offers.
@@ -184,6 +243,25 @@ describe('block id -> the page kind (real session, real registration)', () => {
     })
     session.trashBlock('b')
     expect(policy({ id: 'b', tool: 'paragraph' })).toMatchObject({ kind: 'paragraph', editable: false })
+  })
+
+  test('same-kind variants (Heading 1 <-> Heading 2 <-> Heading 3) stay enabled in Turn into and undo in one step', async () => {
+    const opened = open()
+    const { session, controller, holder } = await mountAttached(opened, true)
+    select(holder, 'h', 1)
+    await settle()
+    expect(blockView(session.doc, 'h').kind).toBe('heading')
+    expect(blockView(session.doc, 'h').attrs).toMatchObject({ level: 2 })
+    expect(action(controller, 'block:heading-1')?.enabled).toBe(true)
+    expect(action(controller, 'block:heading-3')?.enabled).toBe(true)
+    const turned = await controller.execute({
+      action: 'block:heading-3',
+      target: controller.captureSelection(),
+    })
+    expect(turned.status).toBe('accepted')
+    expect(blockView(session.doc, 'h').attrs).toMatchObject({ level: 3 })
+    expect(session.undo()).toBe(true)
+    expect(blockView(session.doc, 'h').attrs).toMatchObject({ level: 2 })
   })
 
   test('the controller narrows its menus to the page: no kind or mark action on a read-only kind', async () => {
@@ -234,6 +312,71 @@ describe('kind and attribute writes go to the session, refusals keep its codes',
     })
     expect(opened.heard.at(-1)).toEqual({ origin: 'local', blockIds: ['a'] })
   })
+
+  test("the controller's block-type change goes through the owner: same id, one undo step", async () => {
+    const opened = open()
+    const { holder, controller, session } = await mountAttached(opened, true)
+    select(holder, 'a', 1, 1)
+    await settle()
+    const result = await controller.execute({ action: 'block:heading-2', target: controller.captureSelection() })
+    expect(result.status).toBe('accepted')
+    expect(result.status === 'accepted' && result.replacedBlocks).toBeFalsy()
+    expect(blockView(session.doc, 'a')).toMatchObject({ id: 'a', kind: 'heading', attrs: { level: 2 } })
+    expect(holder.querySelector('.ce-block[data-id="a"] h2')).not.toBeNull()
+    expect(session.undo()).toBe(true)
+    expect(blockView(session.doc, 'a').kind).toBe('paragraph')
+  })
+})
+
+describe('inserting a block through the owner', () => {
+  const order = (session: PageSession) =>
+    Object.keys(session.doc.blocks).length === 0 ? [] : editorBlocks(projectPage(session.doc)).map((block) => block.id)
+
+  test('after the caret block: the owner writes kind and data, draws it, puts the caret in it, one undo step', async () => {
+    const opened = open()
+    const { holder, controller, session } = await mountAttached(opened, false, true)
+    const before = order(session)
+    select(holder, 'a', 1)
+    await settle()
+    const result = await controller.execute({ action: 'insert:heading-2', target: controller.captureSelection() })
+    expect(result.status).toBe('accepted')
+    const after = order(session)
+    const added = after.find((id) => !before.includes(id))!
+    expect(after.indexOf(added)).toBe(after.indexOf('a') + 1)
+    expect(blockView(session.doc, added)).toMatchObject({ kind: 'heading', attrs: { level: 2 }, text: '' })
+    expect(holder.querySelector(`.ce-block[data-id="${added}"] h2`)).not.toBeNull()
+    expect(result.status === 'accepted' && result.selection?.kind === 'caret' && result.selection.at.blockId).toBe(added)
+    expect(session.undo()).toBe(true)
+    expect(order(session)).toEqual(before)
+  })
+
+  test('on an empty line it takes that block\'s place, and the id change is reported', async () => {
+    const opened = open()
+    const { holder, controller, session } = await mountAttached(opened, false, true)
+    const empty = 'b'
+    session.deleteText(empty, 0, blockView(session.doc, empty).text.length)
+    await settle()
+    select(holder, empty, 0)
+    await settle()
+    const result = await controller.execute({ action: 'insert:heading-2', target: controller.captureSelection() })
+    expect(result.status).toBe('accepted')
+    const replaced = result.status === 'accepted' ? result.replacedBlocks?.[empty] : undefined
+    expect(replaced).toBeTruthy()
+    expect(blockView(session.doc, empty).trashed).toBe(true)
+    expect(blockView(session.doc, replaced!).kind).toBe('heading')
+    expect(holder.querySelector(`.ce-block[data-id="${empty}"]`)).toBeNull()
+  })
+
+  test("a kind the owner cannot insert is refused with the owner's code, and nothing is written", async () => {
+    const opened = open()
+    const { holder, controller, session } = await mountAttached(opened, false, true)
+    select(holder, 'a', 1)
+    await settle()
+    const heads = session.heads()
+    const result = await controller.execute({ action: 'insert:embed', target: controller.captureSelection() })
+    expect(result).toMatchObject({ status: 'refused', code: 'kind_not_editable' })
+    expect(session.heads()).toEqual(heads)
+  })
 })
 
 describe('undo and redo by origin, through the controller (real session, real merge)', () => {
@@ -243,8 +386,8 @@ describe('undo and redo by origin, through the controller (real session, real me
     const agent = new PageSession(loadPage(opened.bytes, 'agent'))
     const element = contentOf(holder, 'c')!
     element.textContent = 'child typed'
-    // Editor.js reports the typing after its 400 ms batch; the binding writes it then.
-    await new Promise((resolve) => setTimeout(resolve, 500))
+    // Editor.js reports the typing after its 400 ms batch (later under load); the binding writes it then.
+    await until(() => blockView(session.doc, 'c').text === 'child typed')
     expect(blockView(session.doc, 'c').text).toBe('child typed')
     const since = agent.heads()
     agent.insertText('c', 0, '» ')
@@ -325,7 +468,7 @@ describe('deferred hydration (DeferredPage)', () => {
     const status = opened.adapter.owner.status()
     expect(status).toMatchObject({ phase: 'hydrating', revision: opened.page.projection.cursor })
     expect(opened.adapter.capabilities({ id: 'q', tool: 'pageUnknown' })).toMatchObject({
-      kind: 'quote',
+      kind: 'embed',
       editable: false,
     })
     expect(opened.adapter.capabilities({ id: 'a', tool: 'paragraph' })).toMatchObject({
@@ -352,7 +495,7 @@ describe('deferred hydration (DeferredPage)', () => {
     })
     await editor.isReady
     const controller = createEditorJsController({
-      editor: editor as unknown as EditorJsLike,
+      editor: editor,
       holder,
       documentId: 'page-1',
       variants: VARIANTS,
@@ -423,5 +566,49 @@ describe('deferred hydration (DeferredPage)', () => {
       code: 'owner:read-only',
     })
     expect(opened.adapter.history.undo()).toBe(false)
+  })
+})
+
+describe('sync results from the server', () => {
+  test("a refused push stops editing with the server's code, in the adapter and through the controller", async () => {
+    const opened = open()
+    const { holder, controller } = await mountAttached(opened)
+    opened.adapter.sync({ pendingLocal: 2, refusal: null })
+    expect(opened.adapter.owner.status()).toMatchObject({ phase: 'ready', pendingLocal: 2 })
+    const heard = opened.heard.length
+    opened.adapter.sync({
+      pendingLocal: 2,
+      refusal: { code: 'projection_mismatch', admission: 'unregistered_kind', reason: 'Page change refused' },
+    })
+    expect(opened.heard.length).toBe(heard + 1)
+    // The admission's reason is the more specific code; without one the problem's own code stands.
+    expect(opened.adapter.owner.status()).toMatchObject({ phase: 'failed', code: 'unregistered_kind' })
+    expect(opened.adapter.history.state()).toEqual({ canUndo: false, canRedo: false })
+    expect(opened.adapter.changeKind('a', 'heading', { level: 2 })).toMatchObject({
+      status: 'refused',
+      code: 'unregistered_kind',
+    })
+    select(holder, 'a', 0, 5)
+    await settle()
+    expect(controller.getState().readOnlyReason).toBe(
+      'The server did not accept a change: Page change refused',
+    )
+    const result = await controller.execute({ action: 'mark:bold', target: controller.captureSelection() })
+    expect(result).toMatchObject({ status: 'refused', code: 'unregistered_kind' })
+
+    opened.adapter.sync({ pendingLocal: 2, refusal: { code: 'document_too_large', reason: 'Too large' } })
+    expect(opened.adapter.owner.status()).toMatchObject({ phase: 'failed', code: 'document_too_large' })
+
+    opened.adapter.sync({ pendingLocal: 0, refusal: null })
+    expect(opened.adapter.owner.status()).toEqual({ phase: 'ready', revision: opened.page.snapshot().revision })
+  })
+
+  test('a report that changes nothing the controller shows is not published', async () => {
+    const opened = open()
+    await mountAttached(opened)
+    opened.adapter.sync({ pendingLocal: 1, refusal: null })
+    const heard = opened.heard.length
+    opened.adapter.sync({ pendingLocal: 1, refusal: null })
+    expect(opened.heard.length).toBe(heard)
   })
 })

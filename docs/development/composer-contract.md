@@ -31,11 +31,10 @@ formatting, literal punctuation, code, and line breaks. Test edited documents,
 not only Markdown supplied to the editor as an initial value. Serialize and
 reopen the result to catch text that turns into unintended Markdown structure.
 
-Keep the draft synchronous with the visible edit. For a last plain paragraph
-after another paragraph, the editor may reuse the verified Markdown prefix
-while all earlier ProseMirror nodes retain their identity. A different prefix,
-formatting or structure requires a full write. Caret probes for slash commands
-and mentions follow the same rule. See `composer-markdown.test.tsx`.
+Keep the draft synchronous with the visible edit, and let the cost of a
+keystroke follow the edit rather than the draft's length: blocks an edit did
+not touch keep what was already written for them. Caret probes for slash
+commands and mentions follow the same rule.
 
 ## A send is one recoverable transaction
 

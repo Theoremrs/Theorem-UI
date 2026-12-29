@@ -142,7 +142,7 @@ export function isEditableKeyTarget(target: EventTarget | null): boolean {
   if (element.isContentEditable) return true
   return (
     element.closest(
-      'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], .ProseMirror, .cm-editor, .xterm, [data-cdf-shortcut-ignore]',
+      'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], .cm-editor, .xterm, [data-cdf-shortcut-ignore]',
     ) !== null
   )
 }

@@ -9,8 +9,12 @@ import {
   useExternalStoreRuntime,
 } from '@assistant-ui/react'
 import type { ThreadMessageLike } from '@assistant-ui/react'
-import { cleanup, render } from '../../../test/blocks/render'
-import { caretScrollDelta, grewByWriting, useWritingView } from './use-writing-view'
+import { cleanup, render, waitFor } from '../../../test/blocks/render'
+import {
+  caretScrollDelta,
+  grewByWriting,
+  useWritingView,
+} from './use-writing-view'
 
 const LINE = 24
 
@@ -52,7 +56,8 @@ afterEach(async () => {
 let heightReads = 0
 let written = 0
 function block(lines: number) {
-  const element = document.createElement('p')
+  const element = document.createElement('div')
+  element.className = 'ce-block'
   element.textContent = `written ${++written}`
   Object.defineProperty(element, 'offsetHeight', {
     configurable: true,
@@ -87,7 +92,11 @@ function Probe() {
   return (
     <div ref={shellRef}>
       <div ref={trackRef}>
-        <div key={key} className="theorem-composer-engine" data-editor={key} />
+        <div key={key} className="theorem-composer-engine" data-editor={key}>
+          <div className="codex-editor">
+            <div className="codex-editor__redactor" />
+          </div>
+        </div>
       </div>
     </div>
   )
@@ -122,10 +131,13 @@ const observer = () => [...FakeResizeObserver.live][0]!
 const editor = (container: HTMLElement) =>
   container.querySelector<HTMLElement>('.theorem-composer-engine')!
 
+const redactor = (root: HTMLElement) =>
+  root.querySelector<HTMLElement>('.codex-editor__redactor')!
+
 test('typing does not rebuild the observer or read block heights', async () => {
   const { container } = await render(<Harness />)
   const surface = editor(container)
-  surface.append(block(1))
+  redactor(surface).append(block(1))
   await act(async () => {
     observer().fire()
   })
@@ -147,12 +159,12 @@ test('typing does not rebuild the observer or read block heights', async () => {
 test('a pasted long draft switches to the writing view inside the observer callback', async () => {
   const { container } = await render(<Harness />)
   const surface = editor(container)
-  surface.append(block(1))
+  redactor(surface).append(block(1))
   await act(async () => live.composer!.setText('x'))
   expect(live.writing!.view).toBe('compact')
   // The paste lands as a tall block; the next observer report is committed
   // synchronously, so no clipped frame is painted before the view changes.
-  surface.append(block(20))
+  redactor(surface).append(block(20))
   report()
   expect(live.writing!.view).toBe('full')
   expect(live.writing!.lines).toBe(21)
@@ -161,7 +173,7 @@ test('a pasted long draft switches to the writing view inside the observer callb
 test('a swapped editor is observed, and a long draft in it still switches the view', async () => {
   const { container } = await render(<Harness />)
   const first = editor(container)
-  first.append(block(1))
+  redactor(first).append(block(1))
   await act(async () => live.composer!.setText('x'))
   expect(live.writing!.view).toBe('compact')
   expect(observer().targets.has(first)).toBe(true)
@@ -177,7 +189,7 @@ test('a swapped editor is observed, and a long draft in it still switches the vi
   expect(observer().targets.has(second)).toBe(true)
   expect(observer().targets.has(first)).toBe(false)
 
-  second.append(block(30))
+  redactor(second).append(block(30))
   report()
   expect(live.writing!.view).toBe('full')
 })
@@ -186,14 +198,14 @@ test('blocks added to the editor are observed and removed ones are released', as
   const { container } = await render(<Harness />)
   const surface = editor(container)
   const one = block(1)
-  surface.append(one)
+  redactor(surface).append(one)
   await act(async () => {
     await Promise.resolve()
   })
   expect(observer().targets.has(one)).toBe(true)
   const two = block(2)
   await act(async () => {
-    surface.append(two)
+    redactor(surface).append(two)
     await Promise.resolve()
   })
   expect(observer().targets.has(two)).toBe(true)
@@ -222,12 +234,12 @@ test('only writing opens the writing view, not a change of width around the same
   expect(grewByWriting(at('', 700), at('a', 120))).toBe(false)
 
   const { container } = await render(<Harness />)
-  const line = document.createElement('p')
+  const line = block(1)
   line.textContent = 'One short line.'
   let lines = 1
   Object.defineProperty(line, 'offsetHeight', { get: () => lines * LINE })
   const surface = editor(container)
-  surface.append(line)
+  redactor(surface).append(line)
   await act(async () => live.composer!.setText('One short line.'))
   await act(async () => observer().fire())
   expect(live.writing!.view).toBe('compact')
@@ -247,9 +259,26 @@ test('a paste that reaches the page before the store still opens the writing vie
   const { container } = await render(<Harness />)
   // The editor holds the pasted lines and is measured while the store still
   // says the draft is empty.
-  editor(container).append(block(20))
+  redactor(editor(container)).append(block(20))
   await act(async () => observer().fire())
   expect(live.writing!.view).toBe('compact')
   await act(async () => live.composer!.setText('Twenty pasted paragraphs'))
   expect(live.writing!.view).toBe('full')
+})
+
+test('opening writing view before typing stays open and returns to the remembered block', async () => {
+  const { container } = await render(<Harness />)
+  const surface = editor(container)
+  const first = block(1)
+  const last = block(1)
+  first.contentEditable = last.contentEditable = 'true'
+  first.tabIndex = -1
+  last.tabIndex = 0
+  redactor(surface).append(first, last)
+
+  await act(async () => live.writing!.expand())
+  expect(live.writing!.view).toBe('full')
+  await waitFor(() => document.activeElement === last)
+  await act(async () => live.writing!.returnToChat())
+  expect(live.writing!.view).toBe('compact')
 })

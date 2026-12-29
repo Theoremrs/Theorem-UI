@@ -5,11 +5,9 @@
 // @lezer/highlight (the tags that style is written in), and the palette's own
 // ink/appearance colors the composer draws in today.
 //
-// One configuration for both composers' code blocks: the Markdown composer's
-// Crepe CodeMirror feature (./composer-editor) and the Document Engine
-// profile's code block (./composer-code-block) read their theme and their
-// attributes from here, so a code block is highlighted and announced the same
-// way whichever composer the person is typing in.
+// One configuration for the composer's code blocks: the code block
+// (./composer-code-block) reads its theme and its attributes from here, so a
+// code block is highlighted and announced the same way wherever it is typed.
 import {
   HighlightStyle,
   LanguageDescription,
@@ -20,10 +18,8 @@ import { Prec } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 
-// Crepe defaults to One Dark even on light paper. Lezer tags keep syntax
-// distinctions while the editor inherits the validated appearance colors.
-// A single extension wrapper keeps Crepe's deep defaults from merging One
-// Dark's array into it.
+// Lezer tags keep syntax distinctions while the editor inherits the validated
+// appearance colors, so a code block is never One Dark on light paper.
 export const composerCodeTheme = Prec.highest([
   syntaxHighlighting(
     HighlightStyle.define([

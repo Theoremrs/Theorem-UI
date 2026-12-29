@@ -18,13 +18,12 @@ import {
   FIXTURE_TYPE,
 } from '@/components/crm/fixture'
 import { mountAt } from '@/components/crm/test-harness'
-import { theoremLinkApi } from '@/components/notes/editor/link-api'
+import { NotesVaultContext } from '@/lib/theorem/notes-index/paths'
 import {
   filesRoutes,
   queries,
   seedNote,
 } from '@/components/notes/media/media-test-kit'
-import { parseHighlights } from '@/components/notes/media/highlights'
 import { noteKey } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import { installFakeTheorem } from '@/stories/fake-theorem'
@@ -49,7 +48,6 @@ class StillObserver {
   unobserve() {}
   disconnect() {}
 }
-const useVault = theoremLinkApi.useVault
 const vault = fakeWorkspace({}).client
 beforeAll(() => {
   page.setURL('http://localhost:3000/')
@@ -59,7 +57,6 @@ beforeAll(() => {
       get: () => value,
     })
   window.ResizeObserver = StillObserver
-  Object.assign(theoremLinkApi, { useVault: () => vault })
 })
 afterAll(() => {
   page.setURL('about:blank')
@@ -69,7 +66,6 @@ afterAll(() => {
     else
       delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key]
   window.ResizeObserver = realObserver
-  Object.assign(theoremLinkApi, { useVault })
 })
 
 let server: ReturnType<typeof createFixtureServer>
@@ -111,7 +107,7 @@ function weblink() {
   return server.state.nodes.find((n) => n.properties.name === 'Field notes')!
 }
 
-test('NP-MEDIA-01, NP-MEDIA-04: a media class object opens as its media page, with backlinks and OCR/reader text, and a reader highlight lands in its body', async () => {
+test('NP-MEDIA-01, NP-MEDIA-04: a media class object opens as its media page, with backlinks and OCR/reader text, and a body that is not a page takes no highlight', async () => {
   restore = installFakeTheorem({
     ...filesRoutes({
       properties: {
@@ -130,7 +126,9 @@ test('NP-MEDIA-01, NP-MEDIA-04: a media class object opens as its media page, wi
   const scrolled = spyOn(Element.prototype, 'scrollIntoView')
   const { container } = await mountAt('/', () => (
     <QueryClientProvider client={client}>
-      <ObjectPage objectRef={`record:Person/${row.id}`} />
+      <NotesVaultContext value={vault}>
+        <ObjectPage objectRef={`record:Person/${row.id}`} />
+      </NotesVaultContext>
     </QueryClientProvider>
   ))
   const media = await waitFor(() =>
@@ -158,14 +156,9 @@ test('NP-MEDIA-01, NP-MEDIA-04: a media class object opens as its media page, wi
       .querySelector('[data-weblink-reader]')!
       .dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
   })
-  await click(
-    await waitFor(() =>
-      media.querySelector<HTMLButtonElement>('[data-highlight-action]'),
-    ),
-  )
-  const markdown = client.getQueryData<Note>(noteKey('body-web'))!.markdown
-  expect(parseHighlights(markdown).map((h) => h.text)).toEqual([
-    'quick brown fox',
-  ])
+  // The body is not a page, so nothing is offered and nothing is written to it.
+  await act(() => new Promise((done) => setTimeout(done, 50)))
+  expect(media.querySelector('[data-highlight-action]')).toBeNull()
+  expect(client.getQueryData<Note>(noteKey('body-web'))!.markdown).toBe('Notes')
   scrolled.mockRestore()
 }, 40_000)

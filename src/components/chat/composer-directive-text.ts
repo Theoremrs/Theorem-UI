@@ -5,7 +5,7 @@
 // The syntax alone, with no editor in it: the draft's provider projection
 // needs to know which runs of a block are a directive (their text is sent
 // verbatim, not escaped), and the composer plugin needs the same regex. Keeping
-// it here is what lets the projection run without a ProseMirror in the module
+// it here is what lets the projection run without an editor in the module
 // graph.
 
 /** The directives the composer writes: a / tool, a + skill, an @ record or document. */
@@ -51,4 +51,29 @@ export function findDirectives(text: string): ComposerDirective[] {
     })
   }
   return found
+}
+
+/**
+ * The directives in a slice of block text, masking inline `code` and `link`
+ * marks so code examples and link labels stay ordinary text rather than chips.
+ */
+export function blockDirectives(
+  text: string,
+  marks: readonly { name: string; start: number; end: number }[] = [],
+  offset = 0,
+): ComposerDirective[] {
+  if (marks.length === 0) return findDirectives(text)
+  const literalMarks = marks.filter(
+    (mark) => mark.name === 'code' || mark.name === 'link',
+  )
+  if (literalMarks.length === 0) return findDirectives(text)
+  let masked = ''
+  for (let index = 0; index < text.length; index += 1) {
+    const at = offset + index
+    const isLiteral = literalMarks.some(
+      (mark) => mark.start <= at && at < mark.end,
+    )
+    masked += isLiteral ? '\n' : text[index]!
+  }
+  return findDirectives(masked)
 }

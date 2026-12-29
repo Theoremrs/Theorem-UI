@@ -40,7 +40,7 @@
   --ec-control-size: var(--editorcn-control-size, 2rem);
   --ec-gap: var(--editorcn-gap, 0.125rem);
   --ec-layer: var(--editorcn-layer, 50);
-  color-scheme: light dark;
+  color-scheme: var(--editorcn-scheme, light dark);
   font-family: var(--ec-font);
   font-size: var(--ec-font-size);
   color: var(--ec-foreground);
@@ -207,9 +207,13 @@
 
 /* ── Floating layers ── */
 
+/* A positioner is fixed, so it is its own stacking layer: without a z-index it paints under a host's
+   stacked editor (Editor.js's wrapper is z-index 1) and its rows cannot be clicked where text lies under them. */
+.ec-positioner,
 .ec-bubble-positioner,
 [data-editorcn-chrome][data-side] {
-  z-index: var(--ec-layer);
+  /* The positioner sits above the elements that define --ec-layer, so it reads the host's token itself. */
+  z-index: var(--editorcn-layer, 50);
 }
 
 .ec-popover,
@@ -224,6 +228,8 @@
 }
 
 .ec-bubble .ec-bubble-toolbar {
+  /* A popup is as wide as its content; inline-size containment would make that content nothing. */
+  container-type: normal;
   border: 0;
   background: transparent;
   flex-wrap: nowrap;
@@ -233,6 +239,15 @@
 
 .ec-popover {
   padding: 0.25rem;
+}
+
+.ec-tooltip {
+  max-inline-size: min(20rem, calc(100vw - 1rem));
+  padding: 0.3125rem 0.5625rem;
+  font-size: 0.875em;
+  line-height: 1.4;
+  text-wrap: pretty;
+  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -254,9 +269,11 @@
 .ec-menu {
   display: flex;
   flex-direction: column;
-  min-inline-size: 12rem;
+  min-inline-size: min(12rem, calc(100vw - 1rem));
   max-block-size: min(24rem, var(--available-height, 24rem));
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ec-border) transparent;
 }
 
 .ec-menu-item,
@@ -296,6 +313,17 @@
 
 .ec-menu-label {
   flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ec-menu-detail {
+  flex-shrink: 0;
+  color: var(--ec-muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
 }
 
 .ec-menu-check {
@@ -317,9 +345,11 @@
 .ec-insert-menu .ec-listbox {
   display: flex;
   flex-direction: column;
-  min-inline-size: 14rem;
-  max-block-size: min(20rem, var(--available-height, 20rem));
+  min-inline-size: min(14rem, calc(100vw - 2rem));
+  max-block-size: min(20rem, calc(var(--available-height, 21rem) - 0.75rem));
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ec-border) transparent;
 }
 
 .ec-empty {
@@ -388,6 +418,28 @@
 
 .ec-block-handle .ec-control {
   --ec-control-size: 1.5rem;
+  padding-inline: 0;
+}
+
+/* In a container the layers are placed in the container's own coordinates, so a transformed ancestor
+   (a dock pane) cannot move them off their block. */
+.ec-block-handle[data-anchored],
+.ec-drop-indicator[data-anchored] {
+  position: absolute;
+}
+
+/* A pair of touch targets side by side would cover the first letters
+   in a one-button gutter. Keep both actions in the margin. */
+@media (pointer: coarse), (max-width: 30rem) {
+  .ec-block-handle {
+    flex-direction: column;
+  }
+  .ec-block-handle .ec-control {
+    --ec-control-size: 2.75rem;
+  }
+  .ec-bubble .ec-select-trigger .ec-control-text {
+    max-inline-size: 4rem;
+  }
 }
 
 .ec-grip {

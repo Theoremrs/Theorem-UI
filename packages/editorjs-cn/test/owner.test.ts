@@ -82,6 +82,28 @@ describe('owner status', () => {
     expect(input(0).innerHTML).toBe('Hello brave world')
   })
 
+  test("an owner's own code replaces owner:<phase> in the refusal", async () => {
+    const owner = fakeOwner({
+      phase: 'failed',
+      reason: 'The server refused a change',
+      code: 'page_admission[unregistered_kind]',
+      revision: 'h1',
+    })
+    mounted = await mount([paragraph('Hello brave world')], { owner: owner.source })
+    mounted.select(0, 6, 11)
+    await settle()
+    expect(mounted.controller.getState().readOnlyReason).toBe('The server refused a change')
+    const result = await mounted.controller.execute({
+      action: 'mark:bold',
+      target: mounted.controller.captureSelection(),
+    })
+    expect(result).toMatchObject({
+      status: 'refused',
+      reason: 'not-ready',
+      code: 'page_admission[unregistered_kind]',
+    })
+  })
+
   test('becoming ready re-enables actions and publishes the change', async () => {
     const owner = fakeOwner({ phase: 'hydrating', revision: 'h1' })
     mounted = await mount([paragraph('Hello brave world')], {

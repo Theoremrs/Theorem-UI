@@ -130,6 +130,26 @@ test('resting on a link shows the peek card after the delay, and leaving cancels
   expect(usePeek.getState().card).toBeUndefined()
 })
 
+test('typing takes the peek card away, and a link drawn under a pointer that has not moved does not bring it back', async () => {
+  const link = await mount()
+  await pointer(link, 'pointerover', { clientX: 10, clientY: 10 })
+  await pause(40)
+  expect(usePeek.getState().card).toBeDefined()
+  await act(() => {
+    link.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }))
+  })
+  expect(usePeek.getState().card).toBeUndefined()
+  // The page draws the link again under the same, resting pointer (as it does after a block is picked from the `((` menu).
+  await pointer(link, 'pointerout', { relatedTarget: document.body })
+  await pointer(link, 'pointerover', { clientX: 10, clientY: 10 })
+  await pause(40)
+  expect(usePeek.getState().card).toBeUndefined()
+  // The pointer is moved: the card is the person's again.
+  await pointer(link, 'pointermove', { clientX: 14, clientY: 10 })
+  await pause(40)
+  expect(usePeek.getState().card).toBeDefined()
+})
+
 test('hover peek is a person setting: off shows nothing, the delay is honoured', async () => {
   const link = await mount()
   useNotesPrefs.setState({ peekOnHover: false })

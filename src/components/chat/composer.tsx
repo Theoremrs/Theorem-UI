@@ -1,5 +1,5 @@
 // SOURCING: assistant-ui form, dropzone, dictation and action primitives;
-// the same Milkdown editor, runtime commands and composer parts in each layout;
+// the same composer editor, runtime commands and composer parts in each layout;
 // the / tools list and the @ list of records and documents to cite.
 import {
   AuiIf,
@@ -108,7 +108,7 @@ export const Composer: FC<{
 }> = (props) => {
   const identity = useScopedCdfIdentity()
   const threadKey = useAuiState(
-    (s) => s.threadListItem?.remoteId ?? s.threadListItem?.id ?? 'active',
+    (s) => s.optional.threadListItem?.remoteId ?? s.optional.threadListItem?.id ?? 'active',
   )
   const resolvedInstanceId =
     props.instanceId ??
@@ -226,7 +226,11 @@ const ComposerBody: FC<{
           recordLaunches()
         }}
         onKeyDown={(event) => {
-          if (!event.nativeEvent.isComposing && isWritingViewChord(event)) {
+          if (
+            !event.nativeEvent.isComposing &&
+            event.nativeEvent.keyCode !== 229 &&
+            isWritingViewChord(event)
+          ) {
             event.preventDefault()
             event.stopPropagation()
             writing.toggle()

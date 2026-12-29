@@ -36,6 +36,12 @@ export interface OwnerStatus {
   readonly revision?: Revision
   /** Local changes not yet acknowledged by the owner. Display only. */
   readonly pendingLocal?: number
+  /**
+   * The owner's own code for why it blocks editing (for example a server
+   * admission code). Refusals pass it through verbatim instead of
+   * `owner:<phase>`.
+   */
+  readonly code?: string
 }
 
 export interface OwnerStatusSource {

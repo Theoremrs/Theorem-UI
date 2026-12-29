@@ -45,6 +45,10 @@ import type {
 } from 'react'
 import { mountPage } from '@theorem/automerge-editorjs'
 import type { PageBinding } from '@theorem/automerge-editorjs'
+import { createPortal } from 'react-dom'
+import { BubbleMenu, Editorcn } from 'editorjs-cn/react'
+import 'editorjs-cn/style.css'
+import { useCdfPortalAttributes } from '@/components/ui/cdf-profile-scope'
 import { cn } from '@/lib/utils'
 import { codeSurfaceOf } from './composer-code-block'
 import { fenceLine, pastedCode } from './composer-code-mirror'
@@ -53,17 +57,23 @@ import { caretOffsets, setCaretOffset } from './composer-dom'
 import { COMPOSER_INSERT, COMPOSER_PASTE } from './composer-events'
 import {
   ComposerDraft,
+  DEFAULT_KIND,
   applyDraftOperations,
   blockText,
+  breakLine,
   childIds,
   newBlockId,
   parentOf,
+  pastedParagraphs,
+  writeParagraphs,
 } from './composer-draft'
-import type { DraftOperation } from './composer-draft'
+import type { DraftOperation, DraftPlace } from './composer-draft'
 import { composerPageTools } from './composer-page-tools'
-import { capturedRegistration, markDefinitions } from './composer-registration'
-import type { BlockRegistration } from './composer-registration'
-import { installComposerSelection } from './composer-selection'
+import { capturedRegistration } from '@/lib/pages/registry/captured'
+import { markDefinitions } from '@/lib/pages/registry/registry'
+import type { BlockRegistration } from '@/lib/pages/registry/registry'
+import { rememberCaret } from './composer-caret-memory'
+import { createComposerSelection } from './composer-selection'
 import { isLongPaste, pastedTextFile, takesPastedText } from './pasted-text'
 
 /** The draft's registration: the roster as this build captured it. */
@@ -125,11 +135,21 @@ export function ComposerEngine({
   const draftRef = useRef<ComposerDraft | null>(null)
   const bridgeRef = useRef<PageBinding | null>(null)
   const sentFromHere = useRef(false)
+  const [formatting, setFormatting] = useState<ReturnType<typeof createComposerSelection>>()
+  const [chrome, setChrome] = useState<HTMLDivElement | null>(null)
+  const chromeRef = useRef<HTMLDivElement | null>(null)
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes()
+  // Each time the composer puts the caret somewhere itself (./composer-caret-memory).
+  const placements = useRef(0)
   const [failure, setFailure] = useState<string>()
   const live = useRef({ setText, isDisabled, value, placeholder, autoFocus })
   useLayoutEffect(() => {
     live.current = { setText, isDisabled, value, placeholder, autoFocus }
   })
+  useLayoutEffect(() => {
+    chromeRef.current = chrome
+    formatting?.refresh()
+  }, [chrome, formatting, isDisabled, className])
 
   /**
    * Tell the `/` and `@` menus where the caret is, in the composer's own text.
@@ -163,6 +183,7 @@ export function ComposerEngine({
    */
   const focusBlock = (element: HTMLElement | null, at: 'start' | 'end') => {
     if (element === null) return
+    placements.current += 1
     const code = codeSurfaceOf(element)
     if (code !== null) {
       code.focus(at)
@@ -172,12 +193,12 @@ export function ComposerEngine({
     setCaretOffset(element, at === 'start' ? 0 : element.textContent.length)
   }
 
-  const focusEnd = () => {
+  /** The caret to the end of the draft, for focus put on the input as a whole. */
+  const focusLast = () => {
     const draft = draftRef.current
     const holderElement = holder.current
-    if (draft === null || holderElement === null || !live.current.autoFocus)
+    if (draft === null || holderElement === null || live.current.isDisabled)
       return
-    if (live.current.isDisabled) return
     const block = draft.blocks().at(-1)
     if (block === undefined) return
     focusBlock(
@@ -188,10 +209,42 @@ export function ComposerEngine({
     )
   }
 
-  const callbacks = useRef({ place, focusEnd })
+  /** The caret to the end of the draft, where a composer that takes the cursor puts it. */
+  const focusEnd = () => {
+    if (live.current.autoFocus) focusLast()
+  }
+
+  const callbacks = useRef({ place, focusEnd, focusLast })
   useLayoutEffect(() => {
-    callbacks.current = { place, focusEnd }
+    callbacks.current = { place, focusEnd, focusLast }
   })
+
+  // The hint shows while nothing is drawn in the draft: what is on screen, not what the composer's text says (that
+  // is written after the binding's flush, and not at all while an input method composes). The sheet reads this
+  // attribute because a `:has()` over the blocks' `:empty` makes the browser recheck the whole page for every key
+  // typed anywhere. Whatever changes the holder's markup (a key, a composition, a draft cleared or restored, a
+  // block drawn again) is seen by the observer before the next frame.
+  useLayoutEffect(() => {
+    const element = holder.current
+    if (element === null) return
+    const show = () => {
+      let empty = true
+      for (const block of element.querySelectorAll('[data-block-id]')) {
+        // Drawn: a character, or an element that is not the line break an empty line holds (a list item with no
+        // words, a chip, a file).
+        if (block.textContent !== '' || block.querySelector(':not(br)') !== null) {
+          empty = false
+          break
+        }
+      }
+      const said = empty ? 'true' : 'false'
+      if (element.getAttribute('data-draft-empty') !== said) element.setAttribute('data-draft-empty', said)
+    }
+    show()
+    const observer = new MutationObserver(show)
+    observer.observe(element, { childList: true, subtree: true, characterData: true })
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     const element = holder.current
@@ -206,7 +259,8 @@ export function ComposerEngine({
     let lease: HTMLElement | null = null
     let stopDraft: (() => void) | null = null
     let stopSession: (() => void) | null = null
-    let stopSelection: (() => void) | null = null
+    let selection: ReturnType<typeof createComposerSelection> | undefined
+    let stopMemory: (() => void) | null = null
 
     // The holder can outlive an effect (including StrictMode cleanup/replay).
     // Editor.js can leave its editable placeholder behind even when destroyed.
@@ -285,11 +339,15 @@ export function ComposerEngine({
         retire()
         return
       }
-      // A restored draft can land while Editor.js is opening: the binding read
-      // its initial blocks before that replacement. Draw the page as it stands
-      // now, through the same reset path a thread switch uses.
-      draft.session.replaceDocument(draft.session.doc)
+      // A restored draft can land while Editor.js is opening: redraw the page
+      // as it stands now once mountPage is subscribed.
+      draftRef.current = draft
       bridgeRef.current = binding
+      if (live.current.value !== draft.text) {
+        draft.reset(live.current.value)
+      } else {
+        draft.session.replaceDocument(draft.session.doc)
+      }
       // Every authored transaction reaches the composer as its projection. The
       // projection is the draft's own, block by block: an edit renders the
       // block it touched.
@@ -298,15 +356,17 @@ export function ComposerEngine({
         live.current.setText(text)
       })
       stopSession = draft.session.onChange(() => callbacks.current.place())
-      // The marks over a selection and the address a link is given are the
-      // draft's own operations (./composer-selection). The tools offered are the
-      // roster's inline tools narrowed to the ones the composer already had over
-      // a selection, so the profile changes where a mark is written, not which
-      // marks exist.
-      stopSelection = installComposerSelection(where, {
-        session: draft.session,
+      selection = createComposerSelection(where, {
+        draft,
         marks: markDefinitions(roster),
-        open: () => !live.current.isDisabled,
+        editable: () => !live.current.isDisabled,
+        chrome: () => chromeRef.current,
+        flush: () => binding?.flush(),
+        placingSelection: () => { placements.current += 1 },
+      })
+      setFormatting(selection)
+      stopMemory = rememberCaret(where, {
+        placements: () => placements.current,
       })
       mount.inert = false
       mount.dataset.composerReady = 'true'
@@ -318,7 +378,8 @@ export function ComposerEngine({
       state.cancelled = true
       stopDraft?.()
       stopSession?.()
-      stopSelection?.()
+      selection?.dispose()
+      stopMemory?.()
       retire()
       bridgeRef.current = null
       draft?.dispose()
@@ -407,37 +468,78 @@ export function ComposerEngine({
     }
   }, [controls, active])
 
-  /** Write text at the caret of the block the caret is in, or at the end. */
+  /**
+   * Where a gesture lands when no caret is read: the end of the draft.
+   *
+   * The browser states the caret through the selection; a gesture that arrives
+   * without one (a refocused block, a test) still belongs to the last line the
+   * person was writing.
+   */
+  const here = (
+    draft: ComposerDraft,
+  ): { block: string; at: number; to: number; element: HTMLElement } | null => {
+    const focused = activeBlock(holder.current)
+    if (focused !== null) {
+      const block = focused.dataset.blockId
+      const offsets = block === undefined ? null : caretOffsets(focused)
+      if (block !== undefined && offsets !== null)
+        return { block, at: offsets.start, to: offsets.end, element: focused }
+    }
+    const last = draft.blocks().at(-1)
+    if (last === undefined) return null
+    const element = holder.current?.querySelector<HTMLElement>(
+      `[data-block-id="${last.id}"]`,
+    )
+    if (element === null || element === undefined) return null
+    const size = blockText(draft.session, last.id).length
+    return { block: last.id, at: size, to: size, element }
+  }
+
+  /**
+   * Write text at the caret of the block the caret is in, or at the end.
+   *
+   * A line break in the text stays in its block; a blank line starts a new
+   * paragraph (a block of its own).
+   */
   const write = (text: string): HTMLElement | null => {
     const draft = draftRef.current
     if (draft === null || text === '') return null
-    const element = activeBlock(holder.current)
-    const block = element?.dataset.blockId
-    if (element === null || block === undefined) {
-      draft.insert(text)
-      const last = draft.blocks().at(-1)
-      return last === undefined
-        ? null
-        : (holder.current?.querySelector<HTMLElement>(
-            `[data-block-id="${last.id}"]`,
-          ) ?? null)
-    }
+    bridgeRef.current?.flush()
+    const caret = here(draft)
+    if (caret === null) return null
     // In a code block the text goes in where that editor's caret is; the view
     // writes it to the draft itself, as one edit.
-    const code = codeSurfaceOf(element)
+    const code = codeSurfaceOf(caret.element)
     if (code !== null) {
       code.insert(text)
-      return element
+      return caret.element
     }
-    const offsets = caretOffsets(element)
-    const at = offsets?.start ?? blockText(draft.session, block).length
-    applyDraftOperations(
-      draft.session,
-      draft.capabilities,
-      [{ type: 'text', block, index: at, remove: 0, insert: text }],
-      `composer:write:${block}`,
+    // The last block takes no text (a divider): the draft starts one.
+    if (!draft.takesText(caret.block)) {
+      draft.insert(text)
+      return caret.element
+    }
+    return landed(
+      writeParagraphs(
+        draft.session,
+        draft.capabilities,
+        { block: caret.block, index: caret.at },
+        caret.to - caret.at,
+        pastedParagraphs(text),
+      ),
     )
-    setCaretOffset(element, at + text.length)
+  }
+
+  /** Put the caret where a write ended, in the block element that holds it. */
+  const landed = (place: DraftPlace): HTMLElement | null => {
+    const element =
+      holder.current?.querySelector<HTMLElement>(
+        `[data-block-id="${place.block}"]`,
+      ) ?? null
+    if (element !== null) {
+      element.focus()
+      setCaretOffset(element, place.index)
+    }
     return element
   }
 
@@ -451,6 +553,7 @@ export function ComposerEngine({
   const pasteCode = (code: PastedCode) => {
     const draft = draftRef.current
     if (draft === null) return
+    bridgeRef.current?.flush()
     const element = activeBlock(holder.current)
     let created: string
     try {
@@ -476,6 +579,7 @@ export function ComposerEngine({
     (char: string, item: TriggerItem, onInserted: () => void) => {
       const draft = draftRef.current
       const trigger = popover?.getTriggers().get(char)
+      bridgeRef.current?.flush()
       const element = activeBlock(holder.current)
       if (draft === null || !trigger?.matcher || element === null) return false
       if (trigger.behavior?.kind !== 'directive') return false
@@ -566,6 +670,7 @@ export function ComposerEngine({
     const insert = (event: Event) => {
       const draft = draftRef.current
       if (draft === null || live.current.isDisabled) return
+      bridgeRef.current?.flush()
       const text = (event as CustomEvent<string | null>).detail
       if (text == null) {
         const created = draft.openCodeBlock()
@@ -578,9 +683,7 @@ export function ComposerEngine({
         return
       }
       if (!text) return
-      const model = draft.text
-      const written = model !== '' && !/\s$/u.test(model) ? ` ${text}` : text
-      draft.insert(written)
+      draft.insert(text)
       callbacks.current.focusEnd()
     }
     const paste = (event: Event) => {
@@ -592,51 +695,26 @@ export function ComposerEngine({
       // text went in, not where it was: it goes there.
       focusBlock(write(text), 'end')
     }
-    // The caret the `/` and `@` menus are placed by is read once the keystroke's
-    // own work is done. A text edit is the binding's model write, and the caret
-    // that belongs to it is restored one microtask later (see `afterInput`); this
-    // listener is on the holder, so the block's own `beforeinput` is heard first
-    // and this microtask is queued after that caret's.
-    const placed = () => queueMicrotask(() => callbacks.current.place())
+    // The menus are told where the caret is whenever it moves: a keystroke (`onInput` below), and every other
+    // way it goes, which the browser reports only as a change of the selection (arrow keys, Home and End, a
+    // click, a drag). Only a selection in this editor is read; a caret that leaves the query closes the menu
+    // and one that comes back opens it, from the draft's typed positions and not from the draft's text.
+    const doc = wrapper.ownerDocument
+    const moved = () => {
+      const selection = doc.getSelection()
+      if (selection === null || selection.rangeCount === 0) return
+      if (holder.current?.contains(selection.anchorNode) === true)
+        callbacks.current.place()
+    }
     wrapper.addEventListener(COMPOSER_INSERT, insert)
     wrapper.addEventListener(COMPOSER_PASTE, paste)
-    wrapper.addEventListener('beforeinput', placed)
+    doc.addEventListener('selectionchange', moved)
     return () => {
       wrapper.removeEventListener(COMPOSER_INSERT, insert)
       wrapper.removeEventListener(COMPOSER_PASTE, paste)
-      wrapper.removeEventListener('beforeinput', placed)
+      doc.removeEventListener('selectionchange', moved)
     }
   }, [])
-
-  /**
-   * Where a gesture lands when no caret is read: the end of the draft.
-   *
-   * The browser states the caret through the selection; a gesture that arrives
-   * without one (a refocused block, a test) still belongs to the last line the
-   * person was writing.
-   */
-  const here = (
-    draft: ComposerDraft,
-  ): { block: string; at: number; element: HTMLElement } | null => {
-    const focused = activeBlock(holder.current)
-    if (focused !== null) {
-      const block = focused.dataset.blockId
-      const offsets = block === undefined ? null : caretOffsets(focused)
-      if (block !== undefined && offsets !== null)
-        return { block, at: offsets.start, element: focused }
-    }
-    const last = draft.blocks().at(-1)
-    if (last === undefined) return null
-    const element = holder.current?.querySelector<HTMLElement>(
-      `[data-block-id="${last.id}"]`,
-    )
-    if (element === null || element === undefined) return null
-    return {
-      block: last.id,
-      at: blockText(draft.session, last.id).length,
-      element,
-    }
-  }
 
   /**
    * Open the code block a fence line states, in place of the line.
@@ -649,6 +727,7 @@ export function ComposerEngine({
   const openFence = (block: string, language: string) => {
     const draft = draftRef.current
     if (draft === null) return
+    bridgeRef.current?.flush()
     const session = draft.session
     const text = blockText(session, block)
     const ops: DraftOperation[] = [
@@ -679,32 +758,65 @@ export function ComposerEngine({
     )
   }
 
-  /** Break the block at the caret, carrying the rest into the one after it. */
-  const split = () => {
+  /**
+   * A fence line under other lines of the block, opened with Enter: the text up to the line break stays as it
+   * was and a code block with the fence word follows it. One transaction, as `openFence`.
+   */
+  const openFenceAfter = (block: string, keep: number, language: string) => {
     const draft = draftRef.current
     if (draft === null) return
-    const caret = here(draft)
-    if (caret === null) return
-    const block = caret.block
-    const parent = parentOf(draft.session, block)
-    const index = childIds(draft.session, parent).indexOf(block)
-    try {
-      draft.session.splitBlock(
+    bridgeRef.current?.flush()
+    const session = draft.session
+    const text = blockText(session, block)
+    const created = newBlockId()
+    const ops: DraftOperation[] = [
+      {
+        type: 'text',
         block,
-        caret.at,
-        newBlockId(),
-        draft.capabilities,
-      )
+        index: keep,
+        remove: text.length - keep,
+        insert: '',
+      },
+      {
+        type: 'add',
+        id: created,
+        parent: parentOf(session, block),
+        after: block,
+        kind: 'code',
+        text: '',
+        ...(language === '' ? {} : { attrs: { language } }),
+      },
+    ]
+    try {
+      applyDraftOperations(session, draft.capabilities, ops, `fence:${block}`)
     } catch {
       return
     }
-    const next = childIds(draft.session, parent)[index + 1]
-    if (next === undefined) return
     focusBlock(
-      holder.current?.querySelector<HTMLElement>(`[data-block-id="${next}"]`) ??
-        null,
+      holder.current?.querySelector<HTMLElement>(
+        `[data-block-id="${created}"]`,
+      ) ?? null,
       'start',
     )
+  }
+
+  /** Shift+Enter: a line break in the block, or the end of it on an empty line. */
+  const lineBreak = () => {
+    const draft = draftRef.current
+    if (draft === null) return
+    bridgeRef.current?.flush()
+    const caret = here(draft)
+    if (caret === null) return
+    let place: DraftPlace
+    try {
+      place = breakLine(draft.session, draft.capabilities, {
+        block: caret.block,
+        index: caret.at,
+      })
+    } catch {
+      return
+    }
+    landed(place)
   }
 
   // Ahead of the block's own keys: Enter sends, Shift+Enter breaks the line,
@@ -718,10 +830,13 @@ export function ComposerEngine({
     // The composer's keys are the keys of its text. A control a block carries
     // (the code block's language search, its copy button) is not the text: its
     // keys are its own, and Enter in one must not implicitly submit the form.
-    const target = event.target as Element | null
-    const typing = target?.closest('[contenteditable="true"]') ?? null
+    const target = event.target
+    // React delivers capture events from portaled controls to this component.
+    // The link address has its own form and needs the browser's Enter action.
+    if (!(target instanceof Element) || !host.contains(target)) return
+    const typing = target === host ? host : target.closest('[contenteditable="true"]')
     if (typing === null || !host.contains(typing)) {
-      if (event.key === 'Enter' && target?.matches('input, textarea') === true)
+      if (event.key === 'Enter' && target.matches('input, textarea'))
         event.preventDefault()
       return
     }
@@ -738,7 +853,23 @@ export function ComposerEngine({
         if (block !== undefined) {
           const parent = parentOf(draft.session, block)
           const index = childIds(draft.session, parent).indexOf(block)
-          const next = childIds(draft.session, parent)[index + 1]
+          let next = childIds(draft.session, parent)[index + 1]
+          if (next === undefined) {
+            const created = newBlockId()
+            try {
+              draft.session.batch('code:after', (tx) => {
+                tx.createBlock(
+                  created,
+                  { kind: DEFAULT_KIND, text: '' },
+                  parent,
+                  { at: 'after', block },
+                )
+              })
+              next = created
+            } catch {
+              next = undefined
+            }
+          }
           const after =
             next === undefined
               ? null
@@ -768,6 +899,16 @@ export function ComposerEngine({
         event.preventDefault()
         event.stopPropagation()
         openFence(block, fence.language)
+        return
+      }
+      // Or the last line of the block, after a line break: sending the half of a fence is never wanted.
+      const text = block === undefined ? '' : blockText(draft.session, block)
+      const lineStart = text.lastIndexOf('\n') + 1
+      const last = lineStart === 0 ? null : fenceLine(text.slice(lineStart))
+      if (block !== undefined && last !== null) {
+        event.preventDefault()
+        event.stopPropagation()
+        openFenceAfter(block, lineStart - 1, last.language)
         return
       }
     }
@@ -804,7 +945,7 @@ export function ComposerEngine({
       if (event.shiftKey) {
         event.preventDefault()
         event.stopPropagation()
-        split()
+        lineBreak()
         return
       }
       if (event.altKey) return
@@ -813,13 +954,17 @@ export function ComposerEngine({
     event.preventDefault()
     event.stopPropagation()
     sentFromHere.current = inCode
-    // A fence word still being typed is the block's, not the view's: the send
-    // reads the model, so it is written before the message is taken.
+    // Flush pending DOM edits and any fence word still being typed before the
+    // form submission reads the draft model.
     if (inCode) codeSurfaceOf(element)?.settle()
+    bridgeRef.current?.flush()
     event.currentTarget.closest('form')?.requestSubmit()
   }
 
   const onPasteCapture = (event: ReactClipboardEvent<HTMLDivElement>) => {
+    const target = event.target
+    if (!(target instanceof Element) || !event.currentTarget.contains(target))
+      return
     const takes = aui.thread.getState().capabilities.attachments
     const files = Array.from(event.clipboardData.files)
     if (files.length) {
@@ -834,7 +979,6 @@ export function ComposerEngine({
     // as code, keep their paste.
     const text = event.clipboardData.getData('text/plain')
     const composer = aui.composer.getState()
-    const target = event.target as Element
     if (
       live.current.isDisabled ||
       target.closest('input, textarea, select, [data-kind="code"]') !== null
@@ -850,10 +994,13 @@ export function ComposerEngine({
       pasteCode(code)
       return
     }
-    // A long paste into the message goes in as an attachment.
-    if (!takes || !takesPastedText(composer.attachmentAccept)) return
-    if (!isLongPaste(text)) {
-      // A short paste is the editor's own text edit, at the caret.
+    // A long paste into the message goes in as an attachment when plain-text
+    // attachments are accepted; otherwise (or for a short paste) write inline.
+    if (
+      !takes ||
+      !takesPastedText(composer.attachmentAccept) ||
+      !isLongPaste(text)
+    ) {
       event.preventDefault()
       event.stopPropagation()
       write(text)
@@ -861,7 +1008,11 @@ export function ComposerEngine({
     }
     event.preventDefault()
     event.stopPropagation()
-    const on = (event.target as Element).closest('[data-block-id]')
+    const host = holder.current
+    const on =
+      target === host
+        ? host.querySelector('[data-block-id]')
+        : target.closest('[data-block-id]')
     if (on === null) {
       // Not over a block (the shell's padding): the text goes to the draft.
       write(text)
@@ -902,6 +1053,13 @@ export function ComposerEngine({
       <div
         ref={holder}
         className="theorem-composer-engine"
+        // The input's name and role are the holder's; the keys and the caret are its blocks'. Focus put
+        // on the holder (a label, assistive technology, a press on its padding) goes on to the caret.
+        tabIndex={-1}
+        onFocus={(event) => {
+          if (event.target === event.currentTarget)
+            callbacks.current.focusLast()
+        }}
         role="textbox"
         aria-multiline="true"
         aria-label={label}
@@ -917,6 +1075,23 @@ export function ComposerEngine({
         data-placeholder={placeholder ?? ''}
         data-note-engine=""
       />
+      {formatting && createPortal(
+        <div
+          ref={setChrome}
+          data-composer-formatting=""
+          {...dataAttributes}
+          style={scopeStyle}
+          // A link form is portaled out of the message form. Keep its React
+          // submit and key events in the popup as well.
+          onSubmit={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          <Editorcn controller={formatting.controller} container={chrome} variant="compact">
+            <BubbleMenu sections={['mark', 'link']} />
+          </Editorcn>
+        </div>,
+        document.body,
+      )}
     </div>
   )
 }

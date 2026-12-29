@@ -1,13 +1,16 @@
+import { Button } from '@base-ui/react/button'
+import { Toolbar as BaseToolbar } from '@base-ui/react/toolbar'
+import { Tooltip } from '@base-ui/react/tooltip'
 import {
   forwardRef,
   useCallback,
   type ButtonHTMLAttributes,
-  type MouseEvent,
   type ReactNode,
 } from 'react'
 
 import type { ActionDescriptor } from '../controller/types.ts'
-import { useAction, useActions, useEditorcn } from './context.tsx'
+import { useAction, useActions, useEditorcn, useEditorcnContainer } from './context.tsx'
+import { ControlsGroup, useInToolbar } from './toolbar.tsx'
 
 export interface ControlButtonProps extends Omit<
   ButtonHTMLAttributes<HTMLButtonElement>,
@@ -44,48 +47,64 @@ export const ControlButton = forwardRef<HTMLButtonElement, ControlButtonProps>(
       showLabel = false,
       className,
       onMouseDown,
-      onClick,
+      disabled = false,
+      title,
+      'aria-description': description,
+      'aria-disabled': ariaDisabled,
       children,
       ...props
     },
     ref,
   ) {
-    const hint =
+    const Primitive = useInToolbar() ? BaseToolbar.Button : Button
+    const container = useEditorcnContainer()
+    const inactive =
+      disabled || unavailable || ariaDisabled === true || ariaDisabled === 'true'
+    const labelText = <span className="ec-control-label">{label}</span>
+    const hint = title ?? (
       unavailable && reason
         ? `${label} (${reason})`
         : shortcut
           ? `${label} (${displayShortcut(shortcut)})`
           : label
+    )
     return (
-      <button
-        ref={ref}
-        type="button"
-        className={['ec-control', className].filter(Boolean).join(' ')}
-        aria-label={label}
-        aria-pressed={pressed === undefined ? undefined : PRESSED[pressed]}
-        aria-disabled={unavailable || undefined}
-        title={hint}
-        data-ec-control=""
-        onMouseDown={(event) => {
-          // Keep the editor's selection: the control acts on it.
-          event.preventDefault()
-          onMouseDown?.(event)
-        }}
-        onClick={(event: MouseEvent<HTMLButtonElement>) => {
-          if (unavailable) {
-            event.preventDefault()
-            return
+      <Tooltip.Root>
+        <Tooltip.Trigger
+          render={
+            <Primitive
+              {...props}
+              ref={ref}
+              disabled={inactive}
+              focusableWhenDisabled={!disabled}
+              className={['ec-control', className].filter(Boolean).join(' ')}
+              aria-label={label}
+              aria-disabled={inactive || undefined}
+              aria-pressed={pressed === undefined ? undefined : PRESSED[pressed]}
+              aria-description={unavailable ? reason ?? description : description}
+              data-ec-control=""
+              onMouseDown={(event) => {
+                // The editor selection is the target of the control.
+                event.preventDefault()
+                onMouseDown?.(event)
+              }}
+            >
+              {icon ?? null}
+              {showLabel
+                ? <span className="ec-control-text">{labelText}</span>
+                : icon == null && labelText}
+              {children}
+            </Primitive>
           }
-          onClick?.(event)
-        }}
-        {...props}
-      >
-        {icon ?? null}
-        {(showLabel || icon === undefined || icon === null) && (
-          <span className="ec-control-label">{label}</span>
-        )}
-        {children}
-      </button>
+        />
+        <Tooltip.Portal container={container ?? undefined}>
+          <Tooltip.Positioner side="top" sideOffset={6} className="ec-positioner">
+            <Tooltip.Popup className="ec-popover ec-tooltip" aria-hidden="true" data-editorcn-chrome="">
+              {hint}
+            </Tooltip.Popup>
+          </Tooltip.Positioner>
+        </Tooltip.Portal>
+      </Tooltip.Root>
     )
   },
 )
@@ -130,6 +149,12 @@ export function ActionControl({
       icon={action.icon === undefined ? undefined : icons[action.icon]}
       className={className}
       showLabel={showLabel}
+      data-ec-action={action.id}
+      data-item-name={
+        action.id.startsWith('mark:')
+          ? action.id.slice('mark:'.length)
+          : action.id
+      }
       onClick={activate}
     />
   )
@@ -191,15 +216,11 @@ export function ActionGroupControls({
   const actions = useActions(filter)
   if (actions.length === 0) return null
   return (
-    <div
-      role="group"
-      aria-label={label ?? group}
-      className={['ec-group', className].filter(Boolean).join(' ')}
-    >
+    <ControlsGroup label={label ?? group} {...(className !== undefined && { className })}>
       {actions.map((action) => (
         <ActionControl key={action.id} action={action} />
       ))}
-    </div>
+    </ControlsGroup>
   )
 }
 

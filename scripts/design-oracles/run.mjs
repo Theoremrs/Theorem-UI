@@ -278,7 +278,7 @@ if (!engine) {
       return result
     })
     measurements.editorScrollProbes = await page.evaluate(async () => {
-      const candidates = [...document.querySelectorAll('.milkdown .ProseMirror[contenteditable="true"], .cm-content[contenteditable="true"]')]
+      const candidates = [...document.querySelectorAll('.theorem-composer-engine, .cm-content[contenteditable="true"]')]
       const probes = []
       for (const [index, editor] of candidates.entries()) {
         const style = getComputedStyle(editor)
@@ -311,7 +311,7 @@ if (!engine) {
         const rect = editor.getBoundingClientRect()
         const visibleWidth = Math.max(0, Math.min(innerWidth, rect.right) - Math.max(0, rect.left))
         const visibleHeight = Math.max(0, Math.min(innerHeight, rect.bottom) - Math.max(0, rect.top))
-        probes.push({ index, selector: editor.matches('.milkdown .ProseMirror') ? '.milkdown .ProseMirror[contenteditable=true]' : '.cm-content[contenteditable=true]', status: finalGlyph?.visibleAtEnd && actionsReachable ? 'pass' : 'fail', maxScrollTop, startScrollTop: before, endScrollTop: editor.scrollTop, finalGlyph, actionsReachable, actionRect: actionRect ? { x: actionRect.x, y: actionRect.y, width: actionRect.width, height: actionRect.height } : null, visibleAreaFraction: rect.width * rect.height ? visibleWidth * visibleHeight / (rect.width * rect.height) : 0 })
+        probes.push({ index, selector: editor.matches('.theorem-composer-engine') ? '.theorem-composer-engine' : '.cm-content[contenteditable=true]', status: finalGlyph?.visibleAtEnd && actionsReachable ? 'pass' : 'fail', maxScrollTop, startScrollTop: before, endScrollTop: editor.scrollTop, finalGlyph, actionsReachable, actionRect: actionRect ? { x: actionRect.x, y: actionRect.y, width: actionRect.width, height: actionRect.height } : null, visibleAreaFraction: rect.width * rect.height ? visibleWidth * visibleHeight / (rect.width * rect.height) : 0 })
         editor.scrollTop = before
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
       }
@@ -397,9 +397,9 @@ if (!engine) {
         const semanticPair=element.closest('[data-appearance-pair]')
         return { id: element.id || null, foregroundRole: kind==='code-token'?'code':element.getAttribute('data-foreground-role'), backgroundRole: kind==='code-token'?semanticPair?.getAttribute('data-background-role')??null:element.getAttribute('data-background-role'), candidateKind:kind, text:(element.textContent??'').trim().slice(0,80), state: element.getAttribute('data-interaction-state') || 'default', inactive: Boolean(element.closest(':disabled,[aria-disabled="true"]')), hidden, foreground: style.color, foregroundOpacity: style.opacity, background: style.backgroundColor, ancestry, opacityStack, backdropFilter: style.backdropFilter, maskImage: style.maskImage }
       })
-      for(const editor of document.querySelectorAll('[data-placeholder-foreground-role="placeholder"]')){
-        const placeholder=editor.querySelector('.crepe-placeholder')
-        if(!placeholder)continue
+      for(const editor of document.querySelectorAll('.theorem-composer-engine[aria-placeholder]')){
+        // The engine draws its placeholder as the holder's own ::before while the draft is empty.
+        const placeholder=editor
         const pseudo=getComputedStyle(placeholder,'::before'),ancestry=[],opacityStack=[]
         let hidden=pseudo.display==='none'||pseudo.visibility==='hidden'||Number(pseudo.opacity)===0
         opacityStack.push({element:'::before',opacity:pseudo.opacity,backgroundColor:pseudo.backgroundColor,backgroundImage:pseudo.backgroundImage,filter:pseudo.filter,backdropFilter:pseudo.backdropFilter,maskImage:pseudo.maskImage})
@@ -478,9 +478,9 @@ if (!engine) {
         const codeScrollerFits=Boolean(codeScrollerRect&&codeScrollerVisible&&codeScrollerRect.left>=codeScrollerVisible.left-0.5&&codeScrollerRect.right<=codeScrollerVisible.right+0.5&&codeScrollerRect.top>=codeScrollerVisible.top-0.5&&codeScrollerRect.bottom<=codeScrollerVisible.bottom+0.5)
         const codeScrollerIndex=codeScroller?[...document.querySelectorAll('.cm-scroller')].indexOf(codeScroller):-1
         const localCodeScroll=Boolean(codeScroller&&node.closest('.cm-editor')&&codeScrollerIndex===codeScrollProbe?.scrollerIndex&&codeScrollerStyle&&/auto|scroll/.test(codeScrollerStyle.overflowX)&&codeScroller.scrollWidth>codeScroller.clientWidth&&codeScrollerFits&&document.documentElement.scrollWidth<=innerWidth)
-        const editorScrollProbe=editorScrollProbes?.find(probe=>probe.index===[...document.querySelectorAll('.milkdown .ProseMirror[contenteditable="true"], .cm-content[contenteditable="true"]')].indexOf(node))
+        const editorScrollProbe=editorScrollProbes?.find(probe=>probe.index===[...document.querySelectorAll('.theorem-composer-engine, .cm-content[contenteditable="true"]')].indexOf(node))
         const editorScrollStyle=getComputedStyle(node)
-        const localEditorScroll=Boolean(node.matches('[contenteditable="true"]')&&(node.closest('.milkdown')||node.matches('.cm-content'))&&editorScrollProbe?.status==='pass'&&/auto|scroll/.test(editorScrollStyle.overflowY)&&node.scrollHeight>node.clientHeight&&visibleFraction>=0.999&&document.documentElement.scrollWidth<=innerWidth)
+        const localEditorScroll=Boolean(node.matches('.theorem-composer-engine, .cm-content[contenteditable="true"]')&&editorScrollProbe?.status==='pass'&&/auto|scroll/.test(editorScrollStyle.overflowY)&&node.scrollHeight>node.clientHeight&&visibleFraction>=0.999&&document.documentElement.scrollWidth<=innerWidth)
         const horizontalTextClipped=textRects.some(box=>box.left<visible.left-0.5||box.right>visible.right+0.5)
         const horizontalNonCodeTextClipped=textRects.some(box=>(box.left<visible.left-0.5||box.right>visible.right+0.5)&&!box.insideCodeContent)
         const horizontalCodeTextClipped=textRects.filter(box=>box.insideCodeContent&&(box.left<visible.left-0.5||box.right>visible.right+0.5))

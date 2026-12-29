@@ -1,6 +1,6 @@
 import { defaultDirectiveFormatter } from '@assistant-ui/react'
 import { Link, useRouter } from '@tanstack/react-router'
-import type { Root, Text } from 'mdast'
+import type { PhrasingContent, Root, Text } from 'mdast'
 import { decodeString } from 'micromark-util-decode-string'
 import ReactMarkdown from 'react-markdown'
 import type { Components } from 'react-markdown'
@@ -182,6 +182,46 @@ const remarkUserTools: Plugin<[], Root> = () => (tree, file) => {
   })
 }
 
+/**
+ * An underscore is never emphasis in what a person typed (the composer never makes it one, and sends the
+ * ones that were typed): `__init__.py` is a file name. Emphasis written with underscores is shown as its
+ * characters around its content; stars keep their meaning.
+ */
+const remarkUserUnderscores: Plugin<[], Root> = () => (tree, file) => {
+  const source = String(file)
+  visit(tree, (node, index, parent) => {
+    if (node.type !== 'emphasis' && node.type !== 'strong') return
+    const at = node.position?.start.offset
+    if (index === undefined || !parent || at === undefined) return
+    if (source[at] !== '_') return
+    const mark = node.type === 'strong' ? '__' : '_'
+    const text = (value: string): Text => ({ type: 'text', value })
+    parent.children.splice(index, 1, text(mark), ...node.children, text(mark))
+    // The content is visited again: emphasis inside it may be underscores too.
+    return index
+  })
+}
+
+/**
+ * A line break in what a person typed is a line break where it is shown: the
+ * composer sends it as a plain newline, which Markdown would fold into a space.
+ */
+const remarkUserBreaks: Plugin<[], Root> = () => (tree) => {
+  visit(tree, 'text', (node, index, parent) => {
+    if (index === undefined || !parent || !node.value.includes('\n')) return
+    const lines = node.value.split('\n')
+    parent.children.splice(
+      index,
+      1,
+      ...lines.flatMap((value, line): PhrasingContent[] => [
+        ...(line > 0 ? [{ type: 'break' as const }] : []),
+        ...(value === '' ? [] : [{ ...node, value, position: undefined }]),
+      ]),
+    )
+    return index + lines.length * 2 - 1
+  })
+}
+
 /** Set inside a fenced block, so its code is the block's and not inline. */
 const InCodeBlock = createContext(false)
 
@@ -226,7 +266,12 @@ const components: Components = {
   ),
 }
 
-const HUMAN_REMARK = [...MARKDOWN_REMARK, remarkUserTools]
+const HUMAN_REMARK = [
+  ...MARKDOWN_REMARK,
+  remarkUserUnderscores,
+  remarkUserTools,
+  remarkUserBreaks,
+]
 const HUMAN_REHYPE = markdownRehype('human')
 
 /**

@@ -304,7 +304,7 @@ const Prop = ({ label, children }: { label: string; children: ReactNode }) => (
 
 /** A `document` field holds a note's body: the page edits it, a row does not. */
 export const isDocumentField = (field: FieldSpec) =>
-  (field.field_type.kind as string) === 'document'
+  field.field_type.kind === 'document'
 
 /** A record's fields, each edited in place through the register's own field editors. */
 export function RecordProperties({

@@ -33,8 +33,6 @@ const automerge: Plugin = {
   name: 'theorem:automerge',
   enforce: 'pre',
   resolveId(id, importer) {
-    if (id === 'loro-crdt' || id.startsWith('loro-crdt/'))
-      this.error(`Loro is only for legacy fixtures, imported by ${importer}`)
     if (id !== '@automerge/automerge') return
     if (this.environment.name === 'client')
       return fileURLToPath(
@@ -50,6 +48,22 @@ const automerge: Plugin = {
   },
 }
 const serverOnlyPackages = ['trash', '@rustyreddb/node']
+
+// A rule whose :has() argument is :empty makes the browser check every `:has()` in the page for each change to any
+// text in it: with Puck's `body:has(._DropZone--isAnimating_*:empty) [data-puck-overlay]` in the page, every key typed
+// in a 1,000-block note restyled the whole document (110 ms a key). The rule only hides Puck's overlay while a drop
+// zone animates empty, so it is left out of Puck's sheet; the page's own rules do not use :empty inside :has().
+const puckHasEmpty: Plugin = {
+  name: 'theorem:puck-has-empty',
+  enforce: 'pre',
+  transform(code, id) {
+    if (!/@puckeditor\/core\/.*\.css(\?|$)/.test(id)) return
+    return code.replace(
+      /body:has\(\._DropZone--isAnimating_\w+:empty\)\s*\[data-puck-overlay\]\s*\{[^}]*\}/,
+      '',
+    )
+  },
+}
 
 // The Worker serves the shell, not the App compiler or code editors. Lazy
 // imports still count toward the isolate's module memory, and Nitro can
@@ -472,27 +486,13 @@ const config = defineConfig({
   assetsInclude: ['**/*.bin'],
   resolve: {
     tsconfigPaths: true,
+    dedupe: ['react', 'react-dom', '@base-ui/react', '@editorjs/editorjs'],
     alias: [
-      // The two Document Engine packages are consumed as SOURCE in the app
-      // bundle, by name, exactly as the root tsconfig maps them for tsc and the
-      // tests. `packages/*` is not a bun workspace, and a `file:` dependency
-      // would be copied into node_modules with its own materialized peers -- a
-      // second `loro-crdt`, whose WASM keeps state per module instance, so
-      // `instanceof LoroDoc` fails and every document operation refuses. One
-      // resolution, one instance: packages/document-engine's packaging test is
-      // the gate, and these two entries are half of it.
-      {
-        find: /^@theorem\/document-engine$/,
-        replacement: fileURLToPath(
-          new URL('./packages/document-engine/src/index.ts', import.meta.url),
-        ),
-      },
-      {
-        find: /^@theorem\/loro-editorjs$/,
-        replacement: fileURLToPath(
-          new URL('./packages/loro-editorjs/src/index.ts', import.meta.url),
-        ),
-      },
+      // The packages are consumed as SOURCE in the app bundle, by name, exactly
+      // as the root tsconfig maps them for tsc and the tests. `packages/*` is
+      // not a bun workspace, and a `file:` dependency would be copied into
+      // node_modules with its own materialized peers -- a second
+      // `@automerge/automerge`, whose WASM keeps state per module instance.
       {
         find: /^@theorem\/automerge-editorjs$/,
         replacement: fileURLToPath(
@@ -500,15 +500,27 @@ const config = defineConfig({
         ),
       },
       {
-        find: /^editorjs-cn\/style\.css$/,
+        find: /^@theorem\/automerge-editorjs\/tools$/,
         replacement: fileURLToPath(
-          new URL('./packages/editorjs-cn/src/style.css', import.meta.url),
+          new URL(
+            './packages/automerge-editorjs/src/tools.ts',
+            import.meta.url,
+          ),
+        ),
+      },
+      {
+        find: /^editorjs-cn$/,
+        replacement: fileURLToPath(
+          new URL('./packages/editorjs-cn/src/index.ts', import.meta.url),
         ),
       },
       {
         find: /^editorjs-cn\/controller$/,
         replacement: fileURLToPath(
-          new URL('./packages/editorjs-cn/src/controller/index.ts', import.meta.url),
+          new URL(
+            './packages/editorjs-cn/src/controller/index.ts',
+            import.meta.url,
+          ),
         ),
       },
       {
@@ -518,9 +530,9 @@ const config = defineConfig({
         ),
       },
       {
-        find: /^editorjs-cn$/,
+        find: /^editorjs-cn\/style\.css$/,
         replacement: fileURLToPath(
-          new URL('./packages/editorjs-cn/src/index.ts', import.meta.url),
+          new URL('./packages/editorjs-cn/src/style.css', import.meta.url),
         ),
       },
       {
@@ -550,6 +562,7 @@ const config = defineConfig({
     automerge,
     bundledSource(),
     workerEditorBoundary,
+    puckHasEmpty,
     diffsServerStub,
     rustyredServerStub,
     esbuildServerStub,

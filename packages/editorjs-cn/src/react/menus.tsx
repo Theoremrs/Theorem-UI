@@ -2,7 +2,7 @@ import { Menu } from '@base-ui/react/menu'
 import { useCallback, type ReactNode } from 'react'
 
 import type { ActionDescriptor } from '../controller/types.ts'
-import { useActions, useEditorcn } from './context.tsx'
+import { useActions, useEditorcn, useMenuRun } from './context.tsx'
 import { ControlButton } from './control.tsx'
 
 const byGroup = (group: string) => (action: ActionDescriptor) =>
@@ -22,10 +22,8 @@ function MenuItems({
       className="ec-menu-item"
       disabled={!action.enabled}
       onClick={() => onPick(action)}
-      {...(!action.enabled &&
-        action.disabledReason !== undefined && {
-          title: action.disabledReason,
-        })}
+      aria-description={!action.enabled ? action.disabledReason : undefined}
+      title={!action.enabled ? action.disabledReason : undefined}
     >
       <span className="ec-menu-icon" aria-hidden="true">
         {action.icon === undefined ? null : icons[action.icon]}
@@ -48,7 +46,8 @@ function MenuItems({
  * current type, or says the selection is mixed.
  */
 export function BlockTypeMenu({ className }: { readonly className?: string }) {
-  const { controller, labels, icons, container, run } = useEditorcn()
+  const { labels, icons, container } = useEditorcn()
+  const { runFromMenu: run, onOpenChange, finalFocus, selection } = useMenuRun()
   const actions = useActions(useCallback(byGroup('block'), []))
   if (actions.length === 0) return null
   const current = actions.filter((action) => action.pressed === 'on')
@@ -60,9 +59,8 @@ export function BlockTypeMenu({ className }: { readonly className?: string }) {
         : labels.blockType
   const enabled = actions.some((action) => action.enabled)
   return (
-    <Menu.Root modal={false}>
+    <Menu.Root modal={false} onOpenChange={onOpenChange}>
       <Menu.Trigger
-        disabled={!enabled}
         render={
           <ControlButton
             label={`${labels.blockType}: ${name}`}
@@ -87,12 +85,14 @@ export function BlockTypeMenu({ className }: { readonly className?: string }) {
       />
       <Menu.Portal container={container ?? undefined}>
         <Menu.Positioner
+          className="ec-positioner"
           side="bottom"
           align="start"
           sideOffset={6}
           collisionPadding={8}
         >
           <Menu.Popup
+            finalFocus={finalFocus}
             className="ec-popover ec-menu"
             data-editorcn-chrome=""
             aria-label={labels.blockType}
@@ -100,7 +100,7 @@ export function BlockTypeMenu({ className }: { readonly className?: string }) {
             <MenuItems
               actions={actions}
               onPick={(action) =>
-                void run(action, controller.getState().selection)
+                void run(action, selection.current)
               }
             />
           </Menu.Popup>
@@ -116,24 +116,28 @@ export function BlockTypeMenu({ className }: { readonly className?: string }) {
  */
 export function OverflowMenu({
   groups,
+  exclude,
   label,
   trigger,
 }: {
   readonly groups: readonly string[]
+  /** Omit actions already visible on the toolbar. */
+  readonly exclude?: readonly string[]
   readonly label?: string
   readonly trigger?: ReactNode
 }) {
-  const { controller, labels, icons, container, run } = useEditorcn()
+  const { labels, icons, container } = useEditorcn()
+  const { runFromMenu: run, onOpenChange, finalFocus, selection } = useMenuRun()
   const filter = useCallback(
     (action: ActionDescriptor) =>
-      groups.includes(action.group) && action.id !== 'move:to',
-    [groups],
+      groups.includes(action.group) && action.id !== 'move:to' && !exclude?.includes(action.id),
+    [groups, exclude],
   )
   const actions = useActions(filter)
   if (actions.length === 0) return null
   const name = label ?? labels.moreActions
   return (
-    <Menu.Root modal={false}>
+    <Menu.Root modal={false} onOpenChange={onOpenChange}>
       <Menu.Trigger
         render={
           <ControlButton
@@ -145,12 +149,14 @@ export function OverflowMenu({
       />
       <Menu.Portal container={container ?? undefined}>
         <Menu.Positioner
+          className="ec-positioner"
           side="bottom"
           align="end"
           sideOffset={6}
           collisionPadding={8}
         >
           <Menu.Popup
+            finalFocus={finalFocus}
             className="ec-popover ec-menu"
             data-editorcn-chrome=""
             aria-label={name}
@@ -166,7 +172,7 @@ export function OverflowMenu({
                   <MenuItems
                     actions={items}
                     onPick={(action) =>
-                      void run(action, controller.getState().selection)
+                      void run(action, selection.current)
                     }
                   />
                 </Menu.Group>

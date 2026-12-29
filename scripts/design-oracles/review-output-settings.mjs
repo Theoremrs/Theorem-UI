@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { launchReviewBrowser } from './review-browser.mjs'
+import { composerInput } from '../e2e/composer-input.mjs'
 
 const base = process.env.ORACLE_BASE ?? 'http://127.0.0.1:3117'
 const out = process.env.ORACLE_REVIEW_OUT ?? '/tmp/theorem-output-settings'
@@ -13,7 +14,7 @@ try {
     const errors = []
     page.on('pageerror', (error) => errors.push(error.message))
     await page.goto(`${base}/story/shell-compare`)
-    const editor = page.getByRole('textbox', { name: 'Message input', exact: true }).first()
+    const editor = composerInput(page)
     await editor.waitFor()
     assert.equal(await page.getByRole('button', { name: 'Response length and detail', exact: true }).count(), 0)
     await editor.fill('Keep my draft /output-settings')

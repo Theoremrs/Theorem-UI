@@ -1,5 +1,7 @@
-// SOURCING: the workspace document's preferences and history (notes-workspace-state editWorkspace, lib/theorem/notes-index/layout), the anchors store (a heading or block asked for by its note's pane), the commands registry (registerNotesCommand) and the editor views registry for the cursor's heading and block, zustand for the sidebar's search text a bookmarked search sets. NP-NAV-06
+// SOURCING: the workspace document's preferences and history (notes-workspace-state editWorkspace, lib/theorem/notes-index/layout), the anchors store (a heading or block asked for by its note's pane), the commands registry (registerNotesCommand) and the page editors registry for the cursor's heading and block, zustand for the sidebar's search text a bookmarked search sets. NP-NAV-06
 import type { QueryClient } from '@tanstack/react-query'
+import { blockView } from '@theorem/automerge-editorjs'
+import type { PageDocument } from '@theorem/automerge-editorjs'
 import { create } from 'zustand'
 import { registerContextAction } from '@/components/context-actions/context-actions'
 import { noteKey } from '@/lib/theorem/notes'
@@ -8,8 +10,9 @@ import { bookmarksOf, withBookmarks } from '@/lib/theorem/notes-index/layout'
 import type { Bookmark, WorkspaceDoc } from '@/lib/theorem/notes-index/layout'
 import { useAnchors } from '../commands/anchors'
 import { registerNotesCommand } from '../commands/registry'
-import { blockReferenceAt, headingFragmentAt } from '../commands/references'
-import { useEditorViews, viewOfPane } from '../editor-plugins/editor-views'
+import { blockAt, headingAt } from '../commands/references'
+import { pageEditorIn } from '../page/page-editors'
+import { headingFragment } from '../page/page-headings'
 import {
   documentOfPane,
   editWorkspace,
@@ -78,9 +81,13 @@ export const here = () => {
   const pane = useNotesWorkspace.getState().active
   return {
     documentId: pane ? documentOfPane(pane) : undefined,
-    view: viewOfPane(useEditorViews.getState().views, pane),
+    editor: pageEditorIn(pane),
   }
 }
+
+/** What a bookmarked block is called: how it starts. */
+const blockTitle = (page: PageDocument, blockId: string) =>
+  blockView(page, blockId).text.trim().slice(0, 60) || 'Block'
 
 const titleOfNote = (queryClient: QueryClient, documentId: string) =>
   queryClient.getQueryData<Note>(noteKey(documentId))?.title ?? 'Note'
@@ -107,14 +114,14 @@ export function installBookmarks() {
     id: 'notes.bookmark-heading',
     label: 'Bookmark this heading',
     run: () => {
-      const { documentId, view } = here()
-      const heading = view && headingFragmentAt(view)
+      const { documentId, editor } = here()
+      const heading = editor && headingAt(editor)
       if (!documentId || !heading) return false
       void addBookmark({
         kind: 'heading',
         documentId,
-        heading,
-        title: heading.replaceAll('-', ' '),
+        heading: headingFragment(heading),
+        title: heading.text,
       })
     },
   })
@@ -122,16 +129,14 @@ export function installBookmarks() {
     id: 'notes.bookmark-block',
     label: 'Bookmark this block',
     run: () => {
-      const { documentId, view } = here()
-      if (!documentId || !view) return false
-      // The block gets its id the way Copy link to block gives one.
-      const blockId = new URL(blockReferenceAt(documentId, view)).hash.slice(2)
-      if (!blockId) return false
+      const { documentId, editor } = here()
+      const blockId = editor && blockAt(editor)
+      if (!documentId || !blockId) return false
       void addBookmark({
         kind: 'block',
         documentId,
         blockId,
-        title: `^${blockId}`,
+        title: blockTitle(editor.page(), blockId),
       })
     },
   })

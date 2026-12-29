@@ -17,6 +17,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
+import { composerInput } from './composer-input.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 export const WORKTREE_ROOT = resolve(__dirname, '../..')
@@ -2476,7 +2477,7 @@ export async function createAdapter({ candidate, runDir, caseId, seed }) {
         await page.goto(`${UI}/`, { waitUntil: 'domcontentloaded', timeout: 60_000 })
         await page.waitForTimeout(800)
 
-        const composer = page.getByRole('textbox', { name: 'Message input', exact: true })
+        const composer = composerInput(page)
         await composer.waitFor({ state: 'visible', timeout: 30_000 })
 
         const sent = await thread.send(prompt, { box: composer, keys: 'ControlOrMeta+Enter' })

@@ -62,7 +62,9 @@ async function mount(harness: ReactNode) {
   })
   await router.load()
   const view = await render(<RouterProvider router={router} />)
-  await waitFor(() => view.container.querySelector('.ProseMirror'))
+  await waitFor(() =>
+    view.container.querySelector('[data-block-id][contenteditable="true"]'),
+  )
   await waitFor(() => !client.isFetching())
   await act(() => new Promise((resolve) => setTimeout(resolve)))
   return view

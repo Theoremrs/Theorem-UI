@@ -124,7 +124,7 @@ export function styleForCanvasEdge(semantics: CanvasEdgeSemantics): {
 
 /**
  * C-02 editor focus handoff: returns true when focus sits inside an embedded
- * Editor.js block, CodeMirror editor, Milkdown editor, textarea, or text input
+ * Editor.js block, CodeMirror editor, textarea, or text input
  * so graph keyboard shortcuts and wheel panning yield to the editor.
  */
 export function isEditableFocusTarget(target: EventTarget | null): boolean {
@@ -134,7 +134,7 @@ export function isEditableFocusTarget(target: EventTarget | null): boolean {
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
   return Boolean(
     target.closest(
-      '[contenteditable="true"], .ce-block, .codex-editor, .cm-editor, .ProseMirror, .milkdown',
+      '[contenteditable="true"], .ce-block, .codex-editor, .cm-editor',
     ),
   )
 }

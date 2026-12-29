@@ -1,7 +1,12 @@
 // SOURCING: the vault client's own event loop (lib/workspace/theorem-client's long poll of /events, one per vault and shared with Vault through workspaceClient; Documents v2 writes appear in it too) subscribed to for Notes, with @tanstack/react-query invalidation. The loop already tags each event `app` when this page's client id caused it, so the skipping is the loop's own origin, not a second bookkeeping.
 import { useEffect } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
-import { fetchNote, noteKey, noteLibraryKey } from '@/lib/theorem/notes'
+import {
+  fetchNote,
+  isUnsaved,
+  noteKey,
+  noteLibraryKey,
+} from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import type { WorkspaceEvent } from '@/lib/workspace/types'
 import { NOTES_INDEX_KEY } from './notes-index/links'
@@ -9,17 +14,16 @@ import { documentIdOfEntryId, useNotesVault } from './notes-index/paths'
 
 /**
  * Takes the server's revision of an open note when the person has nothing
- * unsaved in it; unsaved text is never replaced (the save merges or reports a
- * conflict, notes.ts). A note nobody has open is left to be read when it is.
+ * unsaved in it; unsaved edits are never replaced (the page's own sync merges
+ * them or reports a conflict). A note nobody has open is left to be read when
+ * it is.
  */
 export async function refreshOpenNote(client: QueryClient, documentId: string) {
-  const unsaved = (note: Note | undefined) =>
-    !note || note.markdown !== note.savedMarkdown
   const held = client.getQueryData<Note>(noteKey(documentId))
-  if (!held || unsaved(held)) return
+  if (!held || isUnsaved(documentId)) return
   const next = await fetchNote(documentId)
   const now = client.getQueryData<Note>(noteKey(documentId))
-  if (unsaved(now) || String(next.revision) === String(now!.revision)) return
+  if (!now || isUnsaved(documentId) || String(next.revision) === String(now.revision)) return
   client.setQueryData(noteKey(documentId), next)
 }
 

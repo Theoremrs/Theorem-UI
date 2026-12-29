@@ -51,7 +51,7 @@ impl Engine {
         let mut opts = Opts::default();
         opts.config_dir = Some(profile_dir.to_path_buf());
         // `:has()` is off by default in Servo; Dockview's focus rings and
-        // Milkdown's table and image tools need it. So are `FontFace` and
+        // the block editor's table and image tools need it. So are `FontFace` and
         // `document.fonts.add`, which pdf.js loads a PDF's fonts through
         // (docs/desktop/conformance.md).
         let preferences = Preferences {

@@ -7,7 +7,12 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { describeError } from '@/lib/theorem/client'
 import { refreshLibrary } from '@/lib/theorem/note-library'
-import { createNote, primeNote, useNoteSearch } from '@/lib/theorem/notes'
+import {
+  createNote,
+  primeNote,
+  titledBlocks,
+  useNoteSearch,
+} from '@/lib/theorem/notes'
 import {
   applyTagRewrite,
   planTagRewrite,
@@ -130,7 +135,7 @@ function TagBody({ tag }: { tag: string }) {
   const existing = found.data?.find((d) => d.title === title)
   const [draft, setDraft] = useState('')
   const create = useMutation({
-    mutationFn: (text: string) => createNote(`# ${title}\n\n${text}\n`),
+    mutationFn: (text: string) => createNote(titledBlocks(title, text)),
     onSuccess: (note) => {
       primeNote(client, note)
       void refreshLibrary(client)

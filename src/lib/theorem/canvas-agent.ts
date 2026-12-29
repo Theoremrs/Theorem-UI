@@ -17,7 +17,8 @@ export type CanvasSource = {
   title: string
   /** The note's Markdown when the request is about the whole note. */
   markdown: string
-  savedMarkdown: string
+  /** Edits to the note are still on their way to Theorem. */
+  unsaved: boolean
   revision: Theorem.DocumentRevision
   /** Placement on the saved Space; unplaced notes still carry document context. */
   placementId?: string
@@ -98,7 +99,7 @@ function contextReferencesFor(
   records: readonly RecordSource[],
 ): Array<TheoremContextReference | RecordReference> {
   const documents = sources.map((source): TheoremContextReference => {
-    if (source.markdown !== source.savedMarkdown)
+    if (source.unsaved)
       throw new Error(
         'The selected note has unsaved changes. Save or refresh the note, then select it again.',
       )

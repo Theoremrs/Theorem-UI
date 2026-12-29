@@ -34,6 +34,17 @@ test('sent user documents render headings, lists, marks, code and hard breaks', 
   )
 })
 
+test('a line break the person typed shows as a line break', async () => {
+  const { container } = await render(
+    <UserMarkdown text={'cd app\nbun test\n\n- one\n- two'} />,
+  )
+  const paragraph = container.querySelector('p')!
+  expect(paragraph.innerHTML).toBe('cd app<br>\nbun test')
+  expect(
+    [...container.querySelectorAll('li')].map((li) => li.textContent),
+  ).toEqual(['one', 'two'])
+})
+
 test('safe Markdown escapes display as literal text, not as raw backslashes or formatting', async () => {
   const { container } = await render(
     <UserMarkdown
@@ -109,10 +120,19 @@ test('user Markdown does not execute HTML or automatically fetch embedded images
 
 test('a skill named from the + menu shows as a chip by its title', async () => {
   const { container } = await render(
-    <UserMarkdown text={'Please :skill[Document review]{name=pack-7} this, then :skill[tidy].'} />,
+    <UserMarkdown
+      text={
+        'Please :skill[Document review]{name=pack-7} this, then :skill[tidy].'
+      }
+    />,
   )
-  const chips = [...container.querySelectorAll('[data-slot="directive-text-chip"]')]
-  expect(chips.map((chip) => chip.textContent)).toEqual(['Document review', 'tidy'])
+  const chips = [
+    ...container.querySelectorAll('[data-slot="directive-text-chip"]'),
+  ]
+  expect(chips.map((chip) => chip.textContent)).toEqual([
+    'Document review',
+    'tidy',
+  ])
   expect(chips[0]!.getAttribute('data-directive-id')).toBe('pack-7')
   expect(container.textContent).toContain('Please ')
   expect(container.textContent).not.toContain('{name=')
@@ -174,7 +194,9 @@ test('a directive whose own brackets, braces or quotes are escaped stays literal
     ...container.querySelectorAll('[data-slot="directive-text-chip"]'),
   ].map((chip) => chip.textContent)
   expect(chips).toEqual(['Real'])
-  expect(container.textContent).toContain(':document[Notes]{name=document:doc:notes}')
+  expect(container.textContent).toContain(
+    ':document[Notes]{name=document:doc:notes}',
+  )
 })
 
 const PICKS =
@@ -247,4 +269,25 @@ test('with nowhere to open it, an @ pick stays a chip of text', async () => {
   const { container } = await render(<UserMarkdown text={PICKS} />)
   for (const label of ['Noor Haddad', 'Notes on the kiln visit'])
     expect(chip(container, label).tagName).toBe('SPAN')
+})
+
+test('an underscore in a sent message is the character, so a file name is shown as it was typed', async () => {
+  const { container } = await render(
+    <UserMarkdown
+      text={
+        'Open __init__.py, __main__ and _private_ ; **__init__**, _a **b** c_ and [__init__](https://a.test/x_y_).py but *star* is italic'
+      }
+    />,
+  )
+  expect(container.textContent).toBe(
+    'Open __init__.py, __main__ and _private_ ; __init__, _a b c_ and __init__.py but star is italic',
+  )
+  // Bold and italic made with stars, and the bold inside the underscores, are still marks.
+  expect(
+    [...container.querySelectorAll('strong')].map((node) => node.textContent),
+  ).toEqual(['__init__', 'b'])
+  expect(container.querySelector('em')?.textContent).toBe('star')
+  expect(container.querySelector('a')?.getAttribute('href')).toBe(
+    'https://a.test/x_y_',
+  )
 })

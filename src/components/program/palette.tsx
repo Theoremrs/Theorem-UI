@@ -45,6 +45,7 @@ import { formatDisplayLabel } from '@/lib/program/parameters'
 import { describeError } from '@/lib/theorem/client'
 import { starterFor } from '@/lib/theorem/note-kinds'
 import { describeMismatch, refuseAt } from './connection-toast'
+import { usePlaceNote } from './program-annotations'
 import { useWorkbenchUi } from './workbench-ui'
 
 type Anchor = { x: number; y: number }
@@ -180,6 +181,8 @@ export function Palette() {
   })
   const [search, setSearch] = useState('')
   const [nonExecNotice, setNonExecNotice] = useState<string | null>(null)
+  // A new note is a page like any other; an empty one is written in as soon as it is selected.
+  const placer = usePlaceNote((error) => refuseAt(null, describeError(error)))
   if (!anchor) {
     if (search) setSearch('')
     if (nonExecNotice) setNonExecNotice(null)
@@ -275,18 +278,11 @@ export function Palette() {
   )
 
   const placeMarkdownBlock = (
-    text: string,
+    markdown: string,
     width = 300,
     height = 180,
   ) => {
-    useProgramDoc.getState().addNote({
-      id: `card-${crypto.randomUUID().slice(0, 8)}`,
-      x: anchor.x,
-      y: anchor.y,
-      width,
-      height,
-      text,
-    })
+    void placer.place(markdown, { x: anchor.x, y: anchor.y, width, height })
     close()
   }
 

@@ -13,7 +13,6 @@ import type {
   FileHandler,
   FileViewProps,
   HandlerMatchInput,
-  MarkdownExtension,
 } from './types'
 
 /** Extra behaviour for the code handler's CodeMirror editor. */
@@ -28,13 +27,11 @@ export interface CodeExtension {
 interface Registry {
   /** In registration order. */
   handlers: Array<FileHandler>
-  markdownExtensions: Array<MarkdownExtension>
   codeExtensions: Array<CodeExtension>
 }
 
 export const useHandlerRegistry = create<Registry>()(() => ({
   handlers: [],
-  markdownExtensions: [],
   codeExtensions: [],
 }))
 
@@ -62,14 +59,8 @@ function register<TKey extends keyof Registry>(
 export const registerHandler = (handler: FileHandler) =>
   register('handlers', handler)
 
-export const registerMarkdownExtension = (extension: MarkdownExtension) =>
-  register('markdownExtensions', extension)
-
 export const registerCodeExtension = (extension: CodeExtension) =>
   register('codeExtensions', extension)
-
-export const markdownExtensions = () =>
-  useHandlerRegistry.getState().markdownExtensions
 
 export const codeExtensions = () => useHandlerRegistry.getState().codeExtensions
 

@@ -11,6 +11,7 @@
 import { join } from 'node:path'
 import { open, check, SHOTS } from './lib.mjs'
 import { turns } from './turns.mjs'
+import { composerInput } from './composer-input.mjs'
 
 const PROMPT =
   process.env.GEN_PROMPT ??
@@ -20,7 +21,7 @@ const session = await open('/')
 const { page } = session
 const pause = (ms) => page.waitForTimeout(ms)
 const thread = turns(session)
-const composer = () => page.getByRole('textbox', { name: 'Message input', exact: true })
+const composer = () => composerInput(page)
 
 // Pick a REAL model from the live catalog (never the scripted fixture).
 const catalog = await thread.json('/models').catch(() => ({}))

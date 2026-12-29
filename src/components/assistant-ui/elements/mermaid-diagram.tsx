@@ -27,9 +27,29 @@ type RenderMermaidSVG = typeof renderMermaidSVG;
 let rendererLoad: Promise<RenderMermaidSVG> | undefined;
 let loadedRenderer: RenderMermaidSVG | undefined;
 
+// The renderer's <style> imports its web font from Google Fonts: every view of a
+// diagram would tell a third party the reader's address. Dropped here, for every
+// surface, so the font stack after it (system-ui, sans-serif) draws.
+const CSS_IMPORT =
+  /@import\s*(?:url\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\s*\)|"[^"]*"|'[^']*')[^;]*(?:;|$)/gi;
+const STYLE_BLOCK = /(<style\b[^>]*>)([\s\S]*?)(<\/style>)/g;
+
+/** CSS without its `@import` rules (a quoted URL may hold `;`). */
+export const withoutImportRules = (css: string) => css.replace(CSS_IMPORT, "");
+
+/** The renderer's SVG without the `@import` rules of its `<style>` blocks. */
+const withoutCssImports = (svg: string) =>
+  svg.replace(
+    STYLE_BLOCK,
+    (_, open: string, css: string, close: string) =>
+      open + withoutImportRules(css) + close,
+  );
+
 function loadRenderer() {
   rendererLoad ??= import("beautiful-mermaid").then(
-    (module) => (loadedRenderer = module.renderMermaidSVG),
+    (module) =>
+      (loadedRenderer = (code, options) =>
+        withoutCssImports(module.renderMermaidSVG(code, options))),
     (error: unknown) => {
       rendererLoad = undefined;
       throw error;
@@ -53,7 +73,7 @@ const DIAGRAM_COLORS = {
   transparent: true,
 };
 
-/** A diagram as SVG markup, for a view that only takes markup, such as Crepe's preview. */
+/** A diagram as SVG markup, for a view that only takes markup, such as a code block's preview. */
 export async function renderMermaidSvg(code: string): Promise<string> {
   const render = await loadRenderer();
   return render(code, DIAGRAM_COLORS);
@@ -402,9 +422,6 @@ function getCachedDiagramRender(
   return computed;
 }
 
-const CSS_IMPORT =
-  /@import\s*(?:url\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\s*\)|"[^"]*"|'[^']*')[^;]*(?:;|$)/g;
-
 const SVG_STYLE = /<style\b[^>]*>([\s\S]*?)<\/style>/;
 
 const splitSvgStyles = (svg: string) => {
@@ -427,7 +444,7 @@ const splitSvgStyles = (svg: string) => {
       /(<[^>]*?)\sstyle="([^"]*)"/g,
       '$1 data-aui-style="$2"',
     ),
-    css: css.replace(CSS_IMPORT, "").trim(),
+    css: css.trim(),
   };
 };
 

@@ -1,15 +1,28 @@
-// SOURCING: the @theoremharness/sdk documents client (revisions, purge, emptyTrash, through lib/theorem/client), notes.ts saveNote (the one Files write a note body is saved through), @tanstack/react-query. Contract: "Documents v2 additions" in docs/plans/notes-port/contracts.md.
+// SOURCING: the @theoremharness/sdk documents client (revisions, purge, emptyTrash, through lib/theorem/client), components/notes/page/page-edit and lib/pages/page-restore (a page restored as page operations, its blocks keeping their ids), @automerge/automerge to read a revision's page, @tanstack/react-query. Contract: "Documents v2 additions" in docs/plans/notes-port/contracts.md.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { hasStatus, isStorageLimit, mutate, theorem } from '../client'
 import type { Theorem } from '../client'
 import { nextPageParams, refreshLibrary, shelfRequest } from '../note-library'
-import { fetchNote, noteKey, saveNote } from '../notes'
+import * as A from '@automerge/automerge'
+import type { PageRoot } from '@theorem/automerge-editorjs'
+import { editPageNote } from '@/components/notes/page/page-edit'
+import { restorePage } from '@/lib/pages/page-restore'
+import { fetchNote, isPageNote, noteKey } from '../notes'
+import type { Note } from '../notes'
 
 const SCHEMA = 'theorem-document/2'
 
+const fromBase64 = (value: string) =>
+  Uint8Array.from(atob(value), (char) => char.charCodeAt(0))
+
 /** `at` is milliseconds since the epoch, or null when the revision has no time. */
 export type RevisionEntry = Theorem.DocumentRevisionList.Revisions.Item
-export type RevisionContent = { revision: number; markdown: string }
+export type RevisionContent = {
+  revision: number
+  markdown: string
+  /** The revision's canonical bytes when the server sent them inline: a page restores from these. */
+  canonical?: Uint8Array
+}
 
 /** Under its own root, so a change to the note's cache entry does not also refetch its revisions. */
 export const historyKey = (documentId: string) =>
@@ -28,10 +41,15 @@ export async function readRevision(documentId: string, revision: number) {
     revision: number
     markdown?: string
     markdown_projection?: string
+    snapshot?: { canonical?: { placement?: string; bytesBase64?: string } }
   }
+  const inline = wire.snapshot?.canonical
   return {
     revision: wire.revision,
     markdown: wire.markdown ?? wire.markdown_projection ?? '',
+    ...(inline?.placement === 'inline' && inline.bytesBase64
+      ? { canonical: fromBase64(inline.bytesBase64) }
+      : {}),
   } satisfies RevisionContent
 }
 
@@ -50,13 +68,31 @@ export const useRevisionContent = (documentId: string, revision?: number) =>
     enabled: revision !== undefined,
   })
 
-export function useRestoreRevision(documentId: string) {
+/**
+ * How a page is edited from outside its editor: the page note's own `editPageNote`, which a test replaces with
+ * one that opens the note over a fake authority.
+ */
+export type EditPage = typeof editPageNote
+
+export function useRestoreRevision(
+  documentId: string,
+  edit: EditPage = editPageNote,
+) {
   const queryClient = useQueryClient()
   return useMutation({
-    // An old revision's text becomes the note's body through its own save, so
-    // Theorem merges it onto the head and history only grows.
-    mutationFn: (markdown: string) =>
-      saveNote(queryClient, documentId, markdown),
+    // A page is restored as page operations on its live blocks, which keep their ids, so history only
+    // grows. A note that is not a page, or a revision that holds no page, is not restored from its Markdown.
+    mutationFn: async (content: RevisionContent) => {
+      const note =
+        queryClient.getQueryData<Note>(noteKey(documentId)) ??
+        (await fetchNote(documentId))
+      if (!isPageNote(note) || !content.canonical)
+        throw new Error('This revision cannot be restored here.')
+      const old = A.load<PageRoot>(content.canonical)
+      await edit(documentId, 'restore', (session, capabilities) =>
+        restorePage(session, old, capabilities),
+      )
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: noteKey(documentId) })
       void queryClient.invalidateQueries({ queryKey: historyKey(documentId) })

@@ -19,6 +19,7 @@ import {
   offsetOf,
   pointAt,
   readRuns,
+  readRunsShared,
   runsText,
   writeRuns,
   type MarkSpec,
@@ -41,6 +42,7 @@ import type {
   ExecuteResult,
   HistoryState,
   MarkState,
+  RangeTarget,
   ResolveResult,
   SelectionTarget,
   StateListener,
@@ -172,7 +174,32 @@ export interface EditorJsControllerOptions {
   readonly owner?: OwnerStatusSource
   /** Per-block capabilities from the owner's registry. Without it every block is editable. */
   readonly capabilities?: BlockCapabilityPolicy
+  /**
+   * Changes a block's type through its owner, keeping the block's id: the owner writes the new kind (one
+   * undo step there) and redraws the block. Without it a type change goes through Editor.js
+   * (`blocks.update` for the same tool, `blocks.convert`, which replaces the block, otherwise).
+   */
+  readonly convertBlock?: (
+    blockId: string,
+    kind: string,
+    data: Readonly<Record<string, unknown>> | undefined,
+  ) => ExecuteResult | Promise<ExecuteResult>
+  /**
+   * Inserts a block through its owner, which draws it: a block type's kind and data, placed after the
+   * block `after` (first when null). `replace` names the empty block the insert takes the place of. The
+   * owner answers with the new block's id. Without it an insert goes through Editor.js (`blocks.insert`).
+   */
+  readonly insertBlock?: (
+    kind: string,
+    data: Readonly<Record<string, unknown>> | undefined,
+    at: { readonly after: string | null; readonly replace: string | null },
+  ) => BlockInsertResult | Promise<BlockInsertResult>
 }
+
+/** An owner's answer to an insert: the new block, or the owner's refusal. */
+export type BlockInsertResult =
+  | { readonly status: 'accepted'; readonly blockId: string }
+  | Extract<ExecuteResult, { status: 'refused' }>
 
 /* ── Defaults ── */
 
@@ -330,6 +357,8 @@ export class EditorJsController implements EditorController {
   readonly #profile: SurfaceProfile
   readonly #marks: readonly MarkSpec[]
   readonly #variants: readonly BlockVariantSpec[]
+  readonly #convertBlock: EditorJsControllerOptions['convertBlock']
+  readonly #insertBlock: EditorJsControllerOptions['insertBlock']
   readonly #history: HistoryProvider | undefined
   readonly #validateLink: (href: string) => LinkCheck
   readonly #contributions: readonly ActionContribution[]
@@ -342,6 +371,14 @@ export class EditorJsController implements EditorController {
   #ready = false
   #disposed = false
   #variantOf = new Map<string, string>()
+  /**
+   * Marks switched on or off with the caret alone, for what is typed next (Mod+B with nothing selected): each
+   * name is added or removed. They hold where the caret stands (`at`) and go when it moves away.
+   */
+  readonly #typing = new Map<string, 'add' | 'remove'>()
+  #typingAt: { readonly blockId: string; readonly offset: number } | null = null
+  /** Where the caret was when a character was about to be typed, so the typed run can be marked. */
+  #typedFrom: { readonly blockId: string; readonly offset: number } | null = null
   #state: EditorState
 
   constructor(options: EditorJsControllerOptions) {
@@ -354,6 +391,8 @@ export class EditorJsController implements EditorController {
       (mark) => allowedMarks === undefined || allowedMarks.includes(mark.name),
     )
     this.#variants = options.variants ?? []
+    this.#convertBlock = options.convertBlock
+    this.#insertBlock = options.insertBlock
     this.#history = options.history
     this.#validateLink = options.validateLink ?? defaultValidateLink
     this.#contributions = options.contributions ?? []
@@ -382,14 +421,21 @@ export class EditorJsController implements EditorController {
     this.#cleanup.push(() => observer.disconnect())
 
     const onSelection = () => {
+      this.#dropTypingMarksAway()
       this.#refreshVariant()
       this.#publish()
     }
     document.addEventListener('selectionchange', onSelection)
     document.addEventListener('focusin', onSelection)
+    const beforeTyped = (event: Event) => this.#beforeTyped(event as InputEvent)
+    const typed = () => this.#typed()
+    this.root.addEventListener('beforeinput', beforeTyped, true)
+    this.root.addEventListener('input', typed, true)
     this.#cleanup.push(() => {
       document.removeEventListener('selectionchange', onSelection)
       document.removeEventListener('focusin', onSelection)
+      this.root.removeEventListener('beforeinput', beforeTyped, true)
+      this.root.removeEventListener('input', typed, true)
     })
     if (this.#history !== undefined) {
       this.#cleanup.push(this.#history.subscribe(() => this.#publish()))
@@ -425,9 +471,14 @@ export class EditorJsController implements EditorController {
     return null
   }
 
+  /** What the owner allows in block `blockId`: whether it takes text, which marks, whether it moves. */
+  capabilityOf(blockId: string): BlockCapability {
+    return this.#capability(blockId)
+  }
+
   #capability(blockId: string): BlockCapability {
     if (this.#capabilities === undefined) return EDITABLE
-    const block = this.#editor.blocks.getById(blockId)
+    const block = this.#block(blockId)
     if (block === null) return lockedBlock('This block no longer exists')
     try {
       return this.#capabilities({ id: block.id, tool: block.name })
@@ -542,7 +593,7 @@ export class EditorJsController implements EditorController {
     if (selection === null) return
     const blockId = this.#focusedBlock(selection)
     if (blockId === null) return
-    const block = this.#editor.blocks.getById(blockId)
+    const block = this.#block(blockId)
     if (block === null) return
     void block.save().then((saved) => {
       const data =
@@ -564,7 +615,7 @@ export class EditorJsController implements EditorController {
 
   #blockText(block: EditorJsBlock): string {
     return inputsOf(block)
-      .map((input) => runsText(readRuns(input, this.#marks)))
+      .map((input) => runsText(readRunsShared(input, this.#marks)))
       .join('')
   }
 
@@ -587,13 +638,32 @@ export class EditorJsController implements EditorController {
     return null
   }
 
+  /**
+   * The block with this id, or null. Editor.js logs a warning for an id it does not have, and a menu or a
+   * handle describing a block that was just removed asks for one: the page's own block holders say first
+   * whether the id is there. Editor.js then finds it by id; walking the blocks by index would make a handle
+   * for each block before it, on every key.
+   */
+  #block(id: string): EditorJsBlock | null {
+    if (!this.#holderOf(id)) return null
+    return this.#editor.blocks.getById(id) ?? null
+  }
+
+  /** The block's place among the editor's, or -1 (which Editor.js would also log a warning for). */
+  #indexOf(id: string): number {
+    if (!this.#holderOf(id)) return -1
+    return this.#editor.blocks.getBlockIndex(id) ?? -1
+  }
+
+  #holderOf(id: string): boolean {
+    return this.root.querySelector(`.ce-block[data-id="${CSS.escape(id)}"]`) !== null
+  }
+
   #blockByHolder(holder: HTMLElement): EditorJsBlock | null {
-    const count = this.#editor.blocks.getBlocksCount()
-    for (let index = 0; index < count; index += 1) {
-      const block = this.#editor.blocks.getBlockByIndex(index)
-      if (block?.holder === holder) return block
-    }
-    return null
+    const id = holder.dataset.id
+    if (id === undefined) return null
+    const block = this.#block(id)
+    return block?.holder === holder ? block : null
   }
 
   captureSelection(): SelectionTarget | null {
@@ -619,7 +689,7 @@ export class EditorJsController implements EditorController {
       }
     }
     const order = (point: TextPoint) => [
-      this.#editor.blocks.getBlockIndex(point.blockId),
+      this.#indexOf(point.blockId),
       point.offset,
     ]
     const [ai, ao] = order(anchor)
@@ -627,9 +697,12 @@ export class EditorJsController implements EditorController {
     const forward = ai! < fi! || (ai === fi && ao! <= fo!)
     const start = forward ? anchor : focus
     const end = forward ? focus : anchor
+    const blockIds = this.#blockSpan(start.blockId, end.blockId)
+    if (blockIds.length === 0) return null
     return {
       ...base,
-      basis: this.#basis(this.#blockSpan(start.blockId, end.blockId)),
+      basis: this.#basis(blockIds),
+      ...(start.blockId !== end.blockId && { blockIds }),
       kind: 'range',
       start,
       end,
@@ -637,8 +710,9 @@ export class EditorJsController implements EditorController {
   }
 
   #blockSpan(first: string, last: string): string[] {
-    const from = this.#editor.blocks.getBlockIndex(first)
-    const to = this.#editor.blocks.getBlockIndex(last)
+    const from = this.#indexOf(first)
+    const to = this.#indexOf(last)
+    if (from < 0 || to < from) return []
     const ids: string[] = []
     for (let index = from; index <= to; index += 1) {
       const block = this.#editor.blocks.getBlockByIndex(index)
@@ -647,19 +721,29 @@ export class EditorJsController implements EditorController {
     return ids
   }
 
+  #matchesBlockSpan(target: RangeTarget): boolean {
+    if (target.start.blockId === target.end.blockId) return true
+    const captured = target.blockIds
+    if (captured === undefined || captured.length < 2) return false
+    const current = this.#blockSpan(target.start.blockId, target.end.blockId)
+    return current.length === captured.length &&
+      current.every((id, index) => id === captured[index])
+  }
+
   #basis(blockIds: readonly string[]): Record<string, string> {
     const basis: Record<string, string> = {}
     for (const id of blockIds) {
-      const block = this.#editor.blocks.getById(id)
+      const block = this.#block(id)
       if (block !== null) basis[id] = fingerprint(this.#blockText(block))
     }
     return basis
   }
 
-  #targetBlocks(target: SelectionTarget): string[] {
+  #targetBlocks(target: SelectionTarget): readonly string[] {
     if (target.kind === 'caret') return [target.at.blockId]
-    if (target.kind === 'block') return [...target.blockIds]
-    return this.#blockSpan(target.start.blockId, target.end.blockId)
+    if (target.kind === 'block') return target.blockIds
+    if (target.start.blockId === target.end.blockId) return [target.start.blockId]
+    return target.blockIds ?? []
   }
 
   resolveSelection(target: SelectionTarget): ResolveResult {
@@ -675,7 +759,7 @@ export class EditorJsController implements EditorController {
         ? [target.start.blockId, target.end.blockId]
         : this.#targetBlocks(target)
     for (const id of ids) {
-      if (this.#editor.blocks.getById(id) === null) {
+      if (this.#block(id) === null) {
         return {
           status: 'refused',
           reason: 'target-missing',
@@ -683,12 +767,23 @@ export class EditorJsController implements EditorController {
         }
       }
     }
-    if (target.revision !== this.#currentRevision()) {
+    // A rendered insertion or move can precede the owner's revision update.
+    if (
+      target.kind === 'range' && !this.#matchesBlockSpan(target)
+    ) {
+      return {
+        status: 'refused',
+        reason: 'stale-target',
+        message: 'The blocks in the selection changed',
+      }
+    }
+    const revision = this.#currentRevision()
+    if (target.revision !== revision) {
+      const blockIds = this.#targetBlocks(target)
       const basis = target.basis ?? {}
-      const current = this.#basis(Object.keys(basis))
-      const unchanged =
-        Object.keys(basis).length > 0 &&
-        Object.entries(basis).every(([id, print]) => current[id] === print)
+      const current = this.#basis(blockIds)
+      const unchanged = blockIds.length > 0 &&
+        blockIds.every((id) => Object.hasOwn(basis, id) && current[id] === basis[id])
       if (!unchanged) {
         return {
           status: 'refused',
@@ -704,7 +799,7 @@ export class EditorJsController implements EditorController {
           ? [target.start, target.end]
           : []
     for (const point of points) {
-      const block = this.#editor.blocks.getById(point.blockId)!
+      const block = this.#block(point.blockId)!
       const check = checkOffset(this.#blockText(block), point.offset)
       if (!check.ok) {
         return {
@@ -716,28 +811,28 @@ export class EditorJsController implements EditorController {
     }
     return {
       status: 'resolved',
-      target: { ...target, revision: this.#currentRevision() },
+      target: { ...target, revision },
     }
   }
 
   #slices(target: SelectionTarget): Slice[] {
     if (target.kind === 'caret') {
-      const block = this.#editor.blocks.getById(target.at.blockId)
+      const block = this.#block(target.at.blockId)
       return block === null
         ? []
         : [{ block, start: target.at.offset, end: target.at.offset }]
     }
     if (target.kind === 'block') {
       return target.blockIds.flatMap((id) => {
-        const block = this.#editor.blocks.getById(id)
+        const block = this.#block(id)
         return block === null
           ? []
           : [{ block, start: 0, end: this.#blockText(block).length }]
       })
     }
-    return this.#blockSpan(target.start.blockId, target.end.blockId).flatMap(
+    return this.#targetBlocks(target).flatMap(
       (id) => {
-        const block = this.#editor.blocks.getById(id)
+        const block = this.#block(id)
         if (block === null) return []
         const length = this.#blockText(block).length
         const start = id === target.start.blockId ? target.start.offset : 0
@@ -801,16 +896,18 @@ export class EditorJsController implements EditorController {
     const hasRange = current?.kind === 'range' || current?.kind === 'block'
     const textBlock = (blockId: string | null) => {
       if (blockId === null) return false
-      const block = this.#editor.blocks.getById(blockId)
+      const block = this.#block(blockId)
       return block !== null && inputsOf(block).length > 0
     }
+    // A caret in text can switch a mark on or off for what is typed next.
+    const atCaret = current?.kind === 'caret' && textBlock(current.at.blockId)
     const focused = current === null ? null : this.#focusedBlock(current)
 
     for (const mark of this.#marks) {
       if (mark.valued) continue
       const pressed: MarkState =
         current !== null && current.kind !== 'block'
-          ? this.#markState(mark.name, current)
+          ? this.#caretPressed(mark.name, current)
           : 'off'
       actions.push({
         id: `mark:${mark.name}`,
@@ -820,10 +917,10 @@ export class EditorJsController implements EditorController {
         effect: 'format',
         applicability: 'range',
         pressed,
-        enabled: editable && hasRange,
+        enabled: editable && (hasRange || atCaret),
         ...(!editable
           ? { disabledReason: readOnlyReason }
-          : !hasRange && { disabledReason: 'Select text to format it' }),
+          : !(hasRange || atCaret) && { disabledReason: 'Select text to format it' }),
         ...(mark.icon !== undefined && { icon: mark.icon }),
         ...(mark.shortcut !== undefined && { shortcut: mark.shortcut }),
       })
@@ -926,7 +1023,7 @@ export class EditorJsController implements EditorController {
     }
 
     if (focused !== null) {
-      const index = this.#editor.blocks.getBlockIndex(focused)
+      const index = this.#indexOf(focused)
       const count = this.#editor.blocks.getBlocksCount()
       const canUp = editable && index > 0
       const canDown = editable && index >= 0 && index < count - 1
@@ -1102,7 +1199,8 @@ export class EditorJsController implements EditorController {
         if (
           focusedCap.convertsTo !== undefined &&
           descriptor.pressed !== 'on' &&
-          (kind === undefined || !focusedCap.convertsTo.includes(kind))
+          (kind === undefined ||
+            (kind !== focusedCap.kind && !focusedCap.convertsTo.includes(kind)))
         ) {
           return disable(descriptor, 'This block cannot become that type')
         }
@@ -1131,7 +1229,7 @@ export class EditorJsController implements EditorController {
         status: 'refused',
         reason: owner.phase === 'read-only' ? 'read-only' : 'not-ready',
         message: ownerBlockReason(owner) ?? 'Not available',
-        code: `owner:${owner.phase}`,
+        code: owner.code ?? `owner:${owner.phase}`,
       }
     }
     const target = request.target
@@ -1177,8 +1275,9 @@ export class EditorJsController implements EditorController {
     const [family, name = ''] = request.action.split(':') as [string, string?]
     switch (family) {
       case 'mark':
-        return name === 'clear'
-          ? this.#clear(resolved!)
+        if (name === 'clear') return this.#clear(resolved!)
+        return resolved?.kind === 'caret'
+          ? this.#toggleTyping(name, resolved, descriptor.pressed ?? 'off')
           : this.#toggleMark(name, resolved!, descriptor.pressed ?? 'off')
       case 'link':
         return name === 'set'
@@ -1247,6 +1346,84 @@ export class EditorJsController implements EditorController {
     for (const block of touched) block.dispatchChange()
     this.focus(target)
     return this.#accepted(this.captureSelection() ?? target)
+  }
+
+  /**
+   * Whether a mark is on at the caret for what is typed next: what the person switched, else what the text
+   * at the caret has.
+   */
+  #caretPressed(mark: string, target: SelectionTarget): MarkState {
+    if (target.kind !== 'caret') return this.#markState(mark, target)
+    const switched = this.#typing.get(mark)
+    if (switched !== undefined && this.#typingHere(target)) return switched === 'add' ? 'on' : 'off'
+    return this.#markState(mark, target)
+  }
+
+  #typingHere(target: SelectionTarget): boolean {
+    const at = this.#typingAt
+    return (
+      target.kind === 'caret' &&
+      at !== null &&
+      at.blockId === target.at.blockId &&
+      at.offset === target.at.offset
+    )
+  }
+
+  /** Mod+B with nothing selected: bold for what is typed next, or no longer bold, until it is switched back. */
+  #toggleTyping(mark: string, target: SelectionTarget, pressed: MarkState): ExecuteResult {
+    if (target.kind !== 'caret') return refuse('not-applicable', 'Select text to format it')
+    if (!this.#typingHere(target)) {
+      this.#typing.clear()
+      this.#typingAt = { blockId: target.at.blockId, offset: target.at.offset }
+    }
+    this.#typing.set(mark, pressed === 'on' ? 'remove' : 'add')
+    // Turned back to what the text already has: nothing to do for it.
+    if (this.#markState(mark, target) === (this.#typing.get(mark) === 'add' ? 'on' : 'off')) this.#typing.delete(mark)
+    this.#publish()
+    return this.#accepted(this.captureSelection() ?? target)
+  }
+
+  /** A caret that has left the place the switches were made for takes them with it. */
+  #dropTypingMarksAway(): void {
+    // The caret moving on as a character goes in is not the caret leaving.
+    if (this.#typing.size === 0 || this.#typedFrom !== null) return
+    const now = this.captureSelection()
+    // No selection in the editor at this moment (it is being replaced, or is elsewhere) says nothing yet.
+    if (now !== null && (now.kind !== 'caret' || !this.#typingHere(now))) {
+      this.#typing.clear()
+      this.#typingAt = null
+    }
+  }
+
+  #beforeTyped(event: InputEvent): void {
+    this.#typedFrom = null
+    if (this.#typing.size === 0 || event.isComposing || !event.inputType.startsWith('insertText')) return
+    const now = this.captureSelection()
+    if (now?.kind === 'caret' && this.#typingHere(now)) {
+      this.#typedFrom = { blockId: now.at.blockId, offset: now.at.offset }
+    }
+  }
+
+  /** What was just typed takes the marks switched for it, and the caret stays after it. */
+  #typed(): void {
+    const from = this.#typedFrom
+    this.#typedFrom = null
+    if (from === null || this.#typing.size === 0) return
+    const now = this.captureSelection()
+    if (now?.kind !== 'caret' || now.at.blockId !== from.blockId || now.at.offset <= from.offset) return
+    const range: SelectionTarget = {
+      kind: 'range',
+      documentId: now.documentId,
+      revision: now.revision,
+      unit: now.unit,
+      start: { blockId: from.blockId, offset: from.offset },
+      end: { blockId: now.at.blockId, offset: now.at.offset },
+    }
+    for (const [mark, change] of this.#typing) {
+      this.#editSlices(range, (input, start, end) => applyMark(input, this.#marks, mark, start, end, { type: change }))
+    }
+    this.#typingAt = { blockId: now.at.blockId, offset: now.at.offset }
+    this.focus(now)
   }
 
   #toggleMark(mark: string, target: SelectionTarget, pressed: MarkState) {
@@ -1323,11 +1500,22 @@ export class EditorJsController implements EditorController {
     if (variant === undefined)
       return refuse('unknown-action', `No block type ${variantId}`)
     const blockId = this.#focusedBlock(target)
-    const block = blockId === null ? null : this.#editor.blocks.getById(blockId)
+    const block = blockId === null ? null : this.#block(blockId)
     if (block === null || blockId === null) {
       return refuse('target-missing', 'The block no longer exists')
     }
     const caret = target.kind === 'caret' ? target.at.offset : null
+    if (this.#convertBlock !== undefined) {
+      const result = await this.#convertBlock(blockId, variant.kind, variant.data)
+      if (result.status !== 'accepted') return result
+      // The owner kept the id and redrew the block in place.
+      const redrawn = this.#block(blockId)
+      if (redrawn !== null) {
+        this.#variantOf.set(blockId, variant.id)
+        this.#restoreCaret(redrawn, caret)
+      }
+      return this.#accepted(this.captureSelection())
+    }
     try {
       if (block.name === variant.tool) {
         // Same tool, different data: update in place, the block keeps its id.
@@ -1378,18 +1566,18 @@ export class EditorJsController implements EditorController {
     variantId: string,
     target: SelectionTarget | null,
     args: Readonly<Record<string, unknown>> | undefined,
-  ): ExecuteResult {
+  ): ExecuteResult | Promise<ExecuteResult> {
     const variant = this.#variants.find(
       (candidate) => candidate.id === variantId,
     )
     if (variant === undefined)
       return refuse('unknown-action', `No block type ${variantId}`)
     const blockId = target === null ? null : this.#focusedBlock(target)
-    const block = blockId === null ? null : this.#editor.blocks.getById(blockId)
+    const block = blockId === null ? null : this.#block(blockId)
     let index = this.#editor.blocks.getBlocksCount()
     let replace = false
     if (block !== null && blockId !== null) {
-      index = this.#editor.blocks.getBlockIndex(blockId)
+      index = this.#indexOf(blockId)
       const trigger = args?.trigger as
         { start: number; end: number } | undefined
       if (trigger !== undefined) {
@@ -1411,6 +1599,16 @@ export class EditorJsController implements EditorController {
         this.#blockText(block).length === 0 && inputsOf(block).length > 0
       if (!replace) index += 1
     }
+    if (this.#insertBlock !== undefined) {
+      // The owner reads its page to decide whether an empty line is taken (what was just deleted from the
+      // line is in the page by then), so it is told to have what this editor holds.
+      this.root.dispatchEvent(new Event('editorcn-sync'))
+      const last = this.#editor.blocks.getBlockByIndex(index - 1)
+      return this.#insertThroughOwner(variant, {
+        after: replace ? blockId : (last?.id ?? null),
+        replace: replace ? blockId : null,
+      })
+    }
     const inserted = this.#editor.blocks.insert(
       variant.tool,
       variant.data === undefined ? undefined : { ...variant.data },
@@ -1427,12 +1625,30 @@ export class EditorJsController implements EditorController {
     )
   }
 
+  async #insertThroughOwner(
+    variant: BlockVariantSpec,
+    at: { after: string | null; replace: string | null },
+  ): Promise<ExecuteResult> {
+    const result = await this.#insertBlock!(variant.kind, variant.data, at)
+    if (result.status !== 'accepted') return result
+    // The owner drew the block before answering.
+    const inserted = this.#block(result.blockId)
+    if (inserted !== null) {
+      this.#variantOf.set(result.blockId, variant.id)
+      this.#editor.caret.setToBlock(inserted, 'start')
+    }
+    return this.#accepted(
+      this.captureSelection(),
+      at.replace !== null ? { [at.replace]: result.blockId } : undefined,
+    )
+  }
+
   #move(direction: -1 | 1, target: SelectionTarget): ExecuteResult {
     const blockId = this.#focusedBlock(target)
     if (blockId === null)
       return refuse('target-missing', 'No block is selected')
     return this.#moveTo(
-      this.#editor.blocks.getBlockIndex(blockId) + direction,
+      this.#indexOf(blockId) + direction,
       target,
     )
   }
@@ -1465,11 +1681,11 @@ export class EditorJsController implements EditorController {
     if (value === blockId) {
       return refuse('invalid-argument', 'A block cannot be placed next to itself')
     }
-    const anchor = this.#editor.blocks.getBlockIndex(value)
-    if (this.#editor.blocks.getById(value) === null || anchor < 0) {
+    const anchor = this.#indexOf(value)
+    if (this.#block(value) === null || anchor < 0) {
       return refuse('target-missing', 'The block to place it next to no longer exists')
     }
-    const from = blockId === null ? -1 : this.#editor.blocks.getBlockIndex(blockId)
+    const from = blockId === null ? -1 : this.#indexOf(blockId)
     // Removing the moved block first shifts every later index down by one.
     const shift = from >= 0 && from < anchor ? 1 : 0
     return key === 'before' ? anchor - shift : anchor + 1 - shift
@@ -1479,7 +1695,7 @@ export class EditorJsController implements EditorController {
     const blockId = this.#focusedBlock(target)
     if (blockId === null)
       return refuse('target-missing', 'No block is selected')
-    const from = this.#editor.blocks.getBlockIndex(blockId)
+    const from = this.#indexOf(blockId)
     if (from === to)
       return refuse('not-applicable', 'The block is already there')
     if (from < 0 || to < 0 || to >= this.#editor.blocks.getBlocksCount()) {
@@ -1495,7 +1711,7 @@ export class EditorJsController implements EditorController {
     const blockId = this.#focusedBlock(target)
     if (blockId === null)
       return refuse('target-missing', 'No block is selected')
-    const index = this.#editor.blocks.getBlockIndex(blockId)
+    const index = this.#indexOf(blockId)
     this.#editor.blocks.delete(index)
     return this.#accepted(this.captureSelection())
   }
@@ -1503,6 +1719,9 @@ export class EditorJsController implements EditorController {
   /* ── focus and geometry ── */
 
   #domRange(target: SelectionTarget): Range | null {
+    if (
+      target.kind === 'range' && !this.#matchesBlockSpan(target)
+    ) return null
     const points =
       target.kind === 'caret'
         ? [target.at, target.at]
@@ -1521,7 +1740,7 @@ export class EditorJsController implements EditorController {
   }
 
   #domPoint(point: TextPoint): { node: Node; offset: number } | null {
-    const block = this.#editor.blocks.getById(point.blockId)
+    const block = this.#block(point.blockId)
     if (block === null) return null
     let position = 0
     const inputs = inputsOf(block)
@@ -1549,7 +1768,7 @@ export class EditorJsController implements EditorController {
       )
     }
     const range = this.#domRange(chosen)
-    if (range === null) return false
+    if (range === null) return this.#focusNearest(chosen)
     const input = (
       range.startContainer.nodeType === 1
         ? (range.startContainer as Element)
@@ -1560,6 +1779,22 @@ export class EditorJsController implements EditorController {
     selection?.removeAllRanges()
     selection?.addRange(range)
     return true
+  }
+
+  /** The block a target names is gone or drawn again (an action replaced it): the caret goes to what is left. */
+  #focusNearest(target: SelectionTarget): boolean {
+    const id =
+      target.kind === 'caret'
+        ? target.at.blockId
+        : target.kind === 'range'
+          ? target.start.blockId
+          : target.blockIds[0]
+    const block = id === undefined ? null : this.#block(id)
+    if (block !== null) return this.#editor.caret.setToBlock(block, 'end')
+    const count = this.#editor.blocks.getBlocksCount()
+    if (count === 0) return false
+    const index = Math.min(Math.max(0, this.#editor.blocks.getCurrentBlockIndex()), count - 1)
+    return this.#editor.caret.setToBlock(index, 'end')
   }
 
   geometry(target?: SelectionTarget | null): DOMRect | null {
@@ -1586,11 +1821,24 @@ export class EditorJsController implements EditorController {
   }
 
   blockGeometry(blockId: string): DOMRect | null {
-    return (
-      this.#editor.blocks.getById(blockId)?.holder.getBoundingClientRect() ??
-      null
-    )
+    const holder = this.#block(blockId)?.holder
+    if (holder === undefined) return null
+    return textColumn(holder)
   }
+}
+
+/**
+ * Where a block's text is: Editor.js's holder spans the whole editor, but its content column (inside its
+ * own padding) is what a handle or toolbar sits beside.
+ */
+function textColumn(holder: HTMLElement): DOMRect {
+  const content = holder.querySelector<HTMLElement>('.ce-block__content')
+  if (content === null) return holder.getBoundingClientRect()
+  const rect = content.getBoundingClientRect()
+  const style = getComputedStyle(content)
+  const start = parseFloat(style.paddingLeft) || 0
+  const end = parseFloat(style.paddingRight) || 0
+  return new DOMRect(rect.left + start, rect.top, Math.max(0, rect.width - start - end), rect.height)
 }
 
 function deleteRange(

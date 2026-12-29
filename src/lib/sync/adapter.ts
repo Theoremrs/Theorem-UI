@@ -69,6 +69,15 @@ export interface SyncPending {
   payload: string
   /** base64 of the cursor the server holds once `payload` lands. */
   cursorAfter?: string
+  /**
+   * How many of the leading segments `payload` carries in full, when it is fewer than the ones it was given (a
+   * domain that must not send some changes together, or the core asked for fewer). Absent: all of them.
+   */
+  covers?: number
+  /** How many parts (a CRDT's changes) the payload carries: what a refused push is halved by. Absent: its segments. */
+  parts?: number
+  /** Parts after these are still unsent: accepting the push does not leave the record idle. */
+  more?: boolean
 }
 
 export interface SyncPushResult {
@@ -144,6 +153,8 @@ export interface SyncDomainAdapter<T> {
     base: string | undefined,
     payloads: string[],
     since: string | undefined,
+    /** At most this many parts (`SyncPending.parts`, else payloads) in the push: the core takes a refused push apart. */
+    limit?: number,
   ) => Promise<SyncPending>
   /**
    * Folds payloads into one recoverable base (oldest first). This is what coalescing and pull-to-head mean

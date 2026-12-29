@@ -4,6 +4,7 @@ import { applyOverrides } from './browser-controls.mjs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { launchReviewBrowser, reviewOutput } from './review-browser.mjs'
+import { composerInput } from '../e2e/composer-input.mjs'
 
 const origin = process.env.ORACLE_BASE ?? 'http://127.0.0.1:3117'
 const out =
@@ -267,10 +268,7 @@ async function installTransport() {
   )
 }
 
-const input = page
-  .getByRole('textbox', { name: 'Message input', exact: true })
-  .filter({ visible: true })
-  .first()
+const input = composerInput(page)
 const control = (name) =>
   page
     .getByRole('button', { name, exact: true })
@@ -342,7 +340,7 @@ try {
     .first()
   await longRow.waitFor()
   const neverVisited = page
-    .getByRole('link', { name: /^PR learning loop/ })
+    .getByRole('link', { name: /PR learning loop/ })
     .filter({ visible: true })
     .first()
   await neverVisited.waitFor()
@@ -365,7 +363,9 @@ try {
   )
   const row = await longRow.evaluate((element) => ({
     name: element.textContent,
-    working: element.querySelector('[data-status-kind="running"]')?.innerText,
+    working: element
+      .querySelector('[data-status-kind="running"], [data-status="working"]')
+      ?.textContent?.trim(),
     title: element.title,
     width: element.getBoundingClientRect().width,
     clientWidth: element.clientWidth,
@@ -415,7 +415,7 @@ try {
   // The dialog returns focus to its trigger as it closes; refocus after that.
   await dialog.waitFor({ state: 'hidden' })
   await input.focus()
-  // ProseMirror puts its selection back on a short timer after focus. Give it
+  // The editor puts its selection back on a short timer after focus. Give it
   // that time; a selection the change really lost still fails below.
   await page
     .waitForFunction(() => Boolean(window.getSelection()?.toString()), null, {
@@ -607,7 +607,7 @@ try {
   const code = await page.evaluate(async () => {
     await document.fonts.ready
     return Object.fromEntries(
-      ['.ProseMirror p', '.ProseMirror p code', '.cm-content', '.cm-line'].map(
+      ['.theorem-composer [data-kind="paragraph"]', '.theorem-composer [data-kind="paragraph"] [data-mark="code"]', '.cm-content', '.cm-line'].map(
         (selector) => {
           const node = document.querySelector(selector)
           const style = getComputedStyle(node)
@@ -628,10 +628,10 @@ try {
     'TYP-03 composer inline and fenced code honor the custom code family and independent scale',
     // The composer's frame grows by --composer-scale, but its prose stays the
     // reading recipe's size (16px / 24px), independently of the code scale.
-    code['.ProseMirror p'].size === '16px' &&
-      code['.ProseMirror p'].lineHeight === '24px' &&
+    code['.theorem-composer [data-kind="paragraph"]'].size === '16px' &&
+      code['.theorem-composer [data-kind="paragraph"]'].lineHeight === '24px' &&
       code['.cm-content'].recipe === 'code' &&
-      ['.ProseMirror p code', '.cm-content', '.cm-line'].every(
+      ['.theorem-composer [data-kind="paragraph"] [data-mark="code"]', '.cm-content', '.cm-line'].every(
         (selector) =>
           code[selector].font
             .split(',')[0]

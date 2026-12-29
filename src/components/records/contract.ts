@@ -20,6 +20,8 @@ export type SchemaFieldType =
   | { kind: 'date' }
   | { kind: 'uuid' }
   | { kind: 'json' }
+  /** The id of a page: what the record says in its own words (the server's NP-MODEL-02). */
+  | { kind: 'document' }
   | { kind: 'enum'; variants: string[] }
   | { kind: 'enum_many'; variants: string[] }
   | { kind: 'vector'; dim: number }

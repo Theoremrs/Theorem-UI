@@ -25,6 +25,15 @@ if (global.cancelIdleCallback === undefined) {
   global.cancelIdleCallback = (handle) => clearTimeout(handle)
 }
 
+// happy-dom has no queryCommandState. Editor.js asks it for each inline tool's
+// state when the inline toolbar opens, in a promise nobody awaits, so a test
+// that selects text ended the run with an unhandled TypeError (exit 1) after
+// every test had passed. No format is active in a fresh document.
+const commands = document as unknown as {
+  queryCommandState?: (command: string) => boolean
+}
+commands.queryCommandState ??= () => false
+
 // React's act() environment flag for component tests.
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }

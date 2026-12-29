@@ -93,7 +93,7 @@ async function app() {
       .first()
       .click({ timeout: 90_000 })
     await page
-      .locator('.ProseMirror:visible')
+      .locator('.codex-editor:visible')
       .first()
       .waitFor({ timeout: 90_000 })
     await shot(`writing-${scheme}`)

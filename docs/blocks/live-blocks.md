@@ -7,6 +7,16 @@ rest of the app. The code is in `src/lib/blocks/`, `src/components/blocks/`
 and `src/server/desktop/blocks/`. Mentions and per-day formulas, the Embark
 layer, have their own page: [embark.md](embark.md).
 
+> **Status.** Live fences (`.live`, `query` and `agent`, with their pinned
+> output) were an extension of the Markdown editor, which was removed when the
+> editors were consolidated on Editor.js (2026-12-16). They do not run in notes
+> today: a note is an Editor.js page, and nothing in a note draws or runs a `.live`
+> fence.
+> Whether live blocks will be built into notes has not been decided. The
+> sections on fences, pinned output and "In the editor" describe how they
+> worked, and are kept as the record of that design. Tool files, HTML apps,
+> TypeScript Apps, App databases and shared state are unaffected and run today.
+
 ## What the app registers
 
 `src/lib/blocks/index.ts` exports what the app registers with the handler
@@ -21,10 +31,10 @@ registry. Nothing registers these on its own.
     `index.html` says so in its panel.
   - The tool and HTML app handlers create new files from a template that
     declares nothing.
-- **`liveBlocksExtension`**: a `MarkdownExtension` for Crepe. It adds:
-  - the `live_block` node, parsed by a remark transformer that runs first;
-  - an input rule and the `InsertLiveBlock` command;
-  - a React node view, made with the editor's `theoremNodeViewFactory` slice.
+- **`liveBlocksExtension`**: gone. It was a `MarkdownExtension` for Crepe (the
+  `live_block` node, its input rule and `InsertLiveBlock` command, and a React
+  node view), and went with the Markdown editor. Notes register nothing for
+  live fences.
 - **`blockCodeExtension`**: a `CodeExtension`. For TypeScript and JavaScript
   files it adds two things:
   - last-run values at line ends;
@@ -35,12 +45,14 @@ registry. Nothing registers these on its own.
   needs host execution, which comes with runs (plan Phase 5).
 
 Each view loads with `React.lazy` the first time it is needed. Registering
-the extensions does pull in Milkdown's utilities and `@codemirror/state` and
-`@codemirror/view`, because `extend` and `extensions` are synchronous.
+the code extension does pull in `@codemirror/state` and `@codemirror/view`,
+because `extensions` is synchronous.
 
 ## The format
 
 Everything stays readable Markdown, in git, in other editors and for agents.
+`src/lib/blocks/format.ts` still parses and writes this format; no editor in
+the app reads it for a note today (see the status note above).
 
 ### Tool files and embeds
 
@@ -105,6 +117,9 @@ shows in the editor while a block is not running.
 
 ### In the editor
 
+This is how it worked in the removed Markdown editor. Notes do not do this
+today.
+
 Type a fence opener with its attribute block and then a space, such as
 ` ```tsx {.live #name} `. (A space typed straight after the language
 makes an ordinary code block first.) Each block shows:
@@ -116,9 +131,9 @@ makes an ordinary code block first.) Each block shows:
 
 In an untrusted folder a block shows its source and the trust control.
 
-The editor saves through the Markdown handler's debounced save. The block
+That editor saved through the Markdown handler's debounced save. The block
 session reads the saved file, so until that save lands, a block whose name
-was just changed shows no result.
+was just changed showed no result.
 
 ## Code blocks and tools
 
@@ -366,8 +381,10 @@ An `.html` file, or a folder with `index.html`, opens as an app.
 
 ## Shared state
 
-Each workspace has one Loro document, `state.loro` in its app data. Each
-`state("name")` collection is a `LoroMap` in it.
+Each workspace has one Automerge document, `state.automerge` in its app
+data. Each `state("name")` collection is a set of `state:[collection, key]`
+entries in one flat map (`src/lib/blocks/state-codec.ts`), so two replicas can
+write different keys of a collection without racing to create it.
 
 - The page keeps a replica (`src/lib/blocks/state.ts`). Reads are local.
 - Local changes go to `POST /desktop/workspace/<id>/state`.
@@ -605,16 +622,16 @@ Pure blocks then run in a phone browser. Effectful ones wait for remote runs
 
 ## Where the code is
 
-| Concern                         | Files                                                                                                                                                        |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Format, round trip, editor node | `src/lib/blocks/format.ts`, `milkdown.ts`, `output.ts`                                                                                                       |
-| Compile and cache               | `compile.ts`, `compile.worker.ts`, `compiler.ts`, `vendor/`                                                                                                  |
-| Graph and sessions              | `runtime.ts`, `session.ts`, `sessions.ts`                                                                                                                    |
-| Queries and formulas            | `query.ts`, `embark.ts`, `formulas/`                                                                                                                         |
-| Sandbox                         | `executor.ts`, `bridge.ts`, `sandbox/`, `src/server/desktop/blocks/`                                                                                         |
-| TypeScript Apps                 | `app-source.ts`, `app-check*.ts`, `app-checker.ts`, `app-trace.ts`, `app-edit.ts`, `app-inspect.ts`, `app-operations.ts`, `check/`, `scripts/e2e/app-ts.mjs` |
-| App databases                   | `app-db.ts`, `app-db.worker.ts`, `sandbox/db.ts`, `scripts/e2e/app-db.mjs`                                                                                   |
-| State, last run, trust          | `state.ts`, `last-run.ts`, `trust.ts`, `src/server/desktop/blocks/state-document.ts`, `store.ts`                                                             |
-| Views                           | `src/components/blocks/`                                                                                                                                     |
-| Routes                          | [workspace-routes.md](../desktop/workspace-routes.md)                                                                                                        |
-| Fixtures                        | `test/fixtures/blocks/`: `Today.md`, `Tools/Habit tracker.tsx`, `Data/habits.csv`                                                                            |
+| Concern                | Files                                                                                                                                                        |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Format and round trip  | `src/lib/blocks/format.ts`                                                                                                                                   |
+| Compile and cache      | `compile.ts`, `compile.worker.ts`, `compiler.ts`, `vendor/`                                                                                                  |
+| Graph and sessions     | `runtime.ts`, `session.ts`, `sessions.ts`                                                                                                                    |
+| Queries and formulas   | `query.ts`, `embark.ts`, `formulas/`                                                                                                                         |
+| Sandbox                | `executor.ts`, `bridge.ts`, `sandbox/`, `src/server/desktop/blocks/`                                                                                         |
+| TypeScript Apps        | `app-source.ts`, `app-check*.ts`, `app-checker.ts`, `app-trace.ts`, `app-edit.ts`, `app-inspect.ts`, `app-operations.ts`, `check/`, `scripts/e2e/app-ts.mjs` |
+| App databases          | `app-db.ts`, `app-db.worker.ts`, `sandbox/db.ts`, `scripts/e2e/app-db.mjs`                                                                                   |
+| State, last run, trust | `state.ts`, `last-run.ts`, `trust.ts`, `src/server/desktop/blocks/state-document.ts`, `store.ts`                                                             |
+| Views                  | `src/components/blocks/`                                                                                                                                     |
+| Routes                 | [workspace-routes.md](../desktop/workspace-routes.md)                                                                                                        |
+| Fixtures               | `test/fixtures/blocks/`: `Today.md`, `Tools/Habit tracker.tsx`, `Data/habits.csv`                                                                            |

@@ -15,6 +15,7 @@
  * reference Editor.js controller in a standalone consumer, a document session
  * adapter in a product) answers every question and applies every change.
  */
+import type { BlockCapability } from './owner.ts'
 
 /** Opaque causal basis for a captured target. Owners choose the encoding. */
 export type Revision = string
@@ -50,6 +51,8 @@ export interface RangeTarget extends TargetBase {
   readonly kind: 'range'
   readonly start: TextPoint
   readonly end: TextPoint
+  /** Ordered block ids spanned at capture. Required by Editor.js for cross-block resolution. */
+  readonly blockIds?: readonly string[]
 }
 
 export interface BlockSelectionTarget extends TargetBase {
@@ -227,6 +230,8 @@ export interface EditorController {
   /** Re-resolve a target against the latest admissible state, or refuse. */
   resolveSelection(target: SelectionTarget): ResolveResult
   describeActions(target?: SelectionTarget | null): readonly ActionDescriptor[]
+  /** What the owner allows in a block: whether it takes text, which marks it holds, whether it moves. */
+  capabilityOf(blockId: string): BlockCapability
   execute(request: ExecuteRequest): Promise<ExecuteResult>
   /** Restore the mounted editor and (when given) the logical selection. */
   focus(target?: SelectionTarget | null): boolean

@@ -25,9 +25,11 @@ import type {
   NewBlock,
   PageDocument,
   PageRoot,
+  Place,
   Placement,
 } from './page.ts'
 import {
+  SiblingIndex,
   blockView,
   checkedFlags,
   createBlock,
@@ -42,9 +44,14 @@ import {
   setMark,
   trashBlock,
   writeFlags,
+  writeNewBlock,
+  writePlace,
 } from './page.ts'
+import { textEdit } from './html.ts'
+import { scopePlace } from './slice.ts'
+import type { PageSliceSpec } from './slice.ts'
 import type { PageCapabilities } from './capabilities.ts'
-import { PageEditError, checkAttrs, conversionFor } from './capabilities.ts'
+import { PageEditError, checkAttrs, checkNewAttrs, conversionFor } from './capabilities.ts'
 
 /** `reset`: `replaceDocument` swapped in another page; nothing of the previous one is undoable. */
 export type Origin = 'local' | 'remote' | 'undo' | 'redo' | 'reset'
@@ -213,19 +220,6 @@ function runsDescending(positions: number[]): Array<[number, number]> {
   return runs
 }
 
-interface Place {
-  parent: string | null
-  orderKey: string
-}
-
-function writePlace(draft: PageRoot, id: string, to: Place): void {
-  const block = draft.blocks[id] as PageRoot['blocks'][string]
-  if (scalar(block.parentId) !== to.parent) {
-    block.parentId = (to.parent === null ? null : new A.ImmutableString(to.parent)) as unknown as string
-  }
-  block.orderKey = new A.ImmutableString(to.orderKey) as unknown as string
-}
-
 /** Heads as the Rust page encodes them: sorted 32-byte hashes, concatenated. Empty means "from the start". */
 export function encodeHeads(heads: A.Heads): Uint8Array {
   const sorted = [...heads].sort()
@@ -251,10 +245,27 @@ export function decodeHeads(bytes: Uint8Array): A.Heads {
   return heads
 }
 
+/** A structural write waiting in a batch: what to write, and how the sibling index reads after it. */
+interface Queued {
+  message: string
+  write: (draft: PageRoot) => void
+  effect: (index: SiblingIndex) => void
+}
+
 export class PageSession {
-  private current: PageDocument
+  /** The page as last written. Read it through `current`, which first writes what a batch has queued. */
+  private committed: PageDocument
+  /** Structural writes (create, move, trash, restore) a batch holds back to write as one change. */
+  private queue: Queued[] = []
+  /** The blocks the queue makes, for a write that needs to know only whether a block is there. */
+  private queuedIds = new Set<string>()
+  /** Where blocks stand among their siblings once the queue is applied; made when a queued write needs it. */
+  private index: SiblingIndex | null = null
   private readonly undoStack: Inverse[][] = []
-  private redoStack: Redo[][] = []
+  private redoStack: Array<{ steps: Redo[]; writers: ReadonlySet<string | null> }> = []
+  /** Which editor wrote each undo step (`as`): an editor that shows part of the page undoes only its own. */
+  private readonly writers = new WeakMap<Inverse, string | null>()
+  private writer: string | null = null
   private openGroup: Inverse[] | null = null
   private origin: 'local' | 'redo' = 'local'
   private readonly listeners = new Set<(change: PageChange) => void>()
@@ -293,12 +304,58 @@ export class PageSession {
   }
 
   constructor(doc: PageDocument, options: { now?: () => string } = {}) {
-    this.current = doc
+    this.committed = doc
     this.now = options.now ?? (() => new Date().toISOString())
   }
 
   get doc(): PageDocument {
     return this.current
+  }
+
+  /**
+   * The page, with a batch's queued writes made first. A run of creations or moves in a batch is one
+   * Automerge change and one read of the page's order (page.ts): each change costs more the larger the page
+   * is, so five thousand one-block changes took minutes. Anything that reads or replaces the page ends the
+   * wait, so nothing can see a page that lacks a queued block, and the index (a copy of the order made at
+   * one moment) is dropped at the same time, before a remote change or an undo could make it stale.
+   */
+  private get current(): PageDocument {
+    if (this.queue.length > 0) this.writeQueue()
+    return this.committed
+  }
+
+  private set current(doc: PageDocument) {
+    this.queue = []
+    this.queuedIds.clear()
+    this.index = null
+    this.committed = doc
+  }
+
+  private writeQueue(): void {
+    const writes = this.queue
+    this.queue = []
+    this.queuedIds.clear()
+    this.index = null
+    this.committed = A.change(this.committed, { message: this.label ?? (writes[0] as Queued).message }, (draft) => {
+      for (const { write } of writes) write(draft)
+    })
+  }
+
+  /** The index of the page as the queue will leave it; read from the page once, whoever asks first. */
+  private siblings(): SiblingIndex {
+    if (this.index === null) {
+      this.index = new SiblingIndex(this.committed)
+      for (const { effect } of this.queue) effect(this.index)
+    }
+    return this.index
+  }
+
+  /** Hold a structural write until something reads the page, and report the change as `local` would. */
+  private defer(entry: Queued, change: Omit<PageChange, 'origin'>): void {
+    this.queue.push(entry)
+    if (this.index !== null) entry.effect(this.index)
+    if (this.origin === 'local' && this.keepHistory) this.redoStack = []
+    this.emit({ origin: this.origin, ...change })
   }
 
   heads(): A.Heads {
@@ -334,7 +391,18 @@ export class PageSession {
       this.pending.structure ||= change.structure
       return
     }
-    for (const listener of this.listeners) listener(change)
+    // Every listener is told, whatever an earlier one does: a listener that threw would otherwise keep the
+    // ones registered after it (the one that sends the page) from ever hearing of a change already made.
+    // The first error is thrown once all have heard.
+    let failure: { error: unknown } | undefined
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(change)
+      } catch (error) {
+        failure ??= { error }
+      }
+    }
+    if (failure !== undefined) throw failure.error
   }
 
   private refuseInBatch(what: string): void {
@@ -356,7 +424,12 @@ export class PageSession {
     if (after.length === before.length && after.every((head) => before.includes(head))) return
     this.closeGroup()
     const patches = A.diff(this.current, before, A.getHeads(this.current))
-    if (patches.length === 0) return
+    // Heads that moved with nothing to draw are still announced: a host that follows the heads (the one that
+    // sends the page) must not be left behind them, or it would send another client's change as its own.
+    if (patches.length === 0) {
+      this.emit({ origin: 'remote', blocks: new Set(), structure: false })
+      return
+    }
     const blocks = new Set<string>()
     let structure = false
     for (const patch of patches) {
@@ -393,7 +466,7 @@ export class PageSession {
     change: Omit<PageChange, 'origin'>,
   ): void {
     this.current = A.change(this.current, { message: this.label ?? message }, fn)
-    if (this.origin === 'local') this.redoStack = []
+    if (this.origin === 'local' && this.keepHistory) this.redoStack = []
     this.emit({ origin: this.origin, ...change })
   }
 
@@ -425,6 +498,19 @@ export class PageSession {
         },
       }
     })
+  }
+
+  /**
+   * Makes block `id`'s text read `target` by writing only the stretch that differs (`textEdit`: one splice,
+   * never through half a surrogate pair). What is common at either end is not touched, so marks over it,
+   * other people's concurrent typing and the cursor stay where they are. True when anything was written.
+   */
+  setText(id: string, target: string): boolean {
+    const edit = textEdit(blockView(this.current, id).text, target)
+    if (edit === null) return false
+    this.deleteText(id, edit.index, edit.remove)
+    this.insertText(id, edit.index, edit.insert)
+    return true
   }
 
   deleteText(id: string, index: number, length: number): void {
@@ -537,13 +623,90 @@ export class PageSession {
     })
   }
 
-  createBlock(id: string, block: NewBlock, parent: string | null, placement: Placement): void {
-    // The change starts on `this.current` and this is its only write, so the scan may read it (page.ts).
-    const base = this.current
-    this.local('create block', (d) => createBlock(d, id, block, parent, placement, base), {
-      blocks: new Set([id]),
-      structure: true,
+  /**
+   * Several marks over one block as one write and one undo step: what `setMark` does for each, but the block's
+   * marks are read once (not once per mark, which is quadratic in the marks a block carries) and the page is
+   * written once. A span that ends before it starts is skipped.
+   */
+  setMarks(
+    id: string,
+    spans: ReadonlyArray<{ start: number; end: number; name: string; value: string | true | null; expand: MarkExpand }>,
+  ): void {
+    const wanted = spans.filter((span) => span.end > span.start)
+    if (wanted.length === 0) return
+    const existing = marksOf(this.current, id)
+    const cursorAt = (at: number) => A.getCursor(this.current, textPath(id), at)
+    const entries = wanted.map((span) => ({
+      span,
+      from: cursorAt(span.start),
+      to: cursorAt(span.end - 1),
+      prior:
+        existing.length === 0
+          ? []
+          : existing
+              .filter((mark) => mark.name === span.name && mark.end > span.start && mark.start < span.end)
+              .map((mark) => ({
+                from: cursorAt(Math.max(mark.start, span.start)),
+                to: cursorAt(Math.min(mark.end, span.end) - 1),
+                value: mark.value,
+              })),
+    }))
+    this.local(
+      'mark',
+      (d) => {
+        for (const { span } of entries) setMark(d, id, span.start, span.end, span.name, span.value, span.expand)
+      },
+      { blocks: new Set([id]), structure: false },
+    )
+    this.record((doc) => {
+      const position = (cursor: string) => A.getCursorPosition(doc, textPath(id), this.live(cursor))
+      return {
+        apply: (draft) => {
+          // Last written, first undone: what each span found is what it gives back.
+          for (const entry of [...entries].reverse()) {
+            setMark(draft, id, position(entry.from), position(entry.to) + 1, entry.span.name, null, entry.span.expand)
+            for (const mark of entry.prior) {
+              setMark(draft, id, position(mark.from), position(mark.to) + 1, entry.span.name, mark.value, entry.span.expand)
+            }
+          }
+        },
+        blocks: [id],
+        structure: false,
+        redo: () => (session) => {
+          const again = entries.flatMap((entry) => {
+            const from = positionOf(session.doc, id, entry.from, this.live)
+            const to = positionOf(session.doc, id, entry.to, this.live)
+            return from !== null && to !== null && to >= from ? [{ ...entry.span, start: from, end: to + 1 }] : []
+          })
+          session.setMarks(id, again)
+        },
+      }
     })
+  }
+
+  createBlock(id: string, block: NewBlock, parent: string | null, placement: Placement): void {
+    if (this.depth > 0) {
+      const index = this.siblings()
+      if (index.has(id)) throw new Error(`block ${id} exists`)
+      if (parent !== null && !index.has(parent)) throw new Error(`parent ${parent} is not in the page`)
+      const orderKey = index.keyFor(parent, placement)
+      this.queuedIds.add(id)
+      this.defer(
+        {
+          message: 'create block',
+          write: (draft) => writeNewBlock(draft, id, block, parent, orderKey),
+          effect: (read) => read.set(id, parent, orderKey, false),
+        },
+        { blocks: new Set([id]), structure: true },
+      )
+    } else {
+      // The change starts on `this.current` and this is its only write, so the scan may read it (page.ts).
+      const base = this.current
+      this.local('create block', (d) => createBlock(d, id, block, parent, placement, base), {
+        blocks: new Set([id]),
+        structure: true,
+      })
+    }
     // A block is never removed (admission refuses it): undoing its creation parks it, redo brings it back.
     this.record(() => ({
       apply: (draft) => trashBlock(draft, id, this.now()),
@@ -554,13 +717,33 @@ export class PageSession {
   }
 
   moveBlock(id: string, parent: string | null, placement: Placement): void {
-    const was = blockView(this.current, id)
-    const base = this.current
-    this.local('move block', (d) => moveBlock(d, id, parent, placement, base), {
-      blocks: new Set([id]),
-      structure: true,
-    })
-    this.recordPlacement(id, was, blockView(this.current, id))
+    let was: Place
+    let wrote: Place
+    if (this.depth > 0) {
+      const index = this.siblings()
+      const row = index.row(id)
+      if (row === undefined) throw new Error(`block ${id} is not in the page`)
+      if (parent !== null && index.inside(parent, id)) throw new Error(`cannot move ${id} into its own subtree`)
+      was = { parent: row.parent, orderKey: row.orderKey }
+      wrote = { parent, orderKey: index.keyFor(parent, placement, id) }
+      this.defer(
+        {
+          message: 'move block',
+          write: (draft) => writePlace(draft, id, wrote),
+          effect: (read) => read.set(id, wrote.parent, wrote.orderKey, row.trashed),
+        },
+        { blocks: new Set([id]), structure: true },
+      )
+    } else {
+      was = blockView(this.current, id)
+      const base = this.current
+      this.local('move block', (d) => moveBlock(d, id, parent, placement, base), {
+        blocks: new Set([id]),
+        structure: true,
+      })
+      wrote = blockView(this.current, id)
+    }
+    this.recordPlacement(id, was, wrote)
   }
 
   /** Undo of a placement puts `was` back unless someone moved the block since; redo puts `wrote` back. */
@@ -594,10 +777,7 @@ export class PageSession {
   }
 
   trashBlock(id: string): void {
-    this.local('trash block', (d) => trashBlock(d, id, this.now()), {
-      blocks: new Set([id]),
-      structure: true,
-    })
+    this.setTrashed(id, true)
     this.record(() => ({
       apply: (draft) => restoreBlock(draft, id),
       blocks: [id],
@@ -608,14 +788,48 @@ export class PageSession {
 
   /** Bring a trashed block (and the subtree under it) back into reading order. */
   restoreBlock(id: string): void {
-    if (!blockView(this.current, id).trashed) return
-    this.local('restore block', (d) => restoreBlock(d, id), { blocks: new Set([id]), structure: true })
+    if (!this.isTrashed(id)) return
+    this.setTrashed(id, false)
     this.record(() => ({
       apply: (draft) => trashBlock(draft, id, this.now()),
       blocks: [id],
       structure: true,
       redo: () => (session) => session.restoreBlock(id),
     }))
+  }
+
+  /** Whether the block is parked, as the queued writes leave it (a block that is not there is refused). */
+  private isTrashed(id: string): boolean {
+    if (this.queue.length === 0) return blockView(this.committed, id).trashed
+    const row = this.siblings().row(id)
+    if (row === undefined) throw new Error(`block ${id} is not in the page`)
+    return row.trashed
+  }
+
+  /** Park a block, or bring it back; in a batch the write waits with the others. */
+  private setTrashed(id: string, trashed: boolean): void {
+    const change = { blocks: new Set([id]), structure: true }
+    if (this.depth === 0) {
+      const message = trashed ? 'trash block' : 'restore block'
+      this.local(message, (d) => (trashed ? trashBlock(d, id, this.now()) : restoreBlock(d, id)), change)
+      return
+    }
+    // Whether the block is there is all a trash or restore asks of the page: the index (a read of the whole
+    // page) is made only if something else needs it, and replays this write when it is.
+    const there = this.index !== null ? this.index.has(id) : this.committed.blocks[id] !== undefined || this.queuedIds.has(id)
+    if (!there) throw new Error(`block ${id} is not in the page`)
+    const at = this.now()
+    this.defer(
+      {
+        message: trashed ? 'trash block' : 'restore block',
+        write: (draft) => (trashed ? trashBlock(draft, id, at) : restoreBlock(draft, id)),
+        effect: (read) => {
+          const now = read.row(id)
+          if (now !== undefined) read.set(id, now.parent, now.orderKey, trashed)
+        },
+      },
+      change,
+    )
   }
 
   /**
@@ -699,7 +913,7 @@ export class PageSession {
     const next = before.map((_, index) => flags[index] === true)
     const changed = next.flatMap((flag, index) => (flag === before[index] ? [] : [index]))
     if (changed.length === 0) return
-    this.closeGroup()
+    if (this.keepHistory) this.closeGroup()
     this.local('set checked', (d) => writeFlags(d, id, next), { blocks: new Set([id]), structure: false })
     this.record((doc) => {
       const now = checkedFlags(blockView(doc, id))
@@ -722,7 +936,7 @@ export class PageSession {
               },
       }
     })
-    this.closeGroup()
+    if (this.keepHistory) this.closeGroup()
   }
 
   /** Write attributes the block's kind declares editable (`null` clears one), as one undo step. */
@@ -757,8 +971,54 @@ export class PageSession {
   }
 
   private record(inverse: Inverse): void {
+    if (!this.keepHistory) return
     this.openGroup ??= []
+    this.writers.set(inverse, this.writer)
     this.openGroup.push(inverse)
+  }
+
+  private keepHistory = true
+
+  /**
+   * Runs `run` so that what it writes is on the page, and sent, but is no step to undo or redo: a state the
+   * page is made to show (a task's status from its register), not something the person did. Today it
+   * covers a checklist's flags.
+   */
+  untracked(run: () => void): void {
+    const was = this.keepHistory
+    this.keepHistory = false
+    try {
+      run()
+    } finally {
+      this.keepHistory = was
+    }
+  }
+
+  /**
+   * Run `fn` as editor `tag`: the undo steps it records are that editor's. A view of part of the page
+   * (a card, a slide) tags what it writes with its slice and undoes only steps that carry the tag; one that
+   * shows the whole page writes untagged and may undo any.
+   */
+  as<T>(tag: string | null, fn: () => T): T {
+    const was = this.writer
+    this.writer = tag
+    try {
+      return fn()
+    } finally {
+      this.writer = was
+    }
+  }
+
+  /** The editors that wrote the next undo step (null: untagged); null when there is nothing to undo. */
+  undoWriters(): ReadonlySet<string | null> | null {
+    const group = (this.openGroup?.length ?? 0) > 0 ? this.openGroup : this.undoStack.at(-1)
+    if (group === null || group === undefined) return null
+    return new Set(group.map((step) => this.writers.get(step) ?? null))
+  }
+
+  /** The editors that wrote the steps the next redo would perform; null when there is nothing to redo. */
+  redoWriters(): ReadonlySet<string | null> | null {
+    return this.redoStack.at(-1)?.writers ?? null
   }
 
   /** Revert this session's last undo step, and nothing another origin wrote. */
@@ -767,6 +1027,7 @@ export class PageSession {
     this.closeGroup()
     const group = this.undoStack.pop()
     if (group === undefined) return false
+    const writers = new Set(group.map((step) => this.writers.get(step) ?? null))
     const blocks = new Set<string>()
     let structure = false
     const redos: Redo[] = []
@@ -782,7 +1043,7 @@ export class PageSession {
       structure ||= resolved.structure
     }
     // Redone oldest first, the order they were first done in.
-    if (redos.length > 0) this.redoStack.push(redos.reverse())
+    if (redos.length > 0) this.redoStack.push({ steps: redos.reverse(), writers })
     this.emit({ origin: 'undo', blocks, structure })
     return true
   }
@@ -797,7 +1058,7 @@ export class PageSession {
     try {
       // As one group: a step that closes its own (a kind change) must not split the redo in two.
       this.grouped(null, false, () => {
-        for (const step of group) step(this)
+        for (const step of group.steps) step(this)
       })
     } finally {
       this.origin = 'local'
@@ -831,7 +1092,9 @@ export class PageSession {
   private grouped<T>(label: string | null, join: boolean, fn: () => T, keepOpen = false): T {
     const outer = this.depth === 0
     if (outer) {
-      if (!join) this.closeGroup()
+      // What another editor wrote is its own step, however soon after.
+      const last = this.openGroup?.at(-1)
+      if (!join || (last !== undefined && (this.writers.get(last) ?? null) !== this.writer)) this.closeGroup()
       this.label = label
       this.pending = { origin: this.origin, blocks: new Set(), structure: false }
     }
@@ -845,17 +1108,29 @@ export class PageSession {
       return result
     } finally {
       this.depth -= 1
-      if (!done) {
-        this.rollback(from)
-        if (outer) this.redoStack = redoBefore
+      try {
+        if (!done) this.rollback(from)
+      } finally {
+        if (!done && outer) this.redoStack = redoBefore
+        if (outer) this.endOuter(done, keepOpen)
       }
-      if (outer) {
-        const change = this.pending as PageChange
-        this.pending = null
-        this.label = null
-        if (!done || !keepOpen) this.closeGroup()
-        if (change.blocks.size > 0 || change.structure) this.emit(change)
-      }
+    }
+  }
+
+  /**
+   * The end of the outermost batch: what it queued is written (under its label, before anything can read the
+   * page and write it under none), and what it changed is announced. Each step runs whatever the one before
+   * it did, so a failure in one cannot leave the batch open or what was written unannounced.
+   */
+  private endOuter(done: boolean, keepOpen: boolean): void {
+    try {
+      if (this.queue.length > 0) this.writeQueue()
+    } finally {
+      const change = this.pending as PageChange
+      this.pending = null
+      this.label = null
+      if (!done || !keepOpen) this.closeGroup()
+      if (change.blocks.size > 0 || change.structure) this.emit(change)
     }
   }
 
@@ -980,6 +1255,66 @@ export class PageSession {
       this.trashBlock(id)
     })
     return offset
+  }
+
+  /**
+   * A new block `newId` of `kind`, with `attrs`, as one undo step: the next sibling of `after` (the page's
+   * first block when `after` is null). `replace` names a block the insert takes the place of (the empty
+   * line a slash command was typed on): it is trashed in the same step, and its children follow the new
+   * block. Refused (`PageEditError`) for a kind this binding cannot edit, attributes the kind does not
+   * accept or a required one missing, a trashed `after` or `replace`, and a `replace` of a kind this binding
+   * cannot edit: a slash insert must not remove content the person can neither see as text nor restore here.
+   * (Admission itself accepts trashing any block; this is the client's rule.)
+   */
+  insertBlock(
+    newId: string,
+    kind: string,
+    capabilities: PageCapabilities,
+    options: { attrs?: Record<string, unknown>; after: string | null; replace?: string; slice?: PageSliceSpec },
+  ): void {
+    const capability = capabilities.kinds.get(kind)
+    if (capability === undefined) throw new PageEditError('kind_unregistered', `${kind} is not registered`)
+    if (!capability.editable) throw new PageEditError('kind_not_editable', `${kind} blocks are read-only here`)
+    // Where it goes in the slice its view shows, so the view shows it (`scopePlace`).
+    const place = scopePlace(this.current, options.slice, kind, {
+      parent: options.after === null ? null : blockView(this.current, options.after).parent,
+      placement: options.after === null ? { at: 'first' } : { at: 'after', block: options.after },
+      attrs: options.attrs,
+    })
+    const attrs = place.attrs ?? {}
+    // Created here, so an immutable field (a transclusion's `source`) is set now or never.
+    checkNewAttrs(capabilities, kind, attrs)
+    for (const field of capability.fields) {
+      if (field.required && attrs[field.name] === undefined) {
+        throw new PageEditError('field_required', `${kind} needs ${field.name}`)
+      }
+    }
+    for (const id of [options.after, options.replace]) {
+      if (id != null && blockView(this.current, id).trashed) {
+        throw new PageEditError('block_trashed', `${id} is in the trash`)
+      }
+    }
+    if (options.replace !== undefined) {
+      // Taking a block's place trashes it: only a block the person can edit here, never one drawn read-only.
+      const replaced = blockView(this.current, options.replace).kind
+      if (capabilities.kinds.get(replaced)?.editable !== true) {
+        throw new PageEditError('kind_not_editable', `${replaced} blocks are read-only here`)
+      }
+    }
+    if (this.current.blocks[newId] !== undefined) throw new Error(`block ${newId} exists`)
+    const { parent, placement } = place
+    const replaced = options.replace
+    const children = replaced === undefined ? [] : visibleChildren(this.current, replaced)
+    this.grouped('insert block', false, () => {
+      this.createBlock(newId, { kind, attrs }, parent, placement)
+      if (replaced === undefined) return
+      let last = newId
+      for (const child of children) {
+        this.moveBlock(child, parent, { at: 'after', block: last })
+        last = child
+      }
+      this.trashBlock(replaced)
+    })
   }
 
   /** An anchor for the caret at UTF-16 offset `index` of `block`'s text (clamped to the text). */

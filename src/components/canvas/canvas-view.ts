@@ -1,5 +1,6 @@
 // SOURCING: zustand (the mounted canvas's handle and where in it a person is, for surfaces outside its React Flow provider)
 import { create } from 'zustand'
+import type { FocusPoint } from '@/components/notes/page/page-focus'
 
 /** What the mounted canvas lets other surfaces do with it. */
 export type CanvasHandle = { focus: (placementId: string) => void }
@@ -34,6 +35,8 @@ type CanvasView = {
   notice: string | undefined
   /** The card being typed in. Only one has an editor, however many are shown. */
   editing: string | undefined
+  /** Where on screen the card was double-clicked to edit it, so the caret goes there; none when it was not. */
+  editAt: FocusPoint | undefined
   /** The card just added, which springs in and takes the selection. */
   arriving: string | undefined
 }
@@ -83,6 +86,7 @@ export const useCanvasView = create<CanvasView>()((set, get) => ({
       trail: s.trail.map((c) => (c.spaceId === spaceId ? { ...c, title } : c)),
     })),
   editing: undefined,
+  editAt: undefined,
   arriving: undefined,
   spaceId: undefined,
   title: undefined,

@@ -14,6 +14,8 @@ export {
   marksOf,
   moveBlock,
   outline,
+  plainJson,
+  putJson,
   restoreBlock,
   scalar,
   setAttr,
@@ -23,6 +25,8 @@ export {
   summary,
   trashBlock,
   type BlockView,
+  DEFAULT_HEADING_LEVEL,
+  headingLevel,
   type MarkExpand,
   type MarkSpan,
   type NewBlock,
@@ -32,6 +36,18 @@ export {
   type PageRoot,
   type Placement,
 } from './page.ts'
+export {
+  APP_FORM_ATTR,
+  APP_KIND,
+  APP_STATE_KEY,
+  appSource,
+  createAppPage,
+  readCollection,
+  reviseAppSource,
+  writeCollection,
+  type AppPageRoot,
+  type AppSource,
+} from './app.ts'
 export {
   PageSession,
   decodeHeads,
@@ -47,6 +63,7 @@ export {
   type PageTextSurface,
   type SurfaceText,
 } from './surface.ts'
+export { safeHref } from './links.ts'
 export {
   fromElement,
   fromItems,
@@ -60,6 +77,13 @@ export {
   type ParsedText,
 } from './html.ts'
 export {
+  CALLOUT_STYLE_ID,
+  CALLOUT_TONES,
+  CalloutTool,
+  calloutTone,
+  ensureCalloutStyle,
+  MathTool,
+  MermaidTool,
   ChecklistTool,
   CHECKLIST_STYLE_ID,
   ensureChecklistStyle,
@@ -68,22 +92,41 @@ export {
   HeadingTool,
   ListTool,
   QuoteTool,
+  ToggleTool,
+  TOGGLE_STYLE_ID,
+  ensureToggleStyle,
+  showToggleOpen,
   UnknownBlockTool,
   itemsTool,
+  KIND_TOOL_PREFIX,
+  projectionStatic,
   kindForTool,
+  kindTool,
   literalTool,
   toolFor,
 } from './tools.ts'
-export type { EditorTool } from './tools.ts'
+export type { CalloutToolConfig, CodePreview, CodeToolConfig, EditorTool, ToggleToolConfig } from './tools.ts'
 export {
   PAGE_KIND_TOOLS,
   mountPage,
   type ToolSettings,
   type EditorFactory,
   type EditorLike,
+  type HeldEdit,
   type MountPageOptions,
   type PageBinding,
 } from './binding.ts'
+export {
+  scopeAttrs,
+  scopePlace,
+  sectionBlocks,
+  sliceRoot,
+  sliceWriter,
+  stepRefusal,
+  subtreeBlocks,
+  type NewPlace,
+  type PageSliceSpec,
+} from './slice.ts'
 export {
   DeferredPage,
   DeferredPageError,
@@ -103,6 +146,7 @@ export { type DeferredPageState } from './projection.ts'
 export {
   PageEditError,
   checkAttrs,
+  checkNewAttrs,
   conversionFor,
   pageCapabilities,
   type KindCapability,

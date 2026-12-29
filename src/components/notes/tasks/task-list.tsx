@@ -1,4 +1,4 @@
-// SOURCING: ui/button and ui/input, the repo's useOpenObject for opening a task, the register's useCreateRecord for a new task; the rows are the Task class's own records read through use-task-live. NP-TASK-04
+// SOURCING: ui/button and ui/input, the repo's useOpenObject for opening a task, the register's useCreateRecord for a new task; the rows are the Task class's own records read through use-tasks. NP-TASK-04
 import { useState } from 'react'
 import { useOpenObject } from '@/components/objects/object-actions'
 import { recordItemId } from '@/components/records/model'
@@ -16,7 +16,7 @@ import {
 } from '@/lib/theorem/notes-index/tasks'
 import type { TaskView } from '@/lib/theorem/notes-index/tasks'
 import { cn } from '@/lib/utils'
-import { useTasks } from './use-task-live'
+import { useTasks } from './use-tasks'
 
 /** Tasks as rows: a box that completes the task, its title, which opens it, and its date. */
 export function TaskRows({

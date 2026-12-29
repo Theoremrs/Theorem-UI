@@ -1,6 +1,12 @@
 // SOURCING: React (useReducer, useLayoutEffect, ResizeObserver) over the writing-view state machine (./writing-view); assistant-ui's composer text and composer.send event. CDF 1.3 C13-10: the same live editor throughout, so the caret, selection, undo stack, IME session and attachments survive every switch.
 import { useAuiEvent, useAuiState } from '@assistant-ui/react'
-import { useCallback, useLayoutEffect, useReducer, useRef, useState } from 'react'
+import {
+  useCallback,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+} from 'react'
 import { flushSync } from 'react-dom'
 import { caretRect } from '@/lib/caret-rect'
 import type { RefObject } from 'react'
@@ -10,14 +16,20 @@ import {
   writingViewReducer,
 } from './writing-view'
 
-/** The editable surface inside the editor track, either composer engine. */
-const EDITABLE = '.ProseMirror, .theorem-composer-engine'
+const EDITOR = '.theorem-composer-engine'
+const REDACTOR = '.codex-editor__redactor'
 
 function focusEditor(track: HTMLElement | null, then?: () => void) {
   requestAnimationFrame(() => {
-    track
-      ?.querySelector<HTMLElement>('[contenteditable="true"], textarea, input')
-      ?.focus({ preventScroll: true })
+    const editor = track?.querySelector<HTMLElement>(EDITOR)
+    if (editor && !editor.contains(editor.ownerDocument.activeElement)) {
+      // The draft's tab stop follows its last prose or CodeMirror selection.
+      const target =
+        editor.querySelector<HTMLElement>(
+          '[contenteditable="true"][tabindex="0"]',
+        ) ?? editor
+      target.focus({ preventScroll: true })
+    }
     then?.()
   })
 }
@@ -101,6 +113,10 @@ export function useWritingView({
   const lastReading = useRef<Reading | null>(null)
   const draftText = useAuiState((s) => s.composer.text)
   const empty = draftText.trim().length === 0
+  useLayoutEffect(() => {
+    if (empty)
+      dispatch({ type: 'measured', empty, overBudget: false, composing: false })
+  }, [empty])
 
   // Measure before paint, so a draft past its budget is never shown clipped
   // or with a scrollbar of its own: it becomes the writing view instead.
@@ -115,23 +131,23 @@ export function useWritingView({
   useLayoutEffect(() => {
     const track = trackRef.current
     if (!track || typeof ResizeObserver === 'undefined') return
+    let editor: HTMLElement | null = null
+    let redactor: HTMLElement | null = null
+    let blocks = new Set<HTMLElement>()
     const measure = (fromObserver: boolean) => {
-      if (state.view === 'excerpt') return
-      const editable = track.querySelector<HTMLElement>(EDITABLE) ?? track
-      const style = window.getComputedStyle(editable)
-      const lineHeight = Number.parseFloat(style.lineHeight) || 24
-      const padding =
-        (Number.parseFloat(style.paddingTop) || 0) +
-        (Number.parseFloat(style.paddingBottom) || 0)
-      const contentLines = Math.max(
-        1,
-        Math.round(
-          (Array.from(editable.children).reduce(
-            (sum, child) => sum + (child as HTMLElement).offsetHeight,
-            0,
-          ) || editable.scrollHeight - padding) / lineHeight,
-        ),
-      )
+      if (editor === null || redactor === null || state.view === 'excerpt')
+        return
+      const lineHeight =
+        Number.parseFloat(window.getComputedStyle(editor).lineHeight) || 24
+      let height = 0
+      for (const child of redactor.children) {
+        if (
+          child instanceof HTMLElement &&
+          child.classList.contains('ce-block')
+        )
+          height += child.offsetHeight
+      }
+      const contentLines = Math.max(1, Math.round(height / lineHeight))
       const viewport = shellRef.current?.closest<HTMLElement>(
         '.appearance-thread-viewport',
       )
@@ -141,7 +157,7 @@ export function useWritingView({
         lineHeight,
       )
       const reading = {
-        text: editable.textContent,
+        text: redactor.innerText,
         width: track.clientWidth,
       }
       const written = grewByWriting(lastReading.current, reading)
@@ -151,30 +167,36 @@ export function useWritingView({
       const commit = () => {
         setLines(contentLines)
         setBudget(nextBudget)
-        dispatch({
-          type: 'measured',
-          overBudget: written && contentLines > nextBudget,
-          empty,
-          composing: composingRef.current,
-        })
+        if (!empty) {
+          dispatch({
+            type: 'measured',
+            overBudget: written && contentLines > nextBudget,
+            empty,
+            composing: composingRef.current,
+          })
+        }
       }
       if (fromObserver) flushSync(commit)
       else commit()
     }
     const observer = new ResizeObserver(() => measure(true))
     observer.observe(track)
-    let observed: Element | null = null
-    let blocks = new Set<Element>()
-    // Observes the current editor and its blocks; true when either changed.
+    // Editor.js keeps its blocks under the redactor, which can mount after the
+    // composer holder. Its toolbar and toolboxes do not count as draft lines.
     const follow = () => {
-      const editable = track.querySelector(EDITABLE)
-      const next = new Set<Element>(editable ? Array.from(editable.children) : [])
-      let changed = editable !== observed
-      if (editable !== observed) {
-        if (observed) observer.unobserve(observed)
-        if (editable) observer.observe(editable)
-        observed = editable
+      const nextEditor = track.querySelector<HTMLElement>(EDITOR)
+      const nextRedactor =
+        nextEditor?.querySelector<HTMLElement>(REDACTOR) ?? null
+      const next = new Set<HTMLElement>(
+        nextRedactor?.querySelectorAll<HTMLElement>(':scope > .ce-block') ?? [],
+      )
+      let changed = nextRedactor !== redactor || nextEditor !== editor
+      if (nextEditor !== editor) {
+        if (editor) observer.unobserve(editor)
+        if (nextEditor) observer.observe(nextEditor)
+        editor = nextEditor
       }
+      redactor = nextRedactor
       for (const block of blocks)
         if (!next.has(block)) {
           observer.unobserve(block)
@@ -194,10 +216,9 @@ export function useWritingView({
       // Only the editor and what holds it matter; text edits inside a block do not.
       const relevant = records.some(
         (record) =>
-          !observed ||
-          !observed.isConnected ||
-          record.target === observed ||
-          record.target.contains(observed),
+          redactor === null ||
+          !redactor.isConnected ||
+          record.target.contains(redactor),
       )
       if (relevant && follow()) measure(true)
     })
@@ -222,7 +243,9 @@ export function useWritingView({
       shell?.scrollIntoView({ block: 'start', behavior: 'instant' })
       focusEditor(trackRef.current, () => revealCaret(shell, trackRef.current))
     } else if (was === 'full') {
-      const viewport = shell?.closest<HTMLElement>('.appearance-thread-viewport')
+      const viewport = shell?.closest<HTMLElement>(
+        '.appearance-thread-viewport',
+      )
       if (viewport) viewport.scrollTop = viewport.scrollHeight
       // A new chat has more below its composer; keep the composer in view.
       shell?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
@@ -231,7 +254,9 @@ export function useWritingView({
       else
         requestAnimationFrame(() =>
           trackRef.current
-            ?.querySelector<HTMLElement>('[data-composer-long-draft-excerpt] button')
+            ?.querySelector<HTMLElement>(
+              '[data-composer-long-draft-excerpt] button',
+            )
             ?.focus({ preventScroll: true }),
         )
     }

@@ -1,5 +1,6 @@
 // SOURCING: zustand (the open request and the installed actions, as blocks/registry keeps blocks); the canvas composer's sources (lib/theorem/canvas-agent) as the scoped context a Theorem action sends. Design amendment 1.2 §5 (W06): one owner for right-click, the context-menu key and Shift+F10 on every surface, generalised from the canvas's composer request; a surface says what was under the pointer, the registry says what can be done with it.
 import type { ComponentType, KeyboardEvent, MouseEvent } from 'react'
+import type { SelectionTarget } from 'editorjs-cn/controller'
 import { create } from 'zustand'
 import type { CanvasSource, RecordSource } from '@/lib/theorem/canvas-agent'
 import type { ObjectEntry } from '@/lib/objects/library'
@@ -16,8 +17,10 @@ export type ContextTarget = {
   sources: CanvasSource[]
   /** Records, each at the revision it was seen at. */
   records: RecordSource[]
-  /** The pane whose editor a page action edits (note-tools key). */
+  /** The pane whose editor a page action edits (notes/page/page-editors). */
   toolsKey?: string
+  /** The editor's selection when the menu opened; the menu takes the focus from it. */
+  selection?: SelectionTarget
   /** The selected text, for Copy and the formatting actions. */
   quote?: string
   /** The collection entry right-clicked, for Open and Move. */

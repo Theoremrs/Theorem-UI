@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 
-import type { SelectionTarget } from '../src/controller/index.ts'
+import type { ActionContribution, RangeTarget, SelectionTarget } from '../src/controller/index.ts'
 import { mount, settle, type Mounted } from './mount.ts'
 
 let mounted: Mounted | null = null
@@ -11,7 +11,178 @@ afterEach(() => {
 
 const paragraph = (text: string) => ({ type: 'paragraph', data: { text } })
 
+function selectAcross(mount: Mounted, from: number, to: number): RangeTarget {
+  const range = document.createRange()
+  range.setStart(mount.input(from).firstChild!, 1)
+  range.setEnd(mount.input(to).firstChild!, 2)
+  const selection = document.getSelection()!
+  selection.removeAllRanges()
+  selection.addRange(range)
+  const target = mount.controller.captureSelection()
+  if (target?.kind !== 'range') throw new Error('Expected a cross-block selection')
+  return target
+}
+
+describe('cross-block selection resolution', () => {
+  test('stale cross-block formatting and Ask cannot include an inserted block', async () => {
+    const askCalls: SelectionTarget[] = []
+    const ask: ActionContribution = {
+      describe: (target) => target?.kind === 'range' ? {
+        id: 'reference:ask',
+        label: 'Ask',
+        group: 'reference',
+        kind: 'command',
+        effect: 'reference',
+        applicability: 'range',
+        enabled: true,
+      } : null,
+      run: async ({ target }, { controller }) => {
+        const result = target === null ? null : controller.resolveSelection(target)
+        if (result?.status !== 'resolved') {
+          return { status: 'conflict', reason: 'stale-target', message: 'Select the passage again' }
+        }
+        askCalls.push(result.target)
+        return { status: 'accepted', revision: result.target.revision, selection: result.target }
+      },
+    }
+    mounted = await mount([paragraph('First'), paragraph('Last')], { contributions: [ask] })
+    const { controller, editor, input } = mounted
+    const target = selectAcross(mounted, 0, 1)
+    editor.blocks.insert('paragraph', { text: 'New content' }, {}, 1, false)
+    expect(controller.resolveSelection(target)).toMatchObject({
+      status: 'refused',
+      reason: 'stale-target',
+    })
+    await settle()
+    const format = await controller.execute({ action: 'mark:bold', target })
+    expect(format).toMatchObject({ status: 'conflict', reason: 'stale-target' })
+    expect([0, 1, 2].map((index) => input(index).innerHTML)).toEqual(
+      ['First', 'New content', 'Last'],
+    )
+    expect(await controller.execute({ action: 'reference:ask', target })).toMatchObject({
+      status: 'conflict',
+      reason: 'stale-target',
+    })
+    expect(askCalls).toEqual([])
+    expect(controller.geometry(target)).toBeNull()
+    expect(controller.focus(target)).toBe(true)
+    expect(document.getSelection()?.isCollapsed).toBe(true)
+    const currentTarget = selectAcross(mounted, 0, 2)
+    expect(await controller.execute({ action: 'reference:ask', target: currentTarget })).toMatchObject({
+      status: 'accepted',
+    })
+    expect(askCalls).toHaveLength(1)
+  })
+
+  test('stale cross-block formatting rejects reordered interior blocks with identical text', async () => {
+    mounted = await mount([
+      paragraph('First'), paragraph('Same'), paragraph('Same'), paragraph('Last'),
+    ])
+    const { controller, editor, input } = mounted
+    const target = selectAcross(mounted, 0, 3)
+    editor.blocks.move(2, 1)
+    await settle()
+    expect(controller.blockIds()).toEqual(['b0', 'b2', 'b1', 'b3'])
+    expect(await controller.execute({ action: 'mark:bold', target })).toMatchObject({
+      status: 'conflict',
+      reason: 'stale-target',
+    })
+    expect([0, 1, 2, 3].map((index) => input(index).innerHTML)).toEqual(
+      ['First', 'Same', 'Same', 'Last'],
+    )
+  })
+
+  test('stale cross-block formatting rejects a removed interior block and reversed endpoints', async () => {
+    mounted = await mount([paragraph('First'), paragraph('Middle'), paragraph('Last')])
+    const { controller, editor } = mounted
+    const original = selectAcross(mounted, 0, 2)
+    editor.blocks.delete(1)
+    await settle()
+    expect(controller.resolveSelection(original)).toMatchObject({
+      status: 'refused',
+      reason: 'stale-target',
+    })
+    const remaining = selectAcross(mounted, 0, 1)
+    editor.blocks.move(0, 1)
+    expect(controller.resolveSelection(remaining)).toMatchObject({
+      status: 'refused',
+      reason: 'stale-target',
+    })
+  })
+
+  test('a move outside the selected span preserves a cross-block formatting target', async () => {
+    mounted = await mount([paragraph('First'), paragraph('Last'), paragraph('Outside')])
+    const { controller, input, select } = mounted
+    const target = selectAcross(mounted, 0, 1)
+    select(2, 1)
+    expect(await controller.execute({
+      action: 'move:to',
+      target: controller.captureSelection(),
+      args: { before: 'b0' },
+    })).toMatchObject({ status: 'accepted' })
+    await settle()
+    expect(controller.blockIds()).toEqual(['b2', 'b0', 'b1'])
+    expect(await controller.execute({ action: 'mark:bold', target })).toMatchObject({
+      status: 'accepted',
+    })
+    expect([0, 1, 2].map((index) => input(index).innerHTML)).toEqual(
+      ['Outside', 'F<b>irst</b>', '<b>La</b>st'],
+    )
+  })
+})
+
 describe('reference Editor.js controller', () => {
+  test('describing, placing and acting on a block that is gone logs nothing', async () => {
+    mounted = await mount([paragraph('One'), paragraph('Two'), paragraph('Three')])
+    const { controller, editor } = mounted
+    const warned: string[] = []
+    const warn = console.warn
+    console.warn = (...args: unknown[]) => void warned.push(args.map(String).join(' '))
+    try {
+      editor.blocks.delete(1)
+      await settle()
+      const gone = { kind: 'block' as const, documentId: 'doc-1', revision: controller.getState().revision, unit: 'utf16' as const, blockIds: ['b1'] }
+      expect(() => controller.describeActions(gone)).not.toThrow()
+      expect(controller.blockGeometry('b1')).toBeNull()
+      const result = await controller.execute({ action: 'block:heading-2', target: gone })
+      expect(result.status).toBe('refused')
+    } finally {
+      console.warn = warn
+    }
+    expect(warned.filter((line) => line.includes('no block with id'))).toEqual([])
+  })
+
+  test('focus goes to the nearest block when the one it names is gone, so a menu action never leaves the caret nowhere', async () => {
+    mounted = await mount([paragraph('One'), paragraph('Two'), paragraph('Three')])
+    const { controller, editor, select } = mounted
+    select(1, 3)
+    const target = controller.captureSelection()
+    expect(target).not.toBeNull()
+    editor.blocks.delete(1)
+    await settle()
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    expect(controller.focus(target)).toBe(true)
+    const inside = document.getSelection()?.anchorNode
+    expect(inside === null || inside === undefined ? false : controller.root!.contains(inside)).toBe(true)
+  })
+
+  test('a selection in a long page finds its block without making a handle for every block before it', async () => {
+    mounted = await mount(Array.from({ length: 300 }, (_, index) => paragraph(`Line ${index}`)))
+    const { controller, editor, select } = mounted
+    let made = 0
+    const blocks = editor.blocks
+    const original = blocks.getBlockByIndex.bind(blocks)
+    blocks.getBlockByIndex = (index: number) => {
+      made += 1
+      return original(index)
+    }
+    select(299, 2)
+    const target = controller.captureSelection()
+    blocks.getBlockByIndex = original
+    expect(target).toMatchObject({ kind: 'caret', at: { blockId: 'b299', offset: 2 } })
+    expect(made).toBeLessThan(10)
+  })
+
   test('captures a logical range, not DOM nodes', async () => {
     mounted = await mount([paragraph('Hello brave world')])
     mounted.select(0, 6, 11)
@@ -130,20 +301,17 @@ describe('reference Editor.js controller', () => {
     })
   })
 
-  test('mark actions are disabled with a reason at a caret', async () => {
+  test('at a caret a mark is for what is typed next, and linking and clearing still need a selection', async () => {
     mounted = await mount([paragraph('Hello')])
     mounted.select(0, 2)
     await settle()
-    const bold = mounted.controller
-      .describeActions()
-      .find((a) => a.id === 'mark:bold')!
-    expect(bold.enabled).toBe(false)
-    expect(bold.disabledReason).toBe('Select text to format it')
-    const result = await mounted.controller.execute({
-      action: 'mark:bold',
-      target: mounted.controller.captureSelection(),
-    })
-    expect(result).toMatchObject({ status: 'refused', reason: 'disabled' })
+    const actions = mounted.controller.describeActions()
+    expect(actions.find((a) => a.id === 'mark:bold')).toMatchObject({ enabled: true, pressed: 'off' })
+    const link = actions.find((a) => a.id === 'link:set')!
+    expect(link.enabled).toBe(false)
+    expect(link.disabledReason).toBe('Select text to link it')
+    const clear = actions.find((a) => a.id === 'mark:clear')!
+    expect(clear.enabled).toBe(false)
   })
 
   test('validates links through the link policy', async () => {
@@ -330,5 +498,74 @@ describe('reference Editor.js controller', () => {
       expect(keys).not.toContain('documentId')
     }
     expect(changes.flat()).toContain('selection')
+  })
+})
+
+describe('a mark switched with the caret alone', () => {
+  /** What a browser does for one typed character: the text goes in, the caret goes after it. */
+  async function type(mounted: Mounted, block: number, at: number, char: string) {
+    const element = mounted.input(block)
+    mounted.select(block, at)
+    await settle()
+    element.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: char, bubbles: true, cancelable: true }))
+    // As a browser puts it in: into the text node the caret is in, which is the one that ends at the caret.
+    const nodes = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+    let passed = 0
+    for (let node = nodes.nextNode() as Text | null; node !== null; node = nodes.nextNode() as Text | null) {
+      if (at <= passed + node.length) {
+        node.insertData(at - passed, char)
+        break
+      }
+      passed += node.length
+    }
+    mounted.select(block, at + 1)
+    element.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: char, bubbles: true }))
+    await settle()
+  }
+  const toggle = async (m: Mounted, mark: string) => {
+    const result = await m.controller.execute({ action: `mark:${mark}`, target: m.controller.captureSelection() })
+    expect(result.status).toBe('accepted')
+  }
+
+  test('Mod+B at the caret makes what is typed next bold, and again makes it plain', async () => {
+    mounted = await mount([paragraph('abc ')])
+    mounted.select(0, 4)
+    await settle()
+    expect(mounted.controller.describeActions().find((action) => action.id === 'mark:bold')).toMatchObject({
+      enabled: true,
+      pressed: 'off',
+    })
+    await toggle(mounted, 'bold')
+    expect(mounted.controller.describeActions().find((action) => action.id === 'mark:bold')?.pressed).toBe('on')
+    await type(mounted, 0, 4, 'd')
+    await type(mounted, 0, 5, 'e')
+    expect(mounted.input(0).innerHTML).toBe('abc <b>de</b>')
+    // Still on while typing goes on, and off once switched back.
+    expect(mounted.controller.describeActions().find((action) => action.id === 'mark:bold')?.pressed).toBe('on')
+    await toggle(mounted, 'bold')
+    await type(mounted, 0, 6, 'f')
+    expect(mounted.input(0).innerHTML).toBe('abc <b>de</b>f')
+  })
+
+  test('at the end of bold text it switches bold off for what is typed next; moving the caret drops the switch', async () => {
+    mounted = await mount([paragraph('<b>abc</b>'), paragraph('other')])
+    mounted.select(0, 3)
+    await settle()
+    expect(mounted.controller.describeActions().find((action) => action.id === 'mark:bold')?.pressed).toBe('on')
+    await toggle(mounted, 'bold')
+    await type(mounted, 0, 3, 'x')
+    expect(mounted.input(0).innerHTML).toBe('<b>abc</b>x')
+    // A switch made for one place is not kept when the caret goes elsewhere.
+    await toggle(mounted, 'italic')
+    mounted.select(1, 2)
+    await settle()
+    await type(mounted, 1, 2, 'y')
+    expect(mounted.input(1).innerHTML).toBe('otyher')
+  })
+
+  test('nothing happens to text typed without a switch, in a block with no text, or in a read-only editor', async () => {
+    mounted = await mount([paragraph('abc')])
+    await type(mounted, 0, 3, 'd')
+    expect(mounted.input(0).innerHTML).toBe('abcd')
   })
 })

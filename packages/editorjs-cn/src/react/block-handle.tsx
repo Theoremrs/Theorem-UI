@@ -15,9 +15,10 @@ import type {
   CaretTarget,
   ExecuteResult,
 } from '../controller/types.ts'
-import { useActions, useEditorcn, useEditorState } from './context.tsx'
+import { useActions, useEditorcn, useEditorState, useMenuRun } from './context.tsx'
 import { ControlButton } from './control.tsx'
 import { format } from './labels.ts'
+import { EDIT_LINK_EVENT } from './link-control.tsx'
 import { MenuItems } from './menus.tsx'
 
 const byGroup = (group: string) => (action: ActionDescriptor) =>
@@ -66,8 +67,22 @@ export function KeyboardShortcuts() {
       if (parts.includes('Alt') !== event.altKey) return false
       return event.key.toLowerCase() === key.toLowerCase()
     }
+    const isOwnTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof Node) || !root.contains(target)) return false
+      const el = target instanceof Element ? target : target.parentElement
+      if (el === null) return true
+      const ownCodex = root.querySelector<HTMLElement>(':scope > .codex-editor')
+      const nearestCodex = el.closest('.codex-editor')
+      if (nearestCodex !== null && nearestCodex !== ownCodex && root.contains(nearestCodex)) return false
+      const nearestHolder = el.closest('.note-engine__holder')
+      if (nearestHolder !== null && nearestHolder !== root && root.contains(nearestHolder)) return false
+      const ownEngine = root.closest('[data-note-engine]')
+      const nearestEngine = el.closest('[data-note-engine]')
+      if (nearestEngine !== null && nearestEngine !== ownEngine && root.contains(nearestEngine)) return false
+      return true
+    }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return
+      if (event.isComposing || event.keyCode === 229 || !isOwnTarget(event.target)) return
       const action = actions.find(
         (candidate) =>
           candidate.shortcut !== undefined &&
@@ -78,7 +93,7 @@ export function KeyboardShortcuts() {
       event.stopPropagation()
       if (!action.enabled) return
       if (action.id === 'link:set') {
-        root.dispatchEvent(new CustomEvent('editorcn:edit-link'))
+        root.dispatchEvent(new CustomEvent(EDIT_LINK_EVENT, { cancelable: true }))
         return
       }
       const target = controller.getState().selection
@@ -110,19 +125,18 @@ interface Placement {
  * action, so the block keeps its identity.
  */
 export function BlockHandle() {
-  const { controller, labels, icons, container, run } = useEditorcn()
+  const { controller, labels, icons, container } = useEditorcn()
+  const { runFromMenu: run, onOpenChange, finalFocus } = useMenuRun()
   const editable = useEditorState((state) => state.editable)
   const focused = useEditorState((state) => state.focusedBlockId)
   const revision = useEditorState((state) => state.revision)
   const [hovered, setHovered] = useState<string | null>(null)
   const [placement, setPlacement] = useState<Placement | null>(null)
-  const [menuOpen, setMenuOpen] = useState(false)
+  const [openMenu, setOpenMenu] = useState<'add' | 'actions' | null>(null)
   const [drop, setDrop] = useState<{ index: number; top: number } | null>(null)
   const handle = useRef<HTMLDivElement>(null)
   const announceMove = useMoveAnnouncer()
-  const blockId = menuOpen ? (placement?.blockId ?? null) : (hovered ?? focused)
-
-  const insertActions = useActions(useCallback(byGroup('insert'), []))
+  const blockId = openMenu !== null ? (placement?.blockId ?? null) : (hovered ?? focused)
 
   useEffect(() => {
     const root = controller.root
@@ -155,10 +169,14 @@ export function BlockHandle() {
       const rect = controller.blockGeometry(blockId)
       if (rect === null) return setPlacement(null)
       const width = handle.current?.offsetWidth ?? 56
+      // Inside a container the layer is drawn in the container's own coordinates, so an ancestor that
+      // transforms or scrolls (a dock pane) cannot move it away from its block.
+      const origin = container?.getBoundingClientRect()
       setPlacement({
         blockId,
-        top: rect.top,
-        left: Math.max(4, rect.left - width - 4),
+        top: rect.top - (origin?.top ?? 0),
+        // Never left of the editor itself: a narrow gutter makes the handle overlap its text instead.
+        left: Math.max((origin?.left ?? 0) + 2, rect.left - width - 4) - (origin?.left ?? 0),
       })
     }
     place()
@@ -168,7 +186,7 @@ export function BlockHandle() {
       window.removeEventListener('scroll', place, true)
       window.removeEventListener('resize', place)
     }
-  }, [controller, blockId, revision])
+  }, [controller, blockId, revision, container])
 
   const caretIn = useCallback(
     (id: string): CaretTarget | null => {
@@ -196,8 +214,9 @@ export function BlockHandle() {
         : controller.describeActions(caretIn(placement.blockId)),
     // The revision and focus change whenever these descriptors can.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [controller, caretIn, placement?.blockId, revision, focused, menuOpen],
+    [controller, caretIn, placement?.blockId, revision, focused, openMenu],
   )
+  const insertActions = forBlock.filter(byGroup('insert'))
   const blockActions = forBlock.filter(byGroup('block'))
   const structure = forBlock.filter(
     (action) => action.group === 'structure' && action.id !== 'move:to',
@@ -213,21 +232,23 @@ export function BlockHandle() {
       const result = await run(action, caretIn(id), args)
       if (action.effect === 'move') announceMove(id, result)
     },
-    [placement, caretIn, controller, run, announceMove],
+    [placement, caretIn, run, announceMove],
   )
 
   /* Pointer drag on the grip: same move action, one gesture, one move. */
   const dragFrom = useRef<{ id: string; y: number; started: boolean } | null>(
     null,
   )
+  const suppressGripClick = useRef(false)
   const onGripDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (placement === null || event.button !== 0) return
+    suppressGripClick.current = false
     dragFrom.current = {
       id: placement.blockId,
       y: event.clientY,
       started: false,
     }
-    event.currentTarget.setPointerCapture(event.pointerId)
+    event.currentTarget.setPointerCapture?.(event.pointerId)
   }
   const dropIndexAt = (y: number) => {
     const ids = controller.blockIds?.() ?? []
@@ -246,15 +267,16 @@ export function BlockHandle() {
     if (drag === null) return
     if (!drag.started && Math.abs(event.clientY - drag.y) < 4) return
     drag.started = true
+    suppressGripClick.current = true
     setDrop(dropIndexAt(event.clientY))
   }
   const onGripUp = async (event: ReactPointerEvent<HTMLButtonElement>) => {
     const drag = dragFrom.current
     dragFrom.current = null
-    const target = drop
     setDrop(null)
-    if (drag === null || !drag.started || target === null) return
+    if (drag === null || !drag.started) return
     event.preventDefault()
+    const target = dropIndexAt(event.clientY)
     const ids = controller.blockIds?.() ?? []
     const from = ids.indexOf(drag.id)
     const to = target.index > from ? target.index - 1 : target.index
@@ -269,11 +291,17 @@ export function BlockHandle() {
 
   if (!editable || placement === null) return null
 
+  const changeMenu = (kind: 'add' | 'actions', open: boolean) => {
+    onOpenChange(open)
+    setOpenMenu((current) => open ? kind : current === kind ? null : current)
+  }
+
   const layer = (
     <>
       <div
         ref={handle}
         className="ec-block-handle"
+        {...(container !== null && { 'data-anchored': '' })}
         style={{ top: placement.top, left: placement.left }}
         data-editorcn-chrome=""
         onPointerLeave={(event) => {
@@ -283,7 +311,11 @@ export function BlockHandle() {
         }}
       >
         {insertActions.length > 0 && (
-          <Menu.Root modal={false}>
+          <Menu.Root
+            modal={false}
+            open={openMenu === 'add'}
+            onOpenChange={(open) => changeMenu('add', open)}
+          >
             <Menu.Trigger
               render={
                 <ControlButton
@@ -295,12 +327,14 @@ export function BlockHandle() {
             />
             <Menu.Portal container={container ?? undefined}>
               <Menu.Positioner
+                className="ec-positioner"
                 side="bottom"
                 align="start"
                 sideOffset={4}
                 collisionPadding={8}
               >
                 <Menu.Popup
+                  finalFocus={finalFocus}
                   className="ec-popover ec-menu"
                   data-editorcn-chrome=""
                   aria-label={labels.addBlock}
@@ -314,8 +348,28 @@ export function BlockHandle() {
             </Menu.Portal>
           </Menu.Root>
         )}
-        <Menu.Root modal={false} onOpenChange={setMenuOpen}>
+        <Menu.Root
+          modal={false}
+          open={openMenu === 'actions'}
+          onOpenChange={(open) => changeMenu('actions', open)}
+        >
           <Menu.Trigger
+            onPointerDown={(event) => {
+              onGripDown(event)
+              if (dragFrom.current === null) return
+              // Defer pointer activation to click so a drag can finish without opening a menu.
+              event.preventDefault()
+              event.preventBaseUIHandler()
+            }}
+            onMouseDown={(event) => {
+              if (dragFrom.current !== null) event.preventBaseUIHandler()
+            }}
+            onClick={(event) => {
+              if (suppressGripClick.current && event.detail > 0) {
+                event.preventBaseUIHandler()
+              }
+              suppressGripClick.current = false
+            }}
             render={
               <ControlButton
                 label={labels.blockActions}
@@ -323,11 +377,11 @@ export function BlockHandle() {
                 className="ec-grip"
                 aria-haspopup="menu"
                 aria-description={labels.dragHandle}
-                onPointerDown={onGripDown}
                 onPointerMove={onGripMove}
                 onPointerUp={(event) => void onGripUp(event)}
                 onPointerCancel={() => {
                   dragFrom.current = null
+                  suppressGripClick.current = false
                   setDrop(null)
                 }}
               />
@@ -335,12 +389,14 @@ export function BlockHandle() {
           />
           <Menu.Portal container={container ?? undefined}>
             <Menu.Positioner
+              className="ec-positioner"
               side="bottom"
               align="start"
               sideOffset={4}
               collisionPadding={8}
             >
               <Menu.Popup
+                finalFocus={finalFocus}
                 className="ec-popover ec-menu"
                 data-editorcn-chrome=""
                 aria-label={labels.blockActions}
@@ -371,7 +427,8 @@ export function BlockHandle() {
       {drop !== null && (
         <div
           className="ec-drop-indicator"
-          style={{ top: drop.top }}
+          {...(container !== null && { 'data-anchored': '' })}
+          style={{ top: drop.top - (container?.getBoundingClientRect().top ?? 0) }}
           aria-hidden="true"
         />
       )}

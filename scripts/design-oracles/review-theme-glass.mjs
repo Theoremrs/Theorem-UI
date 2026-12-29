@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { PNG } from 'pngjs'
 import { launchReviewBrowser, reviewOutput } from './review-browser.mjs'
 import { applyOverrides } from './browser-controls.mjs'
+import { composerInput } from '../e2e/composer-input.mjs'
 
 const base = process.env.ORACLE_BASE ?? 'http://127.0.0.1:3117'
 await mkdir(reviewOutput, { recursive: true })
@@ -77,10 +78,7 @@ try {
   await page.locator('[data-story-appearance-controls]').evaluate((node) => {
     node.hidden = true
   })
-  const editor = page
-    .getByRole('textbox', { name: 'Message input', exact: true })
-    .filter({ visible: true })
-    .first()
+  const editor = composerInput(page)
   await editor.fill('Keep my glass composer draft.')
   await editor.evaluate((node) => {
     window.__glassEditor = node

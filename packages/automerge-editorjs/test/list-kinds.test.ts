@@ -1,5 +1,5 @@
-// List and checklist on the page: items are the lines of the block's text (the Loro session's storage,
-// `theorem-doc-session` `blocks.rs`), a checklist's flags sit in its `checked` attribute. Rendered as one
+// List and checklist on the page: items are the lines of the block's text (`theorem-doc-session`
+// `blocks.rs`), a checklist's flags sit in its `checked` attribute. Rendered as one
 // `<li>` per line in the mounted Editor.js, edited, ticked, drawn from remote changes and undone.
 import { afterEach, describe, expect, test } from 'bun:test'
 import EditorJS from '@editorjs/editorjs'
@@ -15,7 +15,7 @@ import { PageSession } from '../src/session.ts'
 
 const bytes = new Uint8Array(readFileSync(new URL('./fixtures/rust-page.am', import.meta.url)))
 const registration = JSON.parse(
-  readFileSync(new URL('../../document-engine/fixtures/blocks-registration.json', import.meta.url), 'utf8'),
+  readFileSync(new URL('../../../src/lib/pages/registry/blocks-registration.json', import.meta.url), 'utf8'),
 ) as RegistrationLike
 const caps = pageCapabilities(registration)
 const open = (actor = 'person') => new PageSession(loadPage(bytes, actor))
@@ -109,6 +109,19 @@ describe('setChecked', () => {
     expect(checkedFlags(blockView(session.doc, 't'))).toEqual([false, false])
     expect(session.redo()).toBe(true)
     expect(checkedFlags(blockView(session.doc, 't'))).toEqual([true, false])
+  })
+
+  test('a flag written untracked is on the page and sent, but is no step to undo, and keeps the redo stack', () => {
+    const session = seeded()
+    const since = session.heads()
+    session.setChecked('t', [true, true])
+    expect(session.undo()).toBe(true)
+    expect(session.canRedo).toBe(true)
+    session.untracked(() => session.setChecked('t', [true, false]))
+    expect(checkedFlags(blockView(session.doc, 't'))).toEqual([true, false])
+    expect(session.exportSince(since).length).toBeGreaterThan(0)
+    expect(session.canUndo).toBe(false)
+    expect(session.canRedo).toBe(true)
   })
 
   test('two peers ticking different items both keep their tick', () => {
@@ -247,7 +260,9 @@ describe('the checklist box without host styles', () => {
     // The box is an empty span; without a size it is invisible and cannot be pressed in a browser.
     expect(css).toContain(':where(.page-checklist .page-check){display:inline-block')
     expect(css).toContain('width:1em;height:1em')
-    expect(css).toContain(':where(.page-checklist .page-check[aria-checked="true"])::after{content:"\\2713"}')
+    // The mark outranks Editor.js's blank in an empty editable (a zero-specificity rule lost to it), and a
+    // host can change it with a property.
+    expect(css).toContain('.page-checklist .page-check[aria-checked="true"][aria-checked]::after{content:var(--page-check-mark,"\\2713")')
   })
 
   test('the mark is drawn by the stylesheet, so a ticked item reads back with its text alone', () => {

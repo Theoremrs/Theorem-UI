@@ -1,15 +1,21 @@
-// SOURCING: none — bun:test support for the media lane's tests: a QueryClient around a view, the Files routes a media object reads (properties, backlinks, entries), and a one-paragraph ProseMirror editor with the wikiEmbed node, which is what paste and drop reach.
+// SOURCING: none — bun:test support for the media lane's tests: a QueryClient around a view, and the Files routes a media object reads (properties, backlinks, entries).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { Schema } from '@milkdown/kit/prose/model'
-import type { Plugin } from '@milkdown/kit/prose/state'
-import { EditorState } from '@milkdown/kit/prose/state'
-import { EditorView } from '@milkdown/kit/prose/view'
 import type { ReactNode } from 'react'
-import { primeNote } from '@/lib/theorem/notes'
+import * as A from '@automerge/automerge'
+import {
+  PageSession,
+  createPage,
+  pageCapabilities,
+} from '@theorem/automerge-editorjs'
+import type { PageRoot } from '@theorem/automerge-editorjs'
+import { capturedRegistration } from '@/lib/pages/registry/captured'
+import { noteKey, primeNote } from '@/lib/theorem/notes'
 import { refreshEntries } from '@/lib/theorem/notes-index/resolve'
 import type { Note } from '@/lib/theorem/notes'
 import type { FakeRoutes } from '@/stories/fake-theorem'
 import { render } from '../../../../test/blocks/render'
+import type { Highlight } from './highlights'
+import { appendHighlightBlock, pageHighlights } from './page-highlights'
 
 export const SCHEMA = 'theorem-files/1'
 
@@ -80,7 +86,6 @@ export function seedNote(
     documentId,
     title: 'Body',
     markdown,
-    savedMarkdown: markdown,
     revision: { position: 1 },
     canonical: undefined,
     documentKind: 'note',
@@ -90,38 +95,34 @@ export function seedNote(
   } as unknown as Note)
 }
 
-const schema = new Schema({
-  nodes: {
-    doc: { content: 'block+' },
-    paragraph: { group: 'block', content: 'inline*', toDOM: () => ['p', 0] },
-    text: { group: 'inline' },
-    wikiEmbed: {
-      group: 'inline',
-      inline: true,
-      atom: true,
-      attrs: { value: { default: '' }, alias: { default: null } },
-      toDOM: (node) => ['span', { 'data-wiki-embed': node.attrs.value }],
-    },
-    callout: {
-      group: 'block',
-      content: 'block+',
-      attrs: { kind: { default: 'note' }, title: { default: null } },
-      toDOM: () => ['div', { 'data-callout': '' }, 0],
-    },
-  },
-})
-
-/** A ProseMirror editor holding `text`, with the plugins under test. */
-export function editorWith(plugins: Plugin[], text = '') {
-  const host = document.createElement('div')
-  document.body.append(host)
-  const doc = schema.node('doc', null, [
-    schema.node('paragraph', null, text ? [schema.text(text)] : []),
-  ])
-  const view = new EditorView(host, {
-    state: EditorState.create({ doc, plugins }),
+/** A page body in the cache, as an editor of the body would hold it, with the highlight blocks given. */
+export function seedPageNote(
+  client: QueryClient,
+  documentId: string,
+  highlights: readonly Highlight[] = [],
+) {
+  const session = new PageSession(createPage('media-test'))
+  const capabilities = pageCapabilities(capturedRegistration())
+  session.createBlock('p0', { kind: 'paragraph', text: 'Notes' }, null, {
+    at: 'last',
   })
-  return { view, host, schema }
+  for (const highlight of highlights)
+    appendHighlightBlock(session, capabilities, highlight)
+  primeNote(client, {
+    documentId,
+    title: 'Body',
+    markdown: '',
+    revision: { position: 1 },
+    canonical: A.save(session.doc),
+    documentKind: 'authored',
+    editable: true,
+    origin: 'person',
+    retired: false,
+  } as unknown as Note)
 }
 
-export { schema as editorSchema }
+/** The highlight blocks of a body held in the cache as a page, in order. */
+export function highlightsOf(client: QueryClient, documentId: string) {
+  const canonical = client.getQueryData<Note>(noteKey(documentId))?.canonical
+  return canonical ? pageHighlights(A.load<PageRoot>(canonical)) : []
+}

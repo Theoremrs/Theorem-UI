@@ -1,3 +1,4 @@
+import { Tooltip } from '@base-ui/react/tooltip'
 import {
   createContext,
   useCallback,
@@ -111,12 +112,14 @@ export function Editorcn({
         className={['ec-root', className].filter(Boolean).join(' ')}
         data-variant={variant}
       >
-        {children}
+        <Tooltip.Provider>{children}</Tooltip.Provider>
         <p ref={status} role="status" className="ec-visually-hidden" />
       </div>
     </EditorcnContext.Provider>
   )
 }
+
+export const useEditorcnContainer = () => useContext(EditorcnContext)?.container
 
 export function useEditorcn(): EditorcnContextValue {
   const context = useContext(EditorcnContext)
@@ -156,6 +159,45 @@ export function useEditorState<T>(
     getSnapshot,
     getSnapshot,
   )
+}
+
+/**
+ * Running an action chosen in a menu: when it is done the caret is back in the editor, in the place the action
+ * left it (the block it moved, the one beside what it removed, the one it made). Without this the focus stays
+ * on the menu's button, or on nothing once the block that held it is gone, and the next key goes to the page
+ * body instead of the text. A menu closed without choosing keeps its own return of focus to its button.
+ */
+export function useMenuRun() {
+  const { controller, run } = useEditorcn()
+  const picked = useRef(false)
+  const selection = useRef<SelectionTarget | null>(null)
+  const runFromMenu = useCallback<EditorcnContextValue['run']>(
+    async (action, target, args) => {
+      picked.current = true
+      const result = await run(action, target, args)
+      // A reference command may open its own input (e.g. a margin note).
+      // Do not pull focus back out of the newly opened surface.
+      if (result.status === 'accepted' && typeof action !== 'string' && action.effect === 'reference')
+        return result
+      if (controller.root?.isConnected === true) {
+        try {
+          // Where the owner says the selection is, else where the action was aimed (the block it changed).
+          controller.focus((result.status === 'accepted' ? result.selection : null) ?? target ?? undefined)
+        } catch {
+          // The action closed the editor (a block turned into a page of its own): nothing to give focus to.
+        }
+      }
+      return result
+    },
+    [controller, run],
+  )
+  const onOpenChange = useCallback((open: boolean) => {
+    if (!open) return
+    picked.current = false
+    selection.current = controller.getState().selection
+  }, [controller])
+  const finalFocus = useCallback(() => !picked.current, [])
+  return { runFromMenu, onOpenChange, finalFocus, selection }
 }
 
 const actionsCache = new WeakMap<EditorState, readonly ActionDescriptor[]>()

@@ -71,7 +71,11 @@ given relative to another block still lands in the right place if other blocks s
 during a drag. Refusals and conflicts may carry the owner's own `code`, unchanged.
 
 **Appearance:** every value in `style.css` reads a `--editorcn-*` token with a light/dark
-default. Map the tokens to your appearance system once.
+default. Map the tokens to your appearance system once. The default icons come from
+Lucide and can be overridden with the provider's `icons` prop.
+
+Use `ControlButton` for custom toolbar actions so they join Base UI's arrow-key
+navigation.
 
 ## Commands
 
@@ -79,7 +83,7 @@ default. Map the tokens to your appearance system once.
 bun install
 bun test                 # controller, coordinates, components, packed consumer
 bun run typecheck
-bun run check:boundary   # no TipTap/ProseMirror/substrate/Theorem imports; peers only
+bun run check:boundary   # no TipTap/ProseMirror/substrate/Theorem imports
 bun run gallery          # real Editor.js gallery: page + composer profiles, light/dark, narrow
 ```
 

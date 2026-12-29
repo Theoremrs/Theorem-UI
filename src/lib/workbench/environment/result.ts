@@ -14,7 +14,8 @@ export type Outcome<T> =
   | { outcome: 'accepted'; value: T }
   | { outcome: 'refused'; code: string; reason: string }
   | { outcome: 'uncertain'; reason: string }
-  | { outcome: 'failed'; reason: string }
+  /** `code` names a failure a caller can act on (`store_damaged`); most carry only the reason. */
+  | { outcome: 'failed'; reason: string; code?: string }
 
 export type Completion<T> = Answers & Outcome<T>
 

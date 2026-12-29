@@ -1,3 +1,5 @@
+import { Button } from '@base-ui/react/button'
+import { Input } from '@base-ui/react/input'
 import { Popover } from '@base-ui/react/popover'
 import {
   useCallback,
@@ -8,7 +10,7 @@ import {
   type FormEvent,
 } from 'react'
 
-import type { SelectionTarget } from '../controller/types.ts'
+import type { ExecuteResult, SelectionTarget } from '../controller/types.ts'
 import { useAction, useEditorcn } from './context.tsx'
 import { ControlButton } from './control.tsx'
 
@@ -30,12 +32,16 @@ export function LinkControl({ className }: { readonly className?: string }) {
   const [href, setHref] = useState('')
   const [error, setError] = useState<string | null>(null)
   const target = useRef<SelectionTarget | null>(null)
+  const openedFromEditor = useRef(false)
+  const restoredEditorFocus = useRef(false)
   const inputId = useId()
   const errorId = useId()
 
   const openEditor = useCallback(
-    (next: boolean) => {
+    (next: boolean, fromEditor = false) => {
       if (next) {
+        openedFromEditor.current = fromEditor
+        restoredEditorFocus.current = false
         const selection = controller.getState().selection
         target.current = selection
         setHref(
@@ -53,8 +59,10 @@ export function LinkControl({ className }: { readonly className?: string }) {
   useEffect(() => {
     const root = controller.root
     if (root === null) return
-    const onEdit = () => {
-      if (setLink?.enabled) openEditor(true)
+    const onEdit = (event: Event) => {
+      if (event.defaultPrevented || !setLink?.enabled) return
+      event.preventDefault()
+      openEditor(true, true)
     }
     root.addEventListener(EDIT_LINK_EVENT, onEdit)
     return () => root.removeEventListener(EDIT_LINK_EVENT, onEdit)
@@ -62,29 +70,40 @@ export function LinkControl({ className }: { readonly className?: string }) {
 
   if (setLink === null) return null
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault()
-    const result = await run(setLink, target.current, { href })
+  const finish = (result: ExecuteResult, selection: SelectionTarget | null) => {
+    if (target.current !== selection) return
     if (result.status === 'accepted') {
+      restoredEditorFocus.current = controller.focus(result.selection ?? selection)
       openEditor(false)
     } else if (result.status === 'refused' || result.status === 'conflict') {
       setError(result.message)
     }
   }
 
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    const selection = target.current
+    finish(await run(setLink, selection, { href }), selection)
+  }
+
   const remove = async () => {
-    const result = await run('link:unset', target.current)
-    if (result.status === 'accepted') openEditor(false)
-    else if (result.status === 'refused' || result.status === 'conflict')
-      setError(result.message)
+    const selection = target.current
+    finish(await run('link:unset', selection), selection)
   }
 
   const linked = setLink.pressed === 'on' || setLink.pressed === 'mixed'
 
   return (
-    <Popover.Root open={open} onOpenChange={openEditor}>
+    <Popover.Root
+      open={open}
+      onOpenChange={(next, details) => {
+        if (!next && details.reason === 'escape-key' && openedFromEditor.current) {
+          restoredEditorFocus.current = controller.focus(target.current)
+        }
+        openEditor(next)
+      }}
+    >
       <Popover.Trigger
-        disabled={!setLink.enabled}
         render={
           <ControlButton
             label={setLink.label}
@@ -99,21 +118,23 @@ export function LinkControl({ className }: { readonly className?: string }) {
       />
       <Popover.Portal container={container ?? undefined}>
         <Popover.Positioner
+          className="ec-positioner"
           side="bottom"
           align="center"
           sideOffset={6}
           collisionPadding={8}
         >
           <Popover.Popup
+            finalFocus={() => !restoredEditorFocus.current}
             className="ec-popover ec-link-editor"
             data-editorcn-chrome=""
             aria-label={labels.linkEditor}
           >
-            <form onSubmit={submit} className="ec-link-form">
+            <form noValidate onSubmit={submit} className="ec-link-form">
               <label htmlFor={inputId} className="ec-visually-hidden">
                 {labels.linkInput}
               </label>
-              <input
+              <Input
                 id={inputId}
                 type="url"
                 inputMode="url"
@@ -123,22 +144,22 @@ export function LinkControl({ className }: { readonly className?: string }) {
                 value={href}
                 aria-invalid={error !== null || undefined}
                 aria-describedby={error === null ? undefined : errorId}
-                onChange={(event) => {
-                  setHref(event.target.value)
+                onValueChange={(value) => {
+                  setHref(value)
                   setError(null)
                 }}
               />
-              <button type="submit" className="ec-button" data-tone="primary">
+              <Button type="submit" className="ec-button" data-tone="primary">
                 {labels.linkSave}
-              </button>
+              </Button>
               {linked && unsetLink?.enabled && (
-                <button
+                <Button
                   type="button"
                   className="ec-button"
                   onClick={() => void remove()}
                 >
                   {labels.linkRemove}
-                </button>
+                </Button>
               )}
             </form>
             {error !== null && (

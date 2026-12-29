@@ -868,112 +868,52 @@
 
 /* CSS grid changes placement while keeping the editor and controls mounted.
    Editor stays on top; attachment/mode tools sit bottom-left beside settings and actions. */
-[data-composer-layout='sidecar'] .appearance-composer-box {
+[data-composer-layout='sidecar']:not([data-writing-view='full']) .appearance-composer-box {
   grid-template-areas: 'context context context' 'editor editor editor' 'tools settings actions';
   grid-template-columns: auto minmax(0, 1fr) auto;
 }
-[data-composer-layout='sidecar'] .appearance-composer-context {
+[data-composer-layout='sidecar']:not([data-writing-view='full']) .appearance-composer-context {
   grid-area: context;
 }
-[data-composer-layout='sidecar']
-  .appearance-composer-box:has(.appearance-composer-context:empty) {
-  grid-template-areas: 'editor editor editor' 'tools settings actions';
+/* With nothing in the context row the editor takes its place. (A parent asking `:has()` for the empty row would make
+   the browser recheck the whole page for every key typed in any editor.) */
+[data-composer-layout='sidecar']:not([data-writing-view='full'])
+  .appearance-composer-context:empty
+  + .appearance-composer-editor {
+  margin-block-start: calc(-1 * var(--appearance-editor-toolbar-gap));
 }
-[data-composer-layout='sidecar'] .appearance-composer-editor {
+[data-composer-layout='sidecar']:not([data-writing-view='full']) .appearance-composer-editor {
   grid-area: editor;
 }
-[data-composer-layout='sidecar'] .appearance-composer-toolbar {
+[data-composer-layout='sidecar']:not([data-writing-view='full']) .appearance-composer-toolbar {
   display: contents;
 }
-[data-composer-layout='sidecar'] .appearance-composer-tools {
+[data-composer-layout='sidecar']:not([data-writing-view='full']) .appearance-composer-tools {
   grid-area: tools;
   align-self: end;
 }
-[data-composer-layout='sidecar'] .appearance-composer-settings {
+[data-composer-layout='sidecar']:not([data-writing-view='full']) .appearance-composer-settings {
   grid-area: settings;
   align-self: end;
 }
-[data-composer-layout='sidecar'] .appearance-composer-actions {
+[data-composer-layout='sidecar']:not([data-writing-view='full']) .appearance-composer-actions {
   grid-area: actions;
   align-self: end;
 }
-
-.theorem-composer.theorem-note .milkdown .ProseMirror,
-.theorem-composer.theorem-note .milkdown .ProseMirror :is(p, li),
-.theorem-composer.theorem-note .milkdown .crepe-placeholder::before {
-  font: var(--recipe-composer-content);
-  letter-spacing: normal;
-}
-.theorem-composer.theorem-note .milkdown .ProseMirror {
-  color: var(--ink);
-  /* Two lines of room before anything is written, so the empty composer
-     stands about 110px with its action row and invites a longer message.
-     It grows without limit in the one workspace scroller, with no draft
-     scrollbar of its own. */
-  min-block-size: 3em;
-  max-block-size: none;
-  padding: 0;
-  overflow-wrap: anywhere;
-  overflow-y: visible;
-  caret-color: var(--link);
-}
-.theorem-composer.theorem-note .milkdown .ProseMirror p {
-  padding: 0;
-  margin: 0;
-}
-/* The placeholder hint is the typed ink faded (currentColor here is the
-   editor's text colour), so it recedes on any material without a second ink. */
-.theorem-composer.theorem-note .milkdown .crepe-placeholder::before {
-  color: color-mix(in oklab, currentColor var(--composer-placeholder-strength), transparent);
-}
-:is(.surface-glass, .surface-liquid)
-  .theorem-composer.theorem-note
-  .milkdown
-  .crepe-placeholder::before,
-:is(.surface-glass, .surface-liquid)
-  .theorem-note.note-engine.theorem-composer
-  .theorem-composer-engine:not(:has([data-block-id]:not(:empty)))::before {
-  color: color-mix(in oklab, currentColor var(--composer-placeholder-strength), transparent);
-}
-.theorem-composer.theorem-note .milkdown {
-  --crepe-color-surface: var(--popover);
-  --crepe-color-inline-area: var(--popover);
-  --crepe-color-inline-code: var(--ink);
-}
-.theorem-composer.theorem-note .milkdown :is(ol, ul) li::marker,
-.theorem-composer.theorem-note
-  .milkdown
-  .milkdown-list-item-block
-  :is(.label, .label-wrapper) {
-  color: var(--ink-muted);
-}
-.theorem-composer.theorem-note .milkdown .ProseMirror code,
-.theorem-composer.theorem-note .milkdown .ProseMirror .cm-scroller,
-.theorem-composer.theorem-note .milkdown .ProseMirror .cm-content {
+/* Inline code in a draft wears the code recipe: the chosen code family and the
+   code scale, as a fenced block's code does. */
+.theorem-composer.theorem-note.note-engine [data-mark~='code'] {
   font: var(--recipe-code);
   letter-spacing: normal;
-}
-.appearance-composer-track
-  .theorem-composer.theorem-note
-  .milkdown
-  .ProseMirror {
-  max-block-size: none;
 }
 /* A fence being typed wears the code block it will be sent as
    (ui/code-block): the palette's code ground at the field radius, a compact
    header in the gutter's tint holding the language word and, on hover, copy.
-   It stays the composer's width, so
-   it does not jump as a row grows. Translated from Crepe's code block.
-   Both composers' code blocks wear it: the Markdown editor's is Crepe's
-   `.milkdown-code-block`, and the Document Engine profile's is the block the
-   editor mounts its own CodeMirror in (`.composer-code-block`), which is where
-   the same header, picker and code stand -- so the rules below name the block,
-   not the editor that drew it. */
+   It stays the composer's width, so it does not jump as a row grows. The block
+   is the one the editor mounts its own CodeMirror in (`.composer-code-block`),
+   which is where the header, picker and code stand. */
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  ) {
+  :is(.theorem-composer-engine .composer-code-block) {
   padding: 0;
   margin: 0.375em 0;
   overflow: hidden;
@@ -981,25 +921,16 @@
   background: var(--surface-code);
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  ):first-child {
+  :is(.theorem-composer-engine .composer-code-block):first-child {
   margin-block-start: 0;
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  ).selected {
+  :is(.theorem-composer-engine .composer-code-block).selected {
   outline: 1px solid var(--line-control);
   outline-offset: -1px;
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .tools {
   display: flex;
   align-items: center;
@@ -1009,10 +940,7 @@
   background: var(--surface-code-gutter);
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .language-button {
   display: inline-flex;
   align-items: center;
@@ -1027,40 +955,13 @@
   opacity: 1;
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .language-button:hover {
   background: var(--surface-hover);
   color: var(--ink-muted);
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
-  .expand-icon {
-  inline-size: 0.875rem;
-  block-size: 0.875rem;
-  color: currentColor;
-}
-.theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
-  .expand-icon
-  svg {
-  inline-size: 0.75rem;
-  block-size: 0.75rem;
-  color: currentColor;
-}
-.theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .tools-button-group
   button {
   padding: 0.125rem 0.375rem;
@@ -1071,20 +972,14 @@
   font: 400 0.75rem / 1rem var(--font-sans);
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .tools-button-group
   button:hover {
   background: var(--surface-hover);
   color: var(--ink-muted);
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .tools-button-group
   button
   svg {
@@ -1093,204 +988,62 @@
   fill: currentColor;
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  ):is(:hover, :focus-within)
+  :is(.theorem-composer-engine .composer-code-block):is(:hover, :focus-within)
   .tools-button-group
   button {
   opacity: 1;
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .cm-editor,
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .cm-scroller {
   background: var(--surface-code);
 }
-/* A draft has no use for line numbers or fold markers (Crepe's basicSetup
-   brings both), so the code starts at the block's edge. */
+/* A draft has no use for line numbers or fold markers, so the code starts at
+   the block's edge. */
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .cm-gutters {
   display: none;
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .cm-content {
   padding-block: 0.375rem;
 }
 /* The code starts under the language word in the header. */
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .cm-line {
   padding-inline: 0.75rem;
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .cm-activeLine {
   box-shadow: none;
 }
-/* The profile's fence-word picker hangs under the header that opens it; Crepe
-   places its own with the same rules, in its own sheet. */
-.theorem-composer-engine .composer-code-block {
-  position: relative;
-}
-.theorem-composer-engine .composer-code-block .language-picker {
-  position: absolute;
-  z-index: 20;
-  inset-block-start: 100%;
-  inset-inline-start: 0.375rem;
-  inline-size: max-content;
-  min-inline-size: 12rem;
-  padding: 0.25rem;
-  border: 1px solid var(--line-control);
-  border-radius: var(--appearance-radius-field);
-  background: var(--surface-raised, var(--surface-code));
-  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
-}
-.theorem-composer-engine .composer-code-block .search-input {
-  inline-size: 100%;
-  padding: 0.25rem 0.375rem;
-  border: 0;
-  border-radius: calc(var(--appearance-radius-field) - 0.25rem);
-  background: var(--surface-hover);
-  color: var(--ink);
-  font: 400 0.75rem / 1rem var(--font-sans);
-}
-.theorem-composer-engine .composer-code-block .language-list {
-  max-block-size: 14rem;
-  margin: 0.25rem 0 0;
-  padding: 0;
-  overflow-y: auto;
-  list-style: none;
-}
-.theorem-composer-engine .composer-code-block .language-list-item {
-  padding: 0.25rem 0.375rem;
-  border-radius: calc(var(--appearance-radius-field) - 0.25rem);
-  color: var(--ink-muted);
-  font: 400 0.75rem / 1rem var(--font-sans);
-}
-.theorem-composer-engine .composer-code-block .language-list-item:hover,
-.theorem-composer-engine
-  .composer-code-block
-  .language-list-item[aria-selected='true'] {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-/* The selection's own controls (chat/composer-selection): the toolbar a
-   selected range raises, and the address a link is given. Both are a floating
-   layer in the document body -- the composer's shell clips -- so they stand on
-   what the composer's existing floating tool already stands on: the popover
-   ground, the popover shadow and the field radius its selection toolbar is
-   themed with above, a 32px item, a 24px icon. Their place is set where they
-   are shown; only the skin is here, and nothing about the composer's shell
-   changes. */
-.composer-selection,
-.composer-link {
-  z-index: 30;
-  border-radius: var(--appearance-radius-field);
-  background: var(--popover);
-  box-shadow: var(--shadow-popover);
-  color: var(--ink);
-  font: 500 0.8125rem / 1 var(--font-sans);
-}
-.composer-selection[hidden],
-.composer-link[hidden] {
-  display: none;
-}
-.composer-selection {
-  display: flex;
-  gap: 0.125rem;
-  padding: 0.375rem;
-}
-.composer-selection__item {
-  display: grid;
-  place-items: center;
-  inline-size: 2rem;
-  block-size: 2rem;
-  padding: 0.25rem;
-  border: 0;
-  border-radius: calc(var(--appearance-radius-field) / 2);
-  background: transparent;
-  color: var(--ink-muted);
-  font: inherit;
-  cursor: pointer;
-}
-.composer-selection__item:hover,
-.composer-selection__item:focus-visible {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-.composer-selection__item[data-toolbar-item='bold'] {
-  font-weight: 700;
-}
-.composer-selection__item[data-toolbar-item='italic'] {
-  font-style: italic;
-}
-.composer-selection__item[data-toolbar-item='strike'] {
-  text-decoration: line-through;
-}
-.composer-selection__item[data-toolbar-item='code'] {
-  font: 400 0.75rem / 1 var(--font-mono);
-}
-.composer-selection__item svg {
-  inline-size: 1.5rem;
-  block-size: 1.5rem;
-}
-.composer-link {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  inline-size: min(20rem, calc(100vw - 1rem));
-  padding: 0.375rem 0.625rem;
-}
-.composer-link__address {
-  inline-size: 100%;
-  padding: 0.25rem 0;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  font: 400 0.875rem / 1.25 var(--font-sans);
-}
-.composer-link__address:focus-visible {
-  outline: 2px solid var(--link);
-  outline-offset: 2px;
-}
-.composer-link[data-invalid='true'] .composer-link__address {
-  color: var(--error-ink);
-}
-.composer-link__error {
-  margin: 0;
-  color: var(--error-ink);
-  font: 400 0.75rem / 1.25 var(--font-sans);
-}
-.composer-link__error[hidden] {
-  display: none;
-}
-.aui-edit-composer-input.theorem-composer.theorem-note .milkdown .ProseMirror {
-  min-block-size: 0;
-  max-block-size: none;
-  padding: 0.5rem 1rem;
+/* The shared formatting popovers inherit the composer's scoped appearance
+   from their portal, above the glass and the workspace scroller. */
+[data-composer-formatting] {
+  --editorcn-font: var(--font-sans);
+  --editorcn-surface: var(--popover);
+  --editorcn-surface-raised: var(--popover);
+  --editorcn-foreground: var(--popover-foreground);
+  --editorcn-muted: var(--ink-muted);
+  --editorcn-border: var(--line-separator);
+  --editorcn-hover: var(--surface-hover);
+  --editorcn-pressed: var(--accent);
+  --editorcn-pressed-edge: var(--line-control);
+  --editorcn-accent: var(--primary);
+  --editorcn-accent-foreground: var(--primary-foreground);
+  --editorcn-ring: var(--focus);
+  --editorcn-danger: var(--error-ink);
+  --editorcn-radius: var(--appearance-radius-field);
+  --editorcn-control-radius: var(--appearance-radius-control);
+  --editorcn-control-size: var(--appearance-control-min);
+  --editorcn-shadow: var(--shadow-popover);
 }
 
 /* Document rhythm, in fractions of the voice's own line (H): the reply's
@@ -1466,13 +1219,11 @@
 }
 /* Paragraphs, list items, and quotations avoid lone trailing words; headings break into even lines. */
 .aui-md :is(.aui-md-p, .aui-md-li, .aui-md-blockquote),
-[data-appearance-recipe='prose'],
-.theorem-note .ProseMirror :is(p, li, blockquote) {
+[data-appearance-recipe='prose'] {
   text-wrap: pretty;
 }
 .aui-md :is(h1, h2, h3, h4, h5, h6),
-[data-appearance-recipe^='heading'],
-.theorem-note .ProseMirror :is(h1, h2, h3, h4) {
+[data-appearance-recipe^='heading'] {
   text-wrap: balance;
 }
 
@@ -2556,10 +2307,6 @@
 
 /* Draft headings in composer use the dedicated draftHeading recipe (17/24 weight 600)
    without importing full Notes page margins. */
-.theorem-composer.theorem-note
-  .milkdown
-  .ProseMirror
-  :is(h1, h2, h3, h4, h5, h6),
 .theorem-composer.note-engine.theorem-note .theorem-composer-engine [data-kind='heading'][data-level],
 .theorem-composer .ce-header {
   font: var(--recipe-composer-heading, 600 1.0625rem / 1.4117647059 var(--font-human));

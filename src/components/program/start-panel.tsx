@@ -23,6 +23,7 @@ import { useProgramDoc } from '@/lib/program/store'
 import { useOrganization } from '@/lib/theorem/organization'
 import { spaceIdFor } from '@/lib/theorem/spaces'
 import { useNewGraph } from './new-graph'
+import { usePlaceNote } from './program-annotations'
 import { ToolError } from './section'
 import { useWorkbenchUi } from './workbench-ui'
 
@@ -31,7 +32,7 @@ function starterPresentation(starter: ProgramDefinition): {
   tone: string
   Glyph: typeof Image
 } {
-  const kind = String(starter.metadata?.template_kind ?? '')
+  const kind = String(starter.metadata.template_kind ?? '')
   const name = starter.name.toLowerCase()
   if (kind === 'image_processing' || name.includes('process an image')) {
     return {
@@ -85,7 +86,7 @@ export function StartPanel({
     queryFn: listStarters,
   })
   const openProgram = useProgramDoc((doc) => doc.program)
-  const addNote = useProgramDoc((doc) => doc.addNote)
+  const placer = usePlaceNote()
   const projectId = useShell((s) => s.projectId)
   const { data: organization } = useOrganization()
   const isInbox = Boolean(
@@ -145,14 +146,7 @@ export function StartPanel({
           <button
             type="button"
             onClick={() =>
-              addNote({
-                id: `card-${crypto.randomUUID().slice(0, 8)}`,
-                x: 80,
-                y: 80,
-                width: 300,
-                height: 180,
-                text: '',
-              })
+              void placer.place('', { x: 80, y: 80, width: 300, height: 180 })
             }
             className="flex flex-col items-start gap-0.5 rounded-xl border border-separator/80 bg-sheet/70 px-3 py-2 text-left transition-colors hover:border-ink-faint/60 hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
           >
@@ -246,7 +240,7 @@ export function StartPanel({
         </div>
       )}
 
-      <ToolError error={starters.error ?? fromTemplate.error} />
+      <ToolError error={starters.error ?? fromTemplate.error ?? placer.error} />
     </Panel>
   )
 }

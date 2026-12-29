@@ -34,6 +34,7 @@ export {
   defaultValidateLink,
   variantsFromTools,
   type ActionContribution,
+  type BlockInsertResult,
   type BlockVariantSpec,
   type ContributionContext,
   type EditorJsBlock,

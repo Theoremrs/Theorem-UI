@@ -7,9 +7,13 @@
 // chips and mark spans; code keeps its CodeMirror surface.
 import type { BlockToolConstructorOptions } from '@editorjs/editorjs'
 import {
+  PageEditError,
   attachPageSurface,
+  blockView,
+  checkedFlags,
   fromElement,
   itemsHtml,
+  marksOf,
   textOfData,
   toHtml,
   toolFor,
@@ -22,7 +26,7 @@ import type {
   SurfaceText,
   ToolSettings,
 } from '@theorem/automerge-editorjs'
-import { grammarFor } from '@/components/notes/engine/grammar'
+import { grammarFor, pairTakenBack } from '@/components/notes/engine/grammar'
 import type {
   GrammarKinds,
   GrammarPlan,
@@ -30,7 +34,7 @@ import type {
 import { codeSurfaceOf, createCodeSurface } from './composer-code-block'
 import type { CodeSurface } from './composer-code-block'
 import { caretOffsets, setCaretOffset } from './composer-dom'
-import { findDirectives } from './composer-directive-text'
+import { blockDirectives } from './composer-directive-text'
 import {
   applyDraftOperations,
   blockAttrs,
@@ -42,8 +46,8 @@ import {
   parentOf,
 } from './composer-draft'
 import type { BlockId, DraftOperation } from './composer-draft'
-import { descriptorFor } from './composer-registration'
-import type { BlockRegistration } from './composer-registration'
+import { descriptorFor } from '@/lib/pages/registry/registry'
+import type { BlockRegistration } from '@/lib/pages/registry/registry'
 
 /** What the composer's tools need from the mounted page. */
 export interface ComposerToolContext {
@@ -110,6 +114,8 @@ function operationsFor(block: BlockId, plan: GrammarPlan): DraftOperation[] {
       end: plan.mark.start + plan.mark.length,
       mark: plan.mark.key,
       value: true,
+      // A pair that was typed is closed: the words that follow it are plain.
+      expand: 'none',
     })
   }
   return ops
@@ -379,6 +385,11 @@ function composerTool(
       this.element.contentEditable =
         !this.readOnly && descriptor?.textBearing === true ? 'true' : 'false'
       if (descriptor?.textBearing === true) this.element.spellcheck = true
+      // A line break the person typed is a `\n` in the text: shown as a break, and kept by the browser when
+      // they type after it (a collapsible newline at the end of a text node is dropped on the next edit).
+      // A list draws its own lines.
+      this.element.style.whiteSpace =
+        kind === 'list' || kind === 'checklist' ? '' : 'pre-wrap'
       if (kind === 'heading') {
         this.element.dataset.level = String(this.attrs.level ?? 2)
       } else {
@@ -408,6 +419,9 @@ function composerTool(
         return
       }
       this.appendMarked(this.element, this.text, this.marks, 0)
+      // A last line break shows only with a line after it: the placeholder `<br>` is not text.
+      if (this.text.endsWith('\n'))
+        this.element.append(document.createElement('br'))
     }
 
     /** A block's text, with each mark a nested span and each directive a chip. */
@@ -417,7 +431,7 @@ function composerTool(
       marks: readonly MarkSpan[],
       offset: number,
     ): void {
-      const directives = findDirectives(text)
+      const directives = blockDirectives(text, marks, offset)
       const points = new Set<number>([0, text.length])
       for (const mark of marks) {
         points.add(Math.max(0, Math.min(text.length, mark.start - offset)))
@@ -451,6 +465,8 @@ function composerTool(
           if (chip === null) {
             chip = document.createElement('span')
             chip.dataset.chip = 'true'
+            chip.dataset.slot = 'composer-directive-chip'
+            chip.dataset.directiveType = directive.type
             chip.dataset.label = directive.label
             chip.className = 'theorem-composer-directive'
             chip.setAttribute(
@@ -612,6 +628,59 @@ function composerTool(
 
     // ---------------------------------------------------------------- grammar
 
+    private syncChips(): void {
+      if (
+        !this.bound ||
+        this.destroyed ||
+        kind === 'code' ||
+        kind === 'divider' ||
+        this.session.doc.blocks[this.blockId] === undefined
+      ) {
+        return
+      }
+      const view = blockView(this.session.doc, this.blockId)
+      const marks = marksOf(this.session.doc, this.blockId)
+      const expectedChips = blockDirectives(view.text, marks).length
+      const drawnChips = this.element.querySelectorAll(
+        '[data-slot="composer-directive-chip"]',
+      ).length
+      if (expectedChips !== drawnChips) {
+        const held = this.caret()
+        this.text = view.text
+        this.marks = [...marks]
+        if (kind === 'checklist') this.flags = checkedFlags(view)
+        this.paint()
+        if (held !== null) this.setCaret(held)
+      }
+    }
+
+    private snapCaretOutsideDirective(): void {
+      if (
+        !this.bound ||
+        this.destroyed ||
+        this.composing ||
+        kind === 'code' ||
+        kind === 'divider' ||
+        this.session.doc.blocks[this.blockId] === undefined
+      ) {
+        return
+      }
+      const offsets = caretOffsets(this.element)
+      if (offsets === null || offsets.start !== offsets.end) return
+      const view = blockView(this.session.doc, this.blockId)
+      const marks = marksOf(this.session.doc, this.blockId)
+      const inside = blockDirectives(view.text, marks).find(
+        (d) => d.from < offsets.start && offsets.start < d.to,
+      )
+      if (inside !== undefined) {
+        const next =
+          offsets.start - inside.from < inside.to - offsets.start
+            ? inside.from
+            : inside.to
+        setCaretOffset(this.element, next)
+      }
+    }
+
     private bindInput(): void {
       if (!this.bound || this.readOnly || kind === 'code') return
       this.listen(this.element, 'compositionstart', () => {
@@ -619,6 +688,8 @@ function composerTool(
       })
       this.listen(this.element, 'compositionend', () => {
         this.composing = false
+        this.context.flush()
+        this.syncChips()
       })
       this.listen(this.element, 'keydown', (event) => {
         this.onKeyDown(event as KeyboardEvent)
@@ -627,12 +698,28 @@ function composerTool(
         this.afterInput(event)
       })
       this.listen(this.element, 'input', () => {
+        if (this.composing) return
         // The binding batches Editor.js's change reports; the grammar and the
         // menus need the text the person just typed now.
         this.context.flush()
+        this.syncChips()
+        const target = this.keystrokeCaret
+        this.keystrokeCaret = null
+        if (target !== null && kind !== 'code' && !this.destroyed) {
+          setCaretOffset(
+            this.element,
+            Math.min(target, this.element.textContent.length),
+          )
+        }
         const offsets = caretOffsets(this.element)
         if (offsets === null || offsets.start > 0) return
         setCaretOffset(this.element, this.element.textContent.length)
+      })
+      this.listen(this.element, 'mouseup', () => {
+        this.snapCaretOutsideDirective()
+      })
+      this.listen(this.element, 'keyup', () => {
+        this.snapCaretOutsideDirective()
       })
     }
 
@@ -644,6 +731,12 @@ function composerTool(
       target.addEventListener(type, handler)
       this.listeners.push(() => target.removeEventListener(type, handler))
     }
+
+    /**
+     * Where a typed pair just ended, until the next keystroke: the browser would type the next character inside
+     * the mark's element (the caret stands at its end), and the page would read that as the mark growing.
+     */
+    private afterPair: { caret: number; plan: GrammarPlan } | null = null
 
     private onKeyDown(event: globalThis.KeyboardEvent): void {
       if (!this.bound || this.composing || this.readOnly) return
@@ -663,7 +756,10 @@ function composerTool(
           this.keystrokeCaret = offsets.start
         }
       }
+      const pair = this.afterPair
+      this.afterPair = null
       const currentKind = blockText(this.session, this.blockId)
+      const blockMarks = marksOf(this.session.doc, this.blockId)
       const descriptor = descriptorFor(this.registration, kind)
       const plan = grammarFor({
         text: currentKind,
@@ -676,14 +772,82 @@ function composerTool(
             : descriptor.inlineTools.map((tool) => tool.markKey),
         kinds: this.kinds,
         composing: this.composing,
+        literal: blockMarks
+          .filter((mark) => mark.name === 'code')
+          .map((mark) => [mark.start, mark.end] as const),
+        marked: blockMarks.map((mark) => [mark.start, mark.end] as const),
         modified:
           event.metaKey || event.ctrlKey || event.altKey || event.isComposing,
       })
       if (plan !== null) {
         event.preventDefault()
         this.keystrokeCaret = null
-        this.apply(plan)
+        this.apply(plan, event.key, offsets.start)
         return
+      }
+      if (
+        pair !== null &&
+        pair.caret === offsets.start &&
+        event.key.length === 1 &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        kind !== 'code'
+      ) {
+        // The character after a pair is plain text: it goes in through the page, so it takes no mark. After a
+        // pair closed with `_` a word character means it was no pair, and the typed characters come back.
+        event.preventDefault()
+        this.keystrokeCaret = null
+        const takenBack = pairTakenBack(pair.plan, event.key)
+        if (takenBack) this.context.history('undo')
+        const at = takenBack
+          ? blockText(this.session, this.blockId).length
+          : offsets.start
+        try {
+          this.session.insertText(this.blockId, at, event.key)
+        } catch {
+          return
+        }
+        setCaretOffset(this.element, at + 1)
+        return
+      }
+      // One Backspace or Delete adjacent to or inside a directive chip deletes
+      // the whole directive as one undo step.
+      if (
+        (event.key === 'Backspace' || event.key === 'Delete') &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        kind !== 'code'
+      ) {
+        const directives = blockDirectives(
+          currentKind,
+          marksOf(this.session.doc, this.blockId),
+        )
+        const directive = directives.find((found) =>
+          event.key === 'Backspace'
+            ? offsets.start > found.from && offsets.start <= found.to
+            : offsets.start >= found.from && offsets.start < found.to,
+        )
+        if (directive !== undefined) {
+          event.preventDefault()
+          event.stopPropagation()
+          this.keystrokeCaret = null
+          try {
+            this.session.batch('delete-directive', (tx) => {
+              tx.deleteText(
+                this.blockId,
+                directive.from,
+                directive.to - directive.from,
+              )
+            })
+          } catch {
+            return
+          }
+          this.element.focus()
+          setCaretOffset(this.element, directive.from)
+          return
+        }
       }
       // Backspace at the start of a block joins it to the one before it.
       if (event.key === 'Backspace' && offsets.start === 0) {
@@ -693,42 +857,74 @@ function composerTool(
         const previous = index > 0 ? siblings[index - 1] : undefined
         if (previous === undefined) return
         event.preventDefault()
+        event.stopPropagation()
+        this.keystrokeCaret = null
         const at = blockText(this.session, previous).length
         try {
           this.session.joinBlocks(this.blockId, previous, this.capabilities)
-        } catch {
+        } catch (error) {
+          const prevKind = blockView(this.session.doc, previous).kind
+          if (
+            error instanceof PageEditError &&
+            error.code === 'block_not_text' &&
+            !(this.capabilities.kinds.get(prevKind)?.textBearing ?? true)
+          ) {
+            try {
+              this.session.batch('join:trash-divider', (tx) => {
+                tx.trashBlock(previous)
+              })
+            } catch {
+              return
+            }
+            this.element.focus()
+            setCaretOffset(this.element, 0)
+          }
           return
         }
         const element = blockElement(previous)
         if (element !== null) {
+          const code = codeSurfaceOf(element)
+          if (code !== null) {
+            code.setCaret(at)
+            return
+          }
           element.focus()
           setCaretOffset(element, at)
         }
       }
     }
 
+    /**
+     * Notes where the caret belongs once this keystroke's text is in: the keydown said where it ends. It is
+     * put there when `input` arrives (see `bindInput`), after the browser has typed: a microtask here would
+     * run between `beforeinput` and the browser's own insertion, and the text would go in a character late.
+     */
     private afterInput(event: Event): void {
-      const target = this.keystrokeCaret
-      this.keystrokeCaret = null
-      if (target === null || this.composing || this.destroyed) return
-      if (!TEXT_INPUTS.has((event as InputEvent).inputType)) return
-      queueMicrotask(() => {
-        if (this.destroyed || kind === 'code' || this.composing) return
-        setCaretOffset(
-          this.element,
-          Math.min(target, this.element.textContent.length),
-        )
-      })
+      if (!TEXT_INPUTS.has((event as InputEvent).inputType)) {
+        this.keystrokeCaret = null
+      }
     }
 
     /** One transaction for the whole transform: one undo step. */
-    private apply(plan: GrammarPlan): void {
+    private apply(plan: GrammarPlan, typed: string, caret: number): void {
       if (!this.bound) return
+      if (plan.insertTyped === true) {
+        // The character goes in as typing, and the transform is a step after it: one undo gives back what was
+        // typed.
+        try {
+          this.session.insertText(this.blockId, caret, typed)
+        } catch {
+          return
+        }
+        this.session.closeGroup()
+      }
       const ops = operationsFor(this.blockId, plan)
+      let afterId: BlockId | undefined
       if (plan.after !== undefined) {
+        afterId = newBlockId()
         ops.push({
           type: 'add',
-          id: newBlockId(),
+          id: afterId,
           parent: parentOf(this.session, this.blockId),
           after: this.blockId,
           kind: plan.after.kind,
@@ -736,19 +932,29 @@ function composerTool(
         })
       }
       if (plan.kind === 'code') fenceOpenings.add(this.blockId)
+      if (plan.after?.kind === 'code' && afterId !== undefined)
+        fenceOpenings.add(afterId)
       try {
         applyDraftOperations(
           this.session,
           this.capabilities,
           ops,
           `grammar:${this.blockId}`,
-          { joinPrevious: true, keepOpen: plan.kind === 'code' },
+          {
+            joinPrevious: plan.insertTyped !== true,
+            keepOpen: plan.kind === 'code',
+          },
         )
       } catch {
         fenceOpenings.delete(this.blockId)
+        if (afterId !== undefined) fenceOpenings.delete(afterId)
         return
       }
-      const element = blockElement(this.blockId)
+      if (plan.mark !== undefined && typeof plan.caret === 'number')
+        this.afterPair = { caret: plan.caret, plan }
+      const targetId =
+        plan.caret === 'after' && afterId !== undefined ? afterId : this.blockId
+      const element = blockElement(targetId)
       if (element === null) return
       const code = codeSurfaceOf(element)
       if (code !== null) {
@@ -760,7 +966,7 @@ function composerTool(
         element,
         Math.min(
           plan.caret === 'after' ? 0 : plan.caret,
-          blockText(this.session, this.blockId).length,
+          blockText(this.session, targetId).length,
         ),
       )
     }
