@@ -360,7 +360,37 @@ export function keepPlace(
   let stopWaiting = () => {}
   // While `restore` sets a field, its events are its own, not the person's.
   let writing = false
-  let answeringUntil = 0
+  let answering = false
+  let quietTimer: ReturnType<typeof setTimeout> | undefined
+
+  const clearQuiet = () => {
+    answering = false
+    if (quietTimer !== undefined) {
+      clearTimeout(quietTimer)
+      quietTimer = undefined
+    }
+  }
+  const armQuiet = () => {
+    if (quietTimer !== undefined) clearTimeout(quietTimer)
+    answering = true
+    const armedAt = Date.now()
+    // Expiring by timer rather than a raw wall-clock check keeps a debounced
+    // handler scheduled during `write` ahead of this expiry even if the event
+    // loop stalls past `QUIET_MS`. If this timer itself fired late after a
+    // stall, allow one short settle tick for any async follow-up.
+    quietTimer = setTimeout(() => {
+      const lateness = Date.now() - armedAt - QUIET_MS
+      if (lateness > 200) {
+        quietTimer = setTimeout(() => {
+          quietTimer = undefined
+          answering = false
+        }, 250)
+        return
+      }
+      quietTimer = undefined
+      answering = false
+    }, QUIET_MS)
+  }
 
   const noteSecret = (target: EventTarget | null) => {
     const element = target as HTMLInputElement | null
@@ -377,7 +407,7 @@ export function keepPlace(
   const note = (event: Event) => {
     noteSecret(event.target)
     if (writing || !byPerson(event)) return
-    answeringUntil = 0
+    clearQuiet()
     const target = event.target as Field
     changed.add(target)
     typed.add(target)
@@ -392,12 +422,12 @@ export function keepPlace(
   const engaged = (event: Event) => {
     if (writing || !byPerson(event)) return
     used = true
-    answeringUntil = 0
+    clearQuiet()
   }
   const commit = (element: Element) => {
     if (!pendingCommit.delete(element)) return
     uncommitted.delete(element)
-    answeringUntil = 0
+    clearQuiet()
     const view = element.ownerDocument.defaultView
     if (view) element.dispatchEvent(new view.Event('change', { bubbles: true }))
   }
@@ -437,7 +467,7 @@ export function keepPlace(
       const target = e.target as Element | null
       if (writing || focusingNow || !target || !pendingCommit.has(target))
         return
-      if (used || Date.now() >= answeringUntil) {
+      if (used || !answering) {
         commit(target)
       } else {
         // Chromium gives the same signals inside `blur` for a click outside the
@@ -670,7 +700,7 @@ export function keepPlace(
                 write(one, value, holdCommit)
               } finally {
                 writing = false
-                answeringUntil = Date.now() + QUIET_MS
+                armQuiet()
               }
               wrote = true
             }
@@ -787,11 +817,11 @@ export function keepPlace(
      * Whether what the App does now may be its answer to a restored field. It
      * ends a moment after the last one, or at once when the person acts.
      */
-    restoring: (): boolean => writing || Date.now() < answeringUntil,
+    restoring: (): boolean => writing || answering,
 
     /** Something other than the restore is now driving the App. */
     release(): void {
-      answeringUntil = 0
+      clearQuiet()
     },
 
     /** Puts the keyboard where it was, unless the person has already used this document. */

@@ -14,6 +14,7 @@ import { describeError } from '@/lib/theorem/client'
 import { appDocumentFor } from '@/lib/theorem/apps'
 import type { AppDocument, AppSnapshot, SavedPublication } from '@/lib/theorem/apps'
 import { contentDigest } from '@/lib/theorem/note-canonical'
+import { publicationKinds } from './artifact-model'
 import type { TheoremArtifact } from './artifact-model'
 
 /** What a revision's publication sets on an artifact, as the server's part would carry it. */
@@ -86,24 +87,15 @@ async function fieldsOf(
   }
 }
 
-const KIND = {
-  'html-app': ['app', 'theorem-app', 'html'],
-  openui: ['openui', 'theorem-openui', 'openui'],
-  observable: ['observable', 'theorem-observable', 'json'],
-  marimo: ['marimo', 'theorem-marimo', 'python'],
-  anywidget: ['anywidget', 'theorem-output', 'json'],
-  'module-view': ['module-view', 'theorem-output', 'json'],
-} as const
-
 /**
  * An artifact for a document opened with no message, such as from Notes: the
  * head of the document, drawn by the renderer its form's part names. It pins
  * no position, since no result was made at one; its views read the head.
  */
 export function documentArtifact(snapshot: AppSnapshot): TheoremArtifact {
-  const [kind, rendererId, language] = Object.hasOwn(KIND, snapshot.form)
-    ? KIND[snapshot.form as keyof typeof KIND]
-    : KIND['html-app']
+  const [kind, rendererId, language] = Object.hasOwn(publicationKinds, snapshot.form)
+    ? publicationKinds[snapshot.form as keyof typeof publicationKinds]
+    : publicationKinds['html-app']
   const id = `document:${snapshot.documentId}`
   return {
     partId: id,

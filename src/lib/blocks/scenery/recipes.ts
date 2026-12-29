@@ -157,18 +157,24 @@ const frame = () => {
 }
 frame()
 
+const undoState = () => ({
+  enabled: construction.canUndo,
+  count: construction.undoDepth,
+  onUndo: undoLast,
+})
 const actions = createSceneryActionBar({
   surface,
   primary: { id: 'run', label: 'Run', icon: 'play', onPress: toggleRun },
   secondary: [{ id: 'step', label: 'Step', icon: 'step', onPress: stepOnce }],
-  undo: { enabled: construction.canUndo, count: construction.undoDepth, onUndo: undoLast },
+  undo: undoState(),
   disclosure: {
     label: 'More',
     items: [{ id: 'reset', label: 'Reset', icon: 'reset', onPress: resetScene }],
   },
   preferredAnchor: 'subject-below',
   subjectRect: () => activeSubjectStageRect(),
-})`,
+})
+const unsubUndo = construction.subscribe(() => actions.update({ undo: undoState() }))`,
   },
   {
     id: 'structural-edit',

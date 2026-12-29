@@ -50,6 +50,7 @@ import {
 } from '@/components/artifacts/artifact-model'
 import { ArtifactMessage } from '@/components/artifacts/artifact-message'
 import {
+  appCallFailed,
   byteCount,
   lostContact,
   progressState,
@@ -734,8 +735,18 @@ export const TheoremToolCall: ToolCallMessagePartComponent = (props) => {
         argsText={props.argsText}
       />
     )
+  const failed =
+    (props.toolName === 'write_app' || props.toolName === 'patch_app') &&
+    props.status.type === 'complete' &&
+    appCallFailed(props)
   const open = openOf(pathOf(props.args), props.args, props.result)
-  return <ToolFallback {...props} aside={open && <OpenInIde open={open} />} />
+  return (
+    <ToolFallback
+      {...props}
+      status={failed ? { type: 'incomplete', reason: 'error' } : props.status}
+      aside={open && <OpenInIde open={open} />}
+    />
+  )
 }
 
 /* ---------------------------------------------------------------- activity */
@@ -885,7 +896,14 @@ export const Activity: FC<{
   const projection = useMemo(
     () =>
       projectTurnActivity({
-        parts: content as readonly TurnActivityInputPart[],
+        // An App can decline a save even when the tool returned normally.
+        parts: content.map((part) =>
+          part.type === 'tool-call' &&
+          (part.toolName === 'write_app' || part.toolName === 'patch_app') &&
+          appCallFailed(part)
+            ? { ...part, isError: true }
+            : part,
+        ) as readonly TurnActivityInputPart[],
         running,
         runId,
         threadId,
@@ -1687,7 +1705,7 @@ function ToolProgressPart({ data }: { data: unknown }) {
       lostContact(s.message),
     )
   })
-  if (!progress || !state) return null
+  if (!progress || !state || state === 'unmatched') return null
   const { title, modules, bytes, lines } = progress
   const patch = progress.toolName === 'patch_app'
   const writing = state === 'writing'

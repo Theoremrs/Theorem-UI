@@ -73,8 +73,8 @@ export type RuntimeRecord = {
 /** A change to a running App that is being written, or did not apply. */
 export type UpdateNotice = {
   documentId: string
-  /** Every way a call can stand, except settled: then there is nothing to say. */
-  state: Exclude<ProgressState, 'settled'>
+  /** Every way a call can stand that leaves something to say. */
+  state: Exclude<ProgressState, 'settled' | 'unmatched'>
   /** The call named this document, rather than only patching some App. */
   named: boolean
   /** Another revision arrived after this call's source did. */

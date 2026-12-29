@@ -107,15 +107,18 @@ async function follow(
   signal: AbortSignal,
 ) {
   let settled = false
+  const shownSeq = store().asks[key]?.find((known) => known.id === id)?.cursor
   try {
-    for await (const step of tailRun(runId, signal)) {
+    for await (const step of tailRun(runId, signal, { shownSeq })) {
       // A step without content leaves the reply and marks as they are stored.
       // No cast: the compiler then refuses a read of content that is missing.
       const { content } = step
       const ended = outcome(step.status)
       settled ||= ended !== undefined
+      const cursor = step.metadata?.custom?.theoremCursor
       store().patch(key, id, {
         ...(content && { reply: replyOf(content), marks: marksOf(content) }),
+        ...(content && typeof cursor === 'number' && { cursor }),
         ...ended,
       })
     }

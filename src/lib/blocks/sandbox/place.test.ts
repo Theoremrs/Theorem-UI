@@ -762,6 +762,39 @@ test('uncommitted mark survives two quick swaps and already-committed fields do 
   expect(changes).toEqual(['c', 'u'])
 })
 
+test('a debounced answer stays held when the clock jumps past the quiet window before its timer runs', async () => {
+  let now = 10_000
+  const clock = spyOn(Date, 'now').mockImplementation(() => now)
+  const old = revision('<input id="q">')
+  type('#q', 'invoice 7')
+  field('#q').dispatchEvent(new Event('change', { bubbles: true }))
+  const place = old.read()
+  document.body.innerHTML = '<input id="q">'
+  const next = keepPlace(document, () => false)
+  try {
+    let heldWhenDebouncedRan: boolean | undefined
+    const debounced = new Promise<void>((resolve) => {
+      field('#q').addEventListener('change', () => {
+        setTimeout(() => {
+          heldWhenDebouncedRan = next.restoring()
+          resolve()
+        }, 25)
+      })
+    })
+
+    await next.restore(place)
+    // Simulate wall-clock jumping past the 3000ms quiet window while stalled.
+    now += 4_000
+    await debounced
+
+    expect(heldWhenDebouncedRan).toBe(true)
+    expect(next.restoring()).toBe(true)
+  } finally {
+    next.release()
+    clock.mockRestore()
+  }
+})
+
 test('an innerHTML-redrawing App keeps settled fields across standby, hold, timer and per-input redraws', async () => {
   const makeApp = () => {
     const state = { a: '', b: '', saved: '' }
@@ -1131,4 +1164,32 @@ test('trusted element blur clears IME composing; untrusted compositionend does n
     new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
   )
   expect(changes).toEqual(['nihon'])
+})
+
+test('armQuiet adds a 250 ms settle tick when the quiet timer fires more than 200 ms late after a stall', async () => {
+  jest.useFakeTimers()
+  let now = 10_000
+  const dateNow = spyOn(Date, 'now').mockImplementation(() => now)
+  try {
+    const v1 = revision('<input id="q">')
+    type('#q', 'saved')
+    field('#q').dispatchEvent(new Event('change', { bubbles: true }))
+    const place = v1.read()
+
+    const v2 = revision('<input id="q">')
+    await v2.restore(place)
+    expect(v2.restoring()).toBe(true)
+
+    // Wall clock jumps 3500 ms (> 200 ms late) before the 3000 ms timer callback runs.
+    now += 3500
+    jest.advanceTimersByTime(3000)
+    expect(v2.restoring()).toBe(true)
+    jest.advanceTimersByTime(249)
+    expect(v2.restoring()).toBe(true)
+    jest.advanceTimersByTime(1)
+    expect(v2.restoring()).toBe(false)
+  } finally {
+    dateNow.mockRestore()
+    jest.useRealTimers()
+  }
 })

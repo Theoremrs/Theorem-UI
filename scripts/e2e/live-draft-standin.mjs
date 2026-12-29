@@ -146,6 +146,7 @@ const ENDINGS = {
 function end(run, type) {
   if (run.ended) return
   run.ended = true
+  run.status = type === 'RUN.CANCELLED' ? 'cancelled' : ENDINGS[type]
   const thread = threadOf(run.threadId)
   // The saved reply holds each part as it last stood.
   const parts = new Map()
@@ -349,6 +350,26 @@ async function answer(request) {
       },
       { status: 201 },
     )
+  }
+  found = match(/^\/api\/chat\/v1\/runs\/([^/]+)$/)
+  if (found && method === 'GET' && runs.has(found[1])) {
+    const run = runs.get(found[1])
+    const after = Number(url.searchParams.get('after_seq') ?? 0)
+    const limit = Number(url.searchParams.get('limit') ?? 200)
+    const slice = run.events.filter((event) => event.seq > after)
+    const page = slice.slice(0, limit)
+    return {
+      schema: 'theorem.chat.run-snapshot/v1',
+      runId: run.runId,
+      threadId: run.threadId,
+      status: run.ended ? run.status : 'running',
+      terminal: Boolean(run.ended),
+      actor: 'agent',
+      events: page,
+      nextAfterSeq: page.at(-1)?.seq ?? after,
+      hasMore: slice.length > page.length,
+      undeliveredMessages: [],
+    }
   }
   found = match(/^\/api\/chat\/v1\/runs\/([^/]+)\/events$/)
   if (found && runs.has(found[1]))

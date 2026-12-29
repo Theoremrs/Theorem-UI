@@ -1418,4 +1418,110 @@ describe('@theorem/scenery rendered interaction components (TR-26 / AC-26 / P-08
     surface.dispose()
     container.remove()
   })
+
+  test('action bar undo button tracks Construction edits and resets when subscribed', async () => {
+    const { Bounds2 } = await import('scenerystack/dot')
+    const { Construction, MASS_DEFINITION, massMove } = await import(
+      '@theorem/sdk'
+    )
+    const {
+      mountSceneryDisplay,
+      createSceneryActionBar,
+      createSceneryGrabHandle,
+    } = await import('./index')
+
+    const construction = new Construction({
+      definitions: [MASS_DEFINITION],
+      source: TEST_SOURCE,
+    })
+    construction.define(massMove)
+    construction.instantiate({
+      id: 'point:1',
+      definition: { id: MASS_DEFINITION.id, version: MASS_DEFINITION.version },
+      args: { x: 0, y: 0 },
+    })
+
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const surface = mountSceneryDisplay(container, {
+      artifactId: 'art:action-undo-sync',
+      domainBounds: new Bounds2(-4, -4, 4, 4),
+      initialWidth: 640,
+      initialHeight: 480,
+    })
+
+    const handle = createSceneryGrabHandle({
+      surface,
+      construction,
+      subjectId: 'point:1',
+      operation: massMove.name,
+      readPosition: (s) =>
+        (s as { position: { x: number; y: number } }).position,
+      toArgs: (p) => ({ x: p.x, y: p.y }),
+      label: 'Draggable subject point',
+    })
+
+    const undoState = () => ({
+      enabled: construction.canUndo,
+      count: construction.undoDepth,
+      onUndo: () => construction.undo(),
+    })
+    let pendingReset: Promise<unknown> | undefined
+    const actions = createSceneryActionBar({
+      surface,
+      primary: {
+        id: 'reset',
+        label: 'Reset',
+        icon: 'reset',
+        onPress: () => {
+          pendingReset = handle.moveTo(0, 0)
+        },
+      },
+      undo: undoState(),
+      preferredAnchor: 'composer-above',
+    })
+    const unsubUndo = construction.subscribe(() =>
+      actions.update({ undo: undoState() }),
+    )
+
+    const findUndo = (
+      node: typeof actions.node,
+    ): typeof actions.node | undefined =>
+      node.accessibleName === 'Undo last change'
+        ? node
+        : node.children.map(findUndo).find(Boolean)
+    const pos = () =>
+      (
+        construction.state('point:1') as {
+          position: { x: number; y: number }
+        }
+      ).position
+
+    expect(findUndo(actions.node)?.enabled).toBe(false)
+
+    await handle.moveTo(1.5, 0.75)
+    expect(pos()).toEqual({ x: 1.5, y: 0.75 })
+    expect(construction.undoDepth).toBe(1)
+    expect(findUndo(actions.node)?.enabled).toBe(true)
+
+    construction.undo()
+    expect(pos()).toEqual({ x: 0, y: 0 })
+    expect(construction.undoDepth).toBe(0)
+    expect(findUndo(actions.node)?.enabled).toBe(false)
+
+    await handle.moveTo(-1, -0.5)
+    actions.primaryButton.fire()
+    await pendingReset
+    expect(pos()).toEqual({ x: 0, y: 0 })
+    expect(findUndo(actions.node)?.enabled).toBe(true)
+
+    construction.undo()
+    expect(pos()).toEqual({ x: -1, y: -0.5 })
+
+    unsubUndo()
+    actions.dispose()
+    handle.dispose()
+    surface.dispose()
+    container.remove()
+  })
 })

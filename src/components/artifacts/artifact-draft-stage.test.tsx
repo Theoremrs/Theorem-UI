@@ -7,6 +7,7 @@ import type { ThreadMessageLike } from '@assistant-ui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
 import { act, useState } from 'react'
+import { toHistoryMessages } from '@/lib/theorem/message-history'
 import type { Theorem } from '@/lib/theorem/client'
 import { useFollow } from '@/components/ide/follow'
 import { WorkspaceSurface } from '@/components/shell/workspace-surface'
@@ -85,7 +86,8 @@ function messagesOf({
   running = true,
   lost = false,
 }: Reply) {
-  const projected = toAssistantMessages([
+  const project = running ? toAssistantMessages : toHistoryMessages
+  const projected = project([
     {
       schema: 'theorem.chat.message.v1',
       messageId: id,
@@ -553,7 +555,7 @@ test('a program run and a print beside a call change neither its draft nor its o
           {
             ...beside[1]!,
             payload: { partId: 'print-1', artifactId: 'mixed:1', revision: 3 },
-          } as unknown as StoredPart,
+          },
         ],
       }}
     />,
@@ -672,6 +674,7 @@ test('a later call under a finished partId drafts again and is not refused for t
           olderCall('c2'),
           olderResult('c2', 'failed'),
         ],
+        running: false,
       }}
     />,
   )
@@ -683,7 +686,25 @@ test("a later call under a settled draft's partId does not leave it stuck", asyn
   const first = [olderCall('c1'), olderResult('c1', 'complete')]
   const { rerender } = await render(<App reply={{ parts: [older()] }} />)
   await waitFor(stageNode)
-  await rerender(<App reply={{ parts: [older(received), ...first] }} />)
+  await rerender(
+    <App
+      reply={{
+        parts: [
+          older(received),
+          ...first,
+          {
+            type: 'artifact',
+            partId: 'first',
+            payload: {
+              artifactId: 'dune',
+              artifactKind: 'app',
+              payload: { title: 'Dune field' },
+            },
+          },
+        ],
+      }}
+    />,
+  )
   await waitFor(() => !stageNode(), HANDOVER_MS * 3)
   await rerender(<App reply={{ parts: [older(), ...first] }} />)
   await waitFor(() => stageNode()?.dataset.state === 'writing')
@@ -704,6 +725,14 @@ test('cancelled, rejected and unsaved apps are said in the reply itself', async 
   )
   const { rerender } = await render(show([progress()], true))
   await waitFor(stageNode)
+  expect(
+    document.querySelectorAll('[data-slot="artifact-draft-stage"]'),
+  ).toHaveLength(1)
+  expect(
+    document.querySelector(
+      '[data-slot="activity"] [data-slot="artifact-draft-stage"]',
+    ),
+  ).toBeNull()
   expect(outcomes()).toEqual([])
   // The person stops the reply: the last update still says it is streaming.
   await rerender(show([progress()], false))
@@ -1086,4 +1115,138 @@ test('a see-through background is not used to cover the page', async () => {
       backgroundColor: 'rgb(1, 2, 3)',
     })?.backgroundColor,
   ).toBe('rgb(1, 2, 3)')
+})
+
+for (const running of [true, false]) {
+  for (const toolName of ['write_app', 'patch_app']) {
+    test(`Activity counts failed and completed ${toolName} calls (live=${running})`, async () => {
+      const parts = [
+        older({ ...received, toolName }),
+        olderCall('first'),
+        olderResult('first', toolName === 'write_app' ? 'failed' : 'complete'),
+        olderCall('second'),
+        olderResult('second', 'complete'),
+      ].map((part, i) => ({
+        ...part,
+        payload: {
+          ...(part.payload as object),
+          toolName,
+          ...(i === 2 && toolName === 'patch_app'
+            ? { safeOutput: { saved: false } }
+            : {}),
+        },
+      }))
+      await render(
+        <App
+          reply={{
+            parts: [
+              ...parts,
+              {
+                partId: 'other',
+                type: 'artifact',
+                payload: {
+                  type: 'artifact',
+                  artifactId: 'other',
+                  artifactKind: 'app',
+                  payload: { title: 'Another App', documentId: 'other' },
+                },
+              },
+            ],
+            running,
+          }}
+          thread
+        />,
+      )
+      const toggle = await waitFor(() =>
+        document.querySelector<HTMLElement>(
+          '[data-slot=activity] [aria-expanded]',
+        ),
+      )
+      toggle.focus()
+      expect(document.activeElement).toBe(toggle)
+      expect(toggle.tabIndex).toBe(0)
+      await click(toggle)
+      const rows = await waitFor(() => {
+        const entries = document.querySelectorAll(
+          '[data-slot="activity-operation-row"]',
+        )
+        return entries.length > 0 && entries
+      })
+      expect(rows).toHaveLength(2)
+      for (const row of rows)
+        expect(row.textContent?.toLowerCase()).toContain(
+          toolName.replace('_', ' '),
+        )
+      expect(rows[0]?.textContent).toContain('Failed')
+      expect(rows[1]?.textContent).not.toContain('Failed')
+      expect(outcomes()).toEqual([])
+      if (!running)
+        expect(document.body.textContent).not.toContain('Dune field')
+    })
+  }
+}
+
+test('an earlier refusal cannot reject the legacy draft that replaced it', async () => {
+  const parts = [
+    older({ ...received, title: 'Map' }),
+    olderCall('lake'),
+    olderResult('lake', 'failed'),
+  ]
+  await render(<App reply={{ parts, running: false }} thread />)
+  await waitFor(() => outcomes().length)
+  expect(outcomes()).toEqual(['No app was saved from this draft of Map.'])
+  await click(await waitFor(() => buttonNamed(document.body, 'Show activity')))
+  const row = await waitFor(() =>
+    document.querySelector('[data-slot="activity-operation-row"]'),
+  )
+  expect(row.textContent).toContain('Failed')
+})
+
+test('a saved script patch with a computed id leaves no unsaved notice', async () => {
+  await render(
+    ended([
+      draftOf(1, { toolName: 'patch_app', documentId: 'doc-' }),
+      {
+        type: 'tool_call',
+        partId: 'script',
+        payload: {
+          toolCallId: 'c1',
+          toolName: 'codemode_js',
+          providerCallId: 'c1',
+        },
+      },
+      appPart('doc-7', 'Dune field'),
+      resultOf(1, 'complete'),
+    ]),
+  )
+  await waitFor(() => buttonNamed(document.body, 'Show activity'))
+  expect(outcomes()).toEqual([])
+})
+
+test('a saved direct patch with a truncated padded id leaves no unsaved notice', async () => {
+  const raw = ' '.repeat(156) + 'doc-7'
+  const toolName = 'patch_app'
+  const identity = { toolName, toolCallId: 'engine', providerCallId: 'c1' }
+  await render(
+    ended([
+      draftOf(1, { toolName, documentId: raw.slice(0, 160).trim() }),
+      {
+        type: 'tool_call',
+        partId: 'start',
+        payload: { ...identity, safeArguments: { documentId: raw } },
+      },
+      appPart(raw.trim(), 'Dune field'),
+      {
+        type: 'tool_result',
+        partId: 'end',
+        payload: {
+          ...identity,
+          status: 'complete',
+          safeOutput: { documentId: raw.trim(), saved: true, revision: 2 },
+        },
+      },
+    ]),
+  )
+  await waitFor(() => buttonNamed(document.body, 'Show activity'))
+  expect(outcomes()).toEqual([])
 })

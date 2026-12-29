@@ -434,4 +434,15 @@ describe('interface capability records', () => {
         })
     }
   })
+
+  test('the Scenery example keeps its action bar undo button synced with Construction', () => {
+    const scenery = INTERFACE_RECORDS.find(
+      (record) => record.id === 'library:@theorem/scenery',
+    )
+    const body =
+      scenery?.sections?.find((section) => section.id === 'example')?.body ?? ''
+    expect(body).toContain('construction.subscribe')
+    expect(body).toContain('actions.update({ undo:')
+    expect(body).toContain('unsubUndo()')
+  })
 })

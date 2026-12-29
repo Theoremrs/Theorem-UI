@@ -90,6 +90,7 @@ function announcementOf(draft: Draft | undefined, showing: boolean) {
       return `${title}: no ${draft.progress.toolName === 'patch_app' ? 'update' : 'app'} was saved from this draft.`
     case 'unknown':
       return `${title}: connection lost, outcome unknown.`
+    case 'unmatched':
     case 'settled':
       return ''
   }
@@ -263,7 +264,7 @@ function useUpdateNotice(
     useArtifactRuntimes
       .getState()
       .sayUpdate(
-        state === undefined || state === 'settled'
+        state === undefined || state === 'settled' || state === 'unmatched'
           ? undefined
           : { documentId: documentId as string, state, named, revised },
       )

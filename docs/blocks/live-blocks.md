@@ -352,7 +352,12 @@ An `.html` file, or a folder with `index.html`, opens as an app.
     `onChange(listener)` hears each change, returning what stops it. The same
     values are on the root as `data-theorem-presentation`,
     `--theorem-available-width` and `--theorem-available-height`; a change never
-    reloads the page.
+    reloads the page. Calling `now()` or `onChange`, whether the page does it or
+    a library it imports does (`Stage` from `@theorem/ui` does), tells the host
+    the page keeps its controls clear of what the host lays over the expanded
+    stage (`--theorem-safe-area-top`, `-right`, `-bottom`, `-left`), and the
+    host then gives the frame the whole of it. A page that never calls either is
+    kept clear by the host; reading the CSS values does not count.
 
   Everything the page reaches is checked against the entry page's
   declarations.
