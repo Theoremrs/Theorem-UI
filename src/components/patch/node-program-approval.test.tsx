@@ -796,6 +796,58 @@ describe('MG-P0-03: NodeProgramApproval inline canvas execution', () => {
       expect(store.getState().isStarting('gen')).toBe(false)
     })
 
+    test('X5: a grant asked again after an unconfirmed one is the same request (same key, same expiry), so it cannot be issued twice', async () => {
+      const kept = START_DEADLINE.ms
+      START_DEADLINE.ms = 40
+      try {
+        let asked = 0
+        fake = installMediaFake({
+          routes: {
+            'POST /api/environment/v1/program-approvals': () => ({
+              approval_receipt_id: 'receipt-1',
+              proposal_id: 'prop-1',
+            }),
+            'POST /api/environment/v1/program-grants': () => {
+              asked += 1
+              // The first answer is lost; the second is given.
+              return asked === 1 ? new Promise(() => {}) : { grant_id: 'grant-1' }
+            },
+            'POST /api/environment/v1/program-runs': () => ({ run_id: 'run-101' }),
+          },
+          tools: {
+            load: () => ({
+              node_id: 'graph-node-1',
+              program: PROGRAM,
+              content_id: 'prog-content-1',
+              layout: null,
+            }),
+            authorization: () => ({ authorization: null }),
+          },
+        })
+        const { container } = await mountLive(AWAITING_PENDING)
+        await drawn(container)
+        const grantButton = () =>
+          ready(buttonNamed(document.body as unknown as Element, 'Grant 5 runs & start'))
+        await click(await waitFor(() => buttonNamed(container, 'Auto-approve…')))
+        await click(await waitFor(grantButton))
+        await waitFor(() => container.textContent.includes('grant was not confirmed'))
+        await new Promise((resolve) => setTimeout(resolve, 30))
+        // Asked again: the popover is still open, or opened again.
+        if (!grantButton())
+          await click(await waitFor(() => buttonNamed(container, 'Auto-approve…')))
+        await click(await waitFor(grantButton))
+        await waitFor(() => fake!.at('POST', '/api/environment/v1/program-grants').length === 2)
+        const [first, second] = fake!.at('POST', '/api/environment/v1/program-grants')
+        expect((second!.body as { expires_at_ms: number }).expires_at_ms).toBe(
+          (first!.body as { expires_at_ms: number }).expires_at_ms,
+        )
+        expect(second!.headers.get('idempotency-key')).toBe(first!.headers.get('idempotency-key'))
+        expect(first!.headers.get('idempotency-key')).toBeTruthy()
+      } finally {
+        START_DEADLINE.ms = kept
+      }
+    })
+
     test('a granted request starts without anyone pressing, whatever the guard', async () => {
       quoted()
       const { store } = await mountLive({ ...AWAITING_PENDING, granted: true })

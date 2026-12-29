@@ -57,7 +57,11 @@ import {
 } from '@/components/coss/collapsible'
 import { useCanvasActions } from './canvas-actions'
 import { useProgramRun } from './program-run-follower'
-import { startApprovedRun, withStartDeadline } from './start-program-run'
+import {
+  grantRequestFor,
+  startApprovedRun,
+  withStartDeadline,
+} from './start-program-run'
 import { describeError } from '@/lib/theorem/client'
 
 const EVENTS_SHOWN = 3
@@ -160,12 +164,19 @@ export function NodeProgramApproval({
       // would be for another canvas's block.
       const pressedOn = store.getState().epoch
       try {
+        const request = grantRequestFor(
+          pending.proposalId!,
+          GRANT_RUNS,
+          suggestedGrantMicroUsd,
+          GRANT_HOURS * 60 * 60 * 1000,
+        )
         await withStartDeadline(
           issueGrant({
             proposalId: pending.proposalId!,
             maximumFrequency: GRANT_RUNS,
             maximumCostMicroUsd: suggestedGrantMicroUsd,
-            expiresAtMs: Date.now() + GRANT_HOURS * 60 * 60 * 1000,
+            expiresAtMs: request.expiresAtMs,
+            idempotencyKey: request.key,
           }),
           'grant',
         )

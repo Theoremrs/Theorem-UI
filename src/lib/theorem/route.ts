@@ -37,6 +37,8 @@ export function postRoute<T>(
   path: string,
   body: BodyInit,
   contentType: string,
+  /** The key a repeat of the same submission keeps, so Theorem sees one request. */
+  idempotencyKey?: string,
 ): Promise<T> {
   return mutate<T>(async (headers) => {
     const response = await routeAnswer(
@@ -47,8 +49,12 @@ export function postRoute<T>(
       }),
     )
     return (await response.json()) as T
-  })
+  }, undefined, undefined, idempotencyKey)
 }
 
-export const postJson = <T>(path: string, value: unknown) =>
-  postRoute<T>(path, JSON.stringify(value), 'application/json')
+export const postJson = <T>(
+  path: string,
+  value: unknown,
+  idempotencyKey?: string,
+) =>
+  postRoute<T>(path, JSON.stringify(value), 'application/json', idempotencyKey)

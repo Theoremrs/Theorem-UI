@@ -119,3 +119,31 @@ async function start(args: {
     })
   return id
 }
+
+/** A grant being asked for: what makes one request of it, kept for the same quote until it expires. */
+type GrantRequest = { key: string; expiresAtMs: number }
+const grantRequests = new Map<string, GrantRequest>()
+
+/**
+ * The key and expiry to ask a grant with. Theorem names a grant by its request key, and refuses
+ * the same key with another expiry, so an answer that was lost must be asked again with both the
+ * same: otherwise the retry is a second grant, and 5 runs become 10. It is kept after an answer
+ * too: a start that failed after the grant is then asked again as the same, already made, grant.
+ * A request of another quote (proposal, runs or cost) is its own.
+ */
+export function grantRequestFor(
+  proposalId: string,
+  runs: number,
+  costMicroUsd: number,
+  lifetimeMs: number,
+): GrantRequest {
+  const id = JSON.stringify([proposalId, runs, costMicroUsd])
+  const held = grantRequests.get(id)
+  if (held && held.expiresAtMs > Date.now()) return held
+  const made = {
+    key: crypto.randomUUID(),
+    expiresAtMs: Date.now() + lifetimeMs,
+  }
+  grantRequests.set(id, made)
+  return made
+}
