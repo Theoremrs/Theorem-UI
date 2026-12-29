@@ -1361,6 +1361,8 @@ try {
     JSON.stringify([uriA, uriB, uriC]),
   )
 
+  // SKIP_CHAT_STEPS=1 leaves out 13a and 13b (a stack whose chat endpoint does not match this UI, say).
+  if (!process.env.SKIP_CHAT_STEPS) {
   // 13a. Single 1+2 (`chat_program`) via real Chat UI + actual `<ProgramRunCard>` "Open on canvas" button.
   await page.goto(`${ORIGIN}/`, { waitUntil: 'domcontentloaded' })
   const singleChatPrompt = `Edit chat 1plus2: source=${uriA} refs=${uriB},${uriC} prompt="Continue from chat" ratio="4:3"`
@@ -1567,6 +1569,7 @@ try {
     `loopbackReqs=${provider.capturedRequests.length} unexpectedOutbound=${unexpectedOutbound.join(', ') || 'none'}`,
   )
 
+  }
   // 14. Runs that outlive the card, the tab and the settings that made them. A small canvas of
   //     its own (one photo -> Change an image -> Compare), so the 9-edit count above stays true.
   //     Needs the engine that files a NEW request for a rerun or a retry.
