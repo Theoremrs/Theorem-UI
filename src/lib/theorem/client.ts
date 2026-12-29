@@ -213,23 +213,35 @@ export type MutationGuard = {
 }
 
 /** Capture the signed-in author synchronously, before any wait or retry. */
-export function captureReportOwner(
-  watch?: MutationGuard,
-): MutationGuard | undefined {
+export function captureReportOwner(): MutationGuard | undefined {
   const owner = authoritativeBootstrap && sessionOwner(authoritativeBootstrap)
   if (!owner) return undefined
-  const isCurrent = () => {
-    const now = authoritativeBootstrap && sessionOwner(authoritativeBootstrap)
-    return (
-      now?.tenantId === owner.tenantId &&
-      now.principalId === owner.principalId &&
-      (!watch ||
-        (watch.isCurrent() &&
-          watch.owner.tenantId === owner.tenantId &&
-          watch.owner.principalId === owner.principalId))
-    )
+  return {
+    owner,
+    isCurrent: () =>
+      authoritativeBootstrap?.tenantId === owner.tenantId &&
+      authoritativeBootstrap.principalId === owner.principalId,
   }
-  return isCurrent() ? { owner, isCurrent } : undefined
+}
+
+/** A token refresh for the same account keeps its App state. */
+export function subscribeReportOwnerChange(clear: () => void) {
+  let previous = authoritativeBootstrap && sessionOwner(authoritativeBootstrap)
+  const unsubscribe = subscribeSessionOwner((owner) => {
+    const changed =
+      !owner ||
+      (previous &&
+        (previous.tenantId !== owner.tenantId ||
+          previous.principalId !== owner.principalId))
+    previous = owner
+    if (changed) clear()
+  })
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', clear)
+  return () => {
+    unsubscribe()
+    if (typeof window !== 'undefined')
+      window.removeEventListener('pagehide', clear)
+  }
 }
 
 /**

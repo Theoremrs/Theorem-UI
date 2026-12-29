@@ -18,6 +18,7 @@ import {
 import type { AppendMessage, ThreadMessageLike } from '@assistant-ui/react'
 import type { TheoremContextReference } from '@theoremharness/sdk'
 import { AppDocument } from '@/lib/theorem/apps'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useReciprocalControl } from '@/lib/blocks/reciprocal-control'
 import { trackRunningApp } from '@/lib/blocks/running-apps'
 import type { FrameConnection } from '@/lib/blocks/executor'
@@ -538,7 +539,21 @@ test('a question that cannot be sent stays, marked with why, through every remou
   }
 }, 30_000)
 
-test('Auto-discuss changes delivery without changing who reported the observation', async () => {
+const reportCases = {
+  delivery: 'changes delivery without changing who reported the observation',
+  accepted: 'accepts a started run after switching off',
+  retry: 'rechecks consent on retry',
+  selection: 'uses only the new account selection',
+  evaluation: 'holds hypothesis evaluation to the receipt owner',
+  dispatch: 'checks consent before first dispatch',
+  changed: 'ignores a started run after switching accounts',
+} as const
+
+for (const [scenario, title] of Object.entries(reportCases)) {
+  test('Auto-discuss ' + title, () => exerciseReport(scenario), 30_000)
+}
+
+async function exerciseReport(scenario: string) {
   const store = await appDocumentFixture()
   const app = new AppDocument('app-observe', store.api, store.change)
   const page = (
@@ -554,6 +569,12 @@ test('Auto-discuss changes delivery without changing who reported the observatio
   const unsubscribe = subscribeProactiveRuns((id) => runs.push(id))
   let person = 1
   let changeAccount = false
+  let delayResponse = false
+  let retry = false
+  let finish!: () => void
+  const response = new Promise<void>((resolve) => {
+    finish = resolve
+  })
   let release!: () => void
   const gate = new Promise<void>((resolve) => {
     release = resolve
@@ -562,6 +583,11 @@ test('Auto-discuss changes delivery without changing who reported the observatio
   const storeReport = async (_p: unknown, req: Request) => {
     const body = (await req.json()) as Record<string, unknown>
     posts.push(body)
+    if (delayResponse) await response
+    if (retry) {
+      retry = false
+      return new Response(null, { status: 403 })
+    }
     if (changeAccount) {
       changeAccount = false
       person++
@@ -583,6 +609,10 @@ test('Auto-discuss changes delivery without changing who reported the observatio
         csrfToken: 'csrf_test_token',
       }
     },
+    'GET /api/xanadu/v1/threads/:threadId/hypotheses': () => ({
+      hypotheses: [{ hypothesisId: 'h1', claim: 'Heat rises', revision: 1 }],
+    }),
+    'PATCH /api/xanadu/v1/hypotheses/:id': storeReport,
     'POST /api/xanadu/v1/threads/:threadId/observations': storeReport,
     'POST /api/xanadu/v1/threads/:threadId/experiments': storeReport,
     'POST /api/xanadu/v1/placements': async (_p, req) => {
@@ -599,7 +629,14 @@ test('Auto-discuss changes delivery without changing who reported the observatio
   )
   let frame: Frame | undefined
   try {
-    const mounted = await appInConversation(app, [], { running: false })
+    const view = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Conversation threadId="thread-a" running={false} sent={[]}>
+          <DocumentAppView app={app} initiallyRunning />
+        </Conversation>
+      </QueryClientProvider>,
+    )
+    const mounted = { view, frame: await connectAppFrame(view.container) }
     frame = mounted.frame
     const { container } = mounted.view
     const toggle = () =>
@@ -625,6 +662,7 @@ test('Auto-discuss changes delivery without changing who reported the observatio
       call<PageMethods, 'frame.observe'>(mounted.frame.rpc, 'frame.observe', {
         kind: 'parameter_change',
         summary: 'Account refresh',
+        state: { oldAccount: 42 },
         delivery: 'proactive_turn',
       })
     const experiments = () =>
@@ -635,6 +673,132 @@ test('Auto-discuss changes delivery without changing who reported the observatio
           entries: [{ inputs: { heat: 4 }, outputs: { cost: 3 } }],
         },
       )
+    if (scenario !== 'delivery') {
+      release()
+      await toggle()
+      if (scenario === 'dispatch') {
+        const { captureReportOwner } = await import('@/lib/theorem/client')
+        const { recordEnvironmentObservation } =
+          await import('@/lib/theorem/xanadu')
+        const owner = captureReportOwner()!
+        let enabled = true
+        const pending = recordEnvironmentObservation(
+          'thread-observe',
+          {
+            source: {
+              resource: {
+                kind: 'graph-object',
+                objectId: app.documentId,
+                objectType: 'theorem.app',
+              },
+            },
+            kind: 'parameter_change',
+            summary: 'Heat increased',
+            delivery: 'proactive_turn',
+          },
+          owner,
+          { owner: owner.owner, isCurrent: () => enabled },
+        )
+        enabled = false
+        expect(await pending).toBeDefined()
+        expect(posts[0]?.delivery).toBe('safe_checkpoint')
+        expect(posts[0]?.ownerProactiveWatch).toBeUndefined()
+        return
+      }
+      if (
+        scenario === 'accepted' ||
+        scenario === 'retry' ||
+        scenario === 'changed'
+      ) {
+        delayResponse = true
+        retry = scenario === 'retry'
+        const pending = denied()
+        await waitFor(() => posts.length === 1)
+        expect(posts[0]?.ownerProactiveWatch).toBe(true)
+        if (scenario === 'changed') {
+          person++
+          const client = await import('@/lib/theorem/client')
+          await act(async () => {
+            await client.bootstrap(true)
+          })
+          finish()
+          expect(await pending).toEqual({ accepted: false })
+          expect(runs).toEqual([])
+          return
+        }
+        await toggle()
+        finish()
+        expect(await pending).toEqual({ accepted: true })
+        if (scenario === 'accepted') {
+          expect(runs).toEqual(['thread-observe'])
+        } else {
+          expect(posts).toHaveLength(2)
+          expect(posts[1]?.delivery).toBe('safe_checkpoint')
+          expect(posts[1]?.ownerProactiveWatch).toBeUndefined()
+          expect(runs).toEqual([])
+        }
+        return
+      }
+      await report('context_only')
+      await click(buttonNamed(container, 'Preserve finding')!)
+      await waitFor(() =>
+        container.querySelector('[data-slot="finding-preserved-receipt"]'),
+      )
+      changeAccount = true
+      if (scenario === 'evaluation') {
+        const select = container.querySelector<HTMLSelectElement>(
+          '[aria-label="Link finding to hypothesis"]',
+        )!
+        await act(async () => {
+          select.value = 'h1'
+          select.dispatchEvent(new Event('change', { bubbles: true }))
+        })
+        await click(buttonNamed(container, 'Apply')!)
+        await waitFor(() => !changeAccount)
+        await letRun()
+        expect(posts.filter((body) => body.evaluateFinding)).toHaveLength(1)
+        return
+      }
+      await act(() =>
+        call<PageMethods, 'frame.selection'>(
+          mounted.frame.rpc,
+          'frame.selection',
+          { text: 'Previous row', rowId: 'old' },
+        ),
+      )
+      expect(buttonNamed(container, 'Ask about selection')).toBeDefined()
+      await act(async () => {
+        expect(await denied()).toEqual({ accepted: false })
+      })
+      expect(
+        Boolean(
+          container.querySelector('[data-slot="finding-preserved-receipt"]'),
+        ),
+      ).toBe(false)
+      expect(Boolean(buttonNamed(container, 'Ask about selection'))).toBe(false)
+      expect(Boolean(buttonNamed(container, 'Preserve finding'))).toBe(false)
+      expect(
+        useXanaduInstrumentLinks
+          .getState()
+          .getLink('thread-observe', app.documentId)?.latestObservation,
+      ).toBeUndefined()
+      await act(() =>
+        call<PageMethods, 'frame.selection'>(
+          mounted.frame.rpc,
+          'frame.selection',
+          { text: 'New row', rowId: 'new' },
+        ),
+      )
+      await click(buttonNamed(container, 'Preserve finding')!)
+      await waitFor(() => posts.at(-1)?.kind === 'finding_preserved')
+      expect(posts.at(-1)?.summary).toBe('New row')
+      expect(posts.at(-1)?.state).toBeUndefined()
+      await click(buttonNamed(container, 'Start investigation')!)
+      await waitFor(() => snapshots.length === 1)
+      expect(snapshots[0]?.excerpt).toBe('App-reported: New row')
+      expect(snapshots[0]).not.toHaveProperty('state')
+      return
+    }
     expect(await denied()).toEqual({ accepted: false })
     expect(await experiments()).toEqual({ recorded: 0 })
     expect(posts).toEqual([])
@@ -761,6 +925,9 @@ test('Auto-discuss changes delivery without changing who reported the observatio
       })
     })
     expect(posts.at(-1)?.summary).toBe('Theo: Set Heat to 6')
+    expect(
+      useReciprocalControl.getState().receiptsByDocument[app.documentId],
+    ).toBeUndefined()
     await toggle()
     expect(buttonNamed(container, 'Auto-discuss: on')).toBeDefined()
     act(() => useArtifactView.setState({ threadId: 'another-thread' }))
@@ -772,6 +939,7 @@ test('Auto-discuss changes delivery without changing who reported the observatio
     })
     expect(buttonNamed(container, 'Auto-discuss changes')).toBeDefined()
   } finally {
+    finish()
     release()
     unsubscribe()
     frame?.close()
@@ -783,7 +951,7 @@ test('Auto-discuss changes delivery without changing who reported the observatio
     useXanaduInstrumentLinks.setState({ links: previousLinks })
     useReciprocalControl.getState().clearReceipt(app.documentId)
   }
-}, 30_000)
+}
 
 test('DocumentAppView renders reciprocal control receipt with one-click Undo and standalone Start investigation button (Spec §1.1, §2.3)', async () => {
   const happyPage = (

@@ -3,6 +3,7 @@ import {
   bootstrap,
   isCurrentBootstrap,
   subscribeSessionOwner,
+  subscribeReportOwnerChange,
 } from '@/lib/theorem/client'
 import type { MutationGuard } from '@/lib/theorem/client'
 
@@ -65,4 +66,8 @@ export function useAutoDiscuss(documentId: string, threadId?: string) {
   const currentWatch = useCallback(() => watch.current, [])
   const isProactiveWatchEnabled = useCallback(() => !!watch.current, [])
   return { enabled, pending, toggle, currentWatch, isProactiveWatchEnabled }
+}
+
+export function useClearAppReports(clear: () => void) {
+  useLayoutEffect(() => subscribeReportOwnerChange(clear), [clear])
 }

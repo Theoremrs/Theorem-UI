@@ -335,7 +335,6 @@ export type RecordEnvironmentObservationInput = {
   deliverySeq?: number
   actorKind?: ObservationActorKind
   untrustedSandboxOrigin?: boolean
-  ownerProactiveWatch?: boolean
 }
 
 export type EnvironmentObservationRecord = {
@@ -728,6 +727,7 @@ export function recordEnvironmentObservation(
   threadId: string,
   input: RecordEnvironmentObservationInput,
   guard: MutationGuard | undefined,
+  watch?: MutationGuard,
 ): Promise<
   | undefined
   | {
@@ -737,19 +737,30 @@ export function recordEnvironmentObservation(
     }
 > {
   if (!guard?.isCurrent()) return Promise.resolve(undefined)
-  return mutate(
-    (headers) =>
-      theoremJson<{
-        record: EnvironmentObservationRecord
-        replayed?: boolean
-        event?: unknown
-      }>(`${BASE}/threads/${enc(threadId)}/observations`, {
-        method: 'POST',
-        headers,
-        body: input,
-      }),
-    guard,
-  ).catch(dropStaleReport)
+  return mutate((headers) => {
+    // Consent can expire between attempts. An accepted response still belongs
+    // to the author even if the watch has since been turned off.
+    const watched =
+      watch?.isCurrent() &&
+      watch.owner.tenantId === guard.owner.tenantId &&
+      watch.owner.principalId === guard.owner.principalId
+    return theoremJson<{
+      record: EnvironmentObservationRecord
+      replayed?: boolean
+      event?: unknown
+    }>(`${BASE}/threads/${enc(threadId)}/observations`, {
+      method: 'POST',
+      headers,
+      body: {
+        ...input,
+        delivery:
+          !watched && input.delivery === 'proactive_turn'
+            ? 'safe_checkpoint'
+            : input.delivery,
+        ...(watched ? { ownerProactiveWatch: true } : {}),
+      },
+    })
+  }, guard).catch(dropStaleReport)
 }
 
 export async function listThreadObservations(
@@ -850,16 +861,19 @@ export function updateHypothesis(
   hypothesisId: string,
   expectedRevision: number,
   input: UpdateHypothesisInput,
+  guard?: MutationGuard,
 ): Promise<MutationEnvelope<ExecutableHypothesisRecord>> {
-  return mutate((headers) =>
-    theoremJson<MutationEnvelope<ExecutableHypothesisRecord>>(
-      `${BASE}/hypotheses/${enc(hypothesisId)}`,
-      {
-        method: 'PATCH',
-        headers: { ...headers, 'If-Match': String(expectedRevision) },
-        body: input,
-      },
-    ),
+  return mutate(
+    (headers) =>
+      theoremJson<MutationEnvelope<ExecutableHypothesisRecord>>(
+        `${BASE}/hypotheses/${enc(hypothesisId)}`,
+        {
+          method: 'PATCH',
+          headers: { ...headers, 'If-Match': String(expectedRevision) },
+          body: input,
+        },
+      ),
+    guard,
   )
 }
 

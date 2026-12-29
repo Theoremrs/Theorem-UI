@@ -1,5 +1,6 @@
 // SOURCING: zustand store linking active interactive instruments (`theorem.app` / views) to their originating Xanadu passage provenance and latest environment observation.
 import { create } from 'zustand'
+import { subscribeReportOwnerChange } from './client'
 import type { SandboxObservation } from '@/lib/blocks/sandbox/protocol'
 import type { ResourceLocationRecord } from './xanadu'
 
@@ -174,3 +175,17 @@ export const useXanaduInstrumentLinks = create<XanaduInstrumentLinksState>()(
       set({ links: {}, pendingByThread: {}, layoutProposalByThread: {} }),
   }),
 )
+
+// Observations outlive individual App views. Keep the links, clear their reports.
+subscribeReportOwnerChange(() => {
+  useXanaduInstrumentLinks.setState(({ links }) => ({
+    links: Object.fromEntries(
+      Object.entries(links).map(([key, link]) => [
+        key,
+        link.latestObservation
+          ? { ...link, latestObservation: undefined }
+          : link,
+      ]),
+    ),
+  }))
+})

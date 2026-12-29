@@ -116,7 +116,7 @@ import { appDeclarations } from './html-app-handler'
 import { SourceEditor } from './source-editor'
 import type { MutationGuard } from '@/lib/theorem/client'
 import { threadTreeKey } from '@/lib/theorem/thread-tree'
-import { captureReportOwner, useAutoDiscuss } from './use-auto-discuss'
+import { captureReportOwner, useAutoDiscuss, useClearAppReports } from './use-auto-discuss'
 
 /** What the running App shows, as a runtime host reports it (artifact-runtime-revisions). */
 export type AppRunReport = {
@@ -1077,15 +1077,21 @@ export function DocumentApp({
 }
 
 function useAppSelection(app: AppDocument) {
-  const [selection, setSelection] = useState<AppSelectionContext>()
+  const [report, setReport] = useState<{
+    selection: AppSelectionContext
+    owner?: MutationGuard
+  }>()
+  const setSelection = useCallback((selection?: AppSelectionContext) => {
+    setReport(selection && { selection, owner: captureReportOwner() })
+  }, [])
   useEffect(
     () =>
       app.subscribe(() => {
-        if (app.hasPendingState()) setSelection(undefined)
+        if (app.hasPendingState()) setReport(undefined)
       }),
     [app],
   )
-  return [selection, setSelection] as const
+  return [report?.selection, setSelection, report?.owner] as const
 }
 
 const NO_MESSAGES: ReadonlyArray<ConversationMessage> = []
@@ -1303,15 +1309,18 @@ export function DocumentAppView({
   )
   const [edit, setEdit] = useState<Edit>()
   const [running, setRunning] = useState(initiallyRunning)
-  const [selection, setSelection] = useAppSelection(app)
-  const [latestObservation, setLatestObservation] = useState<
+  const [selection, setSelection, selectionOwner] = useAppSelection(app)
+  const [reportedObservation, setLatestObservation] = useState<
     SandboxObservation & { guard: MutationGuard }
   >()
-  const selectionOwner = useRef<MutationGuard | undefined>(undefined)
-  const reportSelection = useCallback((value: AppSelectionContext | undefined) => {
-    selectionOwner.current = value && captureReportOwner()
-    setSelection(value)
-  }, [setSelection])
+  // Never combine a fresh selection with another account's report, even
+  // while React is applying the account change.
+  const latestObservation =
+    selectionOwner &&
+    (reportedObservation?.guard.owner.tenantId !== selectionOwner.owner.tenantId ||
+      reportedObservation.guard.owner.principalId !== selectionOwner.owner.principalId)
+      ? undefined
+      : reportedObservation
   const { enabled, pending: watchPending, toggle: toggleWatch, currentWatch, isProactiveWatchEnabled } =
     useAutoDiscuss(app.documentId, activeThreadId)
   const [loadedHypotheses, setLoadedHypotheses] = useState<{
@@ -1340,6 +1349,14 @@ export function DocumentAppView({
     pinned?: boolean
     evaluatedHypothesisId?: string
   }>()
+  useClearAppReports(
+    useCallback(() => {
+      setLatestObservation(undefined)
+      setSelection(undefined)
+      setPreservedReceipt(undefined)
+      setSelectedHypothesisId('')
+    }, [setSelection]),
+  )
   const recordedReciprocalIdsRef = useRef(new Set<string>())
   const displayedRef = useRef<Displayed>({})
 
@@ -1457,11 +1474,6 @@ export function DocumentAppView({
         observation,
         observation.state,
       )
-      const watch = currentWatch()
-      const delivery =
-        observation.delivery === 'proactive_turn' && !watch
-          ? 'safe_checkpoint'
-          : (observation.delivery ?? 'safe_checkpoint')
       const result = await recordEnvironmentObservation(
         targetThreadId,
         {
@@ -1469,18 +1481,18 @@ export function DocumentAppView({
           kind: observation.kind,
           stratum: defaultObservationStratum(observation),
           ...APP_REPORT_ORIGIN,
-          ...(watch ? { ownerProactiveWatch: true } : {}),
           summary: observation.summary,
           ...(observation.state ? { state: observation.state } : {}),
           ...(observation.coalescingKey
             ? { coalescingKey: observation.coalescingKey }
             : {}),
           ...(evidence ? { evidence } : {}),
-          delivery,
+          delivery: observation.delivery ?? 'safe_checkpoint',
           ...(link?.derivedFrom ? { derivedFrom: link.derivedFrom } : {}),
           ...(link?.placementId ? { placementId: link.placementId } : {}),
         },
-        watch ? captureReportOwner(watch) : owner,
+        owner,
+        currentWatch(),
       )
       if (!result) return false
       if (result.record.proactiveRunId) {
@@ -1610,12 +1622,13 @@ export function DocumentAppView({
     activeThreadId &&
       snapshot &&
       !snapshot.pendingState &&
-      (pointed || latestObservation),
+      (pointed ? selectionOwner : latestObservation),
   )
   const canStartInvestigation = Boolean(
     !elsewhere &&
       snapshot &&
       !snapshot.pendingState &&
+      (!pointed || selectionOwner) &&
       (!activeThreadId || !hasInstrumentLink || pointed),
   )
   const handleStartInvestigation = useCallback(() => {
@@ -1630,9 +1643,8 @@ export function DocumentAppView({
       },
       revision: String(currentSnapshot.revision.position),
     }
-    const guard = latestObservation?.guard ?? (activeSelection && selectionOwner.current)
-    if ((latestObservation && !guard?.isCurrent()) ||
-        (activeSelection && !selectionOwner.current?.isCurrent())) return
+    const guard = activeSelection ? selectionOwner : latestObservation?.guard
+    if ((activeSelection || latestObservation) && !guard?.isCurrent()) return
     const excerpt = activeSelection?.text.trim().slice(0, 300) || latestObservation?.summary
     const selectionSnapshot: Record<string, unknown> = {
       title: currentSnapshot.title,
@@ -1684,6 +1696,7 @@ export function DocumentAppView({
     queryClient,
     router,
     selection,
+    selectionOwner,
     shellProjectId,
   ])
   const handlePreserveFinding = useCallback(() => {
@@ -1691,8 +1704,8 @@ export function DocumentAppView({
     const currentSnapshot = app.getSnapshot()
     if (!targetThreadId || !currentSnapshot || currentSnapshot.pendingState) return
     const activeSelection = selectionForSource(currentSnapshot, selection)?.selection
-    const guard = latestObservation?.guard ?? selectionOwner.current
-    if (!guard?.isCurrent() || (activeSelection && !selectionOwner.current?.isCurrent())) return
+    const guard = activeSelection ? selectionOwner : latestObservation?.guard
+    if (!guard?.isCurrent()) return
     const summary =
       latestObservation?.summary ||
       activeSelection?.entityLabel ||
@@ -1780,24 +1793,40 @@ export function DocumentAppView({
     selectedHypothesisId,
     selectedHypothesisStance,
     selection,
+    selectionOwner,
   ])
   const handleEvaluateHypothesisWithFinding = useCallback(() => {
     const targetThreadId = activeThreadIdRef.current
-    if (!targetThreadId || !preservedReceipt?.observationId || !selectedHypothesisId)
+    if (
+      !targetThreadId ||
+      !preservedReceipt?.observationId ||
+      !preservedReceipt.guard.isCurrent() ||
+      !selectedHypothesisId
+    )
       return
     const target = threadHypotheses.find(
       (h) => h.hypothesisId === selectedHypothesisId,
     )
     if (!target) return
     void attempt(async () => {
-      await updateHypothesis(target.hypothesisId, target.revision, {
-        evaluateFinding: {
-          findingId: preservedReceipt.observationId!,
-          stance: selectedHypothesisStance,
+      await updateHypothesis(
+        target.hypothesisId,
+        target.revision,
+        {
+          evaluateFinding: {
+            findingId: preservedReceipt.observationId!,
+            stance: selectedHypothesisStance,
+          },
         },
+        preservedReceipt.guard,
+      ).catch((failure: unknown) => {
+        if (preservedReceipt.guard.isCurrent()) throw failure
       })
+      if (!preservedReceipt.guard.isCurrent()) return
       setPreservedReceipt((prev) =>
-        prev ? { ...prev, evaluatedHypothesisId: target.hypothesisId } : prev,
+        prev === preservedReceipt
+          ? { ...prev, evaluatedHypothesisId: target.hypothesisId }
+          : prev,
       )
       void queryClient?.invalidateQueries({
         queryKey: xanaduKeys.hypotheses(targetThreadId),
@@ -2082,7 +2111,7 @@ export function DocumentAppView({
         <AppPreview
           app={app}
           snapshot={snapshot}
-          onSelection={reportSelection}
+          onSelection={setSelection}
           onObservation={handleObservation}
           isProactiveWatchEnabled={isProactiveWatchEnabled}
           onRecordExperiments={handleRecordExperiments}

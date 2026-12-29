@@ -2792,6 +2792,29 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   )
 }
 
+export function useTranscriptRefresh(
+  threadId: string | undefined,
+  isThreadRunning: boolean,
+  runningNow: () => boolean,
+  reload: () => void,
+) {
+  const pending = useRef(new Set<string>())
+  useEffect(() => {
+    if (!isThreadRunning && threadId && pending.current.delete(threadId))
+      reload()
+  }, [threadId, reload, isThreadRunning])
+
+  return useCallback(() => {
+    if (!threadId) return
+    if (runningNow()) {
+      pending.current.add(threadId)
+      return
+    }
+    pending.current.delete(threadId)
+    reload()
+  }, [threadId, runningNow, reload])
+}
+
 /**
  * Router- and shell-connected wrapper mounted around `<Thread />` in `modes.tsx`.
  */
@@ -2807,7 +2830,15 @@ export const XanaduThreadWorkspace: FC<PropsWithChildren> = ({ children }) => {
   const messages = useAuiState((s) => s.thread.messages)
   const isThreadRunning = useAuiState((s) => s.thread.isRunning)
   const artifacts = useThreadArtifacts()
-  const pendingTranscriptRefreshRef = useRef(false)
+  const threadId = routeThreadId ?? shellThreadId
+  const handleActivityTranscriptChange = useTranscriptRefresh(
+    threadId,
+    isThreadRunning,
+    useCallback(() => aui.thread().getState().isRunning, [aui]),
+    useCallback(() => {
+      void aui.threads().reloadMainThread()
+    }, [aui]),
+  )
   const seenAppDocsRef = useRef<{
     threadId?: string
     hadLiveRun: boolean
@@ -2817,21 +2848,6 @@ export const XanaduThreadWorkspace: FC<PropsWithChildren> = ({ children }) => {
     hadLiveRun: false,
     docs: new Set(),
   })
-
-  useEffect(() => {
-    if (!isThreadRunning && pendingTranscriptRefreshRef.current) {
-      pendingTranscriptRefreshRef.current = false
-      void aui.threads().reloadMainThread()
-    }
-  }, [aui, isThreadRunning])
-
-  const handleActivityTranscriptChange = useCallback(() => {
-    if (aui.thread().getState().isRunning) {
-      pendingTranscriptRefreshRef.current = true
-      return
-    }
-    void aui.threads().reloadMainThread()
-  }, [aui])
 
   const handleReintroduceIdea = useCallback(
     (markdown: string, _blockId: string, _revisionId: string) => {
@@ -2940,7 +2956,6 @@ export const XanaduThreadWorkspace: FC<PropsWithChildren> = ({ children }) => {
     [artifacts, focusDockedRuntime],
   )
 
-  const threadId = routeThreadId ?? shellThreadId
   const layoutProposal = useXanaduInstrumentLinks((s) =>
     threadId ? (s.layoutProposalByThread[threadId] ?? null) : null,
   )

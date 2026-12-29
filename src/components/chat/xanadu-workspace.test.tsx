@@ -10,7 +10,7 @@ import { useXanaduDock } from '@/lib/theorem/xanadu-dock'
 import { useXanaduInstrumentLinks } from '@/lib/theorem/xanadu-instruments'
 import type { ResponseBlock } from './response-blocks'
 import { useXanaduSurface } from './xanadu-surface'
-import { XanaduThreadWorkspaceView } from './xanadu-workspace'
+import { useTranscriptRefresh, XanaduThreadWorkspaceView } from './xanadu-workspace'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -1669,4 +1669,35 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
       restore()
     }
   })
+})
+
+test('deferred transcript refresh follows the thread that requested it', async () => {
+  const calls: string[] = []
+  function Probe({ id, busy }: { id: string; busy: boolean }) {
+    const refresh = useTranscriptRefresh(
+      id,
+      busy,
+      () => busy,
+      () => {
+        calls.push(id)
+      },
+    )
+    return <button onClick={refresh}>Refresh</button>
+  }
+  const mounted = await render(<Probe id="a" busy />)
+  const request = () =>
+    act(async () => mounted.container.querySelector('button')!.click())
+  try {
+    await request()
+    await mounted.rerender(<Probe id="b" busy={false} />)
+    expect(calls).toEqual([])
+    await mounted.rerender(<Probe id="b" busy />)
+    await request()
+    await mounted.rerender(<Probe id="a" busy />)
+    await request()
+    await mounted.rerender(<Probe id="b" busy={false} />)
+    expect(calls).toEqual(['b'])
+  } finally {
+    await mounted.unmount()
+  }
 })
