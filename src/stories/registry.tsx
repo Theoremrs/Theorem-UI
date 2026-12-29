@@ -155,6 +155,10 @@ import {
   appCheckMessages,
   toolPillMessages,
   codeBlockMessages,
+  libraryReadMessages,
+  TRANSCRIPT_STATES,
+  transcriptMessages,
+  transcriptUpTo,
 } from './fixtures/activity'
 import type { ActivityState } from './fixtures/activity'
 import { ARTIFACT_STORIES } from './fixtures/artifacts'
@@ -804,6 +808,42 @@ function ComposerDraft({ text }: { text: string }) {
   const aui = useAui()
   useEffect(() => aui.composer.setText(text), [aui, text])
   return null
+}
+
+/** A turn arriving a part at a time, for watching what moves as it does. */
+function StreamingTranscriptStory() {
+  const [step, setStep] = useState(4)
+  const { messages, done } = useMemo(() => transcriptUpTo(step), [step])
+  useEffect(() => {
+    if (done) return
+    const timer = setTimeout(() => setStep((at) => at + 1), 250)
+    return () => clearTimeout(timer)
+  }, [done, step])
+  const runtime = useExternalStoreRuntime({
+    messages: useMemo(
+      () =>
+        toAssistantMessages(messages).map((message) =>
+          message.role === 'assistant'
+            ? {
+                ...message,
+                status: ACTIVITY_STATUS[done ? 'finished' : 'working'],
+              }
+            : message,
+        ),
+      [messages, done],
+    ),
+    isRunning: !done,
+    onNew: async () => {},
+    convertMessage: (message: ThreadMessageLike) => message,
+  })
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <TheoremPartRenderers />
+      <div className="h-dvh" data-stream={done ? 'done' : 'running'}>
+        <Thread autoFocus={false} />
+      </div>
+    </AssistantRuntimeProvider>
+  )
 }
 
 /**
@@ -1927,6 +1967,17 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'live-computation-workbench': LiveComputationWorkbenchStory,
   'playcanvas-artifact-pipeline': PlayCanvasArtifactPipelineStory,
   'live-app-host': LiveAppHostStory,
+  ...Object.fromEntries(
+    TRANSCRIPT_STATES.map((state) => [
+      `activity-transcript-${state}`,
+      threadStory(
+        state === 'live' ? 'working' : state,
+        transcriptMessages(state),
+      ),
+    ]),
+  ),
+  'activity-transcript-streaming': StreamingTranscriptStory,
+  'activity-library-reads': threadStory('finished', libraryReadMessages()),
   'activity-approval-high': threadStory(
     'approval',
     activityMessages('approval', 'high'),
