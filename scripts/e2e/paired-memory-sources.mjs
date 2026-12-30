@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { UI } from './config.mjs'
+import { STANDIN, UI } from './config.mjs'
 import { SHOTS, check, finish, open } from './lib.mjs'
 
 const node = new URL(process.env.E2E_PAIRED_NODE ?? 'http://127.0.0.1:39624')
@@ -35,14 +35,14 @@ const button = (name) => page.getByRole('button', { name, exact: true }).first()
 const seen = []
 page.on('request', (request) => {
   const url = new URL(request.url())
-  seen.push({
+  seen.push(request.allHeaders().then((headers) => ({
     origin: url.origin,
     path: url.pathname,
     url: request.url(),
     method: request.method(),
     body: request.postData() ?? '',
-    headers: request.headers(),
-  })
+    headers,
+  })))
 })
 
 const includes = (text, canary) => {
@@ -56,6 +56,8 @@ try {
   await button('Pair Sources').waitFor()
   const issued = await native(pairings, { method: 'POST', body: { origin: UI } })
   if (process.env.E2E_PAIRED_EXPECT_OLD === '1') {
+    const ordinary = await native(`${api}/sources/adapters`)
+    check('the earlier node serves ordinary Sources', ordinary.status === 200)
     check('the earlier node cannot issue a Sources pairing', [404, 405].includes(issued.status))
     await finish(session)
   }
@@ -109,7 +111,8 @@ try {
   await page.getByText('Local Sources are unavailable', { exact: false }).waitFor()
   await page.getByRole('button', { name: /Claude Code/ }).first().waitFor({ state: 'hidden' })
   await page.screenshot({ path: join(SHOTS, 'm14-paired-disconnected.png') })
-  const localWrites = seen.filter((row) =>
+  const recorded = await Promise.all(seen)
+  const localWrites = recorded.filter((row) =>
     row.origin === node.origin && row.method === 'POST' && /\/sources\/(preview|connect|[^/]+\/control)$/.test(row.path),
   )
   const lease = localWrites[0]?.headers['x-theorem-source-pairing']
@@ -128,16 +131,21 @@ try {
     [row.url, row.body, JSON.stringify(row.headers)].some((part) =>
       values.some((value) => includes(part, value)),
     )
-  const hostedRequests = seen.filter((row) => row.origin !== node.origin)
+  const hostedRequests = recorded.filter((row) => row.origin !== node.origin)
   check('no local IDs, content, code or lease crossed the hosted request boundary',
     hostedRequests.every((row) => !sent(row, canaries) &&
       !(row.method === 'POST' && /\/memory\/v1\/sources\/(preview|connect|[^/]+\/control)$/.test(row.path))),
   )
-  const redeem = seen.filter((row) => row.origin === node.origin && row.path.endsWith('/pairing/redeem'))
+  const redeem = recorded.filter((row) => row.origin === node.origin && row.path.endsWith('/pairing/redeem'))
   check('the one-time code was used only to redeem and the owner token stayed out of the browser',
     redeem.length === 1 && includes(redeem[0].body, code) &&
-    seen.every((row) => !sent(row, [token]) && (row === redeem[0] || !sent(row, [code]))),
+    recorded.every((row) => !sent(row, [token]) && (row === redeem[0] || !sent(row, [code]))),
   )
+
+  const providerLog = await (await fetch(`${STANDIN}/__requests`)).text()
+  check('the hosted model stand-in received no local fixture text', canaries.every(
+    (value) => !includes(providerLog, value),
+  ))
 
   const browserState = JSON.stringify(await session.context.storageState({ indexedDB: true }))
   const pageState = JSON.stringify(await page.evaluate(async () => {
