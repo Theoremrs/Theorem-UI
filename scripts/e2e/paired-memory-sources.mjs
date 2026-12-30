@@ -4,7 +4,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { STANDIN, UI } from './config.mjs'
+import { cursorSession, cursorText, openCursorWal } from './cursor-wal-fixture.mjs'
 import { SHOTS, check, finish, open } from './lib.mjs'
 
 const node = new URL(process.env.E2E_PAIRED_NODE ?? 'http://127.0.0.1:39624')
@@ -15,7 +17,6 @@ assert.equal(node.protocol, 'http:')
 const token = readFileSync(join(fixture, 'person.fixture'), 'utf8').trim()
 const api = '/api/memory/v1'
 const pairings = `${api}/sources/pairings`
-const fixtureText = 'I always use pnpm for installs, never npm.'
 
 async function native(path, { method = 'GET', body } = {}) {
   return fetch(new URL(path, node), {
@@ -27,6 +28,17 @@ async function native(path, { method = 'GET', body } = {}) {
     body: body && JSON.stringify(body),
     redirect: 'error',
   })
+}
+
+async function waitForInitialRun(runId) {
+  assert(runId, 'the paired connect must return an initial run')
+  for (let attempt = 0; attempt < 90; attempt++) {
+    const response = await native(`${api}/runs/${encodeURIComponent(runId)}/events`)
+    assert.equal(response.status, 200, 'the local owner can inspect the initial run')
+    if ((await response.json()).completed) return
+    await delay(1_000)
+  }
+  assert.fail('the paired source did not complete its initial run')
 }
 
 const session = await open('/settings/connections')
@@ -52,6 +64,7 @@ const includes = (text, canary) => {
   return text.includes(canary)
 }
 
+let wal
 try {
   await button('Pair Sources').waitFor()
   const issued = await native(pairings, { method: 'POST', body: { origin: UI } })
@@ -62,6 +75,8 @@ try {
     await finish(session)
   }
   assert.equal(issued.status, 200, 'the local owner can issue a Sources code')
+  wal = openCursorWal(fixture)
+  wal.assertOnlyInWal()
   const { code } = await issued.json()
   await page.getByLabel('Local Sources node').fill(node.origin)
   await page.getByLabel('Sources pairing code').fill(code)
@@ -79,24 +94,39 @@ try {
   await button('Next').click()
   const pairedChoice = page.getByRole('button', { name: /^Paired computer/ })
   await pairedChoice.click()
+  await button('Back').click()
+  await page.getByRole('radio', { name: 'Cursor', exact: true }).check()
   await button('Next').click()
+  await button('Next').click()
+  wal.assertOnlyInWal()
   await button('Preview source').click()
-  await page.getByText(fixtureText, { exact: false }).first().waitFor()
+  await page.getByText(cursorText, { exact: false }).first().waitFor()
+  wal.assertOnlyInWal()
   await page.screenshot({ path: join(SHOTS, 'm14-paired-preview.png') })
-  check('the coding-only preview read the disposable local history', true)
+  check('the paired Cursor preview read the committed WAL with its writer still open', true)
 
-  await button('Connect source').click()
+  const [connectResponse] = await Promise.all([
+    page.waitForResponse((response) =>
+      response.request().method() === 'POST' && response.url() === `${node.origin}${api}/sources/connect`),
+    button('Connect source').click(),
+  ])
+  assert.equal(connectResponse.status(), 201, 'the browser can connect the paired Cursor source')
+  const { initialRunId } = await connectResponse.json()
   await button('See your sources').click()
-  await page.getByRole('button', { name: /Claude Code/ }).first().waitFor()
+  await page.getByRole('button', { name: /\bCursor\b/ }).first().waitFor()
+  await waitForInitialRun(initialRunId)
+  wal.assertOnlyInWal()
   const localList = await native(`${api}/sources`)
   assert.equal(localList.status, 200)
   const { sources: local } = await localList.json()
   assert.equal(local.length, 1)
+  assert.equal(local[0].adapter, 'cursor-desktop')
   assert.equal(local[0].processingMode, 'paired_device')
+  assert.equal(local[0].counts.filed, 1, 'the initial run filed the WAL-only Cursor session')
   const hosted = await session.context.request.get(`${UI}${api}/sources`)
   assert.equal(hosted.status(), 200)
   assert.deepEqual((await hosted.json()).sources, [])
-  check('the paired source was stored on the paired node only', true)
+  check('the WAL session was filed on the paired node only while its writer remained open', true)
 
   await page.getByRole('button', { name: /^Actions for/ }).first().click()
   await page.getByRole('menuitem', { name: 'Pause', exact: true }).click()
@@ -109,7 +139,7 @@ try {
   const revoked = await native(`${pairings}/${connected[0].id}`, { method: 'DELETE' })
   assert.equal(revoked.status, 204)
   await page.getByText('Local Sources are unavailable', { exact: false }).waitFor()
-  await page.getByRole('button', { name: /Claude Code/ }).first().waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: /\bCursor\b/ }).first().waitFor({ state: 'hidden' })
   await page.screenshot({ path: join(SHOTS, 'm14-paired-disconnected.png') })
   const recorded = await Promise.all(seen)
   const localWrites = recorded.filter((row) =>
@@ -122,9 +152,17 @@ try {
       headers['x-theorem-source-pairing'] === lease && !headers.authorization && !headers.cookie,
     ))
 
+  const stale = await fetch(new URL(`${api}/sources`, node), {
+    headers: { Origin: UI, 'X-Theorem-Source-Pairing': lease },
+    redirect: 'error',
+  })
+  check('the disconnected pairing cannot read the Cursor source',
+    stale.status === 403 && (await stale.json()).code === 'source_pairing_refused')
+
   const canaries = [
     code, lease, token, local[0].id, connected[0].id,
-    fixtureText, 'This made-up personal planning text should stay on this machine.',
+    cursorText, cursorSession, wal.path, 'I always use pnpm for installs, never npm.',
+    'This made-up personal planning text should stay on this machine.',
     '/made-up/workshop',
   ]
   const sent = (row, values) =>
@@ -166,5 +204,7 @@ try {
 } catch (error) {
   check('paired Sources browser journey', false, String(error).split('\n')[0])
   await page.screenshot({ path: join(SHOTS, 'm14-paired-failure.png') }).catch(() => undefined)
+} finally {
+  wal?.close()
 }
 await finish(session)
