@@ -15,7 +15,8 @@ import type {
   FrameReadySignal,
 } from '@/lib/blocks/sandbox/protocol'
 
-export type ReadinessSource = 'explicit-scene' | 'explicit-app' | 'layout-fallback'
+export type ReadinessSource =
+  'explicit-scene' | 'explicit-app' | 'layout-fallback'
 
 export interface VisibleActivationReceipt {
   artifactId?: string
@@ -62,7 +63,7 @@ export interface StandbyCandidateSpec<THandle> {
   verifyReady?: (
     signal?: FrameReadySignal,
     active?: { id: number; src: string; revision?: number; handle: THandle },
-  ) => Promise<{ ok: true } | { ok: false; reason: string }>
+  ) => Promise<StandbyCheck>
 }
 
 interface SlotRecord<THandle> {
@@ -82,8 +83,12 @@ interface SlotRecord<THandle> {
   verifyReady?: (
     signal?: FrameReadySignal,
     active?: { id: number; src: string; revision?: number; handle: THandle },
-  ) => Promise<{ ok: true } | { ok: false; reason: string }>
+  ) => Promise<StandbyCheck>
 }
+
+/** What a standby check answers; `concurrent`: the person kept editing while it ran. */
+export type StandbyCheck =
+  { ok: true } | { ok: false; reason: string; concurrent?: true }
 
 export interface SwapControllerCallbacks<THandle> {
   artifactId?: string
@@ -92,8 +97,22 @@ export interface SwapControllerCallbacks<THandle> {
   isHidden: () => boolean
   now?: () => number
   onPromote: (
-    next: { id: number; generation: number; src: string; revision?: number; handle: THandle },
-    previous: { id: number; generation: number; src: string; revision?: number; handle: THandle } | undefined,
+    next: {
+      id: number
+      generation: number
+      src: string
+      revision?: number
+      handle: THandle
+    },
+    previous:
+      | {
+          id: number
+          generation: number
+          src: string
+          revision?: number
+          handle: THandle
+        }
+      | undefined,
     receipt: VisibleActivationReceipt,
   ) => void
   onStandbyFailed?: (failure: StandbyFailure) => void
@@ -111,9 +130,17 @@ export class StandbySwapController<THandle> {
   private ownerEpoch = 0
   private activeSlot: SlotRecord<THandle> | undefined
   private standbySlot: SlotRecord<THandle> | undefined
+  private interactionEpoch = 0
+
+  /** Includes gestures that ended before an asynchronous check returned. */
+  get currentInteractionEpoch(): number {
+    return this.interactionEpoch
+  }
+
   private parentInteracting = false
   private iframePointerActive = false
   private iframeCompositionActive = false
+  private iframeEditingActive = false
   private cancelled = false
   private failedReason: string | undefined
   private disposed = false
@@ -124,11 +151,14 @@ export class StandbySwapController<THandle> {
     return (
       this.parentInteracting ||
       this.iframePointerActive ||
-      this.iframeCompositionActive
+      this.iframeCompositionActive ||
+      this.iframeEditingActive
     )
   }
 
-  get active(): { id: number; src: string; revision?: number; handle: THandle } | undefined {
+  get active():
+    | { id: number; src: string; revision?: number; handle: THandle }
+    | undefined {
     if (!this.activeSlot) return undefined
     return {
       id: this.activeSlot.id,
@@ -138,7 +168,9 @@ export class StandbySwapController<THandle> {
     }
   }
 
-  get standby(): { id: number; src: string; revision?: number; handle: THandle } | undefined {
+  get standby():
+    | { id: number; src: string; revision?: number; handle: THandle }
+    | undefined {
     if (!this.standbySlot) return undefined
     return {
       id: this.standbySlot.id,
@@ -164,9 +196,7 @@ export class StandbySwapController<THandle> {
   authorityGateFor(slotId: number): AuthorityGate {
     return {
       isAuthoritative: () =>
-        !this.disposed &&
-        !this.cancelled &&
-        this.activeSlot?.id === slotId,
+        !this.disposed && !this.cancelled && this.activeSlot?.id === slotId,
       reason: () => {
         if (this.cancelled) return 'The active turn was cancelled.'
         if (this.standbySlot?.id === slotId)
@@ -300,18 +330,23 @@ export class StandbySwapController<THandle> {
   }
 
   /**
-   * Relay pointer drag and IME composition lifecycle from inside the active
-   * iframe. Only the authoritative active slot can defer swaps.
+   * Relay pointer drag, IME composition, and recent field-editing lifecycle
+   * from inside the active iframe. Only the authoritative active slot can defer
+   * swaps.
    */
   setIframeInteraction(slotId: number, state: FrameInteractionState): void {
     if (this.disposed || this.activeSlot?.id !== slotId) return
     if (state.kind === 'pointer') {
       if (this.iframePointerActive === state.active) return
       this.iframePointerActive = state.active
-    } else {
+    } else if (state.kind === 'composition') {
       if (this.iframeCompositionActive === state.active) return
       this.iframeCompositionActive = state.active
+    } else {
+      if (this.iframeEditingActive === state.active) return
+      this.iframeEditingActive = state.active
     }
+    if (state.active) this.interactionEpoch++
     this.emitStatus()
     if (!this.isUserInteracting && this.standbySlot) {
       this.maybeAdvance(this.standbySlot)
@@ -435,6 +470,7 @@ export class StandbySwapController<THandle> {
         slot.verified = true
       } else {
         slot.verifying = true
+        const epoch = this.interactionEpoch
         const currentActive = this.activeSlot
           ? {
               id: this.activeSlot.id,
@@ -443,48 +479,60 @@ export class StandbySwapController<THandle> {
               handle: this.activeSlot.handle,
             }
           : undefined
-        void slot
-          .verifyReady(slot.readySignal, currentActive)
-          .then(
-            (outcome) => {
-              slot.verifying = false
-              if (
-                this.disposed ||
-                this.cancelled ||
-                this.standbySlot?.id !== slot.id ||
-                slot.generation !== this.latestGeneration
-              ) {
-                if (this.standbySlot?.id === slot.id) {
-                  this.standbySlot = undefined
-                  slot.dispose()
-                  this.emitStatus()
-                }
-                return
+        void slot.verifyReady(slot.readySignal, currentActive).then(
+          (outcome) => {
+            slot.verifying = false
+            if (
+              this.disposed ||
+              this.cancelled ||
+              this.standbySlot?.id !== slot.id ||
+              slot.generation !== this.latestGeneration
+            ) {
+              if (this.standbySlot?.id === slot.id) {
+                this.standbySlot = undefined
+                slot.dispose()
+                this.emitStatus()
               }
-              if (slot.errors.length > 0) return
-              if (!outcome.ok) {
-                this.abortStandby(outcome.reason)
-                return
-              }
-              // If the user began interacting while async verification ran,
-              // defer and re-run handoff once the interaction ends so no edit is lost.
+              return
+            }
+            if (slot.errors.length > 0) return
+            // The person kept editing the active frame while its state was
+            // handed over: take the state again once they stop.
+            if (!outcome.ok && outcome.concurrent) {
               if (this.isUserInteracting) {
-                slot.verified = false
                 this.emitStatus()
                 return
               }
-              slot.verified = true
-              this.maybeAdvance(slot)
-            },
-            (err: unknown) => {
-              slot.verifying = false
-              if (this.standbySlot?.id === slot.id) {
-                this.abortStandby(
-                  err instanceof Error ? err.message : String(err),
-                )
+              // A tap can start and end within each attempt. Only a new
+              // gesture in the active frame earns another verification.
+              if (epoch !== this.interactionEpoch) {
+                queueMicrotask(() => this.maybeAdvance(slot))
+                return
               }
-            },
-          )
+            }
+            if (!outcome.ok) {
+              this.abortStandby(outcome.reason)
+              return
+            }
+            // If the user began interacting while async verification ran,
+            // defer and re-run handoff once the interaction ends so no edit is lost.
+            if (this.isUserInteracting) {
+              slot.verified = false
+              this.emitStatus()
+              return
+            }
+            slot.verified = true
+            this.maybeAdvance(slot)
+          },
+          (err: unknown) => {
+            slot.verifying = false
+            if (this.standbySlot?.id === slot.id) {
+              this.abortStandby(
+                err instanceof Error ? err.message : String(err),
+              )
+            }
+          },
+        )
         return
       }
     }
@@ -497,6 +545,7 @@ export class StandbySwapController<THandle> {
     this.activeSlot = slot
     this.iframePointerActive = false
     this.iframeCompositionActive = false
+    this.iframeEditingActive = false
     this.ownerEpoch += 1
     this.failedReason = undefined
 
@@ -569,7 +618,8 @@ export class StandbySwapController<THandle> {
       ownerEpoch,
       built: true,
       hydrated: slot.readySignal?.hydrated ?? true,
-      stateRestored: slot.readySignal?.stateRestored ?? Boolean(slot.readySignal),
+      stateRestored:
+        slot.readySignal?.stateRestored ?? Boolean(slot.readySignal),
       subjectRendered: slot.readySignal?.subjectRendered ?? slot.layoutReady,
       ...(slot.readySignal?.firstSubjectRendered !== undefined && {
         firstSubjectRendered: slot.readySignal.firstSubjectRendered,

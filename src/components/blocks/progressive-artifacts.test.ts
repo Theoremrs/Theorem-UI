@@ -1172,6 +1172,140 @@ describe('Procedural state handoff and live world app.control route (Gap 3)', ()
     })
   })
 
+  test('the state is read again when the standby took a while to register its adopter', async () => {
+    const activeCh = new MessageChannel()
+    let clicks = 0
+    serve<SandboxMethods, 'frame.export_state'>(
+      rpcOver(activeCh.port2),
+      'frame.export_state',
+      () => ({ schema: 'clicks/1', payload: { clicks: ++clicks } }),
+    )
+    const standbyCh = new MessageChannel()
+    const standby = rpcOver(standbyCh.port2)
+    const adopted: Array<unknown> = []
+    serve<SandboxMethods, 'frame.await_adopter'>(
+      standby,
+      'frame.await_adopter',
+      () => ({ waited: true }),
+    )
+    serve<SandboxMethods, 'frame.adopt_state'>(
+      standby,
+      'frame.adopt_state',
+      ({ snapshot }) => {
+        adopted.push(snapshot.payload)
+        return { ok: true }
+      },
+    )
+
+    const outcome = await handoffStandbyState(
+      { connected: Promise.resolve(rpcOver(standbyCh.port1)) } as unknown as FrameConnection,
+      { connected: Promise.resolve(rpcOver(activeCh.port1)) } as unknown as FrameConnection,
+    )
+
+    expect(outcome).toEqual({ ok: true })
+    expect(adopted).toEqual([{ clicks: 2 }])
+  })
+
+  /** An active frame whose person edits during each of the first `edits` handoffs. */
+  function editedDuring(edits: number) {
+    const activeCh = new MessageChannel()
+    const active = rpcOver(activeCh.port2)
+    let generation = 1
+    serve<SandboxMethods, 'frame.export_state'>(active, 'frame.export_state', () => ({
+      hasExporter: true,
+      stateGeneration: generation,
+      state: { schema: 'text/1', payload: { text: generation } },
+    }))
+    serve<SandboxMethods, 'frame.state_generation'>(active, 'frame.state_generation', () => ({
+      stateGeneration: generation,
+    }))
+    const standbyCh = new MessageChannel()
+    const adopted: Array<unknown> = []
+    serve<SandboxMethods, 'frame.adopt_state'>(
+      rpcOver(standbyCh.port2),
+      'frame.adopt_state',
+      ({ snapshot }) => {
+        adopted.push(snapshot.payload.text)
+        if (adopted.length <= edits) generation += 1
+        return { ok: true }
+      },
+    )
+    const connection = (port: MessagePort) =>
+      ({ connected: Promise.resolve(rpcOver(port)) }) as unknown as FrameConnection
+    const promoted: Array<string> = []
+    const failures: Array<string> = []
+    const controller = new StandbySwapController<FrameConnection>({
+      isVisible: () => true,
+      isHidden: () => false,
+      onPromote: (next) => promoted.push(next.src),
+      onStandbyFailed: (failure) => failures.push(failure.reason),
+    })
+    const first = controller.beginCandidate(
+      { src: 'v1', revision: 1, handle: connection(activeCh.port1), dispose: () => {} },
+      { initialActive: true },
+    )!
+    controller.markConnected(first.slotId)
+    controller.markLayoutReady(first.slotId)
+    const standby = connection(standbyCh.port1)
+    const outcomes: Array<unknown> = []
+    const next = controller.beginCandidate({
+      src: 'v2',
+      revision: 2,
+      handle: standby,
+      dispose: () => {},
+      verifyReady: async (_signal, from) => {
+        const outcome = await handoffStandbyState(standby, from?.handle)
+        // The person's typing reaches the page before the handoff's answer does.
+        if (adopted.length <= edits && typing) editing(true)
+        outcomes.push(outcome)
+        return outcome
+      },
+    })!
+    let typing = false
+    const editing = (active: boolean) =>
+      controller.setIframeInteraction(first.slotId, { kind: 'editing', active })
+    return {
+      adopted,
+      promoted,
+      failures,
+      outcomes,
+      editing,
+      start: (whileTyping: boolean) => {
+        typing = whileTyping
+        controller.markConnected(next.slotId)
+        controller.markLayoutReady(next.slotId)
+      },
+    }
+  }
+  const until = async (done: () => boolean) => {
+    for (let i = 0; i < 200 && !done(); i++)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(done()).toBe(true)
+  }
+
+  test('typing through a whole handoff puts the swap off, and the last text is handed over', async () => {
+    const swap = editedDuring(2)
+    swap.start(true)
+    await until(() => swap.outcomes.length === 1)
+    expect(swap.outcomes[0]).toMatchObject({ ok: false, concurrent: true })
+    expect(swap.promoted).toEqual(['v1'])
+    expect(swap.failures).toEqual([])
+
+    swap.editing(false)
+    await until(() => swap.promoted.length === 2)
+    expect(swap.promoted).toEqual(['v1', 'v2'])
+    expect(swap.adopted).toEqual([1, 2, 3])
+    expect(swap.failures).toEqual([])
+  })
+
+  test('a state that keeps changing with nobody typing still ends the swap', async () => {
+    const swap = editedDuring(2)
+    swap.start(false)
+    await until(() => swap.failures.length === 1)
+    expect(swap.failures[0]).toContain('Concurrent state mutation')
+    expect(swap.promoted).toEqual(['v1'])
+  })
+
   test('app.control reaches an already-running ProceduralWorld through the real product path, preserving unrelated human edits and detecting conflicts', async () => {
     const world = buildSampleProceduralWorld(false)
     const ch = new MessageChannel()

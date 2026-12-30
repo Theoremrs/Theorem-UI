@@ -109,12 +109,13 @@ async function follow(
   let settled = false
   try {
     for await (const step of tailRun(runId, signal)) {
-      const content = step.content as Parameters<typeof marksOf>[0]
+      // A step without content leaves the reply and marks as they are stored.
+      // No cast: the compiler then refuses a read of content that is missing.
+      const { content } = step
       const ended = outcome(step.status)
       settled ||= ended !== undefined
       store().patch(key, id, {
-        reply: replyOf(content),
-        marks: marksOf(content),
+        ...(content && { reply: replyOf(content), marks: marksOf(content) }),
         ...ended,
       })
     }

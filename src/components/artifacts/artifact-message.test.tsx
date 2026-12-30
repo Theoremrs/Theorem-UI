@@ -262,6 +262,45 @@ function Answer({ revision, running }: { revision: number; running: boolean }) {
   )
 }
 
+test('an App turned away with its draft does not open over the next draft', async () => {
+  useArtifactView.getState().reset()
+  useArtifactRuntimes.getState().reset()
+  const store = await appDocumentFixture()
+  await store.remote(REVISED)
+  const document = new apps.AppDocument(
+    'answer-document',
+    store.api,
+    store.change,
+  )
+  const originalOwner = apps.appDocumentFor
+  const owner = spyOn(apps, 'appDocumentFor').mockImplementation((id) =>
+    id === 'answer-document' ? document : originalOwner(id),
+  )
+  const originalHosted = hosted.hostedAppDocument
+  const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation(
+    (html, _esbuild, options) => originalHosted(html, esbuild, options),
+  )
+  try {
+    // The person closed this run's draft before its App arrived.
+    useArtifactRuntimes.setState({ declinedRuns: ['answer'] })
+    await render(<Answer revision={1} running />)
+    await waitFor(
+      () => Object.keys(useArtifactRuntimes.getState().runtimes).length > 0,
+      10_000,
+    )
+    expect(useArtifactRuntimes.getState().expanded).toBeUndefined()
+    // The run starts another App, which lifts the run's refusal.
+    await act(() => useArtifactRuntimes.getState().holdDraft('next', 'answer'))
+    await act(() => useArtifactRuntimes.getState().holdDraft(undefined))
+    expect(useArtifactRuntimes.getState().expanded).toBeUndefined()
+  } finally {
+    await cleanup()
+    useArtifactRuntimes.getState().reset()
+    compile.mockRestore()
+    owner.mockRestore()
+  }
+}, 30_000)
+
 test('a later revision of the same answer does not reopen a workspace the person closed (D3, §4.1)', async () => {
   useArtifactView.getState().reset()
   const store = await appDocumentFixture()

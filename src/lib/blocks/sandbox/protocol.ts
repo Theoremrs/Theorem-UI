@@ -169,11 +169,13 @@ export interface SandboxObservation {
  * (`human_interaction`, `parameter_change`, and `selection` previews) per
  * `coalescingKey`, while NEVER coalescing or dropping `finding_preserved`,
  * `constraint_violation`, or any `computational_result` observation carrying
- * structured `evidence`.
+ * structured `evidence`. What is observed while `held` says so is dropped, and
+ * is not sent later: a preview waits, and the reason may be over by then.
  */
 export function createObservationDispatcher(
   send: (observation: SandboxObservation) => Promise<{ accepted: boolean }>,
   debounceMs = OBSERVATION_DEBOUNCE_MS,
+  held: () => boolean = () => false,
 ): (observation: SandboxObservation) => Promise<{ accepted: boolean }> {
   type PendingEntry = {
     timer: ReturnType<typeof setTimeout>
@@ -209,6 +211,7 @@ export function createObservationDispatcher(
   })
 
   return (observation: SandboxObservation) => {
+    if (held()) return Promise.resolve({ accepted: false })
     const payload = normalize(observation)
     const isDurableRecord =
       payload.kind === 'finding_preserved' ||
@@ -372,11 +375,12 @@ export interface FrameReadinessPolicy {
 }
 
 /**
- * Active pointer-drag or IME-composition lifecycle reported from inside an
- * iframe so the host can safely defer standby swaps across the iframe boundary.
+ * Active pointer-drag, IME-composition, or recent field-editing lifecycle
+ * reported from inside an iframe so the host can safely defer standby swaps
+ * across the iframe boundary.
  */
 export interface FrameInteractionState {
-  kind: 'pointer' | 'composition'
+  kind: 'pointer' | 'composition' | 'editing'
   active: boolean
 }
 
@@ -505,6 +509,8 @@ export const MAX_CELL_STATUSES = 200
 
 /** Methods the page serves; the sandbox calls them, and the page checks each call. */
 export interface PageMethods {
+  /** The App asked where it is shown, so it keeps clear of the page's overlays itself. */
+  'presentation.read': { params: Record<string, never>; result: null }
   'files.read': {
     params: { path: string; as: FileFormat }
     result: unknown
@@ -718,11 +724,64 @@ export interface ModuleValues {
   inputs: Record<string, unknown>
 }
 
+const READ_ONLY_COMPUTE_ACTIONS = new Set([
+  'list',
+  'status',
+  'inspect',
+  'targets',
+  'capabilities',
+  'get',
+  'read',
+])
+
+/** Whether a `compute.call` request only reads. */
+export function isComputeReadOnly(request: unknown): boolean {
+  if (!request || typeof request !== 'object') return false
+  const action = (request as { action?: unknown }).action
+  return typeof action === 'string' && READ_ONLY_COMPUTE_ACTIONS.has(action)
+}
+
 /** The largest snapshot a frame may send, in characters. */
 export const MAX_SNAPSHOT = 512 * 1024
 
 /** The largest outline of a page a frame may send, in characters. */
 export const MAX_OUTLINE = 128 * 1024
+
+/** The most fields, and characters in one and in all, a frame's place holds. */
+export const MAX_PLACE_FIELDS = 200
+export const MAX_PLACE_VALUE = 20_000
+export const MAX_PLACE = 256 * 1024
+
+/** One field the person changed, or holds the keyboard in (place.ts). */
+export interface PlaceField {
+  /** What the field is known by, strongest first. */
+  keys: Array<string>
+  kind: string
+  /** Whether the person changed it; only then is a value carried. */
+  changed: boolean
+  value?: string
+  checked?: boolean
+  selected?: Array<string>
+  focused?: boolean
+  /** What it is shown with; a field shown with other words is left alone. */
+  text?: string
+  /** Whether the person typed into this field without committing (`change`) yet. */
+  uncommitted?: boolean
+  selection?: {
+    start: number
+    end: number
+    direction: 'forward' | 'backward' | 'none'
+  }
+  scroll?: { top: number; left: number }
+}
+
+/** The person's place in a frame, for the revision that replaces it. */
+export interface PlaceView {
+  fields: Array<PlaceField>
+  /** A focused element that is not a field. */
+  focus?: { id: string; tag: string }
+  scroll?: { top: number; left: number }
+}
 
 /** Where a frame is shown: in a reply, in the side panel, or expanded over the page. */
 export type PresentationMode = 'inline' | 'panel' | 'expanded'
@@ -843,6 +902,18 @@ export interface SandboxMethods {
     params: { captureId: string; scheme?: 'light' | 'dark'; canvas?: string }
     result: unknown
   }
+  /** The person's place in this frame, read from the one being replaced. */
+  'frame.read_place': { params: Record<string, never>; result: PlaceView }
+  /**
+   * Writes that place into the replacement, before it is shown, and answers
+   * once it is written or `within` ms have passed; nothing is written after.
+   */
+  'frame.restore_place': {
+    params: { place: PlaceView; before?: PlaceView; within?: number }
+    result: null
+  }
+  /** Puts the keyboard where it was, once the replacement has the page's focus. */
+  'frame.focus_place': { params: Record<string, never>; result: null }
   /** Export live simulation/procedural/camera state for standby replacement handoff. */
   'frame.export_state': {
     params: Record<string, never>
@@ -854,6 +925,11 @@ export interface SandboxMethods {
     result: { stateGeneration: number }
   }
   /** Adopt live state exported from the active frame before atomic standby swap. */
+  /** Waits, briefly, for the App to register an adopter before it is asked. */
+  'frame.await_adopter': {
+    params: Record<string, never>
+    result: { waited: boolean }
+  }
   'frame.adopt_state': {
     params: { snapshot: FrameHandoffSnapshot }
     result: FrameHandoffAdoptionResult

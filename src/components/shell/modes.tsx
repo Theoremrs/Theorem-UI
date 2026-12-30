@@ -3,7 +3,10 @@ import { RailMark } from './rail-marks'
 import { LifeBackdrop } from '@/components/life/life-backdrop'
 import { Thread } from '@/components/assistant-ui/elements/thread.aui'
 import { XanaduThreadWorkspace } from '@/components/chat/xanadu-workspace'
-import { useArtifactRuntimes } from '@/components/artifacts/artifact-runtime'
+import {
+  isWorkspaceStageOpen,
+  useArtifactRuntimes,
+} from '@/components/artifacts/artifact-runtime'
 import { Suspense, lazy, useCallback } from 'react'
 import type React from 'react'
 import { useNavigate, useParams } from '@tanstack/react-router'
@@ -115,7 +118,7 @@ export function ModeView({
   const mode = useShellMode()
   // A focused artifact owns the workspace: the conversation stays laid out
   // under the scene, and what cannot be seen takes no focus (D3).
-  const concealed = useArtifactRuntimes((s) => s.expanded !== undefined)
+  const concealed = useArtifactRuntimes(isWorkspaceStageOpen)
   // A project's home stands in for the conversation, which stays mounted behind it.
   const { projectId } = useParams({ strict: false })
   const projectHome = mode === 'chat' && projectId !== undefined

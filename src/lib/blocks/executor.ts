@@ -1,7 +1,7 @@
 // SOURCING: the platform's MessageChannel and postMessage. A block runs in an
 // iframe of its own origin (plan D9); the page hands it one MessagePort and
 // serves its bridge over that port and nothing else.
-import { serveBridge } from './bridge'
+import { frameWrites, serveBridge } from './bridge'
 import type { BridgeHost } from './bridge'
 import { CellContext } from './sandbox/cell'
 import type { CellModule, Display } from './sandbox/cell'
@@ -96,6 +96,8 @@ export function openFrame(frame: HTMLIFrameElement, limited = false): void {
  * code navigated it) is cut off rather than handed a second bridge.
  */
 export class FrameConnection {
+  private readonly writes: ReturnType<typeof frameWrites>
+  private port: MessagePort | undefined
   private rpc: Rpc | null = null
   private stopBridge: (() => void) | null = null
   private loads = 0
@@ -109,6 +111,7 @@ export class FrameConnection {
     private readonly host: BridgeHost,
     private readonly onLost: () => void = () => {},
   ) {
+    this.writes = frameWrites(host.state)
     this.connected = new Promise((resolve, reject) => {
       this.resolveConnected = resolve
       this.rejectConnected = reject
@@ -128,8 +131,9 @@ export class FrameConnection {
       return
     }
     const channel = new MessageChannel()
-    this.rpc = rpcOver(channel.port1)
-    this.stopBridge = serveBridge(this.rpc, this.host)
+    this.port = channel.port1
+    this.rpc = rpcOver(this.port)
+    this.stopBridge = serveBridge(this.rpc, this.host, this.writes)
     // The frame's origin is opaque, so no narrower target origin exists; the
     // port goes to this frame's window only.
     this.frame.contentWindow?.postMessage({ type: CONNECT_MESSAGE }, '*', [
@@ -145,7 +149,7 @@ export class FrameConnection {
 
   private lose(reason: string) {
     if (this.closed) return
-    this.dispose()
+    this.close(false)
     this.rejectConnected(new Error(reason))
     this.onLost()
   }
@@ -158,10 +162,60 @@ export class FrameConnection {
     })
   }
 
-  dispose = () => {
+  dispose = () => this.close(true)
+
+  private drainWrites(
+    port: MessagePort,
+    receive: NonNullable<MessagePort['onmessage']>,
+  ) {
+    // A live peer's reply (even method-not-found) follows its earlier
+    // messages on this FIFO port. A removed frame cannot reply, so also
+    // end after a quiet interval, measured from activity, not disposal.
+    const marker = 'closing-frame'
+    queueMicrotask(() => {
+      port.postMessage({
+        jsonrpc: '2.0',
+        method: 'frame.state_generation',
+        params: {},
+        id: marker,
+      })
+    })
+    const idleMs = 10_000
+    const finish = () => {
+      clearTimeout(quiet)
+      port.onmessage = null
+      this.writes.stopDrain()
+      void this.writes.finished().then(() => setTimeout(() => port.close(), 0))
+    }
+    // Port deliveries can wait behind long main-thread tasks between
+    // batches. This timer only reclaims an abandoned port.
+    let quiet = setTimeout(finish, idleMs)
+    port.onmessage = (event: MessageEvent) => {
+      const data = event.data as { method?: unknown; id?: unknown } | null
+      if (data?.id === marker && data.method === undefined) return finish()
+      if (data?.method === 'state.set' || data?.method === 'state.delete')
+        receive.call(port, event)
+      clearTimeout(quiet)
+      quiet = setTimeout(finish, idleMs)
+    }
+  }
+
+  private close(drain: boolean) {
+    if (this.closed) return
     this.closed = true
     window.removeEventListener('message', this.onMessage)
     this.frame.removeEventListener('load', this.onLoad)
+    const port = this.port
+    this.port = undefined
+    if (port) {
+      const receive = port.onmessage
+      if (drain && receive && this.writes.startDrain()) {
+        this.drainWrites(port, receive)
+      } else {
+        port.onmessage = null
+        port.close()
+      }
+    }
     this.stopBridge?.()
     this.rpc?.rejectAllPendingRequests('The block frame closed')
   }

@@ -12,6 +12,7 @@
 import { create } from 'zustand'
 import type { TheoremArtifact } from './artifact-model'
 import type { RuntimeRevisions } from './artifact-runtime-revisions'
+import type { ProgressState } from './tool-progress'
 
 /** Where a view of a runtime is drawn. */
 export type RuntimeSurface = 'inline' | 'docked' | 'expanded' | 'cabinet'
@@ -69,12 +70,34 @@ export type RuntimeRecord = {
   revisions: RuntimeRevisions
 }
 
+/** A change to a running App that is being written, or did not apply. */
+export type UpdateNotice = {
+  documentId: string
+  /** Every way a call can stand, except settled: then there is nothing to say. */
+  state: Exclude<ProgressState, 'settled'>
+  /** The call named this document, rather than only patching some App. */
+  named: boolean
+  /** Another revision arrived after this call's source did. */
+  revised: boolean
+}
+
 type RuntimeState = {
   runtimes: Readonly<Record<string, RuntimeRecord>>
   /** Each attached view's runtime. */
   views: Readonly<Record<string, string>>
   /** The runtime shown in the expanded view, if one is. */
   expanded?: string
+  /**
+   * The draft of an App still being written that holds the workspace, before
+   * any runtime for it exists. It runs nothing.
+   */
+  drafting?: string
+  /** Drafts the person closed, newest last and bounded: each stays closed. */
+  dismissedDrafts: ReadonlyArray<string>
+  /** Runs whose draft the person closed: what they bring does not open over the conversation. */
+  declinedRuns: ReadonlyArray<string>
+  /** What the focused runtime's workspace says about a change to its App. */
+  update?: UpdateNotice
   /** Artifacts whose runtime was released while no view showed it. */
   released: Readonly<Record<string, number>>
   /** Artifacts that already auto-expanded on first arrival (keyed by stable artifactId). */
@@ -118,12 +141,25 @@ type RuntimeActions = {
   report: (runtimeId: string, revisions: RuntimeRevisions) => void
   /** Records the conversation a runtime belongs to, once it has an id. */
   adopt: (runtimeId: string, conversation: string) => void
+  /** The one draft that holds the workspace, or none. */
+  holdDraft: (key: string | undefined, run?: string) => void
+  /** The person closed a draft: it, and what its run brings, stays closed. */
+  dismissDraft: (key: string, run: string) => void
+  sayUpdate: (update: UpdateNotice | undefined) => void
   hostMounted: () => () => void
   reset: () => void
 }
 
 /** Runtimes kept running with no view attached; the oldest beyond this is released. */
 export const DETACHED_KEPT = 3
+
+/** How many closed drafts are remembered. */
+export const DISMISSALS_KEPT = 16
+
+const remembered = (list: ReadonlyArray<string>, item: string) => [
+  ...list.filter((one) => one !== item).slice(1 - DISMISSALS_KEPT),
+  item,
+]
 
 /** The expanded view's id for a runtime. */
 export const expandedViewId = (runtimeId: string) => `expanded:${runtimeId}`
@@ -136,6 +172,10 @@ const EMPTY: RuntimeState = {
   runtimes: {},
   views: {},
   expanded: undefined,
+  drafting: undefined,
+  dismissedDrafts: [],
+  declinedRuns: [],
+  update: undefined,
   released: {},
   arrivedArtifacts: {},
   hosts: 0,
@@ -436,8 +476,11 @@ export const useArtifactRuntimes = create<RuntimeState & RuntimeActions>()(
         { ...withAttachment(base, view, 'expanded'), expandedFrom: viewId },
         view,
       )
+      // The runtime takes the workspace from a draft in the same update, so the
+      // conversation never shows between them.
       set({
         expanded: id,
+        drafting: undefined,
         runtimes: { ...fresh.runtimes, [id]: next },
         views: { ...fresh.views, [view]: id },
       })
@@ -516,6 +559,36 @@ export const useArtifactRuntimes = create<RuntimeState & RuntimeActions>()(
         },
       })
     },
+    holdDraft: (key, run) => {
+      if (get().drafting === key) return
+      set((state) => ({
+        drafting: key,
+        // A later draft of a run that comes up is wanted again.
+        declinedRuns:
+          key === undefined
+            ? state.declinedRuns
+            : state.declinedRuns.filter((one) => one !== run),
+      }))
+    },
+    dismissDraft: (key, run) => {
+      const state = get()
+      set({
+        drafting: state.drafting === key ? undefined : state.drafting,
+        dismissedDrafts: remembered(state.dismissedDrafts, key),
+        declinedRuns: remembered(state.declinedRuns, run),
+      })
+    },
+    sayUpdate: (update) => {
+      const before = get().update
+      if (
+        before?.documentId === update?.documentId &&
+        before?.state === update?.state &&
+        before?.named === update?.named &&
+        before?.revised === update?.revised
+      )
+        return
+      set({ update })
+    },
     hostMounted: () => {
       set((s) => ({ hosts: s.hosts + 1 }))
       return () => set((s) => ({ hosts: Math.max(0, s.hosts - 1) }))
@@ -523,6 +596,20 @@ export const useArtifactRuntimes = create<RuntimeState & RuntimeActions>()(
     reset: () => set({ ...EMPTY, hosts: get().hosts }),
   }),
 )
+
+/** Whether a focused runtime or the draft of one owns the workspace. */
+export function isWorkspaceStageOpen(
+  state: Pick<RuntimeState, 'expanded' | 'drafting'>,
+): boolean {
+  return state.expanded !== undefined || state.drafting !== undefined
+}
+
+/** `artifactId` has had its chance at the workspace, taken or not. */
+export function markArrived(artifactId: string) {
+  useArtifactRuntimes.setState((s) => ({
+    arrivedArtifacts: { ...s.arrivedArtifacts, [artifactId]: true },
+  }))
+}
 
 /**
  * A new main answer's App takes the workspace (D3), if the person follows the
@@ -541,11 +628,7 @@ export function takeWorkspaceOnArrival(
   if (!following || !id) return
   const stableId = artifactId ?? state.runtimes[id]?.artifactId
   if (stableId && state.arrivedArtifacts[stableId]) return
-  if (stableId) {
-    useArtifactRuntimes.setState((s) => ({
-      arrivedArtifacts: { ...s.arrivedArtifacts, [stableId]: true },
-    }))
-  }
+  if (stableId) markArrived(stableId)
   if (state.expanded === id) return
   state.expand(viewId)
 }

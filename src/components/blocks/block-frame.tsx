@@ -14,6 +14,7 @@ import {
 } from 'react'
 import { Button } from '@/components/ui/button'
 import { createAuthoritativeHost } from '@/lib/blocks/bridge'
+import { carryPlace, focusPlace, readPlace } from '@/lib/blocks/carried-place'
 import type { BridgeHost } from '@/lib/blocks/bridge'
 import type { CompiledCell } from '@/lib/blocks/compile'
 import { FrameConnection, openFrame } from '@/lib/blocks/executor'
@@ -45,6 +46,7 @@ import { BlockMessage } from './block-status'
 import { StandbySwapController } from './standby-swap-controller'
 import type {
   ReadinessSource,
+  StandbyCheck,
   StandbyFailure,
   SwapStatusSnapshot,
   VisibleActivationReceipt,
@@ -97,7 +99,9 @@ export function detectExplicitReadinessPolicy(
       requireSceneEvidence: true,
     }
   }
-  if (/from\s+['"]@theorem\/(three|luma|cables|playcanvas|ascii)['"]/.test(html)) {
+  if (
+    /from\s+['"]@theorem\/(three|luma|cables|playcanvas|ascii)['"]/.test(html)
+  ) {
     return {
       explicitOnly: true,
       kind: '3d',
@@ -127,10 +131,15 @@ function withTimeout<T>(
   })
 }
 
-function isExportedEnvelope(
-  value: ExportedFrameState | FrameHandoffSnapshot,
-): value is ExportedFrameState {
-  return 'hasExporter' in value
+/** The state an App's frame exported, and the generation it was taken at. */
+function handoffSnapshotOf(
+  exported: ExportedFrameState | FrameHandoffSnapshot | null,
+): { snapshot: FrameHandoffSnapshot; generation?: number } | null {
+  if (!exported) return null
+  if (!('hasExporter' in exported))
+    return { snapshot: exported, generation: exported.stateGeneration }
+  if (!exported.hasExporter || !exported.state) return null
+  return { snapshot: exported.state, generation: exported.stateGeneration }
 }
 
 /**
@@ -141,68 +150,121 @@ function isExportedEnvelope(
  *    throws, or times out, aborts swap non-destructively so active live state stays intact.
  * 3. Re-queries `frame.state_generation` on the active frame right before returning
  *    `{ ok: true }`: if a concurrent edit occurred mid-handoff, retries once with the
- *    fresher generation, and aborts rather than overwriting newer user edits if it
- *    still diverges.
+ *    fresher generation, and refuses rather than overwriting newer user edits if it
+ *    still diverges, marked `concurrent` so the swap can wait for the edit to end.
+ *
+ * `shouldStop` is asked after every wait: a superseded candidate is told nothing more.
  */
 export async function handoffStandbyState(
   standbyConnection: FrameConnection,
   activeConnection?: FrameConnection,
-  options: { maxRetries?: number; adoptTimeoutMs?: number } = {},
-): Promise<{ ok: true } | { ok: false; reason: string }> {
-  if (!activeConnection) return { ok: true }
-  const maxRetries = options.maxRetries ?? 1
-  const adoptTimeoutMs = options.adoptTimeoutMs ?? 3000
+  options: {
+    maxRetries?: number
+    adoptTimeoutMs?: number
+    shouldStop?: () => boolean
+    interactionEpoch?: () => number
+    finish?: () => Promise<StandbyCheck>
+  } = {},
+): Promise<StandbyCheck> {
+  const { maxRetries = 1, adoptTimeoutMs = 3000, shouldStop } = options
+  const stopped = {
+    ok: false as const,
+    reason: 'Standby candidate is no longer current.',
+  }
+  const finish = options.finish ?? (async () => ({ ok: true as const }))
+  if (!activeConnection) return finish()
+  if (shouldStop?.()) return stopped
 
-  let activeRpc
+  let activeRpc: Awaited<FrameConnection['connected']> | null
   try {
     // If active already completed handshake, resolves in one microtask; if active
-    // never connected (e.g. broken/unresponsive initial frame), do not deadlock recovery.
-    activeRpc = await withTimeout(activeConnection.connected, 250, () => null)
+    // is dead or unconnected, never blocks standby recovery for longer than 1000ms.
+    activeRpc = await withTimeout(activeConnection.connected, 1000, () => null)
   } catch {
-    return { ok: true }
+    return finish()
   }
-  if (!activeRpc) return { ok: true }
+  if (shouldStop?.()) return stopped
+  if (!activeRpc) return finish()
+  const active = activeRpc
+  const exportState = () =>
+    withTimeout<ExportedFrameState | FrameHandoffSnapshot | null>(
+      call<SandboxMethods, 'frame.export_state'>(
+        active,
+        'frame.export_state',
+        {},
+      ),
+      2000,
+      () => null,
+    )
 
-  let standbyRpc
-  try {
-    standbyRpc = await standbyConnection.connected
-  } catch (error) {
-    return {
-      ok: false,
-      reason: `Standby candidate disconnected before state handoff: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    }
-  }
-
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    let exported: ExportedFrameState | FrameHandoffSnapshot | null
+  let standbyRpc: Awaited<FrameConnection['connected']> | undefined
+  const generation = async () => {
     try {
-      exported = await withTimeout(
-        call<SandboxMethods, 'frame.export_state'>(
-          activeRpc,
-          'frame.export_state',
+      const result = await withTimeout(
+        call<SandboxMethods, 'frame.state_generation'>(
+          active,
+          'frame.state_generation',
           {},
         ),
-        2000,
+        1000,
         () => null,
       )
+      return result?.stateGeneration ?? null
+    } catch {
+      // Legacy exports without a generation never reach this check.
+      return null
+    }
+  }
+
+  const transfer = async (): Promise<StandbyCheck> => {
+    let exported: ExportedFrameState | FrameHandoffSnapshot | null
+    try {
+      exported = await exportState()
     } catch {
       // Active frame uses an older bridge or disconnected before export.
-      return { ok: true }
+      return shouldStop?.() ? stopped : finish()
     }
-    if (!exported) return { ok: true }
+    if (shouldStop?.()) return stopped
+    if (!handoffSnapshotOf(exported)) return finish()
 
-    let snapshot: FrameHandoffSnapshot | null
-    let exportedGen: number | undefined
-    if (isExportedEnvelope(exported)) {
-      if (!exported.hasExporter || !exported.state) return { ok: true }
-      snapshot = exported.state
-      exportedGen = exported.stateGeneration
-    } else {
-      snapshot = exported
-      exportedGen = exported.stateGeneration
+    if (!standbyRpc) {
+      try {
+        standbyRpc = await standbyConnection.connected
+      } catch (error) {
+        return {
+          ok: false,
+          reason: `Standby connection failed before state handoff: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        }
+      }
+      if (shouldStop?.()) return stopped
+      // A new revision may register its adopter a little after it first renders.
+      // After waiting for it the state is read again, as the swap will find it.
+      try {
+        const { waited } = await withTimeout(
+          call<SandboxMethods, 'frame.await_adopter'>(
+            standbyRpc,
+            'frame.await_adopter',
+            {},
+          ),
+          3000,
+          () => ({ waited: false }),
+        )
+        if (shouldStop?.()) return stopped
+        if (waited) {
+          const later = await exportState()
+          if (handoffSnapshotOf(later)) exported = later
+        }
+      } catch {
+        // An older bridge is asked to adopt at once.
+      }
+      if (shouldStop?.()) return stopped
     }
+
+    const taken = handoffSnapshotOf(exported)
+    if (!taken) return finish()
+    const { snapshot, generation: exportedGen } = taken
 
     try {
       const outcome = await withTimeout(
@@ -219,12 +281,15 @@ export async function handoffStandbyState(
           reason: 'Standby state adoption timed out.',
         }),
       )
+      if (shouldStop?.()) return stopped
       const adopted =
         outcome.adopted !== undefined ? outcome.adopted : outcome.ok === true
       if (!adopted || outcome.ok === false) {
         const reason =
           outcome.conflictReason ??
-          ('reason' in outcome && outcome.reason ? outcome.reason : undefined) ??
+          ('reason' in outcome && outcome.reason
+            ? outcome.reason
+            : undefined) ??
           'Standby candidate rejected state handoff.'
         return { ok: false, reason }
       }
@@ -237,73 +302,78 @@ export async function handoffStandbyState(
       }
     }
 
-    // Reconcile any concurrent edits accepted on the active owner between
-    // snapshot export and atomic activation (`PAP-T08`). When delta sync runs,
-    // skip the coarse generation abort since deltas carry those mutations.
+    // Acknowledgments cover journal entries only. A camera move, for example,
+    // can change the exported generation without appearing in the journal.
     const watermark =
-      typeof snapshot.payload?.deltaSeqWatermark === 'number'
+      typeof snapshot.payload.deltaSeqWatermark === 'number'
         ? snapshot.payload.deltaSeqWatermark
         : undefined
-    let syncedDeltas = false
     if (watermark !== undefined) {
-      try {
-        const deltas = await withTimeout(
-          call<SandboxMethods, 'frame.export_deltas_since'>(
-            activeRpc,
-            'frame.export_deltas_since',
-            { sinceSeq: watermark },
-          ),
-          1500,
-          () => [],
-        )
-        syncedDeltas = true
-        if (deltas.length > 0) {
-          await call<SandboxMethods, 'frame.apply_deltas'>(
+      const deltas = await withTimeout(
+        call<SandboxMethods, 'frame.export_deltas_since'>(
+          active,
+          'frame.export_deltas_since',
+          { sinceSeq: watermark },
+        ),
+        1500,
+        () => [],
+      ).catch(() => [])
+      if (shouldStop?.()) return stopped
+      if (deltas.length > 0) {
+        const reply = await withTimeout(
+          call<SandboxMethods, 'frame.apply_deltas'>(
             standbyRpc,
             'frame.apply_deltas',
             { deltas },
+          ),
+          1500,
+          () => null,
+        ).catch(() => null)
+        if (shouldStop?.()) return stopped
+        const applied = new Set(reply?.appliedDeltaIds)
+        if (
+          !deltas.every(
+            ({ deltaId }) =>
+              typeof deltaId === 'string' && applied.has(deltaId),
           )
+        ) {
+          return {
+            ok: false,
+            reason: 'Standby did not confirm all live edits.',
+          }
         }
-      } catch {
-        // Older active/standby frames without delta sync continue cleanly.
       }
     }
 
-    if (exportedGen !== undefined && !syncedDeltas) {
-      let currentGen: number | undefined
-      try {
-        const genResult = await withTimeout(
-          call<SandboxMethods, 'frame.state_generation'>(
-            activeRpc,
-            'frame.state_generation',
-            {},
-          ),
-          1000,
-          () => null,
-        )
-        currentGen = genResult?.stateGeneration
-      } catch {
-        // Legacy frame without `frame.state_generation` RPC; proceed without generation fence.
-        currentGen = undefined
-      }
-      if (currentGen !== undefined && currentGen !== exportedGen) {
-        if (attempt < maxRetries) {
-          continue
-        }
+    const checked = await finish()
+    if (shouldStop?.()) return stopped
+    if (!checked.ok) return checked
+    if (exportedGen !== undefined) {
+      const current = await generation()
+      if (shouldStop?.()) return stopped
+      if (current === null)
         return {
           ok: false,
-          reason:
-            'Concurrent state mutation occurred during standby state handoff; swap aborted to preserve live edits.',
+          reason: 'Could not verify the active frame’s state generation.',
         }
-      }
+      if (current !== exportedGen) return concurrent
     }
     return { ok: true }
   }
 
-  return {
-    ok: false,
+  const concurrent = {
+    ok: false as const,
+    concurrent: true as const,
     reason:
-      'Standby state handoff could not converge before concurrent state mutations.',
+      'Concurrent state mutation occurred during standby state handoff; swap aborted to preserve live edits.',
+  }
+  for (let attempt = 0; ; attempt++) {
+    const epoch = options.interactionEpoch?.()
+    const result = await transfer()
+    if (shouldStop?.()) return stopped
+    if (!result.ok && !result.concurrent) return result
+    if (result.ok && epoch === options.interactionEpoch?.()) return result
+    if (attempt >= maxRetries) return concurrent
   }
 }
 
@@ -439,7 +509,8 @@ export function BlockFrame({
   // Whether a holder decides this frame's rectangle, not the page around it.
   const byHolder = useRef(presentation !== undefined)
   const presenting = useRef<ReturnType<typeof followPresentation>>(undefined)
-  const standbyPresenting = useRef<ReturnType<typeof followPresentation>>(undefined)
+  const standbyPresenting =
+    useRef<ReturnType<typeof followPresentation>>(undefined)
   // The holder decides how much height the frame gets, so a new mode or a new
   // slot is both a new measurement and a new rectangle.
   const resize = useRef<() => void>(() => {})
@@ -482,6 +553,9 @@ export function BlockFrame({
 
         if (previous) {
           const prevSlot = previous.handle
+          // Asked before `inert` blurs it: the keyboard follows only if it was
+          // in the old frame, never out of the composer or another field.
+          const hadFocus = document.activeElement === prevSlot.frame
           prevSlot.wrapper.inert = true
           prevSlot.wrapper.setAttribute('inert', '')
           prevSlot.wrapper.dataset.slotState = 'retiring'
@@ -490,6 +564,10 @@ export function BlockFrame({
           prevSlot.undo?.()
           prevSlot.undo = undefined
           nextSlot.undo = connect.current?.(nextSlot.connection)
+          if (hadFocus) {
+            nextSlot.frame.focus({ preventScroll: true })
+            focusPlace(nextSlot.connection)
+          }
         }
         presenting.current = nextSlot.presented
         resize.current = nextSlot.resize
@@ -534,6 +612,8 @@ export function BlockFrame({
       standbyPresenting.current = undefined
       resize.current = () => {}
       standbyResize.current = () => {}
+      // Capture the current owner's final saves before revoking the gate.
+      controller.active?.handle.connection.dispose()
       controller.dispose()
       controllerRef.current = null
       lastSubmittedSrcRef.current = undefined
@@ -585,6 +665,7 @@ export function BlockFrame({
     frame.title = title
     openFrame(frame, limited)
     frame.className = 'block w-full border-0 bg-transparent'
+    frame.dataset.hostGeometry = 'unread'
     wrapper.append(frame)
 
     let content = { height: 0, fills: false }
@@ -612,17 +693,25 @@ export function BlockFrame({
     let explicitReadyObserved = false
     let explicitPolicyOnly = Boolean(readinessPolicy?.explicitOnly)
     let layoutSeen = false
+    let loaded = false
     let settleTimer: ReturnType<typeof setTimeout> | undefined
     const STANDBY_SETTLE_MS = 180
 
     const scheduleFallbackLayoutReady = () => {
-      if (disposed || explicitReadyObserved || explicitPolicyOnly || !layoutSeen)
+      if (
+        disposed ||
+        explicitReadyObserved ||
+        explicitPolicyOnly ||
+        !layoutSeen
+      )
         return
       if (initialActive) {
         controller.markLayoutReady(slotId)
         return
       }
-      if (settleTimer !== undefined) return
+      // An App's scripts may not have run at its first layout report, so its
+      // replacement waits for the document to load.
+      if (!loaded || settleTimer !== undefined) return
       // Compatibility startup window for ordinary HTML/React apps that do not
       // declare explicit scene readiness. 3D/procedural scenes disable this path.
       settleTimer = setTimeout(() => {
@@ -641,7 +730,15 @@ export function BlockFrame({
       }
       window.removeEventListener('resize', size)
       observer.disconnect()
-      mountedSlot.current?.presented.stop()
+      const slot = mountedSlot.current
+      if (slot && standbyPresenting.current === slot.presented)
+        standbyPresenting.current = undefined
+      if (slot && standbyResize.current === slot.resize)
+        standbyResize.current = () => {}
+      if (slot && presenting.current === slot.presented)
+        presenting.current = undefined
+      if (slot && resize.current === slot.resize) resize.current = () => {}
+      slot?.presented.stop()
       mountedSlot.current?.undo?.()
       if (mountedSlot.current) mountedSlot.current.undo = undefined
       mountedSlot.current?.connection.dispose()
@@ -650,6 +747,7 @@ export function BlockFrame({
 
     // Reserve slot identity and live AuthorityGate before creating FrameConnection.
     const connectionRef: { current?: FrameConnection } = {}
+    let verifyRun = 0
     const placeholderHandle = {} as MountedSlot
     const admitted = controller.beginCandidate(
       {
@@ -659,22 +757,42 @@ export function BlockFrame({
         dispose: disposeSlot,
         readinessPolicy,
         verifyReady: async (signal, active) => {
+          const run = ++verifyRun
+          const stale = () =>
+            disposed ||
+            verifyRun !== run ||
+            controller.standby?.id !== slotId ||
+            (active !== undefined && controller.active?.id !== active.id)
+          const stopped = {
+            ok: false as const,
+            reason: 'Standby candidate is no longer current.',
+          }
           if (!connectionRef.current) {
             return { ok: false, reason: 'Frame connection unavailable' }
           }
-          const handedOff = await handoffStandbyState(
-            connectionRef.current,
-            active?.handle.connection,
-          )
-          if (!handedOff.ok) return handedOff
-          if (verifyReadyRef.current) {
-            return verifyReadyRef.current(
-              connectionRef.current,
-              signal,
-              active?.handle.connection,
-            )
-          }
-          return { ok: true }
+          if (stale()) return stopped
+          const from = active?.handle.connection
+          const before = from && (await readPlace(from))
+          if (stale()) return stopped
+          const target = connectionRef.current
+          return handoffStandbyState(target, from, {
+            shouldStop: stale,
+            interactionEpoch: () => controller.currentInteractionEpoch,
+            finish: async () => {
+              if (stale()) return stopped
+              if (verifyReadyRef.current) {
+                const checked = await verifyReadyRef.current(
+                  target,
+                  signal,
+                  from,
+                )
+                if (stale()) return stopped
+                if (!checked.ok) return checked
+              }
+              if (from) await carryPlace(from, target, before, stale)
+              return stale() ? stopped : { ok: true }
+            },
+          })
         },
       },
       { initialActive },
@@ -686,6 +804,9 @@ export function BlockFrame({
     const authoritativeHost = createAuthoritativeHost(
       {
         ...host,
+        onPresentationRead: () => {
+          frame.dataset.hostGeometry = 'read'
+        },
         onError: (error: FrameError) => {
           const abortedStandby = controller.reportError(slotId, error)
           if (!abortedStandby) host.onError?.(error)
@@ -726,22 +847,26 @@ export function BlockFrame({
       gate,
     )
 
-    const connection = new FrameConnection(
-      frame,
-      authoritativeHost,
-      () => {
-        if (controller.active?.id === slotId) {
-          disposeSlot()
-          setLost(true)
-        } else {
-          controller.reportError(slotId, {
-            message: 'Standby candidate navigated away before activation.',
-          })
-        }
-      },
-    )
+    const connection = new FrameConnection(frame, authoritativeHost, () => {
+      if (controller.active?.id === slotId) {
+        disposeSlot()
+        setLost(true)
+      } else {
+        controller.reportError(slotId, {
+          message: 'Standby candidate navigated away before activation.',
+        })
+      }
+    })
     connectionRef.current = connection
 
+    frame.addEventListener(
+      'load',
+      () => {
+        loaded = true
+        scheduleFallbackLayoutReady()
+      },
+      { once: true },
+    )
     frame.src = src
     parent.append(wrapper)
     const presented = followPresentation(
@@ -755,6 +880,7 @@ export function BlockFrame({
       },
     )
     const slotResize = () => {
+      if (disposed) return
       observe()
       size()
     }
@@ -801,7 +927,18 @@ export function BlockFrame({
         })
       },
     )
-  }, [src, host, title, snapshotKey, candidateRevision, doubleBuffer, limited, generation, cancelled, readinessPolicy])
+  }, [
+    src,
+    host,
+    title,
+    snapshotKey,
+    candidateRevision,
+    doubleBuffer,
+    limited,
+    generation,
+    cancelled,
+    readinessPolicy,
+  ])
 
   // Single-frame mount path for non-double-buffered blocks (code cells, plain HTML).
   useLayoutEffect(() => {
@@ -812,6 +949,7 @@ export function BlockFrame({
     frame.title = title
     openFrame(frame, limited)
     frame.className = 'block w-full border-0 bg-transparent'
+    frame.dataset.hostGeometry = 'unread'
     let undo: (() => void) | undefined
     let activated = false
     let content = { height: 0, fills: false }
@@ -834,7 +972,7 @@ export function BlockFrame({
     }
     let singleExplicitOnly = Boolean(readinessPolicy?.explicitOnly)
     const emitSingleActivation = (signal?: FrameReadySignal) => {
-      if (activated || !onActivatedRef.current) return
+      if (!frame.isConnected || activated || !onActivatedRef.current) return
       if (singleExplicitOnly && !signal) return
       if (readinessPolicy?.requireSceneEvidence && signal) {
         if (
@@ -886,6 +1024,9 @@ export function BlockFrame({
       frame,
       {
         ...host,
+        onPresentationRead: () => {
+          frame.dataset.hostGeometry = 'read'
+        },
         onResize: (height, fills) => {
           content = { height, fills: Boolean(fills) }
           size()
@@ -936,6 +1077,7 @@ export function BlockFrame({
       () => {},
     )
     return () => {
+      presenting.current = undefined
       resize.current = () => {}
       window.removeEventListener('resize', size)
       observer.disconnect()
@@ -944,7 +1086,17 @@ export function BlockFrame({
       connection.dispose()
       frame.remove()
     }
-  }, [src, host, title, snapshotKey, generation, limited, doubleBuffer, candidateRevision, readinessPolicy])
+  }, [
+    src,
+    host,
+    title,
+    snapshotKey,
+    generation,
+    limited,
+    doubleBuffer,
+    candidateRevision,
+    readinessPolicy,
+  ])
 
   return (
     <div
@@ -1013,13 +1165,10 @@ export function CellFrame({
   className?: string
 }) {
   const { origin, error } = useBlockOrigin()
-  const host = useMemo(
-    () => {
-      void compiled
-      return session.hostFor(blockKey)
-    },
-    [session, blockKey, compiled],
-  )
+  const host = useMemo(() => {
+    void compiled
+    return session.hostFor(blockKey)
+  }, [session, blockKey, compiled])
   if (error) return <BlockMessage tone="error">{error}</BlockMessage>
   if (!origin) return null
   return (

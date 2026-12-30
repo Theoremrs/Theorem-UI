@@ -11,7 +11,11 @@ import { inProcessExecutor } from './executor'
 import type { CellExecutor } from './executor'
 import { recordedAgentRuns, requestAgentRun } from './runs'
 import { MAX_SNAPSHOT, call, rpcOver, serve } from './sandbox/protocol'
-import type { DossierState, PageMethods, SandboxMethods } from './sandbox/protocol'
+import type {
+  DossierState,
+  PageMethods,
+  SandboxMethods,
+} from './sandbox/protocol'
 import { StateReplica } from './state'
 
 const executors: Array<CellExecutor> = []
@@ -60,7 +64,7 @@ async function run(
 const limited = (source: string) => run(source, {}, true)
 
 describe('the capability bridge', () => {
-  test('a block reads the folder\'s files, as CSV rows', async () => {
+  test("a block reads the folder's files, as CSV rows", async () => {
     const outcome = await run(`const rows = await files.csv("Data/habits.csv")
 const done = rows.filter((row) => row.done === 1).length`)
     expect(outcome.status).toBe('ok')
@@ -93,7 +97,7 @@ const result = await run("agent:#open")`)
     )
   })
 
-  test('a person\'s limit keeps a module to the files it allows', async () => {
+  test("a person's limit keeps a module to the files it allows", async () => {
     const before = client.reads.length
     const outcome = await limited(
       `const text = await files.text("Data/secret.txt")`,
@@ -251,38 +255,98 @@ b * 10`)
 test('App selection stays bounded and is delivered as context without executing an action', async () => {
   const selections: unknown[] = []
   const channel = new MessageChannel()
-  const host = {client,capabilities:noCapabilities(),state:memoryState(),
-    run:()=>Promise.reject(new Error('must not execute')),onSelection:(value:unknown)=>selections.push(value)}
-  const stop = serveBridge(rpcOver(channel.port1),host)
+  const host = {
+    client,
+    capabilities: noCapabilities(),
+    state: memoryState(),
+    run: () => Promise.reject(new Error('must not execute')),
+    onSelection: (value: unknown) => selections.push(value),
+  }
+  const stop = serveBridge(rpcOver(channel.port1), host)
   const frame = rpcOver(channel.port2)
   try {
-    await call<PageMethods,'frame.selection'>(frame,'frame.selection',{text:'Firefox',rowId:'firefox',field:'privacy'})
-    expect(selections).toEqual([{text:'Firefox',rowId:'firefox',field:'privacy'}])
-    const refused = await call<PageMethods,'frame.selection'>(frame,'frame.selection',{text:'x'.repeat(4097)}).then(()=>false,()=>true)
+    await call<PageMethods, 'frame.selection'>(frame, 'frame.selection', {
+      text: 'Firefox',
+      rowId: 'firefox',
+      field: 'privacy',
+    })
+    expect(selections).toEqual([
+      { text: 'Firefox', rowId: 'firefox', field: 'privacy' },
+    ])
+    const refused = await call<PageMethods, 'frame.selection'>(
+      frame,
+      'frame.selection',
+      { text: 'x'.repeat(4097) },
+    ).then(
+      () => false,
+      () => true,
+    )
     expect(refused).toBe(true)
     expect(selections).toHaveLength(1)
-    await call<PageMethods,'frame.selection'>(frame,'frame.selection',{text:'',entityId:'gpu-lane-7',entityLabel:'GPU lane 7'})
-    expect(selections[1]).toEqual({text:'',entityId:'gpu-lane-7',entityLabel:'GPU lane 7'})
+    await call<PageMethods, 'frame.selection'>(frame, 'frame.selection', {
+      text: '',
+      entityId: 'gpu-lane-7',
+      entityLabel: 'GPU lane 7',
+    })
+    expect(selections[1]).toEqual({
+      text: '',
+      entityId: 'gpu-lane-7',
+      entityLabel: 'GPU lane 7',
+    })
     // A view's selection carries the records' ids and its state.
-    const view={text:'',entityLabel:'Alpha and 2 neighbours',ids:['a','b','c'],state:{graph1:'a',params:{k:7}}}
-    await call<PageMethods,'frame.selection'>(frame,'frame.selection',view)
+    const view = {
+      text: '',
+      entityLabel: 'Alpha and 2 neighbours',
+      ids: ['a', 'b', 'c'],
+      state: { graph1: 'a', params: { k: 7 } },
+    }
+    await call<PageMethods, 'frame.selection'>(frame, 'frame.selection', view)
     expect(selections[2]).toEqual(view)
-    const heavy = await call<PageMethods,'frame.selection'>(frame,'frame.selection',{text:'',state:{big:'x'.repeat(5000)}}).then(()=>false,()=>true)
+    const heavy = await call<PageMethods, 'frame.selection'>(
+      frame,
+      'frame.selection',
+      { text: '', state: { big: 'x'.repeat(5000) } },
+    ).then(
+      () => false,
+      () => true,
+    )
     expect(heavy).toBe(true)
     expect(selections).toHaveLength(3)
-  } finally { stop();channel.port1.close();channel.port2.close() }
+  } finally {
+    stop()
+    channel.port1.close()
+    channel.port2.close()
+  }
 })
 
-test('a rejected App state save reaches the sandbox as a failure',async()=>{
-  const channel=new MessageChannel()
-  const state=memoryState()
-  state.set=()=>Promise.reject(new Error('Document store unavailable'))
-  const stop=serveBridge(rpcOver(channel.port1),{client,state,capabilities:{...noCapabilities(),state:['rows']},run:async()=>{throw new Error('unused')}})
-  const frame=rpcOver(channel.port2)
+test('a rejected App state save reaches the sandbox as a failure', async () => {
+  const channel = new MessageChannel()
+  const state = memoryState()
+  state.set = () => Promise.reject(new Error('Document store unavailable'))
+  const stop = serveBridge(rpcOver(channel.port1), {
+    client,
+    state,
+    capabilities: { ...noCapabilities(), state: ['rows'] },
+    run: async () => {
+      throw new Error('unused')
+    },
+  })
+  const frame = rpcOver(channel.port2)
   try {
-    const result=await call<PageMethods,'state.set'>(frame,'state.set',{name:'rows',key:'one',value:'edit'}).then(()=> 'saved',error=>error.message)
+    const result = await call<PageMethods, 'state.set'>(frame, 'state.set', {
+      name: 'rows',
+      key: 'one',
+      value: 'edit',
+    }).then(
+      () => 'saved',
+      (error) => error.message,
+    )
     expect(result).toContain('Document store unavailable')
-  } finally {stop();channel.port1.close();channel.port2.close()}
+  } finally {
+    stop()
+    channel.port1.close()
+    channel.port2.close()
+  }
 })
 
 test('an App asks the page conversation through its dossier, and is told the replies', async () => {
@@ -292,51 +356,116 @@ test('an App asks the page conversation through its dossier, and is told the rep
   const now: DossierState = { available: true, running: false, messages: [] }
   const opened: Array<string> = []
   const host = {
-    client, capabilities: noCapabilities(), state: memoryState(),
+    client,
+    capabilities: noCapabilities(),
+    state: memoryState(),
     run: () => Promise.reject(new Error('must not execute')),
     dossier: {
-      ask: async (text: string, context: Record<string, unknown>) => void asked.push({ text, context }),
+      ask: async (text: string, context: Record<string, unknown>) =>
+        void asked.push({ text, context }),
       state: () => now,
-      subscribe: (next: (state: DossierState) => void) => { listener = next; return () => { listener = undefined } },
-      source: (name: string) => { opened.push(name); return name === 'alu' },
+      subscribe: (next: (state: DossierState) => void) => {
+        listener = next
+        return () => {
+          listener = undefined
+        }
+      },
+      source: (name: string) => {
+        opened.push(name)
+        return name === 'alu'
+      },
     },
   }
   const stop = serveBridge(rpcOver(channel.port1), host)
   const frame = rpcOver(channel.port2)
   const told: Array<DossierState> = []
-  serve<SandboxMethods, 'dossier.changed'>(frame, 'dossier.changed', (state) => { told.push(state); return null })
+  serve<SandboxMethods, 'dossier.changed'>(
+    frame,
+    'dossier.changed',
+    (state) => {
+      told.push(state)
+      return null
+    },
+  )
   try {
-    expect(await call<PageMethods, 'dossier.watch'>(frame, 'dossier.watch', {})).toEqual(now)
-    await call<PageMethods, 'dossier.ask'>(frame, 'dossier.ask', { text: 'Why is the result 12?', context: { selected: { id: 'alu' } } })
-    expect(asked).toEqual([{ text: 'Why is the result 12?', context: { selected: { id: 'alu' } } }])
-    const empty = await call<PageMethods, 'dossier.ask'>(frame, 'dossier.ask', { text: '   ', context: {} }).then(() => false, () => true)
+    expect(
+      await call<PageMethods, 'dossier.watch'>(frame, 'dossier.watch', {}),
+    ).toEqual(now)
+    await call<PageMethods, 'dossier.ask'>(frame, 'dossier.ask', {
+      text: 'Why is the result 12?',
+      context: { selected: { id: 'alu' } },
+    })
+    expect(asked).toEqual([
+      { text: 'Why is the result 12?', context: { selected: { id: 'alu' } } },
+    ])
+    const empty = await call<PageMethods, 'dossier.ask'>(frame, 'dossier.ask', {
+      text: '   ',
+      context: {},
+    }).then(
+      () => false,
+      () => true,
+    )
     expect(empty).toBe(true)
-    const replied: DossierState = { available: true, running: true, messages: [{ id: 'a', role: 'assistant', text: 'Because', status: 'running' }] }
+    const replied: DossierState = {
+      available: true,
+      running: true,
+      messages: [
+        { id: 'a', role: 'assistant', text: 'Because', status: 'running' },
+      ],
+    }
     listener!(replied)
     await new Promise((resolve) => setTimeout(resolve, 10))
     expect(told).toEqual([replied])
-    expect(await call<PageMethods, 'dossier.source'>(frame, 'dossier.source', { name: 'alu' })).toEqual({ found: true })
+    expect(
+      await call<PageMethods, 'dossier.source'>(frame, 'dossier.source', {
+        name: 'alu',
+      }),
+    ).toEqual({ found: true })
     expect(opened).toEqual(['alu'])
-  } finally { stop(); channel.port1.close(); channel.port2.close() }
+  } finally {
+    stop()
+    channel.port1.close()
+    channel.port2.close()
+  }
   expect(listener).toBeUndefined()
 })
 
 test('outside a conversation an App is told there is none, and its questions are refused', async () => {
   const channel = new MessageChannel()
-  const stop = serveBridge(rpcOver(channel.port1), { client, capabilities: noCapabilities(), state: memoryState(), run: () => Promise.reject(new Error('unused')) })
+  const stop = serveBridge(rpcOver(channel.port1), {
+    client,
+    capabilities: noCapabilities(),
+    state: memoryState(),
+    run: () => Promise.reject(new Error('unused')),
+  })
   const frame = rpcOver(channel.port2)
   try {
-    expect(await call<PageMethods, 'dossier.watch'>(frame, 'dossier.watch', {})).toEqual({ available: false, running: false, messages: [] })
-    const refused = await call<PageMethods, 'dossier.ask'>(frame, 'dossier.ask', { text: 'hello', context: {} }).then(() => '', (error: Error) => error.message)
+    expect(
+      await call<PageMethods, 'dossier.watch'>(frame, 'dossier.watch', {}),
+    ).toEqual({ available: false, running: false, messages: [] })
+    const refused = await call<PageMethods, 'dossier.ask'>(
+      frame,
+      'dossier.ask',
+      { text: 'hello', context: {} },
+    ).then(
+      () => '',
+      (error: Error) => error.message,
+    )
     expect(refused).toContain('not shown in a conversation')
-  } finally { stop(); channel.port1.close(); channel.port2.close() }
+  } finally {
+    stop()
+    channel.port1.close()
+    channel.port2.close()
+  }
 })
 
 test('an App has its model trace written as a recording, and a malformed trace is refused', async () => {
   const channel = new MessageChannel()
   const written: Array<unknown> = []
   const host = {
-    client, capabilities: noCapabilities(), state: memoryState(),
+    client,
+    capabilities: noCapabilities(),
+    state: memoryState(),
     run: () => Promise.reject(new Error('unused')),
     recording: async (trace: unknown) => {
       written.push(trace)
@@ -345,31 +474,158 @@ test('an App has its model trace written as a recording, and a malformed trace i
   }
   const stop = serveBridge(rpcOver(channel.port1), host)
   const frame = rpcOver(channel.port2)
-  const trace = { recordingId: 'spatial-a:0', frames: [{ cycle: 0, cause: 'start', values: { adder: { carry: 1, op: 'add' } } }] }
+  const trace = {
+    recordingId: 'spatial-a:0',
+    frames: [
+      { cycle: 0, cause: 'start', values: { adder: { carry: 1, op: 'add' } } },
+    ],
+  }
   try {
-    const bytes = await call<PageMethods, 'trace.recording'>(frame, 'trace.recording', trace)
+    const bytes = await call<PageMethods, 'trace.recording'>(
+      frame,
+      'trace.recording',
+      trace,
+    )
     expect([...bytes]).toEqual([82, 82, 70, 50])
     expect(written).toEqual([trace])
-    const nested = { ...trace, frames: [{ ...trace.frames[0]!, values: { adder: { carry: { deep: 1 } } } }] }
-    const refused = await call<PageMethods, 'trace.recording'>(frame, 'trace.recording', nested as never).then(() => false, () => true)
+    const nested = {
+      ...trace,
+      frames: [
+        { ...trace.frames[0]!, values: { adder: { carry: { deep: 1 } } } },
+      ],
+    }
+    const refused = await call<PageMethods, 'trace.recording'>(
+      frame,
+      'trace.recording',
+      nested as never,
+    ).then(
+      () => false,
+      () => true,
+    )
     expect(refused).toBe(true)
     expect(written).toHaveLength(1)
     // A recording that opens says how the viewer lays it out.
-    const laidOut = { ...trace, layout: { plots: [{ title: 'Carry', ports: [{ part: 'adder', port: 'carry' }] }] } }
-    await call<PageMethods, 'trace.recording'>(frame, 'trace.recording', laidOut)
+    const laidOut = {
+      ...trace,
+      layout: {
+        plots: [{ title: 'Carry', ports: [{ part: 'adder', port: 'carry' }] }],
+      },
+    }
+    await call<PageMethods, 'trace.recording'>(
+      frame,
+      'trace.recording',
+      laidOut,
+    )
     expect(written.at(-1)).toEqual(laidOut)
-    const loose = { ...trace, layout: { plots: [{ title: 'Carry', ports: ['adder.carry'] }] } }
-    const looseRefused = await call<PageMethods, 'trace.recording'>(frame, 'trace.recording', loose as never).then(() => false, () => true)
+    const loose = {
+      ...trace,
+      layout: { plots: [{ title: 'Carry', ports: ['adder.carry'] }] },
+    }
+    const looseRefused = await call<PageMethods, 'trace.recording'>(
+      frame,
+      'trace.recording',
+      loose as never,
+    ).then(
+      () => false,
+      () => true,
+    )
     expect(looseRefused).toBe(true)
-  } finally { stop(); channel.port1.close(); channel.port2.close() }
+  } finally {
+    stop()
+    channel.port1.close()
+    channel.port2.close()
+  }
 })
 
 test('where no backend writes recordings, a trace is refused in words', async () => {
   const channel = new MessageChannel()
-  const stop = serveBridge(rpcOver(channel.port1), { client, capabilities: noCapabilities(), state: memoryState(), run: () => Promise.reject(new Error('unused')) })
+  const stop = serveBridge(rpcOver(channel.port1), {
+    client,
+    capabilities: noCapabilities(),
+    state: memoryState(),
+    run: () => Promise.reject(new Error('unused')),
+  })
   const frame = rpcOver(channel.port2)
   try {
-    const refused = await call<PageMethods, 'trace.recording'>(frame, 'trace.recording', { recordingId: 'r', frames: [] }).then(() => '', (error: Error) => error.message)
+    const refused = await call<PageMethods, 'trace.recording'>(
+      frame,
+      'trace.recording',
+      { recordingId: 'r', frames: [] },
+    ).then(
+      () => '',
+      (error: Error) => error.message,
+    )
     expect(refused).toContain('no Theorem backend writes recordings')
-  } finally { stop(); channel.port1.close(); channel.port2.close() }
+  } finally {
+    stop()
+    channel.port1.close()
+    channel.port2.close()
+  }
+})
+
+test('the page hears that an App asked where it is shown', async () => {
+  const channel = new MessageChannel()
+  let heard = 0
+  const host = {
+    client,
+    state: memoryState(),
+    run: async () => {
+      throw new Error('unused')
+    },
+    onPresentationRead: () => heard++,
+  } as BridgeHost
+  const stop = serveBridge(rpcOver(channel.port1), host)
+  await call<PageMethods, 'presentation.read'>(
+    rpcOver(channel.port2),
+    'presentation.read',
+    {},
+  )
+  expect(heard).toBe(1)
+  stop()
+  channel.port1.close()
+  channel.port2.close()
+})
+
+test('frame.interaction_state accepts editing alongside pointer and composition, and refuses unknown kinds', async () => {
+  const channel = new MessageChannel()
+  const states: Array<{ kind: string; active: boolean }> = []
+  const host = {
+    client,
+    state: memoryState(),
+    run: async () => {
+      throw new Error('unused')
+    },
+    onInteractionState: (state) => states.push(state),
+  } as BridgeHost
+  const stop = serveBridge(rpcOver(channel.port1), host)
+  const frame = rpcOver(channel.port2)
+  try {
+    await call<PageMethods, 'frame.interaction_state'>(
+      frame,
+      'frame.interaction_state',
+      { kind: 'editing', active: true },
+    )
+    await call<PageMethods, 'frame.interaction_state'>(
+      frame,
+      'frame.interaction_state',
+      { kind: 'editing', active: false },
+    )
+    expect(states).toEqual([
+      { kind: 'editing', active: true },
+      { kind: 'editing', active: false },
+    ])
+    const rejected = await call<PageMethods, 'frame.interaction_state'>(
+      frame,
+      'frame.interaction_state',
+      { kind: 'scroll', active: true } as never,
+    ).then(
+      () => false,
+      () => true,
+    )
+    expect(rejected).toBe(true)
+  } finally {
+    stop()
+    channel.port1.close()
+    channel.port2.close()
+  }
 })

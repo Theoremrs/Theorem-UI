@@ -179,7 +179,7 @@ export function PinnedAppFrame({
           state.state,
           databases,
           {
-            position: Number(artifact.documentPosition ?? artifact.revision ?? 1),
+            position: Number(artifact.documentPosition ?? artifact.revision),
             contentDigest: page.contentDigest,
           },
         ),
@@ -191,7 +191,6 @@ export function PinnedAppFrame({
       artifact.artifactId,
       artifact.documentPosition,
       artifact.revision,
-      declarations,
       page.contentDigest,
       state,
       databases,
@@ -215,6 +214,14 @@ export function PinnedAppFrame({
     () => detectExplicitReadinessPolicy(artifact.content),
     [artifact.content],
   )
+  const [failed, setFailed] = useState(false)
+  const swapped = useCallback(
+    (status: SwapStatusSnapshot) => {
+      setFailed(status.failedReason !== undefined)
+      onSwapStatus?.(status)
+    },
+    [onSwapStatus],
+  )
   if (page.error) return <BlockMessage tone="error">{page.error}</BlockMessage>
   if (!page.src || !host)
     return (
@@ -226,6 +233,11 @@ export function PinnedAppFrame({
     doubleBuffer ?? (interactive && artifact.content.includes(SOURCE_TYPE))
   return (
     <div inert={!interactive} className={className}>
+      {useStandby && failed && !onStandbyFailed && (
+        <BlockMessage tone="error">
+          The new version couldn’t open. The current version is still running.
+        </BlockMessage>
+      )}
       <BlockFrame
         src={page.src}
         host={host}
@@ -235,10 +247,12 @@ export function PinnedAppFrame({
         readinessPolicy={readinessPolicy}
         documentId={documentId}
         artifactId={artifact.artifactId}
-        candidateRevision={Number(artifact.documentPosition ?? artifact.revision ?? 1)}
+        candidateRevision={Number(
+          artifact.documentPosition ?? artifact.revision,
+        )}
         onActivated={onActivated}
         onStandbyFailed={onStandbyFailed}
-        onSwapStatus={onSwapStatus}
+        onSwapStatus={swapped}
         // Keep the host look current and register interactive frames with runningApps (`app.control`).
         onConnection={onConnection}
       />

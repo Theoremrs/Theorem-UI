@@ -818,6 +818,87 @@ test('the focused workspace publishes the width its own control takes (B2, D2)',
   }
 })
 
+test('an App that never asks where the overlays are is kept clear of them, without starting again (N-07)', async () => {
+  const rects = spyOn(
+    Element.prototype,
+    'getBoundingClientRect',
+  ).mockImplementation(function (this: HTMLElement) {
+    if (this.dataset.testid === 'sidebar') return new DOMRect(0, 0, 232, 560)
+    if (this.dataset.testid === 'composer')
+      return new DOMRect(300, 440, 400, 100)
+    if (
+      this.parentElement?.dataset.slot === 'artifact-runtime-chrome' &&
+      this.hasAttribute('data-runtime-exclusion')
+    )
+      return new DOMRect(240, 8, 148, 36)
+    if (
+      this.dataset.slot === 'artifact-runtime-focused' ||
+      this.dataset.slot === 'artifact-runtime-slot' ||
+      this.hasAttribute('data-workspace-surface')
+    )
+      return new DOMRect(0, 0, 1000, 560)
+    return new DOMRect(0, 0, 0, 0)
+  })
+  try {
+    await render(
+      <Shell>
+        <div data-runtime-exclusion="" data-testid="sidebar" />
+        <div data-runtime-exclusion="" data-testid="composer" />
+        <Workspace>
+          <View surface="inline" />
+        </Workspace>
+      </Shell>,
+    )
+    const iframe = await waitFor(frame)
+    const runtime = iframe.closest<HTMLElement>(
+      '[data-slot="artifact-runtime"]',
+    )!
+    await click(buttonNamed(runtime, 'Count 0')!)
+    await openWorkspace()
+    const section = () =>
+      document.querySelector<HTMLElement>(
+        '[data-slot="artifact-runtime-focused"]',
+      )!
+    const before = startups
+    // A frame that says nothing of where it is takes the whole stage.
+    expect(section().style.padding).toBe('')
+
+    iframe.dataset.hostGeometry = 'unread'
+    // Beside the sidebar, below the control's row, above the composer.
+    await waitFor(() => section().style.padding === '44px 0px 120px 240px')
+    expect(
+      runtime.style.getPropertyValue('--artifact-host-chrome-inline-size'),
+    ).toBe('0px')
+
+    // It asks: the whole stage is its own again.
+    iframe.dataset.hostGeometry = 'read'
+    await waitFor(() => section().style.padding === '')
+    expect(
+      runtime.style.getPropertyValue('--artifact-host-chrome-inline-size'),
+    ).toBe('')
+
+    // A revision loading behind the one in use does not speak for it.
+    const standby = document.createElement('div')
+    standby.dataset.slotState = 'standby'
+    const next = document.createElement('iframe')
+    next.dataset.hostGeometry = 'unread'
+    standby.append(next)
+    runtime.append(standby)
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    expect(section().style.padding).toBe('')
+    standby.dataset.slotState = 'active'
+    await waitFor(() => section().style.padding !== '')
+    standby.remove()
+
+    // Nothing was made again for any of it.
+    expect(startups).toBe(before)
+    expect(runtime.isConnected).toBe(true)
+    expect(buttonNamed(runtime, 'Count 1')).toBeTruthy()
+  } finally {
+    rects.mockRestore()
+  }
+})
+
 test('a quiet hosted view shows no status row, and one says what happened when the runtime needs the person (D4)', async () => {
   await render(
     <Shell>

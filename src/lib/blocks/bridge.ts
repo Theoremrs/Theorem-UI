@@ -24,6 +24,7 @@ import {
   OBSERVATION_KINDS,
   OBSERVATION_STRATA,
   call,
+  isComputeReadOnly,
   serve,
 } from './sandbox/protocol'
 import type {
@@ -62,6 +63,10 @@ import type {
 
 /** Shared state collections, as the page keeps them for a workspace. */
 export interface StateCollections {
+  /** Shared across replicas of one live document. */
+  owner?: object
+  /** Only an active frame may finish already queued saves on unmount. */
+  drainTarget?: () => StateCollections | undefined
   snapshot: (name: string) => Record<string, unknown>
   set: (name: string, key: string, value: unknown) => void | Promise<void>
   delete: (name: string, key: string) => void | Promise<void>
@@ -118,9 +123,13 @@ export interface AppCapabilities {
 /** A capability's refusal as the frame is told of it: a problem's code and detail. */
 export function capabilityFailure(error: unknown): CapabilityFailure {
   const body = (error as { body?: unknown } | null)?.body
-  const problem = body !== null && typeof body === 'object' ? (body as Record<string, unknown>) : {}
+  const problem =
+    body !== null && typeof body === 'object'
+      ? (body as Record<string, unknown>)
+      : {}
   return {
-    code: typeof problem.code === 'string' ? problem.code : 'capability_failure',
+    code:
+      typeof problem.code === 'string' ? problem.code : 'capability_failure',
     message:
       typeof problem.detail === 'string'
         ? problem.detail
@@ -160,6 +169,8 @@ export interface BridgeHost {
   onListExperiments?: () =>
     | Array<SandboxExperimentRecord>
     | Promise<Array<SandboxExperimentRecord>>
+  /** The App asked where it is shown (`theorem.presentation`). */
+  onPresentationRead?: () => void
   /** The frame's code threw and nothing caught it. */
   onError?: (error: FrameError) => void
   /** A notebook cell first showed its value or its failure. */
@@ -194,7 +205,10 @@ export interface AppArtifacts {
     domain: string,
     observations: Array<ArtifactObservation>,
   ) => Promise<{ through: string | null; source: unknown }>
-  result: (result: Record<string, unknown>, bytes: Uint8Array) => Promise<{ id: string }>
+  result: (
+    result: Record<string, unknown>,
+    bytes: Uint8Array,
+  ) => Promise<{ id: string }>
   resolve: (subject: Record<string, unknown>) => Promise<ArtifactResolution>
   /** The revision running, as a result computed now names its source. */
   source: () => unknown
@@ -304,7 +318,7 @@ const params = {
     requireSceneEvidence: z.boolean().optional(),
   }),
   interactionState: z.object({
-    kind: z.enum(['pointer', 'composition']),
+    kind: z.enum(['pointer', 'composition', 'editing']),
     active: z.boolean(),
   }),
   resize: z.object({
@@ -410,19 +424,29 @@ const params = {
   }),
   result: z.strictObject({
     result: z.record(z.string(), z.json()),
-    bytes: z.instanceof(Uint8Array).refine((bytes) => bytes.length > 0 && bytes.length <= MAX_ARTIFACT_BYTES, {
-      message: `A result's bytes are 1 to ${MAX_ARTIFACT_BYTES} bytes.`,
-    }),
+    bytes: z
+      .instanceof(Uint8Array)
+      .refine(
+        (bytes) => bytes.length > 0 && bytes.length <= MAX_ARTIFACT_BYTES,
+        {
+          message: `A result's bytes are 1 to ${MAX_ARTIFACT_BYTES} bytes.`,
+        },
+      ),
   }),
   resolve: z.strictObject({ subject: z.record(z.string(), z.json()) }),
   openResult: z.strictObject({ id: z.string().regex(/^sha256:[0-9a-f]{64}$/) }),
   openRun: z.strictObject({ id: z.string().min(1).max(256) }),
   computeCall: z.strictObject({
-    request: z.record(z.string(), z.json()).refine((request) => typeof request.action === 'string', {
-      message: 'A computation call names its `action`.',
-    }),
+    request: z
+      .record(z.string(), z.json())
+      .refine((request) => typeof request.action === 'string', {
+        message: 'A computation call names its `action`.',
+      }),
   }),
-  computeOutput: z.strictObject({ job: z.string().min(1).max(200), name: z.string().min(1).max(200) }),
+  computeOutput: z.strictObject({
+    job: z.string().min(1).max(200),
+    name: z.string().min(1).max(200),
+  }),
   trace: z.strictObject({
     recordingId: z.string().trim().min(1).max(200),
     frames: z.array(
@@ -431,7 +455,10 @@ const params = {
         cause: z.string().max(2000),
         values: z.record(
           z.string().max(400),
-          z.record(z.string().max(200), z.union([z.number().finite(), z.string().max(4000)])),
+          z.record(
+            z.string().max(200),
+            z.union([z.number().finite(), z.string().max(4000)]),
+          ),
         ),
       }),
     ),
@@ -441,7 +468,14 @@ const params = {
           .array(
             z.strictObject({
               title: z.string().max(200),
-              ports: z.array(z.strictObject({ part: z.string().max(400), port: z.string().max(200) })).max(64),
+              ports: z
+                .array(
+                  z.strictObject({
+                    part: z.string().max(400),
+                    port: z.string().max(200),
+                  }),
+                )
+                .max(64),
             }),
           )
           .max(24)
@@ -534,13 +568,81 @@ async function capabilityOutcome(
   }
 }
 
+// Keep only the keys touched during overlapping drains. A later frame's
+// edit takes precedence even if the previous port delivers its save last.
+// Number drains in closing order so a write checks one key regardless of
+// how many recently removed frames have yet to finish.
+const drains = new WeakMap<
+  object,
+  { next: number; count: number; latest: Map<string, number> }
+>()
+
+export function frameWrites(state: StateCollections) {
+  const owner = state.owner ?? state
+  let order: number | undefined
+  let target = state
+  const saving = new Set<Promise<void>>()
+  function track(saved: void | Promise<void>) {
+    if (saved) {
+      saving.add(saved)
+      const done = () => saving.delete(saved)
+      void saved.then(done, done)
+    }
+    return saved
+  }
+  return {
+    startDrain() {
+      const allowed = state.drainTarget ? state.drainTarget() : state
+      if (!allowed) return false
+      target = allowed
+      const pending = drains.get(owner) ?? {
+        next: 0,
+        count: 0,
+        latest: new Map<string, number>(),
+      }
+      order = pending.next++
+      pending.count++
+      drains.set(owner, pending)
+      return true
+    },
+    finished: () => Promise.allSettled(saving),
+    stopDrain() {
+      const pending = drains.get(owner)
+      if (order === undefined || !pending) return
+      order = undefined
+      if (--pending.count === 0) drains.delete(owner)
+    },
+    write(
+      collectionName: string,
+      key: string,
+      apply: (to: StateCollections) => void | Promise<void>,
+    ) {
+      const pending = drains.get(owner)
+      if (!pending) return track(apply(target))
+      const path = JSON.stringify([collectionName, key])
+      const writer = order ?? pending.next
+      if ((pending.latest.get(path) ?? -1) > writer)
+        throw new BridgeDenied('A newer frame already edited this entry.')
+      // The authority check and the replica change are synchronous. A
+      // refused operation must not invalidate an earlier authorised save.
+      const saved = track(apply(target))
+      pending.latest.set(path, writer)
+      return saved
+    },
+  }
+}
+
 /**
  * Serves the page side of one block's bridge. Every call is parsed, and
  * checked against the person's limit when they set one, before it touches
  * the folder.
  * Returns a function that stops the state subscriptions it opened.
  */
-export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
+export function serveBridge(
+  rpc: Rpc,
+  host: BridgeHost,
+  writes = frameWrites(host.state),
+): () => void {
   serve<PageMethods, 'frame.selection'>(rpc, 'frame.selection', (raw) => {
     host.onSelection?.(params.selection.parse(raw))
     return null
@@ -576,6 +678,10 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
     if (!host.onListExperiments) return { experiments: [] }
     const experiments = await host.onListExperiments()
     return { experiments }
+  })
+  serve<PageMethods, 'presentation.read'>(rpc, 'presentation.read', () => {
+    host.onPresentationRead?.()
+    return null
   })
   const { capabilities } = host
   const any = () => true
@@ -639,13 +745,17 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
 
   serve<PageMethods, 'state.set'>(rpc, 'state.set', async (raw) => {
     const { name: value, key, value: item } = params.set.parse(raw)
-    await host.state.set(collection(value), key, item)
+    await writes.write(collection(value), key, (state) =>
+      state.set(value, key, item),
+    )
     return null
   })
 
   serve<PageMethods, 'state.delete'>(rpc, 'state.delete', async (raw) => {
     const { name: value, key } = params.remove.parse(raw)
-    await host.state.delete(collection(value), key)
+    await writes.write(collection(value), key, (state) =>
+      state.delete(value, key),
+    )
     return null
   })
 
@@ -776,9 +886,17 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
   })
   serve<PageMethods, 'dossier.watch'>(rpc, 'dossier.watch', () => {
     if (!host.dossier)
-      return { available: false, running: false, messages: [] } satisfies DossierState
+      return {
+        available: false,
+        running: false,
+        messages: [],
+      } satisfies DossierState
     watching ??= host.dossier.subscribe((state) => {
-      void call<SandboxMethods, 'dossier.changed'>(rpc, 'dossier.changed', state).catch(() => {})
+      void call<SandboxMethods, 'dossier.changed'>(
+        rpc,
+        'dossier.changed',
+        state,
+      ).catch(() => {})
     })
     return host.dossier.state()
   })
@@ -788,21 +906,35 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
 
   const artifacts = () => {
     if (!host.artifacts)
-      throw new BridgeDenied('This App is shown where no Theorem backend keeps runs or results.')
+      throw new BridgeDenied(
+        'This App is shown where no Theorem backend keeps runs or results.',
+      )
     return host.artifacts
   }
-  serve<PageMethods, 'artifacts.record'>(rpc, 'artifacts.record', async (raw) => {
-    const { run, domain, observations } = params.record.parse(raw)
-    return artifacts().record(run, domain, observations)
-  })
-  serve<PageMethods, 'artifacts.result'>(rpc, 'artifacts.result', async (raw) => {
-    const { result, bytes } = params.result.parse(raw)
-    return artifacts().result(result, bytes)
-  })
-  serve<PageMethods, 'artifacts.resolve'>(rpc, 'artifacts.resolve', async (raw) =>
-    artifacts().resolve(params.resolve.parse(raw).subject),
+  serve<PageMethods, 'artifacts.record'>(
+    rpc,
+    'artifacts.record',
+    async (raw) => {
+      const { run, domain, observations } = params.record.parse(raw)
+      return artifacts().record(run, domain, observations)
+    },
   )
-  serve<PageMethods, 'artifacts.source'>(rpc, 'artifacts.source', () => artifacts().source())
+  serve<PageMethods, 'artifacts.result'>(
+    rpc,
+    'artifacts.result',
+    async (raw) => {
+      const { result, bytes } = params.result.parse(raw)
+      return artifacts().result(result, bytes)
+    },
+  )
+  serve<PageMethods, 'artifacts.resolve'>(
+    rpc,
+    'artifacts.resolve',
+    async (raw) => artifacts().resolve(params.resolve.parse(raw).subject),
+  )
+  serve<PageMethods, 'artifacts.source'>(rpc, 'artifacts.source', () =>
+    artifacts().source(),
+  )
   serve<PageMethods, 'artifacts.open'>(rpc, 'artifacts.open', async (raw) =>
     artifacts().open(params.openResult.parse(raw).id),
   )
@@ -810,11 +942,15 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
     artifacts().run(params.openRun.parse(raw).id),
   )
 
-  serve<PageMethods, 'capability.describe'>(rpc, 'capability.describe', (raw) => {
-    const { instanceId } = params.capabilityDescribe.parse(raw)
-    const lent = lentCapability(host, instanceId, 'describe')
-    return capabilityOutcome(() => lent.describe(instanceId))
-  })
+  serve<PageMethods, 'capability.describe'>(
+    rpc,
+    'capability.describe',
+    (raw) => {
+      const { instanceId } = params.capabilityDescribe.parse(raw)
+      const lent = lentCapability(host, instanceId, 'describe')
+      return capabilityOutcome(() => lent.describe(instanceId))
+    },
+  )
   serve<PageMethods, 'capability.query'>(rpc, 'capability.query', (raw) => {
     const request = params.capabilityQuery.parse(raw)
     const lent = lentCapability(host, request.instanceId, 'query')
@@ -833,7 +969,9 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
 
   const compute = () => {
     if (!host.compute)
-      throw new BridgeDenied('This App is shown where no Theorem backend runs computations.')
+      throw new BridgeDenied(
+        'This App is shown where no Theorem backend runs computations.',
+      )
     return host.compute
   }
   serve<PageMethods, 'compute.call'>(rpc, 'compute.call', async (raw) =>
@@ -846,7 +984,9 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
 
   serve<PageMethods, 'trace.recording'>(rpc, 'trace.recording', async (raw) => {
     if (!host.recording)
-      throw new BridgeDenied('This App is shown where no Theorem backend writes recordings.')
+      throw new BridgeDenied(
+        'This App is shown where no Theorem backend writes recordings.',
+      )
     return host.recording(params.trace.parse(raw))
   })
 
@@ -874,22 +1014,6 @@ export interface AuthorityGate {
   reason?: () => string
 }
 
-const READ_ONLY_COMPUTE_ACTIONS = new Set([
-  'list',
-  'status',
-  'inspect',
-  'targets',
-  'capabilities',
-  'get',
-  'read',
-])
-
-function isComputeReadOnly(request: unknown): boolean {
-  if (!request || typeof request !== 'object') return false
-  const action = (request as { action?: unknown }).action
-  return typeof action === 'string' && READ_ONLY_COMPUTE_ACTIONS.has(action)
-}
-
 export function createAuthoritativeHost(
   host: BridgeHost,
   gate: AuthorityGate,
@@ -914,6 +1038,8 @@ export function createAuthoritativeHost(
       },
     },
     state: {
+      owner: host.state.owner ?? host.state,
+      drainTarget: () => (gate.isAuthoritative() ? host.state : undefined),
       snapshot: (collectionName) => host.state.snapshot(collectionName),
       subscribe: (collectionName, listener) =>
         host.state.subscribe(collectionName, listener),
