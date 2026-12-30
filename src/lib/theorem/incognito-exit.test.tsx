@@ -4,7 +4,7 @@ import type { AssistantRuntime, ChatModelAdapter } from '@assistant-ui/react'
 import { useEffect } from 'react'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 import { problem, stubTheorem } from '@/components/crm/memory-test-kit'
-import { bindIncognitoExit, endIncognito, mayLeave, memoryTurnOptions, sessionOfMessage, shareable, useIncognitoMode } from './memory-session'
+import { bindIsolationExit, endIncognito, mayLeave, memoryTurnOptions, sessionOfMessage, shareable, useIncognitoMode } from './memory-session'
 import { toHistoryMessages } from './message-history'
 
 const realFetch = window.fetch
@@ -32,7 +32,7 @@ async function chat(threadKey: string) {
     const runtime = useLocalRuntime(echo)
     held.runtime = runtime
     useEffect(
-      () => bindIncognitoExit(runtime, () => ({ localId: threadKey }), () => { held.dropped += 1 }),
+      () => bindIsolationExit(runtime, () => ({ localId: threadKey }), () => { held.dropped += 1 }),
       [runtime],
     )
     return <AssistantRuntimeProvider runtime={runtime}>chat</AssistantRuntimeProvider>

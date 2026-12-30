@@ -35,11 +35,12 @@ interface ActiveForkState {
   byThread: Readonly<Record<string, ActiveMemoryFork>>
   /** A fork chosen outside any conversation: the next new conversation takes it, once. */
   nextNewThreadFork: ActiveMemoryFork | null
+  movedTo: Readonly<Record<string, string>>
   set: (threadKey: string, fork: ActiveMemoryFork | null) => void
   setNextNewThreadFork: (fork: ActiveMemoryFork | null) => void
   /** Removes a fork wherever it is held: it was discarded or has expired. */
   forget: (forkId: string) => void
-  adopt: (from: string, to: string) => void
+  adopt: (from: string, to: string, takeWaiting?: boolean) => void
 }
 
 const isExpired = (fork: ActiveMemoryFork, now = Date.now()) =>
@@ -54,7 +55,7 @@ function omitKey<T>(
 }
 
 let sessionCount = 0
-/** Every chat that has had a private session on this page. */
+/** Every chat that has held isolated messages on this page. */
 const privateChats = new Set<string>()
 
 /** Per-thread Incognito state (ephemeral, never written to localStorage/sessionStorage). */
@@ -97,13 +98,19 @@ export const useIncognitoMode = create<IncognitoState>()((set) => ({
 export const useActiveMemoryFork = create<ActiveForkState>()((set) => ({
   byThread: {},
   nextNewThreadFork: null,
-  set: (threadKey, fork) =>
+  movedTo: {},
+  set: (threadKey, fork) => {
+    if (fork) watchIsolationLifecycle()
     set(({ byThread }) => ({
       byThread: fork
-        ? { ...byThread, [threadKey]: fork }
+        ? { ...byThread, [threadKey]: { ...fork } }
         : omitKey(byThread, threadKey),
-    })),
-  setNextNewThreadFork: (fork) => set({ nextNewThreadFork: fork }),
+    }))
+  },
+  setNextNewThreadFork: (fork) => {
+    if (fork) watchIsolationLifecycle()
+    set({ nextNewThreadFork: fork && { ...fork } })
+  },
   forget: (forkId) =>
     set(({ byThread, nextNewThreadFork }) => ({
       byThread: Object.fromEntries(
@@ -112,12 +119,21 @@ export const useActiveMemoryFork = create<ActiveForkState>()((set) => ({
       nextNewThreadFork:
         nextNewThreadFork?.forkId === forkId ? null : nextNewThreadFork,
     })),
-  adopt: (from, to) =>
-    set(({ byThread }) => {
-      const existing = byThread[from]
-      return existing
-        ? { byThread: { ...omitKey(byThread, from), [to]: existing } }
-        : {}
+  adopt: (from, to, takeWaiting) =>
+    set(({ byThread, nextNewThreadFork, movedTo }) => {
+      const bound = byThread[to] ?? byThread[from]
+      const waiting = takeWaiting && !bound && nextNewThreadFork && !isExpired(nextNewThreadFork)
+        ? nextNewThreadFork
+        : null
+      const fork = bound ?? waiting
+      if (!fork) return {}
+      if (privateChats.has(from)) privateChats.add(to)
+      if (byThread[from] === undefined && byThread[to] === fork && movedTo[from] === to) return {}
+      return {
+        byThread: { ...omitKey(byThread, from), [to]: fork },
+        nextNewThreadFork: waiting ? null : nextNewThreadFork,
+        movedTo: { ...movedTo, [from]: to },
+      }
     }),
 }))
 
@@ -161,10 +177,26 @@ export function openSession(
 export const isPrivateChat = (chat: { id: string; remoteId?: string }) =>
   openSession(chat.id, chat.remoteId) !== undefined
 
+type Isolation = number | ActiveMemoryFork
+const forkNumbers = new WeakMap<ActiveMemoryFork, number>()
+
+function isolationNumber(scope: Isolation | undefined): number | undefined {
+  if (typeof scope !== 'object') return scope
+  const number = forkNumbers.get(scope) ?? ++sessionCount
+  forkNumbers.set(scope, number)
+  return number
+}
+
+/** The exact active session or comparison, including across thread creation. */
+export function chatIsolation(localId: string, remoteId?: string): Isolation | undefined {
+  const forks = useActiveMemoryFork.getState()
+  const key = remoteId ?? forks.movedTo[localId] ?? localId
+  return openSession(localId, remoteId) ?? activeForkFor(forks, key) ?? undefined
+}
+
 /** A private or comparison chat cannot upload attachments or fetch saved history. */
 export const isIsolatedChat = (chat: { id: string; remoteId?: string }) =>
-  isPrivateChat(chat) ||
-  activeForkFor(useActiveMemoryFork.getState(), chat.remoteId ?? chat.id) !== null
+  chatIsolation(chat.id, chat.remoteId) !== undefined
 
 /** A new chat's Incognito moves to its durable id before the chat's state has it. */
 export const isPrivateThread = (threadKey: string | undefined): boolean =>
@@ -175,19 +207,23 @@ export const isPrivateThread = (threadKey: string | undefined): boolean =>
  * wherever it is held. Whether the switch is on decides nothing about it: its
  * words may leave the page only while that same session is still open.
  */
-/** Where each message was made: its session's number, or 0 outside any. */
-const madeIn = new Map<string, number>()
+/** Where each message was made: the exact isolation scope, or 0 outside any. */
+const madeIn = new Map<string, Isolation>()
 
 const hadPrivate = (localId: string, remoteId?: string) =>
-  sessionKeys(localId, remoteId).some((key) => privateChats.has(key))
+  sessionKeys(localId, remoteId ?? useActiveMemoryFork.getState().movedTo[localId])
+    .some((key) => privateChats.has(key))
+
+export const isolationOfMessage = (id: string | undefined): Isolation | undefined =>
+  (id === undefined ? undefined : madeIn.get(id)) || undefined
 
 export const sessionOfMessage = (id: string | undefined) =>
-  (id === undefined ? undefined : madeIn.get(id)) || undefined
+  isolationNumber(isolationOfMessage(id))
 
 /** Records messages made in `session`; one already recorded stays as it was. */
 export function keepPrivate(
   ids: ReadonlyArray<string | undefined>,
-  session: number,
+  session: Isolation,
 ): void {
   for (const id of ids)
     if (id !== undefined && !madeIn.has(id)) madeIn.set(id, session)
@@ -215,7 +251,7 @@ export function mayLeave(
 ): boolean {
   const made = messageId === undefined ? undefined : madeIn.get(messageId)
   if (made === undefined) return !hadPrivate(localId, remoteId)
-  return made === 0 || made === openSession(localId, remoteId)
+  return made === 0 || made === chatIsolation(localId, remoteId)
 }
 
 /** What may be kept of a transcript, such as for a title: nothing private, open or not. */
@@ -266,7 +302,7 @@ export const inputPrivacy = (
   /** The reply now being written, which says whose run takes the input. */
   runningMessage: () => string | undefined = () => undefined,
 ) => ({
-  session: () => openSession(localId, remoteId()),
+  session: () => isolationNumber(chatIsolation(localId, remoteId())),
   runSession: () => sessionOfMessage(runningMessage()),
   ending: () =>
     sessionKeys(localId, remoteId()).some((key) => closing.has(key)),
@@ -277,7 +313,7 @@ export function shouldSuppressLocalPersistence(
   threadKey: string | undefined,
 ): boolean {
   if (!threadKey) return false
-  return useIncognitoMode.getState().byThread[threadKey] === true
+  return chatIsolation(threadKey) !== undefined
 }
 
 /** True when a turn must run without durable thread title or local persistence writes. */
@@ -291,7 +327,7 @@ export function isIncognitoTurn(
     obj !== null &&
     (obj as { incognito?: unknown }).incognito === true
   return (
-    shouldSuppressLocalPersistence(threadId) ||
+    openSession(threadId) !== undefined ||
     flag(turnOptions) ||
     flag(configured)
   )
@@ -384,8 +420,8 @@ function without(
   }
 }
 
-/** The session each chat's unsent words may come from. */
-const draftSessions = new Map<string, number>()
+/** The scope each chat's unsent words may come from. */
+const draftSessions = new Map<string, Isolation>()
 /** Sessions whose chat has been looked at once, so what predates them is known. */
 const startedSessions = new Set<number>()
 
@@ -398,23 +434,39 @@ function cancelEdits(thread: AssistantRuntime['thread']): void {
 }
 
 /**
- * Holds one chat's transcript to its sessions, on every change to either, so it
+ * Holds one chat's transcript to its isolated scopes, on every change, so it
  * does not matter which chat is on screen or when a request comes back: nothing
  * from a session that is not open stays in it. What was private is taken out,
  * the unsent drafts and open edits go, and `rebuild` reads the chat again from
  * what Theorem stored.
  */
-export function bindIncognitoExit(
+export function bindIsolationExit(
   runtime: Pick<AssistantRuntime, 'thread'>,
   ids: () => { localId: string; remoteId?: string },
   dropDraft: () => void,
   rebuild: () => void = () => {},
 ): () => void {
   let busy = false
+  let expiry: ReturnType<typeof setTimeout> | undefined
   const follow = () => {
+    if (busy) return
+    clearTimeout(expiry)
     const { localId, remoteId } = ids()
-    if (busy || !hadPrivate(localId, remoteId)) return
-    const session = openSession(localId, remoteId)
+    const session = chatIsolation(localId, remoteId)
+    if (session !== undefined) {
+      privateChats.add(localId)
+      if (remoteId) privateChats.add(remoteId)
+    }
+    if (!hadPrivate(localId, remoteId)) return
+    if (typeof session === 'object') {
+      const remaining = Date.parse(session.expiresAt) - Date.now()
+      if (Number.isFinite(remaining)) {
+        expiry = setTimeout(() => {
+          if (isExpired(session)) useActiveMemoryFork.getState().forget(session.forkId)
+          else follow()
+        }, Math.min(remaining + 1, 2_147_483_647))
+      }
+    }
     const drafted = draftSessions.get(localId)
     busy = true
     try {
@@ -423,19 +475,21 @@ export function bindIncognitoExit(
         .messages.map((entry) => entry.message.id)
       if (session === undefined) keepPublic(present)
       else {
-        if (startedSessions.has(session)) keepPrivate(present, session)
+        const number = isolationNumber(session)!
+        if (startedSessions.has(number)) keepPrivate(present, session)
         else keepPublic(present)
-        startedSessions.add(session)
+        startedSessions.add(number)
         draftSessions.set(localId, session)
       }
       if (drafted !== undefined && drafted !== session) {
         if (session === undefined) draftSessions.delete(localId)
+        if (typeof drafted === 'object') dropPrivateRunInputs()
         cancelEdits(runtime.thread)
         void runtime.thread.composer.reset()
         dropDraft()
       }
       const gone = (id: string) => {
-        const made = sessionOfMessage(id)
+        const made = isolationOfMessage(id)
         return made !== undefined && made !== session
       }
       if (present.some(gone)) {
@@ -449,9 +503,12 @@ export function bindIncognitoExit(
   }
   follow()
   const stopSession = useIncognitoMode.subscribe(follow)
+  const stopFork = useActiveMemoryFork.subscribe(follow)
   const stopThread = runtime.thread.subscribe(follow)
   return () => {
+    clearTimeout(expiry)
     stopSession()
+    stopFork()
     stopThread()
   }
 }
@@ -472,12 +529,15 @@ function endAllIncognitoSessions(keepalive: boolean): void {
   }
 }
 
-function watchIncognitoLifecycle(): void {
+function watchIsolationLifecycle(): void {
   if (watchingLifecycle || typeof window === 'undefined') return
   watchingLifecycle = true
   // The client forgets its CSRF token on this event, so the one held here is what leaves with the page.
   window.addEventListener('pagehide', () => endAllIncognitoSessions(true))
-  subscribeOwnerChange(() => endAllIncognitoSessions(false))
+  subscribeOwnerChange(() => {
+    endAllIncognitoSessions(false)
+    useActiveMemoryFork.setState({ byThread: {}, nextNewThreadFork: null, movedTo: {} })
+  })
 }
 
 export function markIncognitoSessionLive(threadKey: string): void {
@@ -485,7 +545,7 @@ export function markIncognitoSessionLive(threadKey: string): void {
   useIncognitoMode.setState(({ live }) => ({
     live: { ...live, [threadKey]: true },
   }))
-  watchIncognitoLifecycle()
+  watchIsolationLifecycle()
 }
 
 /** Records the refusal of a normal turn on a thread whose Incognito session is still live. */
@@ -536,16 +596,9 @@ export function createIncognitoAwareStorage(
 }
 
 /** A new conversation now has its server id: what was chosen for it moves there. */
-function adoptLocalThread(localId: string, remoteId: string): void {
+export function adoptLocalThread(localId: string, remoteId: string, takeWaiting: boolean): void {
   useIncognitoMode.getState().adopt(localId, remoteId)
-  const forks = useActiveMemoryFork.getState()
-  forks.adopt(localId, remoteId)
-  // The fork waiting for the next new conversation goes to this one, and only this one.
-  const waiting = forks.nextNewThreadFork
-  // A private chat takes no comparison; it stays for one that can.
-  if (!waiting || isPrivateThread(remoteId)) return
-  forks.setNextNewThreadFork(null)
-  if (!isExpired(waiting)) forks.set(remoteId, waiting)
+  useActiveMemoryFork.getState().adopt(localId, remoteId, takeWaiting && !isPrivateThread(remoteId))
 }
 
 function dropExpiredFork(threadKey: string): void {
@@ -560,11 +613,12 @@ function dropExpiredFork(threadKey: string): void {
 export function memoryTurnOptions(
   localId: string,
   remoteId: string | undefined,
+  takeWaiting = isLocalThreadKey(localId),
 ): {
   incognito?: true
   memoryForkId?: string
 } {
-  if (remoteId && remoteId !== localId) adoptLocalThread(localId, remoteId)
+  if (remoteId && remoteId !== localId) adoptLocalThread(localId, remoteId, takeWaiting)
   const key = remoteId ?? localId
   dropExpiredFork(key)
   const incognito = useIncognitoMode.getState().byThread[key] === true

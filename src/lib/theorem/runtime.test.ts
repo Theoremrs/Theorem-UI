@@ -15,7 +15,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ConversationRecipientProvider, useConversationRecipient } from './conversation-recipient'
 import { organizationAgentsKey, reconcileChosenAgent, useChosenAgent } from './organization-agents'
 import { toastManager } from '@/components/coss/toast'
-import { keepPrivate, useIncognitoMode } from './memory-session'
+import { keepPrivate, useActiveMemoryFork, useIncognitoMode } from './memory-session'
 import { TheoremError } from '@theoremharness/sdk'
 import type { ChatModelRunOptions, ChatModelRunResult } from '@assistant-ui/react'
 import { act, createElement, useEffect, useState } from 'react'
@@ -106,6 +106,7 @@ let titleEvents: string[] = []
 let concurrentTitle: string | undefined
 let titleReads: string[] = []
 let foregroundCreateId: string | undefined
+let foregroundCreateBarrier: Promise<void> | undefined
 /** The event streams the next runs answer with; a run past them answers with `closedRun`. */
 let runEvents: string[] = []
 /** Optional custom responses for `/events` (for open streams, errors, or partial drops). */
@@ -343,6 +344,7 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
   if (path.endsWith('/projects')) return Response.json({ items: [] })
   if (foregroundCreateId && path.endsWith('/threads') && request.method === 'POST') {
     threadOperations.push('create')
+    if (foregroundCreateBarrier) await foregroundCreateBarrier
     return Response.json({ record: { threadId: foregroundCreateId } }, { status: 201 })
   }
   if (path.endsWith('/threads')) return Response.json({ items: [...titleThreads.keys()].map((id) => titleSnapshot(id).thread) })
@@ -435,6 +437,8 @@ beforeEach(() => {
   concurrentTitle = undefined
   titleReads = []
   foregroundCreateId = undefined
+  foregroundCreateBarrier = undefined
+  useActiveMemoryFork.setState({ byThread: {}, nextNewThreadFork: null })
   runEvents = []
   runEventHandlers = []
   runSnapshotHandlers = []
@@ -1316,6 +1320,98 @@ test.each([
   const ordinary = JSON.parse(wireSends[1]!.body)
   expect(ordinary.text).toBe('Public words')
   expect(ordinary.incognito).toBeUndefined()
+})
+
+const comparison = (forkId: string, expiresAt = Date.now() + 60_000) => ({
+  forkId,
+  label: forkId,
+  isolationMode: 'strict' as const,
+  excludedSummary: '',
+  expiresAt: new Date(expiresAt).toISOString(),
+})
+
+test.each(['discard', 'switch', 'expire', 'leave and reopen', 'keep'] as const)(
+  'a pending new-chat comparison preserves isolation when it is changed or kept (%s)',
+  async (change) => {
+    const threadId = `comparison-create-${crypto.randomUUID()}`
+    foregroundCreateId = threadId
+    let finishCreate!: () => void
+    foregroundCreateBarrier = new Promise((resolve) => { finishCreate = resolve })
+    const fork = comparison('original', change === 'expire' ? Date.now() + 1500 : undefined)
+    useActiveMemoryFork.getState().setNextNewThreadFork(fork)
+    let aui!: ReturnType<typeof useAui>
+    function Probe() {
+      aui = useAui()
+      return null
+    }
+    await render(createElement(TheoremRuntimeProvider, {
+      projectId: 'project', threadId: undefined, onThreadIdChange: () => {},
+      refreshVisible: false, children: createElement(Probe),
+    }))
+    await act(async () => {
+      aui.composer.setText('Only for the original comparison')
+      aui.composer.send()
+    })
+    await waitFor(() => threadOperations.includes('create'))
+    const message = aui.thread.getState().messages.find((item) => item.role === 'user')!
+    expect(message).toBeDefined()
+    try {
+      await act(async () => {
+        const forks = useActiveMemoryFork.getState()
+        if (change === 'discard') forks.forget(fork.forkId)
+        if (change === 'switch') forks.setNextNewThreadFork(comparison('replacement'))
+        if (change === 'leave and reopen') {
+          forks.forget(fork.forkId)
+          forks.setNextNewThreadFork(fork)
+        }
+        if (change === 'expire') {
+          await Bun.sleep(Math.max(0, Date.parse(fork.expiresAt) - Date.now() + 10))
+        }
+        finishCreate()
+      })
+      await waitFor(() => aui.threadListItem.getState().remoteId === threadId)
+      await waitFor(() => !aui.thread.getState().isRunning)
+      if (change === 'keep') {
+        expect(wireSends.map(({ body }) => JSON.parse(body))).toEqual([
+          { branchId: 'main', text: 'Only for the original comparison', memoryForkId: 'original' },
+        ])
+        expect(pendingSendKey(threadId)).toBeUndefined()
+        return
+      }
+      expect(wireSends).toEqual([])
+      expect(pendingSendKey(threadId)).toBeUndefined()
+      expect(aui.thread.getState().messages.map((item) => item.id)).not.toContain(message.id)
+
+      const reused = { ...options('Only for the original comparison'), messages: [message] }
+      await drain(runTurn(threadId, reused)).catch(() => undefined)
+      expect(wireSends).toEqual([])
+      const stream = await createThreadListAdapter(() => 'project').generateTitle(threadId, [message])
+      let title = ''
+      for await (const value of stream as unknown as AsyncIterable<{ textDelta?: string }>)
+        title += value.textDelta ?? ''
+      expect(title).toBe('New chat')
+    } finally {
+      finishCreate()
+    }
+  },
+)
+
+test('attaching the same comparison again starts with no local retry receipts', async () => {
+  const threadId = `comparison-reopen-${crypto.randomUUID()}`
+  const fork = comparison('original')
+  const turn = {
+    ...options('A comparison question'),
+    runConfig: { custom: { theoremTurnOptions: { memoryForkId: fork.forkId } } },
+  }
+  const forks = useActiveMemoryFork.getState()
+  forks.set(threadId, fork)
+  await drain(runTurn(threadId, turn))
+  forks.set(threadId, fork)
+  await drain(runTurn(threadId, turn))
+  expect(wireSends.map(({ path }) => path)).toEqual([
+    `/api/chat/v1/threads/${threadId}/messages`,
+    `/api/chat/v1/threads/${threadId}/messages`,
+  ])
 })
 
 test('a concurrent custom rename wins over automatic naming', async () => {

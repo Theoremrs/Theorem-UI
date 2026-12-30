@@ -112,7 +112,10 @@ import {
   isIsolatedChat,
   openSession,
   activeForkFor,
-  bindIncognitoExit,
+  adoptLocalThread,
+  bindIsolationExit,
+  chatIsolation,
+  isolationOfMessage,
   keepPrivate,
   markIncognitoSessionLive,
   mayLeave,
@@ -1251,7 +1254,7 @@ function useThreadAdapters() {
 }
 
 interface IsolatedReceipts {
-  scope: string
+  scope: NonNullable<ReturnType<typeof chatIsolation>> | string
   messages: Map<number, { localId: string; messageId: string; digest: Uint8Array }>
 }
 
@@ -1263,7 +1266,7 @@ useIncognitoMode.subscribe((current, previous) => {
 })
 useActiveMemoryFork.subscribe((current, previous) => {
   for (const [thread, fork] of Object.entries(previous.byThread)) {
-    if (current.byThread[thread]?.forkId !== fork.forkId) isolatedReceipts.delete(thread)
+    if (current.byThread[thread] !== fork) isolatedReceipts.delete(thread)
   }
 })
 subscribeOwnerChange(() => isolatedReceipts.clear())
@@ -1281,10 +1284,13 @@ async function* runIsolatedTurn(
   if (user?.role !== 'user') throw new Error('A Theorem turn must end with a user message')
   const { abortSignal } = options
   const session = openSession(threadId)
-  const fork = useActiveMemoryFork.getState().byThread[threadId]?.forkId
-  const scope = turn.incognito ? `incognito:${session ?? 'request'}` : `fork:${turn.memoryForkId}`
+  const currentFork = () => activeForkFor(useActiveMemoryFork.getState(), threadId)
+  const fork = currentFork()
+  const scope = turn.incognito
+    ? session ?? 'incognito:request'
+    : fork ?? `fork:${turn.memoryForkId}`
   const stillOpen = () => !sessionPageChanged() && session === openSession(threadId) &&
-    fork === useActiveMemoryFork.getState().byThread[threadId]?.forkId
+    fork === currentFork()
   const held = isolatedReceipts.get(threadId)
   const receipts: IsolatedReceipts = held?.scope === scope
     ? held
@@ -1328,9 +1334,12 @@ async function* runIsolatedTurn(
   noteLiveRun(threadId, runId)
   try {
     yield { metadata: { custom: { theoremRunId: runId, theoremCursor: 0 } } }
-    yield* tailRun(runId, abortSignal)
+    for await (const step of tailRun(runId, abortSignal)) {
+      if (!stillOpen()) return
+      yield step
+    }
   } finally {
-    noteLiveRun(threadId, undefined)
+    if (useLiveRuns.getState()[threadId] === runId) noteLiveRun(threadId, undefined)
   }
 }
 
@@ -1352,6 +1361,12 @@ export async function* runTurn(
   }
   const incognito = isIncognitoTurn(threadId, turnOptions, configured)
   const memoryForkId = typeof turn.memoryForkId === 'string' ? turn.memoryForkId : undefined
+  const asked = options.messages.findLast((message) => message.role === 'user')?.id
+  const origin = isolationOfMessage(asked)
+  if (origin !== undefined && (
+    !mayLeave(asked, threadId) ||
+    (typeof origin === 'number' ? !incognito : memoryForkId !== origin.forkId)
+  )) return
   if (incognito || memoryForkId) {
     yield* runIsolatedTurn(threadId, options, { incognito, memoryForkId, model: turn.model }, accepted)
     return
@@ -1367,8 +1382,9 @@ export async function* runTurn(
     accepted?.()
     titled = titleUntitledThread(threadId, shareable(options.messages, threadId)).catch(() => undefined)
   }
+  const durableMessages = options.messages.filter((message) => isolationOfMessage(message.id) === undefined)
   const { messages, uploadIds } = await recoverAdmission(
-    () => alignWithDurableBranch(threadId, options.messages, signal),
+    () => alignWithDurableBranch(threadId, durableMessages, signal),
     signal,
   )
   // The adapter retains SDK message identity across runs; model and surface
@@ -1488,9 +1504,10 @@ function useTheoremThreadRuntime() {
           // Read now: the message belongs to the session it was submitted in.
           // Every send, retry, regenerate, edit and queued message of this chat
           // passes here, so this is where a private one is held to its session.
+          const isolation = chatIsolation(localId, existingId)
           const session = privateSession(localId, existingId)
           const asked = options.messages.findLast((message) => message.role === 'user')?.id
-          if (session) keepPrivate([asked, options.unstable_assistantMessageId], session.session)
+          if (isolation !== undefined) keepPrivate([asked, options.unstable_assistantMessageId], isolation)
           if (!mayLeave(asked, localId, existingId)) return
           const recipient = agentTurnOptions(existingId ?? localId, localId)
           // Which runtime the turn runs on is read here too, before any await.
@@ -1501,9 +1518,7 @@ function useTheoremThreadRuntime() {
           const inSpaces =
             typeof window !== 'undefined' &&
             window.location.pathname.startsWith('/spaces')
-          const plannedIsolation = session !== undefined || activeForkFor(
-            useActiveMemoryFork.getState(), existingId ?? localId,
-          ) !== null
+          const plannedIsolation = isolation !== undefined
           const fromSpaces =
             inSpaces &&
             !plannedIsolation &&
@@ -1555,13 +1570,14 @@ function useTheoremThreadRuntime() {
           // The composer's context, Web/Permission access policy, Plan and Code mode toggles, client surface and connection choice, read at each send like the model pick.
           // The skills picked in the draft ride as structured ids, so the harness loads them.
           // Nothing typed in a session that has since ended goes out, as anything.
-          if (session && ((await session.over()) || options.abortSignal.aborted)) return
-          if (!mayLeave(asked, localId, remoteId)) return
+          if (session && await session.over()) return
+          if (options.abortSignal.aborted || sessionPageChanged()) return
+          if (chatIsolation(localId, remoteId) !== isolation || !mayLeave(asked, localId, remoteId)) return
           const draftText = options.messages.at(-1)?.content.map((part) => part.type === 'text' ? part.text : '').join('\n') ?? ''
           const projectId = useShell.getState().projectId
           // An agent's own session decides these; see OnlyOnTheorem.
           const access = runtime === 'theorem' ? accessTurnOptions(remoteId, projectId) : {}
-          const added = {...(references.length ? {contextReferences:references} : {}),...access,...planningTurnOptions(localId,remoteId),...codingTurnOptions(localId,remoteId),...memoryTurnOptions(localId,remoteId),...clientSurfaceTurnOptions(),...connectionTurnOptions(localId,remoteId),...skillTurnOptions(draftText),...generationTurnOptions(remoteId),...recipient,...acp,...style}
+          const added = {...(references.length ? {contextReferences:references} : {}),...access,...planningTurnOptions(localId,remoteId),...codingTurnOptions(localId,remoteId),...memoryTurnOptions(localId,remoteId,false),...clientSurfaceTurnOptions(),...connectionTurnOptions(localId,remoteId),...skillTurnOptions(draftText),...generationTurnOptions(remoteId),...recipient,...acp,...style}
           const composed = Object.keys(added).length ? {
             ...options,
             runConfig:{...options.runConfig,custom:{...custom,theoremTurnOptions:{...configured,...added}}},
@@ -1608,8 +1624,8 @@ function useTheoremThreadRuntime() {
     liveRuns: useLiveRuns,
     subscribe: (listener) => aui.subscribe(listener),
   }), [aui, runtime])
-  // Ending Incognito takes its turns and its unsent draft out of the chat.
-  useEffect(() => bindIncognitoExit(
+  // Leaving an isolated session takes its turns and its unsent draft out of the chat.
+  useEffect(() => bindIsolationExit(
     runtime,
     () => {
       const { id, remoteId } = aui.threadListItem.getState()
@@ -1748,12 +1764,14 @@ export function createThreadListAdapter(
       }
     },
     async initialize(localId) {
+      const isolation = chatIsolation(localId)
       try {
         const created = await mutate((headers) =>
           client.chat.threads.create({ projectId: activeProject(), ...headers }),
         )
         // An attachment upload can create the thread before its first turn.
         holdPendingStyle(localId, created.record.threadId)
+        if (chatIsolation(localId) === isolation) adoptLocalThread(localId, created.record.threadId, true)
         return { remoteId: created.record.threadId }
       } catch (error) {
         toastManager.add({

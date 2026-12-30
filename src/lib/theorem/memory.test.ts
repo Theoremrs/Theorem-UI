@@ -396,6 +396,8 @@ test('memory-session tracks per-thread incognito, active fork, models-disabled, 
   window.sessionStorage.setItem('theorem.run-input.pending:', 'secret')
   window.sessionStorage.setItem('theorem.unrelated:keep', 'keep-me')
   clearIncognitoSession('thread-99')
+  expect(shouldSuppressLocalPersistence('thread-99')).toBe(true)
+  useActiveMemoryFork.getState().forget('fork:noor')
   expect(shouldSuppressLocalPersistence('thread-99')).toBe(false)
   expect(window.sessionStorage.getItem('theorem.pending-send:thread-99')).toBeNull()
   expect(window.sessionStorage.getItem('theorem.refused-send:thread-99')).toBeNull()
