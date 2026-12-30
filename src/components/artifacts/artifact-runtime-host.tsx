@@ -32,6 +32,7 @@ import {
 import type { FC, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '@/components/icons'
+import { ArtifactRuntimeHostAppAsk } from '@/components/blocks/app-ask-slots'
 import { Button } from '@/components/ui/button'
 import { useWorkspaceSurface } from '@/components/shell/workspace-surface'
 import { useAppearance } from '@/lib/appearance'
@@ -838,6 +839,7 @@ export function ArtifactRuntimeHost() {
           record.id,
         )
       })}
+      <ArtifactRuntimeHostAppAsk />
     </dialog>,
     document.body,
   )

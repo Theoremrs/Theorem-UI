@@ -181,13 +181,13 @@ const OUTSIDE_COMPLEX_SCRIPT =
   /[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Myanmar}\p{Script=Khmer}]/u
 
 const OUTSIDE_ALWAYS_STRIP =
-  /[\p{Cc}\p{Cs}\p{Noncharacter_Code_Point}]|[\u{E0000}-\u{E00FF}]|\u034F|\u115F|\u1160|\u17B4|\u17B5|\u180E|\u2800|\u3164|\uFFA0|\uFFFC|(?!\u200C|\u200D)\p{Cf}/gu
+  /[\p{Cc}\p{Cs}\p{Noncharacter_Code_Point}]|[\u{E0000}-\u{E00FF}]|\u034F|\u115F|\u1160|\u17B4|\u17B5|\u180B|\u180C|\u180D|\u180E|\u180F|\u2065|\u2800|\u3164|\uFFA0|[\uFFF0-\uFFF8]|\uFFFC|(?!\u200C|\u200D)\p{Cf}/gu
 
 const OUTSIDE_EMOJI_BEFORE_ZWJ = /\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?$/u
 const OUTSIDE_EMOJI_AFTER_ZWJ = /^\p{Extended_Pictographic}/u
 const OUTSIDE_WHITESPACE = /[\s\u0085]+/g
 const OUTSIDE_VISIBLE_BASE =
-  /[^\s\u0085\p{Mn}\p{Me}\p{Cc}\p{Cs}\p{Cf}\p{Noncharacter_Code_Point}\u{E0000}-\u{E00FF}\u115F\u1160\u180E\u2800\u3164\uFFA0\uFFFC]/u
+  /[^\s\u0085\p{Mn}\p{Me}\p{Cc}\p{Cs}\p{Cf}\p{Noncharacter_Code_Point}\u{E0000}-\u{E00FF}\u115F\u1160\u180E\u2065\u2800\u3164\uFFA0\uFFF0-\uFFF8\uFFFC]/u
 const MAX_OUTSIDE_CODE_POINTS = 200
 const TRAILING_INCOMPLETE_JOIN = /(?:\u200D|\u200C|\uFE0F|\p{Emoji_Modifier}|\p{Mn}|\p{Me})+$/u
 const OUTSIDE_QUOTE_REPLACEMENTS: Record<string, string> = {

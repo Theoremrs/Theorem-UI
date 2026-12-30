@@ -56,3 +56,175 @@ test('a stored user message brings back the references it was sent with, on its 
   expect(withReferences?.metadata?.custom?.[CONTEXT_REFERENCES_METADATA]).toEqual([reference])
   expect(without?.metadata?.custom?.[CONTEXT_REFERENCES_METADATA]).toBeUndefined()
 })
+
+test('reload keeps every non-person origin shape while leaving absent or null unlabelled', () => {
+  const sent = (id: string, payload: Theorem.StoredPart['payload']): Theorem.Message => ({
+    ...assistant(id, [{ partId: `text-${id}`, type: 'text', payload }]),
+    role: 'user',
+  })
+  const [fromApp, unnamedApp, fromWorkflow, fromPlace, malformed, nullOrigin, typed] =
+    toHistoryMessages([
+      sent('app', {
+        text: 'Plan the second day.',
+        origin: {
+          kind: 'app',
+          name: 'Trip planner',
+          from: 'the App "Trip planner"',
+          place: 'app',
+          agentCarried: 'outside_text',
+        },
+      }),
+      sent('unnamed-app', {
+        text: 'Nameless app message.',
+        origin: { kind: 'app', name: '\u2800' },
+      }),
+      sent('workflow', {
+        text: 'Automated check-in.',
+        origin: { from: 'Nightly workflow', place: 'workflow', agentCarried: 'outside_text' },
+      }),
+      sent('place', {
+        text: 'External note.',
+        origin: { from: 'Connector', place: 'webhook' },
+      }),
+      sent('malformed', {
+        text: 'Unexpected origin value.',
+        origin: { unexpected: true },
+      }),
+      sent('null-origin', {
+        text: 'Explicit null.',
+        origin: null,
+      }),
+      sent('typed', { text: 'Thanks.' }),
+    ])
+  expect(fromApp?.metadata?.custom?.theoremOrigin).toEqual({
+    kind: 'app',
+    name: 'Trip planner',
+  })
+  expect(unnamedApp?.metadata?.custom?.theoremOrigin).toEqual({ kind: 'app' })
+  expect(fromWorkflow?.metadata?.custom?.theoremOrigin).toEqual({
+    kind: 'other',
+    from: 'Nightly workflow',
+  })
+  expect(fromPlace?.metadata?.custom?.theoremOrigin).toEqual({
+    kind: 'other',
+    from: 'Connector',
+  })
+  expect(malformed?.metadata?.custom?.theoremOrigin).toEqual({ kind: 'other' })
+  expect(nullOrigin?.metadata?.custom?.theoremOrigin).toBeUndefined()
+  expect(typed?.metadata?.custom?.theoremOrigin).toBeUndefined()
+
+  // Message-level ORIGIN_METADATA is omitted ONLY when every part is a
+  // rendered user_input part carrying its own origin. Multi-part messages or
+  // empty/non-string user_input parts keep ORIGIN_METADATA so nothing renders
+  // unlabelled or editable.
+  const [
+    withUserInputOnly,
+    withTextAndUserInput,
+    withEmptyUserInput,
+    withNonStringUserInput,
+    withOnlyEmptyUserInput,
+  ] = toHistoryMessages([
+    {
+      ...assistant('user-input-only', [
+        {
+          partId: 'ui-1',
+          type: 'user_input',
+          payload: {
+            text: 'External comment',
+            status: 'delivered',
+            origin: { from: 'hubot', place: 'a GitHub comment on octo/app#1' },
+          },
+        },
+      ]),
+      role: 'user',
+    },
+    {
+      ...assistant('user-text-and-input', [
+        {
+          partId: 't-1',
+          type: 'text',
+          payload: { text: 'Body', origin: { kind: 'app', name: 'Board' } },
+        },
+        {
+          partId: 'ui-2',
+          type: 'user_input',
+          payload: {
+            text: 'External comment',
+            status: 'delivered',
+            origin: { from: 'hubot', place: 'a GitHub comment on octo/app#1' },
+          },
+        },
+      ]),
+      role: 'user',
+    },
+    {
+      ...assistant('user-text-and-empty-input', [
+        {
+          partId: 't-2',
+          type: 'text',
+          payload: { text: 'Body', origin: { kind: 'app', name: 'Board' } },
+        },
+        {
+          partId: 'ui-3',
+          type: 'user_input',
+          payload: {
+            text: '',
+            status: 'delivered',
+            origin: { from: 'hubot' },
+          },
+        },
+      ]),
+      role: 'user',
+    },
+    {
+      ...assistant('user-text-and-bad-input', [
+        {
+          partId: 't-3',
+          type: 'text',
+          payload: { text: 'Visible text' },
+        },
+        {
+          partId: 'ui-4',
+          type: 'user_input',
+          payload: {
+            text: 42,
+            status: 'delivered',
+            origin: { from: 'hubot' },
+          },
+        },
+      ]),
+      role: 'user',
+    },
+    {
+      ...assistant('user-only-empty-input', [
+        {
+          partId: 'ui-5',
+          type: 'user_input',
+          payload: {
+            text: '',
+            status: 'delivered',
+            origin: { kind: 'app', name: 'Board' },
+          },
+        },
+      ]),
+      role: 'user',
+    },
+  ])
+  expect(withUserInputOnly?.metadata?.custom?.theoremOrigin).toBeUndefined()
+  expect(withTextAndUserInput?.metadata?.custom?.theoremOrigin).toEqual({
+    kind: 'app',
+    name: 'Board',
+  })
+  expect(withEmptyUserInput?.metadata?.custom?.theoremOrigin).toEqual({
+    kind: 'app',
+    name: 'Board',
+  })
+  expect(withNonStringUserInput?.metadata?.custom?.theoremOrigin).toEqual({
+    kind: 'other',
+    from: 'hubot',
+  })
+  expect(withOnlyEmptyUserInput?.metadata?.custom?.theoremOrigin).toEqual({
+    kind: 'app',
+    name: 'Board',
+  })
+})

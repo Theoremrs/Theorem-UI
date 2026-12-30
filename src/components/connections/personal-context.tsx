@@ -2,14 +2,18 @@
 // personal-context-* parts for status, history and held conflicts. The server
 // supplies every state shown.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Dispatch, RefObject, SetStateAction } from 'react'
 import {
   SettingsBox,
   SettingsSection,
 } from '@/components/settings/settings-frame'
 import { Button } from '@/components/ui/button'
-import { useAllowSettle } from '@/components/ui/use-allow-settle'
+import {
+  ApprovalVisible,
+  useAllowSettle,
+} from '@/components/ui/use-allow-settle'
 import { VisibleText } from '@/components/ui/visible-text'
 import { visibleText } from '@/lib/theorem/visible-text'
 import { useOpenFolder } from '@/lib/workspace/workspaces'
@@ -69,17 +73,63 @@ export function PersonalContextSection() {
           ? 'Your sign-in changed. What was on screen under the earlier sign-in has been cleared.'
           : ''}
       </p>
-      {session.owner !== undefined ? (
-        // Nothing on screen outlives the person it was read for.
-        <OwnerContext.Provider key={session.owner} value={session.owner}>
-          <Selection />
-        </OwnerContext.Provider>
-      ) : session.error ? (
-        <Failed error={session.error} onRetry={session.retry} />
-      ) : (
-        <p role="status">Checking your selection…</p>
+      {session.retainedOwner !== undefined && (
+        <RetainedSelection
+          key={session.retainedOwner}
+          owner={session.retainedOwner}
+          visible={session.owner !== undefined}
+        />
       )}
+      {session.owner === undefined &&
+        (session.error ? (
+          <Failed error={session.error} onRetry={session.retry} />
+        ) : (
+          <p role="status">Checking your selection…</p>
+        ))}
     </SettingsSection>
+  )
+}
+
+// Keep React state and file inputs, but remove private DOM from the document
+// until this page has verified its owner again. A detached control can still
+// receive a scripted click, so stop it before React dispatches to the form.
+function RetainedSelection({
+  owner,
+  visible,
+}: {
+  owner: string
+  visible: boolean
+}) {
+  const slot = useRef<HTMLDivElement>(null)
+  const [screen] = useState(() => document.createElement('div'))
+  // A browser can freeze the page before React commits the suspension.
+  useLayoutEffect(() => {
+    const detach = () => screen.remove()
+    window.addEventListener('pagehide', detach)
+    return () => window.removeEventListener('pagehide', detach)
+  }, [screen])
+  // Even if React batches suspension and verification into one commit,
+  // reattach the very same controls once verification has succeeded.
+  useLayoutEffect(() => {
+    if (!visible) screen.remove()
+    else if (!screen.parentNode) slot.current!.append(screen)
+  })
+  return (
+    <div
+      ref={slot}
+      onClickCapture={(event) => {
+        if (!screen.isConnected) event.stopPropagation()
+      }}
+    >
+      {createPortal(
+        <OwnerContext.Provider value={owner}>
+          <ApprovalVisible.Provider value={visible}>
+            <Selection />
+          </ApprovalVisible.Provider>
+        </OwnerContext.Provider>,
+        screen,
+      )}
+    </div>
   )
 }
 
@@ -195,12 +245,22 @@ function Journey({
         lastSave.current = { body: text, key: crypto.randomUUID() }
       return saveSelection(owner, body, lastSave.current.key)
     },
-    onSuccess: (saved) => {
-      justSavedRef.current = true
-      client.setQueryData(keys.profile, {
-        available: true,
-        profile: saved,
-      } satisfies ProfileState)
+    // The save can outlive Settings. Stop an older read before publishing it.
+    onSuccess: async (saved) => {
+      if (client.getQueryData(keys.profile) === undefined) return
+      await client.cancelQueries({ queryKey: keys.profile, exact: true })
+      client.setQueryData<ProfileState>(keys.profile, (current) => {
+        // An ended owner has already cleared this query.
+        if (!current) return undefined
+        if (
+          current.available &&
+          current.profile &&
+          current.profile.revision > saved.revision
+        )
+          return undefined
+        justSavedRef.current = true
+        return { available: true, profile: saved }
+      })
     },
   })
   // Saving replaces this journey, which would drop keyboard focus on the page.

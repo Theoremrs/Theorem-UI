@@ -285,9 +285,12 @@ test('a rejected App state save reaches the sandbox as a failure',async()=>{
   } finally {stop();channel.port1.close();channel.port2.close()}
 })
 
-test('an App asks the page conversation through its dossier, and is told the replies', async () => {
+test('an App asks the page conversation through its dossier, waits for host confirmation, refuses a second ask, and aborts on close', async () => {
   const channel = new MessageChannel()
-  const asked: Array<{ text: string; context: unknown }> = []
+  const asked: Array<{ text: string; context: unknown; signal?: AbortSignal }> = []
+  let pending:
+    | { resolve: () => void; reject: (error: Error) => void }
+    | undefined
   let listener: ((state: DossierState) => void) | undefined
   const now: DossierState = { available: true, running: false, messages: [] }
   const opened: Array<string> = []
@@ -295,7 +298,23 @@ test('an App asks the page conversation through its dossier, and is told the rep
     client, capabilities: noCapabilities(), state: memoryState(),
     run: () => Promise.reject(new Error('must not execute')),
     dossier: {
-      ask: async (text: string, context: Record<string, unknown>) => void asked.push({ text, context }),
+      ask: (text: string, context: Record<string, unknown>, signal?: AbortSignal) =>
+        new Promise<void>((resolve, reject) => {
+          asked.push({ text, context, signal })
+          pending = { resolve, reject }
+          signal?.addEventListener(
+            'abort',
+            () => {
+              pending = undefined
+              reject(
+                signal.reason instanceof Error
+                  ? signal.reason
+                  : new Error('The App closed before the message was sent.'),
+              )
+            },
+            { once: true },
+          )
+        }),
       state: () => now,
       subscribe: (next: (state: DossierState) => void) => { listener = next; return () => { listener = undefined } },
       source: (name: string) => { opened.push(name); return name === 'alu' },
@@ -307,16 +326,74 @@ test('an App asks the page conversation through its dossier, and is told the rep
   serve<SandboxMethods, 'dossier.changed'>(frame, 'dossier.changed', (state) => { told.push(state); return null })
   try {
     expect(await call<PageMethods, 'dossier.watch'>(frame, 'dossier.watch', {})).toEqual(now)
-    await call<PageMethods, 'dossier.ask'>(frame, 'dossier.ask', { text: 'Why is the result 12?', context: { selected: { id: 'alu' } } })
-    expect(asked).toEqual([{ text: 'Why is the result 12?', context: { selected: { id: 'alu' } } }])
+    const first = call<PageMethods, 'dossier.ask'>(frame, 'dossier.ask', { text: 'Why is the result 12?', context: { selected: { id: 'alu' } } })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(asked).toHaveLength(1)
+    expect(asked[0]?.text).toBe('Why is the result 12?')
+    expect(asked[0]?.context).toEqual({ selected: { id: 'alu' } })
+    expect(asked[0]?.signal?.aborted).toBe(false)
+
+    // A second ask while one is waiting is refused plainly, not queued and not swapped in.
+    const secondError = await call<PageMethods, 'dossier.ask'>(frame, 'dossier.ask', {
+      text: 'Second question',
+      context: {},
+    }).then(
+      () => '',
+      (error: Error) => error.message,
+    )
+    expect(secondError).toContain('already has a message waiting')
+    expect(asked).toHaveLength(1)
+
+    // Confirming the first resolves its promise.
+    pending!.resolve()
+    pending = undefined
+    await first
+
     const empty = await call<PageMethods, 'dossier.ask'>(frame, 'dossier.ask', { text: '   ', context: {} }).then(() => false, () => true)
     expect(empty).toBe(true)
+
+    // Disallowed controls, bidi overrides/isolates, tag characters and invisible-only text are refused plainly.
+    for (const bad of ['bad\u0007text', 'bidi\u202Etext', 'tag\u{E0001}text', '\u0085\u2800']) {
+      const err = await call<PageMethods, 'dossier.ask'>(frame, 'dossier.ask', {
+        text: bad,
+        context: {},
+      }).then(() => '', (error: Error) => error.message)
+      expect(err).toContain('cannot be sent')
+    }
+
+    // Valid text is passed through verbatim without trimming or rewriting.
+    const verbatim = '  Keep spaces\n\tand LRM \u200E  '
+    const keepPromise = call<PageMethods, 'dossier.ask'>(frame, 'dossier.ask', {
+      text: verbatim,
+      context: {},
+    })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(asked.at(-1)?.text).toBe(verbatim)
+    pending!.resolve()
+    pending = undefined
+    await keepPromise
+
+    // A cancelled ask rejects plainly.
+    const cancelled = call<PageMethods, 'dossier.ask'>(frame, 'dossier.ask', { text: 'Cancel me', context: {} })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    pending!.reject(new Error('Cancelled by user.'))
+    pending = undefined
+    expect(await cancelled.then(() => '', (error: Error) => error.message)).toContain('Cancelled by user.')
+
     const replied: DossierState = { available: true, running: true, messages: [{ id: 'a', role: 'assistant', text: 'Because', status: 'running' }] }
     listener!(replied)
     await new Promise((resolve) => setTimeout(resolve, 10))
     expect(told).toEqual([replied])
     expect(await call<PageMethods, 'dossier.source'>(frame, 'dossier.source', { name: 'alu' })).toEqual({ found: true })
     expect(opened).toEqual(['alu'])
+
+    // Stopping the bridge (frame close/reload) aborts a waiting ask.
+    const closing = call<PageMethods, 'dossier.ask'>(frame, 'dossier.ask', { text: 'Before close', context: {} })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    const signalBeforeStop = asked.at(-1)?.signal
+    stop()
+    expect(signalBeforeStop?.aborted).toBe(true)
+    expect(await closing.then(() => '', (error: Error) => error.message)).toContain('closed')
   } finally { stop(); channel.port1.close(); channel.port2.close() }
   expect(listener).toBeUndefined()
 })

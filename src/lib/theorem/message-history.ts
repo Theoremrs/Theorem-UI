@@ -3,6 +3,8 @@
 import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { describeRunFailure } from './client'
+import { ORIGIN_METADATA, readDisplayOrigin } from './message-origin'
+import type { DisplayOrigin } from './message-origin'
 
 export function hasTheoremError(content: ThreadMessageLike['content'], message?: string): boolean {
   return Array.isArray(content) && content.some((part) => {
@@ -33,18 +35,51 @@ function sentReferences(messages: Parameters<typeof toAssistantMessages>[0]) {
   return sent
 }
 
+/** Where each stored user message not written by the person came from, by message id. */
+function sentOrigins(messages: Parameters<typeof toAssistantMessages>[0]) {
+  const sent = new Map<string, DisplayOrigin>()
+  for (const message of messages) {
+    if (message.role !== 'user') continue
+    // Skip message-level SentBy only when every part renders its own OutsideInput box.
+    const rendersOwnOrigin = (part: { type?: unknown; payload?: unknown }) => {
+      const p = part.payload as { text?: unknown; origin?: unknown } | undefined
+      return part.type === 'user_input' && typeof p?.text === 'string' && p.text.length > 0 && p.origin != null
+    }
+    if (message.parts.length > 0 && message.parts.every(rendersOwnOrigin))
+      continue
+    for (const part of message.parts) {
+      // The stored payload keeps the mark; the SDK's mapping drops it.
+      const payload = part.payload as { origin?: unknown } | undefined
+      if (!payload || !Object.hasOwn(payload, 'origin')) continue
+      const origin = readDisplayOrigin(payload.origin)
+      if (origin) {
+        sent.set(message.messageId, origin)
+        break
+      }
+    }
+  }
+  return sent
+}
+
 export function toHistoryMessages(
   ...args: Parameters<typeof toAssistantMessages>
 ): ReturnType<typeof toAssistantMessages> {
   const sent = sentReferences(args[0])
+  const origins = sentOrigins(args[0])
   return toAssistantMessages(...args).map((message) => {
-    const references = message.role === 'user' && message.id ? sent.get(message.id) : undefined
-    if (references)
+    const user = message.role === 'user' && message.id ? message.id : undefined
+    const references = user ? sent.get(user) : undefined
+    const origin = user ? origins.get(user) : undefined
+    if (references || origin)
       return {
         ...message,
         metadata: {
           ...message.metadata,
-          custom: { ...message.metadata?.custom, [CONTEXT_REFERENCES_METADATA]: references },
+          custom: {
+            ...message.metadata?.custom,
+            ...(references && { [CONTEXT_REFERENCES_METADATA]: references }),
+            ...(origin && { [ORIGIN_METADATA]: origin }),
+          },
         },
       }
     if (message.role !== 'assistant' || !Array.isArray(message.content)) return message

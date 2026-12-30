@@ -1,6 +1,7 @@
 // SOURCING: @theoremharness/sdk — `client.chat.threads.list/get/create/update/delete` and `client.chat.runs.delegations`, read and written through lib/theorem/client's `mutate` and `mutateThread` (CSRF, idempotency key, revisioned If-Match); the account's own list is lib/theorem/organization's `readOrganization`, whose `primaryProjectId`, `nestingSource` and `attentionLabel` give a thread's first project, its parent and its waiting word. `@theoremharness/sdk/assistant-ui` `toAssistantMessages` is the SDK's text mapping of a thread's messages, which the Markdown export reads. The SDK has no pin, tag, unread mark, title regeneration or Markdown export; this owner serves none of the first four (the panel is not granted them) and builds the last from the messages.
 import type { Theorem } from '@theoremharness/sdk'
 import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
+import { clearRefusedOriginSend } from '../../theorem/client'
 import {
   attentionLabel,
   nestingSource,
@@ -305,6 +306,7 @@ export function createThreads(deps: ThreadsDeps): Threads {
         await deps.mutateThread(threadId, (headers) =>
           Promise.resolve(client.chat.threads.delete({ threadId, ...headers })),
         )
+        clearRefusedOriginSend(threadId)
         return null
       }),
     async markdown(threadId) {

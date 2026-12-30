@@ -1,17 +1,9 @@
 // SOURCING: the client's own session bootstrap and owner subscription
 // (lib/theorem/client), which the canvas already re-reads on return.
 import { useQueryClient } from '@tanstack/react-query'
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-} from 'react'
+import { createContext, useReducer, useContext, useEffect, useRef } from 'react'
 import {
   refreshSessionOwner,
-  isSignedOut,
   subscribeSessionOwner,
 } from '@/lib/theorem/client'
 import { ownerOf } from './personal-context-api'
@@ -23,23 +15,52 @@ export const useOwner = () => useContext(OwnerContext)
 
 const PERSONAL_CACHE_ROOTS: ReadonlyArray<string> = ['personal-context']
 
-/**
- * Who is signed in, asked again when the window is returned to: another tab may
- * have signed someone else in. A check that fails for any reason but a sign-out
- * keeps the last answer; every read and write asks again for itself. What was
- * cached for a person who is no longer signed in is dropped.
- */
+interface OwnerState {
+  suspended?: boolean
+  owner?: string
+  last?: string
+  error?: unknown
+  switched: boolean
+}
+
+type OwnerEvent =
+  | { kind: 'verified'; owner: string }
+  | { kind: 'suspend' }
+  | { kind: 'temporary'; error: unknown }
+  | { kind: 'hidden'; error?: unknown }
+
+export function ownerTransition(
+  state: OwnerState,
+  event: OwnerEvent,
+): OwnerState {
+  if (event.kind === 'verified') {
+    const { owner } = event
+    return {
+      owner,
+      last: owner,
+      switched:
+        state.switched || (state.last !== undefined && state.last !== owner),
+    }
+  }
+  if (event.kind === 'suspend')
+    return { ...state, suspended: true, error: undefined }
+  if (event.kind === 'temporary' && state.suspended)
+    return { ...state, error: event.error }
+  if (event.kind === 'temporary' && state.owner !== undefined) return state
+  return { ...state, owner: undefined, error: event.error }
+}
+
+// Only the client publishes the winning check, including checks started
+// elsewhere. Never apply an individual promise's potentially stale answer.
+const check = () => refreshSessionOwner().catch(() => undefined)
+
 export function useSessionOwner(cacheRoots = PERSONAL_CACHE_ROOTS) {
-  const [owner, setOwner] = useState<string>()
-  const [error, setError] = useState<unknown>()
-  const [switched, setSwitched] = useState(false)
-  const seen = useRef<string>(undefined)
-  const adopt = useCallback((next: string) => {
-    if (seen.current !== undefined && seen.current !== next) setSwitched(true)
-    seen.current = next
-    setOwner(next)
-    setError(undefined)
-  }, [])
+  const [{ owner, suspended, error, switched }, dispatch] = useReducer(
+    ownerTransition,
+    {
+      switched: false,
+    },
+  )
   // Runs after the earlier person's screen is gone, so nothing asks for it again.
   const client = useQueryClient()
   const held = useRef<string>(undefined)
@@ -49,23 +70,18 @@ export function useSessionOwner(cacheRoots = PERSONAL_CACHE_ROOTS) {
         client.removeQueries({ queryKey: [root, held.current] })
     held.current = owner
   }, [client, owner, cacheRoots])
-  // Another view may be the one that discovered the session ended.
-  const fail = useCallback((failure: unknown) => {
-    if (seen.current !== undefined && !isSignedOut(failure)) return
-    setOwner(undefined)
-    setError(failure)
-  }, [])
-  const check = useCallback(
-    () =>
-      refreshSessionOwner().then((session) => adopt(ownerOf(session)), fail),
-    [adopt, fail],
-  )
   useEffect(() => {
-    // Asked first, so the subscription cannot hand back an earlier answer.
     void check()
-    const unsubscribe = subscribeSessionOwner((next, failure) => {
-      if (next) adopt(ownerOf(next))
-      else if (isSignedOut(failure)) fail(failure)
+    const unsubscribe = subscribeSessionOwner((next, unverified, issue) => {
+      if (next) dispatch({ kind: 'verified', owner: ownerOf(next) })
+      else if (issue === 'pagehide') dispatch({ kind: 'suspend' })
+      else if (unverified && issue)
+        dispatch({ kind: 'temporary', error: issue.error })
+      else
+        dispatch({
+          kind: 'hidden',
+          error: issue?.error ?? new Error('Could not verify your sign-in.'),
+        })
     })
     const returned = () => {
       if (document.visibilityState !== 'hidden') void check()
@@ -77,7 +93,14 @@ export function useSessionOwner(cacheRoots = PERSONAL_CACHE_ROOTS) {
       window.removeEventListener('focus', returned)
       document.removeEventListener('visibilitychange', returned)
     }
-  }, [adopt, check, fail])
+  }, [])
   const tenantId = owner ? (JSON.parse(owner) as [string])[0] : undefined
-  return { owner, tenantId, error, switched, retry: check }
+  return {
+    owner: suspended ? undefined : owner,
+    retainedOwner: owner,
+    tenantId,
+    error,
+    switched,
+    retry: check,
+  }
 }

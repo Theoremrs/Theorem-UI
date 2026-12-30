@@ -1,6 +1,13 @@
 import { expect, test } from 'bun:test'
+import { replaceStorageMethod } from '../../../test/restore-property'
 import { TheoremError } from '@theoremharness/sdk'
-import { describeError, describeRunFailure, isStorageLimit } from './client'
+import {
+  bootstrap,
+  describeError,
+  describeRunFailure,
+  isStorageLimit,
+  saveHiddenRefusal,
+} from './client'
 
 test('an API refusal shows its explanation and reference, not the SDK dump', () => {
   const error = new TheoremError({
@@ -195,3 +202,73 @@ test.each(['chat_store_unavailable', 'store_unavailable'] as const)(
     )
   },
 )
+
+test('a hidden refusal retries the marker after a pending send releases storage', async () => {
+  const id = crypto.randomUUID()
+  const pending = 'theorem.pending-send:' + id
+  const slot = 'theorem.refused-origin-v1:' + id
+  const key = 'theorem.session-sign-out'
+  const marker = crypto.randomUUID()
+  const owner = { tenantId: 't', principalId: 'alice' }
+  const storage = window.sessionStorage
+  const set = storage.setItem.bind(storage)
+  const saved = Object.getOwnPropertyDescriptor(window, 'sessionStorage')
+  const url = window.location.href
+  const fetch = window.fetch
+  window.location.href = 'https://theorem.test/'
+  window.fetch = Object.assign(
+    async () => Response.json({ ...owner, csrfToken: 'csrf' }),
+    { preconnect: fetch.preconnect },
+  )
+  window.localStorage.setItem(key, marker)
+  set(pending, JSON.stringify({ owner, key: id, body: '{}', revision: '1' }))
+  let restoreSet: (() => void) | undefined
+  try {
+    Object.defineProperty(window, 'sessionStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('Denied', 'SecurityError')
+      },
+    })
+    try {
+      // A cold client cannot open recovery yet. A previously initialized
+      // client can still bootstrap but cannot write the sign-out marker.
+      await bootstrap(true).catch(() => undefined)
+    } finally {
+      if (saved) Object.defineProperty(window, 'sessionStorage', saved)
+      else Reflect.deleteProperty(window, 'sessionStorage')
+    }
+    restoreSet = replaceStorageMethod(
+      storage,
+      'setItem',
+      (name: string, value: string) => {
+        if (name === key && storage.getItem(pending))
+          throw new DOMException('Full', 'QuotaExceededError')
+        set(name, value)
+      },
+    )
+    await bootstrap(true)
+    window.dispatchEvent(new Event('pagehide'))
+    const record = {
+      owner,
+      retryKey: id,
+      retryBody: JSON.stringify({ text: 'New refusal' }),
+      origin: { kind: 'app', name: 'Budget' },
+      text: 'New refusal',
+      reason: 'Refused',
+    }
+    expect(storage.getItem(key)).not.toBe(marker)
+    expect(saveHiddenRefusal(id, record)).toBe(false)
+    expect(storage.getItem(slot)).toBeNull()
+    storage.removeItem(pending)
+    expect(saveHiddenRefusal(id, record)).toBe(true)
+    expect(storage.getItem(key)).toBe(marker)
+    expect(storage.getItem(slot)).toContain(record.text)
+  } finally {
+    restoreSet?.()
+    storage.removeItem(pending)
+    storage.removeItem(slot)
+    window.location.href = url
+    window.fetch = fetch
+  }
+})

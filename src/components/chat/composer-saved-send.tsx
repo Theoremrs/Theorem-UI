@@ -1,28 +1,173 @@
 import { useAuiState } from '@assistant-ui/react'
 import { Button } from '@/components/ui/button'
-import { useRetrySavedSend, useSavedSendStatus } from '@/lib/theorem/runtime'
+import { pendingSendRequest } from '@/lib/theorem/client'
+import {
+  PERMISSION_MODE_INFO,
+  WEB_MODE_INFO,
+  readAccessPolicy,
+} from '@/lib/theorem/access'
+import { originLabelParts } from '@/lib/theorem/message-origin'
+import {
+  dismissRefusedOriginSend,
+  useRefusedOriginSend,
+  useRetryRefusedOriginSend,
+  useRetrySavedSend,
+  useSavedSendStatus,
+} from '@/lib/theorem/runtime'
 
-/** Shows an interrupted admission without automatically replaying it. */
+/** Describe the exact request that Retry will replay, including after reload. */
+function RetryAccess({ body }: { body?: string }) {
+  if (!body) return null
+  let access: ReturnType<typeof readAccessPolicy>
+  try {
+    const payload = JSON.parse(body) as { webResearch?: boolean }
+    access = readAccessPolicy(payload)
+    if (access && payload.webResearch === true) access.webMode = 'research'
+  } catch {
+    return null
+  }
+  const labels = [
+    access?.permissionMode && PERMISSION_MODE_INFO[access.permissionMode].label,
+    access?.webMode && `Web ${WEB_MODE_INFO[access.webMode].label}`,
+  ].filter(Boolean)
+  return labels.length ? (
+    <span className="text-ink">
+      Retry uses the original settings · {labels.join(' · ')}
+    </span>
+  ) : null
+}
+
+/** Shows an interrupted admission or a refused App/card send without pushing originated words into the composer. */
 export function ComposerSavedSend() {
   const recovery = useSavedSendStatus()
   const retry = useRetrySavedSend()
+  const refusedOrigin = useRefusedOriginSend()
+  const retryOrigin = useRetryRefusedOriginSend(refusedOrigin)
+  const threadId = useAuiState((s) => s.threadListItem.remoteId)
   const running = useAuiState((s) => s.thread.isRunning)
-  if (!recovery || running) return null
+  if (running && refusedOrigin)
+    return (
+      <span role="status">
+        {refusedOrigin.checkHistory
+          ? 'This message may already have been sent. Check the conversation when the reply finishes.'
+          : 'This message is waiting for the reply to finish. Retry it afterwards.'}
+      </span>
+    )
+  if ((!recovery && !refusedOrigin) || running) return null
   const saved = recovery === 'saved' || recovery === 'saved-readonly'
   const canRetry = recovery === 'saved' || recovery === 'unconfirmed'
+  const pending =
+    canRetry && threadId ? pendingSendRequest(threadId) : undefined
+  const originParts = refusedOrigin
+    ? originLabelParts(refusedOrigin.origin)
+    : undefined
   return (
-    <div className="flex items-center justify-between gap-2 px-2 pb-2 text-xs">
-      <span role="status">
-        {saved
-          ? 'A message was saved and is waiting to start.'
-          : recovery === 'retrying' || recovery === 'checking'
-            ? 'Checking the saved send…'
-            : 'Theorem has not confirmed this send.'}
-      </span>
-      {canRetry && (
-        <Button type="button" variant="outline" size="sm" onClick={() => void retry()}>
-          Retry saved send
-        </Button>
+    <div className="flex flex-col gap-2 px-2 pb-2 text-xs">
+      {recovery && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span role="status">
+            {saved
+              ? 'A message was saved and is waiting to start.'
+              : recovery === 'retrying' || recovery === 'checking'
+                ? 'Checking the saved send…'
+                : 'Theorem has not confirmed this send.'}
+          </span>
+          {pending && <RetryAccess body={pending.body} />}
+          {pending && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void retry(pending.key)}
+            >
+              Retry saved send
+            </Button>
+          )}
+        </div>
+      )}
+      {refusedOrigin && originParts && (
+        <section
+          data-slot="refused-origin-send"
+          className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-separator bg-raised px-3 py-2 text-xs text-ink"
+        >
+          <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-2">
+            <span className="min-w-0 break-words font-medium text-ink">
+              {originParts.prefix}
+              {originParts.name && <bdi>{originParts.name}</bdi>}
+              {originParts.suffix}
+              {originParts.item && (
+                <>
+                  {' '}
+                  on <bdi>{originParts.item}</bdi>
+                </>
+              )}
+            </span>
+            <span role="alert" className="min-w-0 break-words text-error-ink">
+              {refusedOrigin.reason}
+            </span>
+          </div>
+          <div
+            data-slot="refused-origin-text"
+            className="max-h-36 overflow-y-auto rounded-md border border-separator bg-background px-2.5 py-1.5 whitespace-pre-wrap break-words text-ink"
+          >
+            {refusedOrigin.text}
+          </div>
+          {refusedOrigin.memoryOnly && (
+            <>
+              <span role="alert">
+                Storage is full or unavailable. Copy these messages before
+                reloading or leaving this page.
+              </span>
+              {refusedOrigin.waiting?.length ? (
+                <details>
+                  <summary>Other unsent messages</summary>
+                  {refusedOrigin.waiting.map((item) => (
+                    <div
+                      key={item.retryKey}
+                      className="break-words whitespace-pre-wrap"
+                    >
+                      {item.text}
+                    </div>
+                  ))}
+                </details>
+              ) : null}
+            </>
+          )}
+          {refusedOrigin.outgoing && (
+            <RetryAccess body={refusedOrigin.retryBody} />
+          )}
+          {refusedOrigin.outgoing && recovery && (
+            <span role="status">
+              Finish the saved send before retrying this message.
+            </span>
+          )}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {refusedOrigin.outgoing && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={Boolean(recovery)}
+                onClick={(event) => {
+                  if (!event.nativeEvent.isTrusted) return
+                  retryOrigin()
+                }}
+              >
+                Retry
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => {
+                if (threadId) dismissRefusedOriginSend(threadId, refusedOrigin)
+              }}
+            >
+              Dismiss
+            </Button>
+          </div>
+        </section>
       )}
     </div>
   )

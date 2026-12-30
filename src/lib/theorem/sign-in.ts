@@ -8,6 +8,7 @@ import {
   startCodeSignIn as startCodeSignInOnServer,
 } from '@/server/theorem-auth'
 import { safeReturnTo } from './auth-navigation'
+import { clearSessionOnSignOut } from './client'
 
 const signInConfigured = createServerFn({ method: 'GET' }).handler(() =>
   oauthConfigured(),
@@ -72,9 +73,10 @@ export const endNeonSession = () =>
   )
 
 export async function signOut() {
-  await Promise.all([
+  const [response] = await Promise.all([
     fetch('/auth/sign-out', { method: 'POST' }),
     endNeonSession(),
   ])
+  if (response.ok) clearSessionOnSignOut()
   window.location.assign('/')
 }

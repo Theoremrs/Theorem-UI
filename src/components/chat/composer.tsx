@@ -66,6 +66,7 @@ import { attendKit } from '@/lib/kit/store'
 import { recordLaunch } from '@/lib/motion'
 import { useComposerSurface } from '@/lib/surfaces'
 import { useSavedSendStatus } from '@/lib/theorem/runtime'
+import { ComposerAppAsk } from '@/components/blocks/app-ask-slots'
 import { ComposerSavedSend } from './composer-saved-send'
 import type { ComposerSurface } from '@/lib/surfaces'
 import { cn } from '@/lib/utils'
@@ -258,6 +259,7 @@ const ComposerBody: FC<{
           />
         )}
         <AttachmentRefusals />
+        <ComposerAppAsk />
         <ComposerSavedSend />
         <ComposerPrimitive.AttachmentDropzone
           render={

@@ -1,5 +1,6 @@
 // SOURCING: none — bun:test over ./threads with the real owner over a stub of the SDK calls and of the organization read, injected as dependencies
 import { describe, expect, test } from 'bun:test'
+import { subscribeRefusedOriginCleared } from '../../theorem/client'
 import type { OrganizationRead, ThreadEntry } from '../../theorem/organization'
 import { createThreads } from './threads'
 import type { ThreadsClient } from './threads'
@@ -342,5 +343,38 @@ describe('the threads owner', () => {
     const done = await t.owner.markdown('t-a')
     if (done.outcome !== 'accepted') throw new Error('not accepted')
     expect(done.value.text.startsWith('# Exported')).toBe(true)
+  })
+
+  test('deleting a thread clears its refused-origin send only after delete succeeds', async () => {
+    const cleared: string[] = []
+    const stop = subscribeRefusedOriginCleared((id) => cleared.push(id))
+    try {
+      const failing = createThreads({
+        client: {
+          chat: {
+            threads: {
+              delete: async () => {
+                throw new Error('delete refused')
+              },
+            },
+          },
+        } as unknown as ThreadsClient,
+        organization: async () =>
+          ({ projects: [], threads: [] }) as unknown as OrganizationRead,
+        mutate: (run) => run({ 'X-CSRF-Token': 'c', 'Idempotency-Key': 'i' }),
+        mutateThread: (_id, run) =>
+          run({ 'X-CSRF-Token': 'c', 'Idempotency-Key': 'i', 'If-Match': '1' }),
+        open: () => undefined,
+      })
+      await failing.delete('t-fail')
+      expect(cleared).toEqual([])
+
+      const ok = setup([entry({ threadId: 't-ok' })])
+      const result = await ok.owner.delete('t-ok')
+      expect(result.outcome).toBe('accepted')
+      expect(cleared).toEqual(['t-ok'])
+    } finally {
+      stop()
+    }
   })
 })

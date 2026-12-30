@@ -7,6 +7,10 @@ import { RefusedSend, createSendRecovery } from './send-recovery'
 function storageFixture() {
   const values = new Map<string, string>()
   return {
+    get length() {
+      return values.size
+    },
+    key: (index: number) => [...values.keys()][index] ?? null,
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => {
       values.set(key, value)
@@ -458,6 +462,105 @@ test.each([
   expect(recovery.has('thread-1')).toBe(false)
 })
 
+test('a refused replay preserves the saved request’s origin, contextReferences, and owner, and refused-origin storage is scoped to account and thread', async () => {
+  let attempt = 0
+  const origin = { kind: 'app', name: 'Trip planner' }
+  const contextReferences = [{ label: 'Trip App', excerpt: '{}' }]
+  const storage = storageFixture()
+  const recovery = createSendRecovery(
+    storage,
+    Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = input instanceof Request ? input.url : String(input)
+        if (url.endsWith('/api/chat/v1/bootstrap')) {
+          return Response.json({
+            csrfToken: 'csrf',
+            tenantId: 't1',
+            principalId: 'alice',
+          })
+        }
+        attempt += 1
+        if (attempt === 1)
+          return Response.json(
+            { code: 'chat_run_start_pending' },
+            { status: 503 },
+          )
+        return Response.json({ code: 'chat_revision_conflict' }, { status: 409 })
+      },
+      { preconnect: fetch.preconnect },
+    ),
+  )
+  await recovery.fetch('https://example.test/api/chat/v1/bootstrap')
+  await recovery.fetch(
+    'https://example.test/api/chat/v1/threads/thread-1/messages',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': 'csrf',
+        'Idempotency-Key': 'key-origin-1',
+        'If-Match': '1',
+      },
+      body: JSON.stringify({
+        text: 'App prompt',
+        permissionMode: 'ask',
+        webMode: 'off',
+        origin,
+        agent: 'agent-1',
+        contextReferences,
+      }),
+    },
+  )
+
+  const error = await replayed(recovery)
+  expect(error).toBeInstanceOf(RefusedSend)
+  const refused = error as RefusedSend
+  expect(refused.text).toBe('App prompt')
+  expect(refused.origin).toEqual(origin)
+  expect(refused.agent).toBe('agent-1')
+  expect(JSON.parse(refused.retryBody)).toMatchObject({
+    agent: 'agent-1',
+    contextReferences,
+    origin,
+  })
+  expect(refused.owner).toEqual({ tenantId: 't1', principalId: 'alice' })
+
+  // Persisting and reading back across a reload requires matching account and thread.
+  recovery.holdRefusedOrigin('thread-1', {
+    text: refused.text,
+    reason: 'Conflict',
+    origin: refused.origin,
+    retryKey: 'key-origin-1',
+    retryBody: refused.retryBody,
+    owner: refused.owner!,
+  })
+  const reloaded = createSendRecovery(
+    storage,
+    Object.assign(async () => new Response(), { preconnect: fetch.preconnect }),
+  )
+  expect(reloaded.readRefusedOrigin('thread-1', null)).toBeUndefined()
+  expect(
+    reloaded.readRefusedOrigin('thread-1', { tenantId: 't1', principalId: 'bob' }),
+  ).toBeUndefined()
+  expect(
+    reloaded.readRefusedOrigin('thread-2', { tenantId: 't1', principalId: 'alice' }),
+  ).toBeUndefined()
+  expect(
+    reloaded.readRefusedOrigin('thread-1', { tenantId: 't1', principalId: 'alice' }),
+  ).toEqual({
+    text: 'App prompt',
+    reason: 'Conflict',
+    origin,
+    retryKey: 'key-origin-1',
+    retryBody: refused.retryBody,
+    owner: { tenantId: 't1', principalId: 'alice' },
+  })
+  reloaded.clearRefusedOrigin('thread-1')
+  expect(
+    reloaded.readRefusedOrigin('thread-1', { tenantId: 't1', principalId: 'alice' }),
+  ).toBeUndefined()
+})
+
 test.each([
   [401, 'authentication_required'],
   [403, 'csrf_token_refused'],
@@ -861,4 +964,268 @@ test('non-string JSON error fields do not throw or wedge session storage', async
   const nullBody = await sendHello(recovery)
   expect(nullBody.status).toBe(422)
   expect(recovery.has('thread-1')).toBe(false)
+})
+
+test('damaged refusals do not hide valid messages later in the queue', () => {
+  const storage = storageFixture()
+  const recovery = createSendRecovery(storage, fetch)
+  const owner = { tenantId: 't', principalId: 'person' }
+  const item = (text: string) => ({
+    text,
+    retryKey: text,
+    retryBody: JSON.stringify({ text }),
+    origin: { kind: 'app', name: 'Budget' },
+    reason: 'Refused',
+  })
+  const waiting = [
+    item('first'),
+    { ...item('broken'), retryBody: '{' },
+    { ...item('no origin'), origin: null },
+    item('second'),
+    { ...item('array'), retryBody: '[]' },
+    { ...item('no key'), retryKey: '' },
+    item('third'),
+  ]
+  for (const head of [item('head'), { ...item('head'), retryBody: '{' }]) {
+    storage.setItem(
+      'theorem.refused-origin-v1:id',
+      JSON.stringify({ ...head, owner, waiting }),
+    )
+    const queue = recovery.readRefusedOrigin('id', owner)
+    expect([
+      queue?.text,
+      ...(queue?.waiting ?? []).map((entry) => entry.text),
+    ]).toEqual(
+      head.retryBody === '{'
+        ? ['first', 'second', 'third']
+        : ['head', 'first', 'second', 'third'],
+    )
+  }
+})
+
+test('refused origin storage never throws, skips ownerless writes, removes unreadable records, and sweeps by owner', () => {
+  const storage = storageFixture()
+  const noopTransport = Object.assign(
+    async () => Response.json({}),
+    { preconnect: fetch.preconnect },
+  )
+  const recovery = createSendRecovery(storage, noopTransport)
+  const ownerA = { tenantId: 't1', principalId: 'alice' }
+  const ownerB = { tenantId: 't1', principalId: 'bob' }
+
+  const valid = {
+    owner: ownerA,
+    text: 'Message',
+    reason: 'Conflict',
+    origin: { kind: 'app', name: 'Budget' },
+    retryKey: 'key',
+    retryBody: '{}',
+  }
+  storage.setItem('theorem.refused-origin:old', JSON.stringify(valid))
+  expect(recovery.readRefusedOrigin('old', ownerA)).toBeUndefined()
+  storage.removeItem('theorem.refused-origin:old')
+  for (const invalid of [
+    { retryKey: '' },
+    { retryBody: undefined },
+    { retryBody: '{' },
+  ]) {
+    storage.setItem(
+      'theorem.refused-origin-v1:bad',
+      JSON.stringify({ ...valid, ...invalid }),
+    )
+    expect(recovery.readRefusedOrigin('bad', ownerA)).toBeUndefined()
+  }
+
+  const identity = { retryKey: 'one', retryBody: '{}' }
+  expect(
+    recovery.holdRefusedOrigin('thread-ownerless', {
+      ...identity,
+      owner: { tenantId: '', principalId: '' },
+      text: 'Do not store',
+      reason: 'Refused',
+      origin: { kind: 'app', name: 'App' },
+    }),
+  ).toBe(false)
+  expect(storage.values.size).toBe(0)
+
+  // Valid records for two owners plus an unreadable record and an unrelated key.
+  recovery.holdRefusedOrigin('t-a', {
+    ...identity,
+    text: 'Alice ask',
+    reason: 'Conflict',
+    origin: { kind: 'app', name: 'Budget' },
+    owner: ownerA,
+  })
+  recovery.holdRefusedOrigin('t-b', {
+    ...identity,
+    text: 'Bob ask',
+    reason: 'Conflict',
+    origin: { kind: 'card', name: 'Ops' },
+    owner: ownerB,
+  })
+  storage.setItem('theorem.refused-origin-v1:t-corrupt', '{not-json')
+  storage.setItem(
+    'theorem.refused-origin-v1:t-no-owner',
+    JSON.stringify({
+      text: 'No owner',
+      reason: 'Conflict',
+      origin: { kind: 'app', name: 'X' },
+    }),
+  )
+  storage.setItem('unrelated.key', 'keep-me')
+
+  // Reading an unreadable record removes it.
+  expect(recovery.readRefusedOrigin('t-corrupt', ownerA)).toBeUndefined()
+  expect(storage.getItem('theorem.refused-origin-v1:t-corrupt')).toBeNull()
+
+  // Sweeping for ownerA removes ownerB and ownerless/unreadable records, keeping ownerA and unrelated keys.
+  storage.setItem('theorem.refused-origin-v1:t-corrupt-2', 'bad')
+  recovery.sweepRefusedOrigins(ownerA)
+  expect(recovery.readRefusedOrigin('t-a', ownerA)?.text).toBe('Alice ask')
+  expect(storage.getItem('theorem.refused-origin-v1:t-b')).toBeNull()
+  expect(storage.getItem('theorem.refused-origin-v1:t-no-owner')).toBeNull()
+  expect(storage.getItem('theorem.refused-origin-v1:t-corrupt-2')).toBeNull()
+  expect(storage.getItem('unrelated.key')).toBe('keep-me')
+
+  // Sweeping with null removes all refused-origin records but leaves unrelated keys.
+  recovery.sweepRefusedOrigins(null)
+  expect(storage.getItem('theorem.refused-origin-v1:t-a')).toBeNull()
+  expect(storage.getItem('unrelated.key')).toBe('keep-me')
+
+  // A throwing storage (QuotaExceededError / SecurityError) never throws.
+  const broken = {
+    get length(): number {
+      throw new DOMException('Blocked', 'SecurityError')
+    },
+    key(): string | null {
+      throw new DOMException('Blocked', 'SecurityError')
+    },
+    getItem(): string | null {
+      throw new DOMException('Blocked', 'SecurityError')
+    },
+    setItem(): void {
+      throw new DOMException('Quota exceeded', 'QuotaExceededError')
+    },
+    removeItem(): void {
+      throw new DOMException('Blocked', 'SecurityError')
+    },
+  }
+  const safe = createSendRecovery(broken, noopTransport)
+  expect(() =>
+    safe.holdRefusedOrigin('t-a', {
+      ...identity,
+      text: 'Hello',
+      reason: 'Refused',
+      origin: { kind: 'app', name: 'App' },
+      owner: ownerA,
+    }),
+  ).not.toThrow()
+  expect(safe.readRefusedOrigin('t-a', ownerA)).toBeUndefined()
+  expect(() => safe.clearRefusedOrigin('t-a')).not.toThrow()
+  expect(() => safe.sweepRefusedOrigins(ownerA)).not.toThrow()
+  expect(() => safe.sweepRefusedOrigins(null)).not.toThrow()
+})
+
+test('refusal storage bounds both queue length and UTF-8 size without overwriting an existing record', () => {
+  const storage = storageFixture()
+  const recovery = createSendRecovery(storage, fetch)
+  const owner = { tenantId: 't', principalId: 'p' }
+  const first = {
+    retryKey: 'key',
+    retryBody: '{}',
+    text: 'First',
+    reason: 'Failed',
+    origin: { kind: 'app', name: 'Budget' },
+    owner,
+  }
+  expect(recovery.holdRefusedOrigin('id', first)).toBe(true)
+  expect(
+    recovery.holdRefusedOrigin('id', {
+      ...first,
+      waiting: Array(8).fill(first),
+    }),
+  ).toBe(false)
+  expect(
+    recovery.holdRefusedOrigin('id', { ...first, text: 'é'.repeat(524288) }),
+  ).toBe(false)
+  expect(recovery.readRefusedOrigin('id', owner)).toEqual(first)
+})
+
+test('dismissal checks the owner and stops a replay still preparing its request', async () => {
+  const owner = { tenantId: 'tenant', principalId: 'person' }
+  const storage = storageFixture()
+  let sends = 0
+  const recovery = createSendRecovery(
+    storage,
+    Object.assign(
+      async (input: RequestInfo | URL) => {
+        if (new Request(input).url.endsWith('/bootstrap'))
+          return Response.json({ ...owner, csrfToken: 'token' })
+        sends++
+        return Response.json({ run: { runId: 'run' } })
+      },
+      { preconnect: fetch.preconnect },
+    ),
+  )
+  await recovery.fetch('https://example.test/api/chat/v1/bootstrap')
+  const pending = { owner, key: 'key', body: '{"text":"hello"}', revision: '1' }
+  recovery.stageRetry('id', pending)
+  expect(recovery.dismissPending('id', 'key', { ...owner, principalId: 'other' })).toBe(false)
+  expect(recovery.dismissPending('id', 'key', { ...owner, tenantId: 'other' })).toBe(false)
+  const replay = recovery.resume('id', 'https://example.test', 'token')
+  expect(recovery.dismissPending('id', 'key', owner)).toBe(true)
+  await expect(replay).rejects.toThrow('dismissed')
+  expect(recovery.has('id')).toBe(false)
+  expect(sends).toBe(0)
+})
+
+test('a late admission cannot remove a replacement journal', async () => {
+  const storage = storageFixture()
+  let release!: (response: Response) => void
+  let started!: () => void
+  const ready = new Promise<void>((resolve) => { started = resolve })
+  const recovery = createSendRecovery(
+    storage,
+    Object.assign(
+      () => new Promise<Response>((resolve) => {
+        release = resolve
+        started()
+      }),
+      { preconnect: fetch.preconnect },
+    ),
+  )
+  const pending = { key: 'first', body: '{"text":"hello"}', revision: '1' }
+  recovery.stageRetry('id', pending)
+  const replay = recovery.resume('id', 'https://example.test', 'token')
+  await ready
+  storage.setItem('theorem.pending-send:id', JSON.stringify({ ...pending, key: 'second' }))
+  release(Response.json({ run: { runId: 'run' } }))
+  expect(await replay).toBe('run')
+  expect(recovery.pendingKey('id')).toBe('second')
+})
+
+test('only a matching key and owner can mark a submitted or legacy journal dismissed', () => {
+  const storage = storageFixture()
+  const recovery = createSendRecovery(storage, fetch)
+  const owner = { tenantId: 'tenant', principalId: 'person' }
+  const slot = 'theorem.pending-send:id'
+  for (const retryPhase of [undefined, 'submitted']) {
+    const raw = JSON.stringify({
+      key: 'key',
+      owner,
+      body: '{}',
+      revision: '1',
+      retryPhase,
+    })
+    storage.setItem(slot, raw)
+    recovery.dismissPending('id', 'other', owner)
+    recovery.dismissPending('id', 'key', { ...owner, tenantId: 'other' })
+    recovery.dismissPending('id', 'key', { ...owner, principalId: 'other' })
+    expect(storage.getItem(slot)).toBe(raw)
+    recovery.dismissPending('id', 'key', owner)
+    expect(JSON.parse(storage.getItem(slot)!)).toEqual({
+      ...JSON.parse(raw),
+      dismissed: true,
+    })
+  }
 })

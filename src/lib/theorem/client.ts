@@ -5,7 +5,10 @@ import {
   createSendRecovery,
   modelCannotStart,
 } from './send-recovery'
+import type { SendOwner, StoredRefusedOriginSend } from './send-recovery'
+import { readDisplayOrigin } from './message-origin'
 
+let pendingRefusalCleanup = false
 let client: TheoremClient | undefined
 let sendRecovery: ReturnType<typeof createSendRecovery> | undefined
 /** Browser client. Requests go to this origin; the server route injects the bearer. */
@@ -18,6 +21,13 @@ export function theorem(): TheoremClient {
       { preconnect: window.fetch.preconnect },
     ),
   )
+  // A sign-out can precede the first successful access to session storage.
+  // Finish its sweep before any caller can read a previous session's cards.
+  if (pendingRefusalCleanup) {
+    sendRecovery.sweepRefusedOrigins(null)
+    pendingRefusalCleanup = false
+    if (observedSignOut) rememberSignOut(observedSignOut)
+  }
   client ??= new TheoremClient({
     fetch: sendRecovery.fetch,
     baseUrl: () => window.location.origin,
@@ -28,26 +38,52 @@ export function theorem(): TheoremClient {
   return client
 }
 
+function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  void promise.catch(() => undefined)
+  if (signal.aborted) {
+    return Promise.reject(
+      signal.reason instanceof Error ? signal.reason : new Error('Aborted'),
+    )
+  }
+  let stop = () => {}
+  const aborted = new Promise<never>((_, reject) => {
+    const onAbort = () =>
+      reject(signal.reason instanceof Error ? signal.reason : new Error('Aborted'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    stop = () => signal.removeEventListener('abort', onAbort)
+  })
+  return Promise.race([promise, aborted]).finally(stop)
+}
+
 /** Recover the exact saved send before the SDK's pending-turn guard runs. */
 export async function recoverPendingSend(
   threadId: string,
   text?: string,
   abortSignal?: AbortSignal,
   verifyOwner = false,
+  beforeResume?: () => void,
 ) {
   theorem()
   if (!sendRecovery?.has(threadId)) return undefined
+  const key = sendRecovery.pendingKey(threadId)
   const owner = sendRecovery.pendingOwner(threadId)
   if (verifyOwner && !owner) {
     throw new Error('The owner of this saved send could not be verified.')
   }
-  const session = await theorem().session.bootstrap(
-    {},
-    { abortSignal, timeoutInSeconds: 30, maxRetries: 0 },
-  )
+  abortSignal?.throwIfAborted()
+  let session = await raceAbort(bootstrap(true), abortSignal)
+  while (!isCurrentBootstrap(session) && bootstrapPromise) {
+    session = await raceAbort(bootstrapPromise, abortSignal)
+  }
+  if (!isCurrentBootstrap(session)) {
+    throw new Error('The signed-in session changed before this saved send could resume.')
+  }
   if (owner && (session.tenantId !== owner.tenantId || session.principalId !== owner.principalId)) {
     throw new Error('The signed-in account for this saved send has changed.')
   }
+  if (sendRecovery.pendingKey(threadId) !== key) return undefined
+  beforeResume?.()
   return sendRecovery.resume(
     threadId,
     window.location.origin,
@@ -65,17 +101,34 @@ export function pendingSendKey(threadId: string) {
 
 /** The text of the send saved for recovery on this thread, once that write has happened. */
 export function pendingSendText(threadId: string) {
-  theorem()
+  if (pendingSendAccess(threadId) !== 'owned') return
   return sendRecovery?.pendingText(threadId)
 }
 
-export function pendingSendHasOwner(threadId: string) {
+export function pendingSendOwner(threadId: string) {
   theorem()
-  return sendRecovery?.pendingOwner(threadId) !== undefined
+  return sendRecovery?.pendingOwner(threadId)
+}
+
+// Keep the journal and its collision guard even when the current page cannot
+// present it. Legacy ownerless journals have only a read-only status.
+export function pendingSendAccess(threadId: string) {
+  const owner = pendingSendOwner(threadId)
+  if (!owner) return 'readonly'
+  const current = pageDisplayOwner()
+  if (!current) return 'unverified'
+  return owner.tenantId === current.tenantId && owner.principalId === current.principalId
+    ? 'owned'
+    : 'hidden'
+}
+
+export function pendingSendRequest(threadId: string) {
+  if (pendingSendAccess(threadId) !== 'owned') return
+  return sendRecovery?.pendingRequest(threadId)
 }
 
 export function pendingSendResponseStyle(threadId: string) {
-  theorem()
+  if (pendingSendAccess(threadId) !== 'owned') return
   return sendRecovery?.pendingResponseStyle(threadId)
 }
 
@@ -88,6 +141,250 @@ export function holdRefusedText(threadId: string, text: string, agent?: string) 
 export function takeRefusedText(threadId: string, agent?: string) {
   theorem()
   return sendRecovery?.takeRefused(threadId, agent)
+}
+
+const refusedOriginClearListeners = new Set<(threadId: string) => void>()
+
+export function subscribeRefusedOriginCleared(
+  listener: (threadId: string) => void,
+): () => void {
+  refusedOriginClearListeners.add(listener)
+  return () => {
+    refusedOriginClearListeners.delete(listener)
+  }
+}
+
+function currentSessionOwner(): SendOwner | null {
+  const owner = authoritativeBootstrap ? sessionOwner(authoritativeBootstrap) : null
+  return owner ? { tenantId: owner.tenantId, principalId: owner.principalId } : null
+}
+
+/** Whether a live verified session exists and matches `owner` (when supplied). */
+export function matchesCurrentSession(owner?: SendOwner): boolean {
+  const current = currentSessionOwner()
+  if (!current) return false
+  return !owner || (owner.tenantId === current.tenantId && owner.principalId === current.principalId)
+}
+
+/** Waits for an in-flight session refresh before comparing ownership. */
+export async function confirmCurrentSession(owner?: SendOwner): Promise<boolean> {
+  while (!authoritativeBootstrap && bootstrapPromise) {
+    const pending = bootstrapPromise
+    await pending.catch(() => undefined)
+    if (bootstrapPromise === pending) break
+  }
+  return matchesCurrentSession(owner)
+}
+
+/** Keeps a refused App or card send in session storage only for the live signed-in owner. */
+export function holdRefusedOriginSend(
+  threadId: string,
+  record: StoredRefusedOriginSend,
+): boolean {
+  if (!matchesCurrentSession(record.owner)) return false
+  if (typeof window === 'undefined') return true
+  theorem()
+  return persistRefusal(threadId, record)
+}
+
+/** Save an already owner-bound reply across reload without exposing it.
+ * Only a verified session can read it. Sign-out and owner changes sweep it. */
+export function saveHiddenRefusal(
+  threadId: string,
+  record: StoredRefusedOriginSend,
+) {
+  if (currentSessionOwner()) return false
+  return persistRefusal(threadId, record)
+}
+
+/** Remove only the accepted owner's exact record, even during a refresh.
+ * A successor still belongs to that owner and stays hidden until verified. */
+export function retireRefusedOrigin(
+  threadId: string,
+  owner: SendOwner,
+  key: string,
+  successor?: StoredRefusedOriginSend,
+) {
+  const stored = sendRecovery?.readRefusedOrigin(threadId, owner)
+  if (stored ? stored.retryKey !== key : !matchesCurrentSession(owner))
+    return false
+  // Replace in one write. Only discard an accepted head if replacement failed
+  // or there is nothing left to save.
+  if (successor && persistRefusal(threadId, successor)) return true
+  // An oversize tail can still leave a saved prefix after advancing.
+  const [first, ...rest] = stored?.waiting ?? []
+  if (
+    first &&
+    successor &&
+    rest.length < (successor.waiting?.length ?? 0) &&
+    persistRefusal(threadId, {
+      ...first,
+      waiting: rest,
+      owner,
+    })
+  )
+    return false
+  if (stored) sendRecovery?.clearRefusedOrigin(threadId)
+  return !successor
+}
+
+export function dismissPendingRetry(
+  threadId: string,
+  key: string,
+  owner: SendOwner,
+) {
+  return sendRecovery?.dismissPending(threadId, key, owner)
+}
+
+export function pendingDismissed(threadId: string, key: string) {
+  return sendRecovery?.pendingDismissed(threadId, key) ?? false
+}
+
+export function pendingOrigin(threadId: string) {
+  if (pendingSendAccess(threadId) !== 'owned') return
+  return sendRecovery?.pendingOrigin(threadId)
+}
+
+export function stageRefusedRetry(
+  threadId: string,
+  record: StoredRefusedOriginSend,
+  revision: number,
+) {
+  const owner = currentSessionOwner()
+  if (
+    !owner ||
+    !matchesCurrentSession(record.owner) ||
+    !sendRecovery
+  )
+    throw new Error('The signed-in session changed before retry.')
+  const body = record.retryBody
+  const payload = JSON.parse(body) as {
+    text?: unknown
+    origin?: unknown
+    role?: unknown
+  }
+  if (
+    payload.text !== record.text ||
+    payload.role !== undefined ||
+    JSON.stringify(readDisplayOrigin(payload.origin)) !==
+      JSON.stringify(readDisplayOrigin(record.origin))
+  )
+    throw new Error(
+      'The saved message no longer matches the displayed message.',
+    )
+  sendRecovery.stageRetry(threadId, {
+    key: record.retryKey,
+    revision: record.retryRevision ?? String(revision),
+    owner,
+    body,
+  })
+}
+
+/** Reads a refused App or card send only for the signed-in account that sent it. */
+export function readRefusedOriginSend(threadId: string) {
+  if (typeof window === 'undefined') return undefined
+  theorem()
+  return sendRecovery?.readRefusedOrigin(threadId, currentSessionOwner())
+}
+
+export function clearRefusedOriginSend(threadId: string) {
+  for (const listener of refusedOriginClearListeners) listener(threadId)
+  if (typeof window === 'undefined') return
+  theorem()
+  sendRecovery?.clearRefusedOrigin(threadId)
+}
+
+const SIGN_OUT_SIGNAL_KEY = 'theorem.session-sign-out'
+
+function clearStoredRefusals() {
+  if (typeof window === 'undefined') return
+  try {
+    theorem()
+    sendRecovery?.sweepRefusedOrigins(null)
+  } catch {
+    // Opening recovery storage can throw SecurityError on a cold start.
+    // Still notify the owner listeners and let bootstrap reject asynchronously.
+    pendingRefusalCleanup = true
+  }
+}
+
+let observedSignOut: string | undefined
+let pendingSignOutMarker: string | undefined
+
+function rememberSignOut(marker: string) {
+  observedSignOut = marker
+  pendingSignOutMarker = marker
+  flushSignOutMarker()
+}
+
+function flushSignOutMarker() {
+  if (!pendingSignOutMarker) return true
+  try {
+    window.sessionStorage.setItem(SIGN_OUT_SIGNAL_KEY, pendingSignOutMarker)
+    pendingSignOutMarker = undefined
+    return true
+  } catch {
+    return false
+  }
+}
+
+// A sweep or a settled send can free space. Without the marker a reload
+// would mistake the old sign-out for a new one and erase this refusal.
+function persistRefusal(threadId: string, record: StoredRefusedOriginSend) {
+  if (!flushSignOutMarker()) return false
+  return sendRecovery?.holdRefusedOrigin(threadId, record) ?? false
+}
+
+// A queued storage event can describe a sign-out already handled, or even
+// an older one. Only the current marker can invalidate the session.
+function noticeSignOut(fromStorageEvent = false): boolean {
+  if (typeof window === 'undefined') return false
+  let marker
+  try {
+    marker = window.localStorage.getItem(SIGN_OUT_SIGNAL_KEY)
+  } catch {
+    // With a sign-out notification but no readable marker, fail closed.
+    if (fromStorageEvent) clearCurrentSession(true)
+    return fromStorageEvent
+  }
+  if (!marker || marker === observedSignOut) return false
+  try {
+    if (marker === window.sessionStorage.getItem(SIGN_OUT_SIGNAL_KEY)) {
+      observedSignOut = marker
+      pendingSignOutMarker = undefined
+      return false
+    }
+  } catch {
+    // The in-memory marker is still usable.
+  }
+  rememberSignOut(marker)
+  clearCurrentSession(true)
+  return true
+}
+
+function clearCurrentSession(sweepStorage: boolean) {
+  resetSessionBootstrap()
+  if (sweepStorage) clearStoredRefusals()
+  publishSessionOwner(
+    null,
+    !sweepStorage,
+    sweepStorage ? undefined : 'pagehide',
+  )
+}
+
+/** Clears this tab's session and stored refused sends, and signals other open tabs after sign-out succeeds. */
+export function clearSessionOnSignOut() {
+  if (typeof window === 'undefined') return clearCurrentSession(true)
+  try {
+    // Suspended tabs can miss storage events. Leave a non-identifying
+    // marker so their next bootstrap also observes this sign-out.
+    const marker = crypto.randomUUID()
+    window.localStorage.setItem(SIGN_OUT_SIGNAL_KEY, marker)
+    rememberSignOut(marker)
+  } catch {
+    // Ignore restricted storage failures.
+  }
+  clearCurrentSession(true)
 }
 
 /** Only public event descriptions reach the UI; raw diagnostics stay server-side. */
@@ -132,21 +429,41 @@ function sessionOwner(session: Theorem.Bootstrap): SessionOwner | null {
   return tenantId && principalId ? { tenantId, principalId, personKey } : null
 }
 
-type SessionListener = (owner: SessionOwner | null, failure?: unknown) => void
-const sessionOwnerListeners = new Set<SessionListener>()
+type OwnerIssue = 'pagehide' | { error: unknown }
+type OwnerListener = (
+  owner: SessionOwner | null,
+  unverified?: boolean,
+  issue?: OwnerIssue,
+) => void
+const sessionOwnerListeners = new Set<OwnerListener>()
 
-export function subscribeSessionOwner(listener: SessionListener): () => void {
+export function subscribeSessionOwner(listener: OwnerListener): () => void {
+  forgetSessionOnLeave()
   sessionOwnerListeners.add(listener)
-  if (authoritativeBootstrap) listener(sessionOwner(authoritativeBootstrap))
-  return () => { sessionOwnerListeners.delete(listener) }
+  if (leaving) listener(null, false, { error: accountChanged() })
+  else if (authoritativeBootstrap) {
+    const owner = sessionOwner(authoritativeBootstrap)
+    listener(owner, !owner)
+  }
+  return () => {
+    sessionOwnerListeners.delete(listener)
+  }
 }
 
 export function isCurrentBootstrap(session: Theorem.Bootstrap): boolean {
   return session === authoritativeBootstrap
 }
 
-function publishSessionOwner(owner: SessionOwner | null, failure?: unknown): void {
-  for (const listener of sessionOwnerListeners) listener(owner, failure)
+function publishSessionOwner(
+  owner: SessionOwner | null,
+  unverified = false,
+  issue?: OwnerIssue,
+): void {
+  // Only a temporary check failure preserves an earlier display decision.
+  // Publish it before notifying readers, even when there is no current token.
+  if (!unverified || !issue || issue === 'pagehide') canDisplayPage = !!owner
+  for (const listener of sessionOwnerListeners)
+    listener(owner, unverified, issue)
 }
 
 /** Returns the most recently fetched CSRF token without triggering a network call. */
@@ -155,8 +472,15 @@ export function cachedCsrfToken(): string | undefined {
 }
 
 /** Clears the cached session bootstrap and CSRF token (on page leave or fake-server swap). */
-export function resetSessionBootstrap(): void {
+export function resetSessionBootstrap(options?: { coldStart?: boolean }): void {
+  // A cold-start test shares a Bun process with earlier pages. Drop both
+  // the cached storage handle and the SDK client bound to its fetch.
+  if (options?.coldStart) {
+    client = undefined
+    sendRecovery = undefined
+  }
   bootstrapGeneration++
+  canDisplayPage = false
   authoritativeBootstrap = undefined
   bootstrapPromise = undefined
   latestCheck = undefined
@@ -172,7 +496,11 @@ export function resetSessionBootstrap(): void {
 function forgetSessionOnLeave() {
   if (forgetsOnLeave || typeof window === 'undefined') return
   forgetsOnLeave = true
-  window.addEventListener('pagehide', resetSessionBootstrap)
+  window.addEventListener('pageshow', restorePageSession)
+  window.addEventListener('pagehide', () => clearCurrentSession(false))
+  window.addEventListener('storage', (event) => {
+    if (event.key === SIGN_OUT_SIGNAL_KEY) noticeSignOut(true)
+  })
 }
 
 // Session subscribers still receive null for every failure. Only reports
@@ -184,7 +512,6 @@ function restorePageSession(event: PageTransitionEvent) {
 }
 
 async function requestSession(generation: number) {
-  if (typeof window !== 'undefined') window.addEventListener('pageshow', restorePageSession)
   try {
     return await theorem().session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 })
   } catch (error) {
@@ -199,6 +526,8 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
   if (leaving) return Promise.reject(accountChanged())
   forgetSessionOnLeave()
   if (force || !bootstrapPromise) {
+    // Clearing the owner can synchronously start a new check in a listener.
+    if (noticeSignOut() && bootstrapPromise) return bootstrapPromise
     const generation = ++bootstrapGeneration
     authoritativeBootstrap = undefined
     bootstrapPromise = Promise.resolve()
@@ -222,7 +551,8 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
           if (verified) pageOwner = verified
           authoritativeBootstrap = session
           latestCsrfToken = session.csrfToken
-          publishSessionOwner(sessionOwner(session))
+          if (verified) sendRecovery?.sweepRefusedOrigins(verified)
+          publishSessionOwner(verified, !verified)
         }
         return session
       })
@@ -230,7 +560,8 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
         if (generation === bootstrapGeneration) {
           bootstrapPromise = undefined
           latestCsrfToken = undefined
-          publishSessionOwner(null, error)
+          if (hasStatus(error, 401)) sendRecovery?.sweepRefusedOrigins(null)
+          publishSessionOwner(null, !hasStatus(error, 401), { error })
         }
         throw error
       })
@@ -261,12 +592,21 @@ let reportOwner: SessionOwner | null = null
 // A session proof expires on leave or sign-out. The last verified person
 // stays with this document until navigation actually replaces it.
 let pageOwner: SessionOwner | undefined
+let canDisplayPage = false
+
+// For display only. A refresh invalidates the credential used for writes,
+// but the verified person stays with this page through a service outage.
+function pageDisplayOwner() {
+  return canDisplayPage && !leaving ? pageOwner : undefined
+}
+
 let leaving = false
 let reloadPage = () => window.location.reload()
 
 /** A test browser reuses this module across otherwise independent pages. */
 export function startSessionPage(reload: () => void) {
   pageOwner = undefined
+  canDisplayPage = false
   reportOwner = null
   leaving = false
   reloadPage = reload
@@ -298,8 +638,8 @@ function accountChanged() {
 
 // A page restored from history must verify its session again, but a finding
 // can still be used if the same person returns.
-sessionOwnerListeners.add((owner) => {
-  if (!owner && unverifiedGeneration === bootstrapGeneration) return
+sessionOwnerListeners.add((owner, _unverified, issue) => {
+  if (issue === 'pagehide' || (!owner && unverifiedGeneration === bootstrapGeneration)) return
   // Keep the guard identity while updating the credential it describes.
   if (owner && reportOwner && samePerson(reportOwner, owner))
     Object.assign(reportOwner, owner)
@@ -574,9 +914,10 @@ export function describeError(
     if (error instanceof RefusedSend) {
       // The title, as the detail talks in revision numbers.
       const reason = text(body?.title) ?? detail
-      message = reason
-        ? `Your message was not sent. ${reason}`
+      const prefix = readDisplayOrigin(error.origin)
+        ? 'That message was not sent.'
         : 'Your message was not sent.'
+      message = reason ? `${prefix} ${reason}` : prefix
     } else if (body?.code === 'program_run_busy') {
       // The server's own words name a request header, which means nothing to a person.
       message =

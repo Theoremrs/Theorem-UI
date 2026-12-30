@@ -6,7 +6,7 @@ import {
 } from '@assistant-ui/react'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
+import { toHistoryMessages } from '@/lib/theorem/message-history'
 import type { Theorem } from '@/lib/theorem/client'
 import { useWorkspaceOrigin } from '@/lib/workbench/command-binding'
 import {
@@ -31,7 +31,7 @@ function Harness({
   stored: Theorem.Message[]
   status?: ThreadMessageLike['status']
 }) {
-  const messages = toAssistantMessages(stored).map((message) =>
+  const messages = toHistoryMessages(stored).map((message) =>
     status && message.role === 'assistant' ? { ...message, status } : message,
   )
   const runtime = useExternalStoreRuntime({
@@ -181,14 +181,21 @@ test('a long output shows how it ended, and the rest when asked', async () => {
 })
 
 test('a request still open shows what it would run, once, in the reply', async () => {
+  const stored = transcriptMessages('approval')
+  const request = stored[0]!.parts[0]!
+  request.payload = { ...(request.payload as Record<string, unknown>), origin: { kind: 'app', name: 'Project helper' } }
   const { container } = await render(
     <Harness
-      stored={transcriptMessages('approval')}
+      stored={stored}
       status={{ type: 'requires-action', reason: 'tool-calls' }}
     />,
   )
   const card = await waitFor(() => slot(container, 'approval-card')[0])
   expect(slot(container, 'approval-card')).toHaveLength(1)
+  const origins = slot(container, 'aui_user-message-origin')
+  expect(origins).toHaveLength(1)
+  expect(origins[0]!.textContent).toContain('Project helper')
+  expect(slot(container, 'aui_user-message-root')[0]!.contains(origins[0]!)).toBe(true)
   expect(card.textContent).toContain('pip install --quiet')
   expect(card.textContent).toContain('network access to pypi.org')
   expect(buttonNamed(card, 'Allow once')).toBeDefined()

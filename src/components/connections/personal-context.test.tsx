@@ -31,12 +31,15 @@ afterEach(async () => {
 type Operation = { path: string; body: unknown }
 type Saved = null | { revision: number; documentIds: string[] }
 
+const accountResponse = () =>
+  Response.json({ csrfToken: 'test-csrf', tenantId: 't', principalId: 'alice' })
+
 /** Answers the reads made on arrival; `write` answers everything sent. */
 function serve(
   saved: Saved,
   write: (operation: Operation, count: number) => Response = () =>
     Response.json({}, { status: 404 }),
-  account = () => Response.json({ csrfToken: 'test-csrf' }),
+  account = accountResponse,
 ) {
   const operations: Operation[] = []
   const fetch = spyOn(window, 'fetch').mockImplementation((async (
@@ -300,10 +303,7 @@ test('an apply whose account check fails says that nothing was sent', async () =
   const operations = serve(
     selected,
     () => Response.json(reviewed),
-    () =>
-      down
-        ? Response.json({}, { status: 503 })
-        : Response.json({ csrfToken: 'test-csrf' }),
+    () => (down ? Response.json({}, { status: 503 }) : accountResponse()),
   )
   const { container } = await settings()
   await preview(container)
@@ -329,10 +329,7 @@ test('a retry that sends nothing leaves the lost attempt unknown', async () => {
       lost = true
       throw new TypeError('socket hang up')
     },
-    () =>
-      down
-        ? Response.json({}, { status: 503 })
-        : Response.json({ csrfToken: 'test-csrf' }),
+    () => (down ? Response.json({}, { status: 503 }) : accountResponse()),
   )
   const { container } = await settings()
   await preview(container)
@@ -598,8 +595,36 @@ test('multi-file review opens every preview, spells out hidden characters, holds
       : Response.json(applied),
   )
   const { container } = await settings()
-  await submit(container)
-  await waitFor(() => offered(container))
+
+  // Hold the 500 ms callback from the action that starts the settle window.
+  // Other timers (including query notifications) keep running normally.
+  async function holdSettle(start: () => Promise<void>) {
+    const schedule = globalThis.setTimeout
+    const pending: Array<() => void> = []
+    const timer = spyOn(globalThis, 'setTimeout').mockImplementation(((
+      fn: (...args: unknown[]) => void,
+      ms?: number,
+      ...args: unknown[]
+    ) => {
+      if (ms !== 500) return schedule(fn, ms, ...args)
+      pending.push(() => fn(...args))
+      return undefined
+    }) as typeof setTimeout)
+    try {
+      await start()
+    } finally {
+      timer.mockRestore()
+    }
+    expect(pending).toHaveLength(1)
+    return pending[0]!
+  }
+
+  const settle = await holdSettle(async () => {
+    await submit(container)
+    const apply = await waitFor(() => offered(container))
+    expect(apply.getAttribute('aria-disabled')).toBe('true')
+  })
+  const applyBtn = offered(container)!
 
   // Both file previews are open so nothing is hidden behind a closed disclosure.
   const openPreviews = [
@@ -623,15 +648,21 @@ test('multi-file review opens every preview, spells out hidden characters, holds
   await click(diffToggle)
   expect(diffToggle.getAttribute('aria-expanded')).toBe('true')
 
-  // Apply reviewed changes is held during the 500 ms settle window.
-  const applyBtn = offered(container)!
   expect(applyBtn.getAttribute('aria-disabled')).toBe('true')
   await click(applyBtn)
   expect(operations.filter((op) => op.path.endsWith('/applications'))).toEqual(
     [],
   )
+  act(settle)
+  expect(applyBtn.hasAttribute('aria-disabled')).toBe(false)
 
-  // Discard review works immediately without waiting for settle.
+  // Discard still works while Apply is held.
+  await holdSettle(async () => {
+    await act(async () => {
+      window.dispatchEvent(new Event('pageshow'))
+    })
+  })
+  expect(applyBtn.getAttribute('aria-disabled')).toBe('true')
   await click(buttonNamed(container, 'Discard review')!)
   expect(offered(container)).toBeUndefined()
 })

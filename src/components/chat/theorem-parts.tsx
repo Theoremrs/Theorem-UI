@@ -17,6 +17,19 @@ import {
 import type { GenerativeUIAction } from '@assistant-ui/generative-ui/react'
 import { inVocabulary, PRESENT } from '@/lib/generative/operations'
 import { reviseViews } from '@/lib/generative/view-instances'
+import {
+  cleanOriginName,
+  messageOrigin,
+  ORIGIN_METADATA,
+  originLabelParts,
+  readDisplayOrigin,
+  validateOriginMessageText,
+} from '@/lib/theorem/message-origin'
+import {
+  CardPressContext,
+  createCardPress,
+  withCardButtonGate,
+} from './card-press'
 import { CatchBoundary } from '@tanstack/react-router'
 import type {
   AssistantState,
@@ -466,6 +479,8 @@ export function appCheckProblems(data: unknown): string | undefined {
  * properties. A View the reply presents again under the same `id` is drawn
  * once, where it first appeared, as its latest definition (reviseViews).
  */
+const cardGenerativeUILibrary = withCardButtonGate(styledGenerativeUILibrary)
+
 const ClientOperationPart: DataMessagePartComponent = ({ data }) => {
   const call = object(data)
   const aui = useAui()
@@ -486,32 +501,75 @@ const ClientOperationPart: DataMessagePartComponent = ({ data }) => {
       : (reviseViews(presented.map((other) => object(other.args)))[index] ?? {})
   }, [parts, call])
   const trees = useMemo(() => presentation(args, inVocabulary).trees, [args])
+  const [cardPress] = useState(createCardPress)
+  const [actionError, setActionError] = useState<string>()
   if (str(call.operation) !== PRESENT || !trees.length) return null
   // An A2UI surface's actions go to the agent that wrote it; `openUrl` opens
-  // a web address.
+  // a web address. Both require a trusted press on the control itself.
   const dispatch = (action: GenerativeUIAction) => {
     const url = openUrlOf(action)
-    if (url) return void window.open(url, '_blank', 'noopener,noreferrer')
+    if (url) {
+      if (!cardPress.consumeAction()) return
+      setActionError(undefined)
+      return void window.open(url, '_blank', 'noopener,noreferrer')
+    }
     const message = a2uiActionMessage(action)
-    if (message && !aui.thread.getState().isRunning) aui.thread.append(message)
+    if (!message || aui.thread.getState().isRunning) return
+    // The agent wrote these words: they go only when the person used the card,
+    // and they go as the card's, not as the person's.
+    if (!cardPress.consumeAction()) return
+    const problem = validateOriginMessageText(message)
+    if (problem) {
+      setActionError(problem)
+      return
+    }
+    setActionError(undefined)
+    const surfaceName =
+      typeof action.surfaceId === 'string'
+        ? cleanOriginName(action.surfaceId)
+        : ''
+    const origin = messageOrigin('card', surfaceName || str(args.title))
+    aui.thread.append({
+      role: 'user',
+      content: [{ type: 'text', text: message }],
+      metadata: { custom: { [ORIGIN_METADATA]: origin } },
+      runConfig: {
+        custom: {
+          theoremTurnOptions: { origin },
+          theoremContextReferences: [],
+        },
+      },
+    })
   }
   return (
-    <div
-      data-slot="theorem-present"
-      className="aui-p-present my-2 flex flex-col gap-3"
-    >
-      {trees.map(({ key, tree }) => (
-        <Fragment key={key}>
-          {/* The part arrives once Theorem has admitted the call, so its tree is
-              whole while the call waits on its receipt, and a View must mount
-              to answer it. */}
-          {renderGenerativeUI(tree, styledGenerativeUILibrary, {
-            status: 'done',
-            dispatch,
-          })}
-        </Fragment>
-      ))}
-    </div>
+    <CardPressContext.Provider value={cardPress}>
+      <div
+        data-slot="theorem-present"
+        className="aui-p-present my-2 flex flex-col gap-3"
+        {...cardPress.press.handlers}
+      >
+        {actionError && (
+          <div
+            role="alert"
+            data-slot="theorem-present-error"
+            className="rounded-md bg-error-container px-3 py-2 text-xs text-error-ink"
+          >
+            {actionError}
+          </div>
+        )}
+        {trees.map(({ key, tree }) => (
+          <Fragment key={key}>
+            {/* The part arrives once Theorem has admitted the call, so its tree is
+                whole while the call waits on its receipt, and a View must mount
+                to answer it. */}
+            {renderGenerativeUI(tree, cardGenerativeUILibrary, {
+              status: 'done',
+              dispatch,
+            })}
+          </Fragment>
+        ))}
+      </div>
+    </CardPressContext.Provider>
   )
 }
 
@@ -1356,7 +1414,17 @@ const OutsideInput: FC<{
   status: string | undefined
   note: string | undefined
 }> = ({ origin, text, status, note }) => {
-  const { from, github, item, url } = outsideSource(origin)
+  const display = readDisplayOrigin(origin)
+  const heading =
+    display?.kind === 'app' || display?.kind === 'card'
+      ? originLabelParts(display)
+      : undefined
+  const { from, github, item, url } = heading ? {} : outsideSource(origin)
+  const name = heading ? heading.name : from ? quoteSafeName(from) : undefined
+  const prefix =
+    heading?.prefix ??
+    `${github ? 'GitHub comment' : 'Message from outside'}${from ? (github ? ' by “' : ', signed “') : ''}`
+  const suffix = heading ? heading.suffix : from ? '”' : undefined
   return (
     <div
       data-slot="theorem-outside-input"
@@ -1364,14 +1432,9 @@ const OutsideInput: FC<{
       className="my-2 overflow-hidden rounded-md border border-separator px-3 py-2 text-sm"
     >
       <p className="mb-1 break-words text-xs text-ink-muted">
-        {github ? 'GitHub comment' : 'Message from outside'}
-        {from && (
-          <>
-            {github ? ' by “' : ', signed “'}
-            <bdi className="font-medium text-ink">{quoteSafeName(from)}</bdi>
-            {'”'}
-          </>
-        )}
+        {prefix}
+        {name && <bdi className="font-medium text-ink">{name}</bdi>}
+        {suffix}
         {item && (
           <>
             {' on '}

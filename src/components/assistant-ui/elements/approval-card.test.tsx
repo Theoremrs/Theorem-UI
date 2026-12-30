@@ -2,17 +2,17 @@
 // scrolling, the buttons staying on screen) is also verified in a real browser.
 import { act } from 'react'
 import { afterEach, expect, test } from 'bun:test'
+import { saveProperty } from '../../../../test/restore-property'
 import { VisibleText } from '@/components/ui/visible-text'
 import { LONG_LINE_LIMIT } from '@/lib/theorem/visible-text'
 import { ApprovalCard } from './approval-card'
+import { useVisibleSettle } from '../utils/use-visible-settle'
 import { cleanup, click, render } from '../../../../test/blocks/render'
 
+const restoreVisibility = saveProperty(document, 'visibilityState')
 afterEach(async () => {
   await cleanup()
-  Object.defineProperty(document, 'visibilityState', {
-    configurable: true,
-    value: 'visible',
-  })
+  restoreVisibility()
 })
 
 const wait = (ms: number) =>
@@ -77,6 +77,7 @@ test('the question, subtitle, command, and detail labels keep their lines and in
 })
 
 test('a bounded scrolling body says when there is more, takes the keyboard, and keeps buttons and supplied option labels outside it', async () => {
+  const restoreHeight = saveProperty(HTMLElement.prototype, 'scrollHeight')
   Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
     configurable: true,
     get: () => 500,
@@ -122,7 +123,7 @@ test('a bounded scrolling body says when there is more, takes the keyboard, and 
     expect(body.contains(allowBtn)).toBe(false)
     expect(options.contains(allowBtn)).toBe(false)
   } finally {
-    Reflect.deleteProperty(HTMLElement.prototype, 'scrollHeight')
+    restoreHeight()
   }
 })
 
@@ -512,6 +513,7 @@ test('re-measures overflow when fonts finish loading or loadingdone fires', asyn
       },
     },
   })
+  const restoreHeight = saveProperty(HTMLElement.prototype, 'scrollHeight')
   Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
     configurable: true,
     get: () => height,
@@ -542,7 +544,7 @@ test('re-measures overflow when fonts finish loading or loadingdone fires', asyn
     expect(container.textContent).toContain(HINT)
     expect(body!.getAttribute('tabindex')).toBe('0')
   } finally {
-    Reflect.deleteProperty(HTMLElement.prototype, 'scrollHeight')
+    restoreHeight()
     if (origFonts) Object.defineProperty(document, 'fonts', origFonts)
     else Reflect.deleteProperty(document, 'fonts')
   }
@@ -552,7 +554,7 @@ test('re-measures overflow when inner content resizes inside a fixed-height body
   let height = 0
   const observed: Element[] = []
   let callback: ResizeObserverCallback | undefined
-  const OrigRO = globalThis.ResizeObserver
+  const restoreObserver = saveProperty(globalThis, 'ResizeObserver')
   globalThis.ResizeObserver = class {
     constructor(cb: ResizeObserverCallback) {
       callback = cb
@@ -563,6 +565,7 @@ test('re-measures overflow when inner content resizes inside a fixed-height body
     unobserve() {}
     disconnect() {}
   }
+  const restoreHeight = saveProperty(HTMLElement.prototype, 'scrollHeight')
   Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
     configurable: true,
     get: () => height,
@@ -584,8 +587,8 @@ test('re-measures overflow when inner content resizes inside a fixed-height body
     expect(container.textContent).toContain(HINT)
     expect(body!.getAttribute('tabindex')).toBe('0')
   } finally {
-    globalThis.ResizeObserver = OrigRO
-    Reflect.deleteProperty(HTMLElement.prototype, 'scrollHeight')
+    restoreObserver()
+    restoreHeight()
   }
 })
 
@@ -1142,6 +1145,7 @@ test('a long or multi-line question gives the card a short name, a settled recor
   }
 
   // When the body scrolls, its region has its own name distinct from the card's name.
+  const restoreHeight = saveProperty(HTMLElement.prototype, 'scrollHeight')
   Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
     configurable: true,
     get: () => 600,
@@ -1162,7 +1166,7 @@ test('a long or multi-line question gives the card a short name, a settled recor
     expect(body.getAttribute('aria-label')).toBe('Request text')
     expect(body.getAttribute('aria-label')).not.toBe(nameOf(container))
   } finally {
-    delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight
+    restoreHeight()
   }
 })
 
@@ -1466,4 +1470,138 @@ test('a card drawn again with the same very long texts does not read them again'
   } finally {
     RegExp.prototype.exec = exec
   }
+})
+
+test('pagehide while requesting, transitioning through running (key=null), pageshow, and returning to request does not wedge Allow disabled', async () => {
+  let allowed = 0
+  const { container, rerender } = await render(
+    <ApprovalCard
+      state="request"
+      title="Run tool?"
+      subtitle="Shell"
+      onAllowOnce={() => {
+        allowed += 1
+      }}
+      onDeny={() => {}}
+    />,
+  )
+  const allow = () =>
+    container.querySelector<HTMLButtonElement>(
+      '[data-slot="approval-card-allow-once"]',
+    )!
+  await wait(550)
+  expect(isWaiting(allow())).toBe(false)
+
+  // pagehide marks the page hidden; moving to running drops key to null, then
+  // pageshow arrives while key is null. Listeners stay mounted so pageshow
+  // clears pageHiddenRef and the next request settles normally after 500 ms.
+  await act(async () => {
+    window.dispatchEvent(new Event('pagehide'))
+  })
+  await rerender(
+    <ApprovalCard state="running" title="Run tool?" subtitle="Shell" />,
+  )
+  await act(async () => {
+    window.dispatchEvent(new Event('pageshow'))
+  })
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Run tool?"
+      subtitle="Shell"
+      onAllowOnce={() => {
+        allowed += 1
+      }}
+      onDeny={() => {}}
+    />,
+  )
+  expect(isWaiting(allow())).toBe(true)
+  await wait(550)
+  expect(isWaiting(allow())).toBe(false)
+  await click(allow())
+  expect(allowed).toBe(1)
+})
+
+test('leaving request after a content change clears the changed notice when returning with the same content', async () => {
+  const { container, rerender } = await render(
+    <ApprovalCard
+      state="request"
+      title="First request"
+      subtitle="Shell"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Updated request"
+      subtitle="Shell"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  expect(
+    container.querySelector('[data-slot="approval-card-change-notice"]')
+      ?.textContent,
+  ).toBe('This request just changed.')
+
+  await rerender(
+    <ApprovalCard
+      state="running"
+      title="Updated request"
+      subtitle="Shell"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Updated request"
+      subtitle="Shell"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  expect(
+    container.querySelector('[data-slot="approval-card-change-notice"]')
+      ?.textContent,
+  ).toBe('')
+})
+
+test('useVisibleSettle clears readiness on null so returning to the same key never renders ready before 500 ms', async () => {
+  const seen: Array<boolean> = []
+  function Probe({
+    settleKey,
+    onSample,
+  }: {
+    settleKey: string | null
+    onSample: (ready: boolean) => void
+  }) {
+    const ready = useVisibleSettle(settleKey)
+    onSample(ready)
+    return <span data-slot="ready">{String(ready)}</span>
+  }
+  const sample = (ready: boolean) => {
+    seen.push(ready)
+  }
+  const { container, rerender } = await render(
+    <Probe settleKey="k1" onSample={sample} />,
+  )
+  const read = () => container.querySelector('[data-slot="ready"]')!.textContent
+  expect(read()).toBe('false')
+  await wait(550)
+  expect(read()).toBe('true')
+
+  await rerender(<Probe settleKey={null} onSample={sample} />)
+  expect(read()).toBe('false')
+
+  // Returning to the exact same key ('k1') must not render ready even for a single frame.
+  seen.length = 0
+  await rerender(<Probe settleKey="k1" onSample={sample} />)
+  expect(seen).not.toContain(true)
+  expect(read()).toBe('false')
+  await wait(550)
+  expect(read()).toBe('true')
 })

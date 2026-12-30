@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -92,7 +93,21 @@ import {
   withHeld,
 } from '@/lib/theorem/app-dossier'
 import type { ConversationMessage, Displayed } from '@/lib/theorem/app-dossier'
-import { hold, queued, sent, undelivered, useQueued } from '@/lib/theorem/dossier-queue'
+import {
+  clearDossierQueue,
+  dropQueuedForDocument,
+  hold,
+  queued,
+  sent,
+  undelivered,
+  useQueued,
+} from '@/lib/theorem/dossier-queue'
+import {
+  messageOrigin,
+  ORIGIN_METADATA,
+  validateOriginMessageText,
+} from '@/lib/theorem/message-origin'
+import type { MessageOrigin } from '@/lib/theorem/message-origin'
 import type { Queued } from '@/lib/theorem/dossier-queue'
 import type { AppDocument, AppSnapshot } from '@/lib/theorem/apps'
 import type {
@@ -102,6 +117,14 @@ import type {
 import { persistenceReceipts } from '@/components/artifacts/artifact-runtime-revisions'
 import type { RuntimeSurface } from '@/components/artifacts/artifact-runtime'
 import { cn } from '@/lib/utils'
+import { AppAskConfirm } from './app-ask-confirm'
+import type { PendingAppAsk } from './app-ask-confirm'
+import {
+  publishPendingAsk,
+  readAskConversation,
+  useAskConversation,
+  useHasExternalAskHost,
+} from './app-ask-slots'
 import { AppElement } from './app-element'
 import { AppProblems } from './app-problems'
 import { BlockFrame, detectExplicitReadinessPolicy } from './block-frame'
@@ -351,6 +374,7 @@ function AppPreview({
   onRecordExperiments,
   onListExperiments,
   dossier,
+  onCancelAsk,
   displayedRef,
   onStart,
   onReport,
@@ -370,6 +394,7 @@ function AppPreview({
     | Array<SandboxExperimentRecord>
     | Promise<Array<SandboxExperimentRecord>>
   dossier: AppDossier
+  onCancelAsk: (reason?: string) => void
   displayedRef: { current: Displayed }
   /** Called each time a frame starts the App: its startup runs. */
   onStart?: () => void
@@ -482,6 +507,12 @@ function AppPreview({
     problems: Array<AppProblem>
   }>()
   const shownHtml = shown?.html
+  const shownSrc = shown?.src
+  useEffect(() => {
+    return () => {
+      if (shownSrc) onCancelAsk('The App was reloaded.')
+    }
+  }, [shownSrc, onCancelAsk])
   const declarations = useMemo(
     () => (shownHtml === undefined ? undefined : appDeclarations(shownHtml)),
     [shownHtml],
@@ -1110,56 +1141,30 @@ function useAppSelection(app: AppDocument) {
 const NO_MESSAGES: ReadonlyArray<ConversationMessage> = []
 const CLOSED: DossierState = { available: false, running: false, messages: [] }
 
-type DossierHostContext = {
-  aui: ReturnType<typeof useAui>
-  openSource: (reveal: { file: string; line: number }) => void
-  running: boolean
-  conversation: string | undefined
-  elsewhere: boolean
+/** Active waiting ask request id per App document: at most one waiting request per App. */
+const activeAskByApp = new Map<string, string>()
+
+function readRuntimeRunning(aui: ReturnType<typeof useAui>): boolean {
+  if (!aui.thread.source) return false
+  return aui.thread.getState().isRunning
 }
 
-function createDossierStore(
-  app: AppDocument,
-  displayedRef: { current: Displayed },
-) {
+interface WaitingAsk {
+  readonly id: string
+  readonly origin: MessageOrigin
+  readonly question: Omit<Queued, 'id' | 'failed'>
+  readonly conversation: string | undefined
+  readonly resolve: () => void
+  readonly reject: (error: Error) => void
+  readonly stopAbort: () => void
+  readonly unpublish: () => void
+}
+
+function createDossierStore() {
   let state = CLOSED
   let said = JSON.stringify(state)
-  let hostContext: DossierHostContext | undefined
   const listeners = new Set<(next: DossierState) => void>()
-  const send = (question: Omit<Queued, 'id' | 'failed'>) => {
-    const current = hostContext
-    if (!current || current.elsewhere)
-      throw new Error('This App’s conversation is not the one open.')
-    const { thread } = current.aui
-    if (!thread.source)
-      throw new Error('This App is not shown in a conversation.')
-    if (question.conversation !== current.conversation)
-      throw new Error('The conversation it was asked in is no longer the one open.')
-    const { running: revision, binding } = question.asked
-    thread.append({
-      role: 'user',
-      content: [{ type: 'text', text: question.text }],
-      metadata: {
-        custom: {
-          [DOSSIER_METADATA]: {
-            documentId: question.documentId,
-            ...(binding.subject && { subject: binding.subject }),
-          },
-        },
-      },
-      runConfig: {
-        custom: {
-          theoremContextReferences: [
-            dossierReference(revision, withOperations(question.context, revision.html), binding),
-          ],
-        },
-      },
-    })
-  }
   return {
-    setHostContext(next: DossierHostContext) {
-      hostContext = next
-    },
     set(next: DossierState) {
       const saying = JSON.stringify(next)
       if (saying === said) return
@@ -1172,82 +1177,329 @@ function createDossierStore(
       listeners.add(listener)
       return () => void listeners.delete(listener)
     },
-    send,
-    async ask(text: string, context: Record<string, unknown>) {
-      const current = hostContext
-      if (!current || current.elsewhere)
-        throw new Error('This App’s conversation is not the one open.')
-      // Captured now: a later build or selection does not change what was asked about.
-      // A revision saved while it waits is not the one it was asked about.
-      const question: Omit<Queued, 'id' | 'failed'> = {
-        text,
-        context,
-        asked: questionBinding({ ...displayedRef.current }, app.getSnapshot(), context),
-        conversation: current.conversation,
-        documentId: app.documentId,
-      }
-      if (!current.aui.thread.source)
-        throw new Error('This App is not shown in a conversation.')
-      if (current.running) {
-        hold({ id: `queued:${crypto.randomUUID()}`, ...question })
-        return
-      }
-      send(question)
-    },
-    source(name: string) {
-      const current = app.getSnapshot()
-      const files = current && editableFiles(current.html)
-      const place = files ? sourceOf(files, name) : undefined
-      if (place) hostContext?.openSource(place)
-      return Boolean(place)
-    },
   }
 }
 
 /**
  * The page's conversation as an App's dossier reaches it: one conversation,
- * whichever part of the App a question is asked from. A question goes to the
- * thread on screen with the revision that is running, the moment the App
+ * whichever part of the App a question is asked from. A question waits for
+ * the person's own trusted press of Send on the host page before it goes to
+ * the thread on screen with the revision that is running, the moment the App
  * says it shows and the App's account of where the person is; the App is told
- * the questions it asked and their replies. A question asked while the
- * conversation is answering is held in the dossier queue and sent when the turn
- * ends, so it belongs to the conversation and this App rather than to whichever
- * view of the App happened to ask it.
+ * the questions it asked and their replies. An approved question whose turn is
+ * still running is held in the dossier queue and sent when that turn ends, so
+ * it belongs to the conversation and this App rather than to whichever view of
+ * the App happened to ask it.
  */
 function useAppDossier(
   app: AppDocument,
   openSource: (reveal: { file: string; line: number }) => void,
   displayedRef: { current: Displayed },
+  appRunning: boolean,
   elsewhere = false,
-): AppDossier {
+) {
   const aui = useAui()
   // A runtime kept while its conversation is not on screen asks nothing of
   // the conversation that is.
   const threadShown = useAuiState((s) => s.optional.thread !== undefined)
   const available = threadShown && !elsewhere
   const running = useAuiState((s) => s.optional.thread?.isRunning ?? false)
-  const conversation = useAuiState((s) => s.optional.threads?.mainThreadId)
+  const conversation = useAskConversation()
+  const runtimeRef = useRef({ aui, openSource, elsewhere, appRunning })
+  useLayoutEffect(() => {
+    runtimeRef.current = { aui, openSource, elsewhere, appRunning }
+  })
   const messages = useAuiState(
     (s) => s.optional.thread?.messages ?? NO_MESSAGES,
   ) as ReadonlyArray<ConversationMessage>
-  const held = useQueued(conversation, app.documentId)
-  const dossier = useMemo(
-    () => createDossierStore(app, displayedRef),
-    [app, displayedRef],
+  const waitingRef = useRef<WaitingAsk | undefined>(undefined)
+  const [pendingAsk, setPendingAsk] = useState<PendingAppAsk>()
+  const clearWaiting = useCallback(
+    (target: WaitingAsk): boolean => {
+      if (waitingRef.current !== target) return false
+      waitingRef.current = undefined
+      target.stopAbort()
+      target.unpublish()
+      if (activeAskByApp.get(app.documentId) === target.id)
+        activeAskByApp.delete(app.documentId)
+      setPendingAsk((current) =>
+        current?.id === target.id ? undefined : current,
+      )
+      return true
+    },
+    [app.documentId],
   )
-  useEffect(() => {
-    dossier.setHostContext({ aui, openSource, running, conversation, elsewhere })
+  const cancelWaiting = useCallback(
+    (target: WaitingAsk, reason: string) => {
+      if (!clearWaiting(target)) return
+      target.reject(new Error(reason))
+    },
+    [clearWaiting],
+  )
+  const cancelPendingAsk = useCallback(
+    (reason = 'Cancelled by user.') => {
+      const waiting = waitingRef.current
+      if (waiting) cancelWaiting(waiting, reason)
+    },
+    [cancelWaiting],
+  )
+  const cancelWaitingRef = useRef(cancelWaiting)
+  const cancelPendingAskRef = useRef(cancelPendingAsk)
+  const confirmPendingAskRef = useRef<() => void>(() => {})
+  useLayoutEffect(() => {
+    cancelWaitingRef.current = cancelWaiting
+    cancelPendingAskRef.current = cancelPendingAsk
   })
-  // Held questions go, in order, once the turn that was running ends, and
-  // only to the conversation each was asked in: one asked elsewhere waits for
-  // its conversation to be open again. One that cannot be sent stays, marked
-  // with why, rather than vanishing. The queue is read again at the moment of
-  // sending, so two views of one App in one conversation each see what the
-  // other has already sent.
+  const dropAppQueue = useCallback(() => {
+    dropQueuedForDocument(app.documentId)
+  }, [app.documentId])
+  // What this App is holding in this conversation, from the queue's store: a
+  // revision flip unmounts this view and mounts the next, and the questions
+  // still waiting come with it.
+  const held = useQueued(conversation, app.documentId)
+  const dossier = useMemo(() => {
+    const send = (question: Omit<Queued, 'id' | 'failed'>) => {
+      const { aui: liveAui, elsewhere: isElsewhere, appRunning: isAppRunning } =
+        runtimeRef.current
+      if (isElsewhere)
+        throw new Error('This App’s conversation is not the one open.')
+      if (!isAppRunning)
+        throw new Error('The App was closed.')
+      if (!liveAui.thread.source)
+        throw new Error('This App is not shown in a conversation.')
+      const liveConversation = readAskConversation(liveAui)
+      if (!liveConversation || question.conversation !== liveConversation)
+        throw new Error('The conversation it was asked in is no longer the one open.')
+      const { running: revision, binding } = question.asked
+      // The App wrote these words, so they go as the App's.
+      const origin =
+        question.origin ?? messageOrigin('app', app.getSnapshot()?.title)
+      liveAui.thread.append({
+        role: 'user',
+        content: [{ type: 'text', text: question.text }],
+        metadata: {
+          custom: {
+            [ORIGIN_METADATA]: origin,
+            [DOSSIER_METADATA]: {
+              documentId: question.documentId,
+              ...(binding.subject && { subject: binding.subject }),
+            },
+          },
+        },
+        runConfig: {
+          custom: {
+            theoremTurnOptions: { origin },
+            theoremContextReferences: [
+              dossierReference(revision, withOperations(question.context, revision.html), binding),
+            ],
+          },
+        },
+      })
+    }
+    return {
+      ...createDossierStore(),
+      send,
+      ask(
+        text: string,
+        context: Record<string, unknown>,
+        signal?: AbortSignal,
+      ) {
+        const { aui: liveAui, elsewhere: isElsewhere, appRunning: isAppRunning } =
+          runtimeRef.current
+        if (isElsewhere)
+          return Promise.reject(
+            new Error('This App’s conversation is not the one open.'),
+          )
+        if (!isAppRunning)
+          return Promise.reject(new Error('The App was closed.'))
+        if (!liveAui.thread.source)
+          return Promise.reject(
+            new Error('This App is not shown in a conversation.'),
+          )
+        if (signal?.aborted)
+          return Promise.reject(
+            new Error('The App closed before the message was sent.'),
+          )
+        if (waitingRef.current || activeAskByApp.has(app.documentId))
+          return Promise.reject(
+            new Error(
+              'This App already has a message waiting to be sent or cancelled.',
+            ),
+          )
+        // Captured now as a snapshot: a later build, selection, title change,
+        // or frame mutation cannot alter what is shown or sent.
+        const snapshotText = String(text)
+        const textProblem = validateOriginMessageText(snapshotText)
+        if (textProblem) return Promise.reject(new Error(textProblem))
+        const snapshotContext = structuredClone(context)
+        let asked: ReturnType<typeof questionBinding>
+        try {
+          asked = questionBinding(
+            { ...displayedRef.current },
+            app.getSnapshot(),
+            snapshotContext,
+          )
+        } catch (error) {
+          return Promise.reject(
+            error instanceof Error ? error : new Error(String(error)),
+          )
+        }
+        const origin = messageOrigin('app', app.getSnapshot()?.title)
+        const askedConversation = readAskConversation(liveAui)
+        if (!askedConversation)
+          return Promise.reject(
+            new Error('This App is not shown in a conversation.'),
+          )
+        const question: Omit<Queued, 'id' | 'failed'> = {
+          text: snapshotText,
+          context: snapshotContext,
+          asked,
+          conversation: askedConversation,
+          documentId: app.documentId,
+          origin,
+        }
+        const id = `ask:${crypto.randomUUID()}`
+        return new Promise<void>((resolve, reject) => {
+          const onAbort = () => {
+            const reason =
+              signal?.reason instanceof Error
+                ? signal.reason.message
+                : 'The App closed before the message was sent.'
+            cancelWaitingRef.current(waiting, reason)
+          }
+          const unpublish = publishPendingAsk({
+            id,
+            documentId: app.documentId,
+            conversation: askedConversation,
+            origin,
+            text: snapshotText,
+            onSend: () => confirmPendingAskRef.current(),
+            onCancel: () => cancelPendingAskRef.current('Cancelled by user.'),
+          })
+          const waiting: WaitingAsk = {
+            id,
+            origin,
+            question,
+            conversation: askedConversation,
+            resolve,
+            reject,
+            stopAbort: () => signal?.removeEventListener('abort', onAbort),
+            unpublish,
+          }
+          waitingRef.current = waiting
+          activeAskByApp.set(app.documentId, id)
+          signal?.addEventListener('abort', onAbort, { once: true })
+          setPendingAsk({
+            id,
+            documentId: app.documentId,
+            conversation: askedConversation,
+            origin,
+            text: snapshotText,
+          })
+        })
+      },
+      source(name: string) {
+        const current = app.getSnapshot()
+        const files = current && editableFiles(current.html)
+        const place = files ? sourceOf(files, name) : undefined
+        if (place) runtimeRef.current.openSource(place)
+        return Boolean(place)
+      },
+    }
+  }, [app, displayedRef])
+  const confirmPendingAsk = useCallback(() => {
+    const waiting = waitingRef.current
+    if (!waiting || !clearWaiting(waiting)) return
+    const { aui: liveAui, elsewhere: isElsewhere, appRunning: isAppRunning } =
+      runtimeRef.current
+    if (!isAppRunning) {
+      waiting.reject(new Error('The App was closed.'))
+      return
+    }
+    const liveConversation = readAskConversation(liveAui)
+    if (
+      isElsewhere ||
+      !liveAui.thread.source ||
+      !liveConversation ||
+      waiting.conversation !== liveConversation
+    ) {
+      waiting.reject(
+        new Error('The conversation it was asked in is no longer the one open.'),
+      )
+      return
+    }
+    try {
+      if (readRuntimeRunning(liveAui)) {
+        hold({ id: `queued:${crypto.randomUUID()}`, ...waiting.question })
+      } else {
+        dossier.send(waiting.question)
+      }
+      waiting.resolve()
+    } catch (error) {
+      waiting.reject(error instanceof Error ? error : new Error(String(error)))
+    }
+  }, [clearWaiting, dossier])
+  useLayoutEffect(() => {
+    confirmPendingAskRef.current = confirmPendingAsk
+  })
+  // Switching threads or leaving the conversation cancels any waiting request.
   useEffect(() => {
-    if (running || elsewhere) return
-    const next = queued(conversation, app.documentId).find(
-      (question) => question.failed === undefined && question.conversation === conversation,
+    const waiting = waitingRef.current
+    if (!waiting) return
+    const liveConversation = readAskConversation(aui)
+    if (waiting.conversation !== liveConversation || elsewhere || !threadShown) {
+      cancelWaiting(
+        waiting,
+        'The conversation changed before the message was sent.',
+      )
+    }
+  }, [aui, conversation, elsewhere, threadShown, cancelWaiting])
+  // Signing out, leaving the page, or switching accounts cancels waiting
+  // requests and empties the held queue so another account never inherits them.
+  // Learning who is signed in for the first time, or refreshing as the same
+  // person, is not a change.
+  useEffect(() => {
+    let lastOwnerKey: string | undefined
+    return subscribeSessionOwner((owner) => {
+      const next = owner
+        ? `${owner.tenantId}\u0000${owner.personKey ?? owner.principalId}`
+        : null
+      if (next === null) {
+        lastOwnerKey = undefined
+        cancelPendingAsk('The session changed before the message was sent.')
+        clearDossierQueue()
+        return
+      }
+      if (lastOwnerKey !== undefined && lastOwnerKey !== next) {
+        cancelPendingAsk('The session changed before the message was sent.')
+        clearDossierQueue()
+      }
+      lastOwnerKey = next
+    })
+  }, [cancelPendingAsk])
+  // Unmounting the App cancels any waiting request.
+  useEffect(
+    () => () => {
+      if (waitingRef.current)
+        cancelWaiting(waitingRef.current, 'The App was closed.')
+    },
+    [cancelWaiting],
+  )
+  // Held questions go, in order, once the turn that was running ends, and
+  // only while this App is still running in the conversation each was asked
+  // in: one asked elsewhere waits for its conversation to be open again. One
+  // that cannot be sent stays, marked with why, rather than vanishing. The
+  // queue is read again at the moment of sending, so two views of one App in
+  // one conversation each see what the other has already sent.
+  useEffect(() => {
+    if (running || elsewhere || !appRunning) return
+    if (readRuntimeRunning(aui)) return
+    const liveConversation = readAskConversation(aui)
+    if (!liveConversation) return
+    const next = queued(liveConversation, app.documentId).find(
+      (question) =>
+        question.failed === undefined &&
+        question.conversation === liveConversation,
     )
     if (!next) return
     try {
@@ -1258,11 +1510,18 @@ function useAppDossier(
       const reason = error instanceof Error ? error.message : String(error)
       undelivered(next, reason)
     }
-  }, [running, elsewhere, held, dossier, conversation, app.documentId])
+  }, [aui, running, elsewhere, appRunning, held, dossier, conversation, app.documentId])
   useEffect(() => {
     dossier.set(withHeld(dossierState(messages, app.documentId, available), held))
   }, [dossier, messages, available, app.documentId, held])
-  return dossier
+  return {
+    dossier,
+    conversation,
+    pendingAsk,
+    confirmPendingAsk,
+    cancelPendingAsk,
+    dropAppQueue,
+  }
 }
 
 export function DocumentAppView({
@@ -1573,15 +1832,35 @@ export function DocumentAppView({
       createdAtMs: record.createdAtMs,
     }))
   }, [app.documentId])
-  const dossier = useAppDossier(
+  const {
+    dossier,
+    conversation,
+    pendingAsk,
+    confirmPendingAsk,
+    cancelPendingAsk,
+    dropAppQueue,
+  } = useAppDossier(
     app,
     (reveal) => {
       const current = app.getSnapshot()
       if (current) setEdit({ html: current.html, base: current, reveal })
     },
     displayedRef,
+    running,
     elsewhere,
   )
+  const externalAskHost = useHasExternalAskHost(
+    pendingAsk?.conversation ?? conversation,
+  )
+  const wasRunningRef = useRef(running)
+  useEffect(() => {
+    const wasRunning = wasRunningRef.current
+    wasRunningRef.current = running
+    if (!running) {
+      cancelPendingAsk('The App was closed.')
+      if (wasRunning) dropAppQueue()
+    }
+  }, [running, cancelPendingAsk, dropAppQueue])
   const [run, setRun] = useState<AppRunReport>({
     building: false,
     failed: false,
@@ -1921,6 +2200,10 @@ export function DocumentAppView({
         pinnedPosition={pinnedPosition}
         running={running}
         toggle={() => {
+          if (running) {
+            cancelPendingAsk('The App was closed.')
+            dropAppQueue()
+          }
           setRunning((value) => !value)
           setSelection(undefined)
         }}
@@ -1948,12 +2231,22 @@ export function DocumentAppView({
           activeThreadId ? () => void attempt(toggleWatch) : undefined
         }
         selected={Boolean(pointed)}
-        reload={() => void attempt(() => app.load())}
+        reload={() => {
+          cancelPendingAsk('The App was reloaded.')
+          void attempt(() => app.load())
+        }}
         attention={Boolean(error || snapshot.saveError)}
         editing={edit !== undefined}
         hosted={hosted}
         receipts={receipts}
       />
+      {running && !externalAskHost && (
+        <AppAskConfirm
+          pending={pendingAsk}
+          onSend={confirmPendingAsk}
+          onCancel={() => cancelPendingAsk('Cancelled by user.')}
+        />
+      )}
       {reciprocalReceipt && (
         <div
           role="status"
@@ -2133,6 +2426,7 @@ export function DocumentAppView({
           onRecordExperiments={handleRecordExperiments}
           onListExperiments={handleListExperiments}
           dossier={dossier}
+          onCancelAsk={cancelPendingAsk}
           displayedRef={displayedRef}
           onStart={onStart}
           onReport={setRun}

@@ -103,6 +103,11 @@ import { answerBody } from '@/lib/theorem/reviews'
 import { useStartThreadFrom } from '@/lib/theorem/thread-tree'
 
 import { hasTheoremError } from '@/lib/theorem/message-history'
+import {
+  ORIGIN_METADATA,
+  originLabelParts,
+  readDisplayOrigin,
+} from '@/lib/theorem/message-origin'
 
 import { ComposerToolTrigger } from '@/components/chat/composer-tools'
 import { RecentArtifacts } from '@/components/chat/recent-artifacts'
@@ -1346,6 +1351,26 @@ const UserImagePart: ImageMessagePartComponent = (part) => (
   </div>
 )
 
+/** Names who wrote a message when the person did not write it. */
+const SentBy: FC = () => {
+  // Read outside the selector, which must return the same value on each call.
+  const marked = useAuiState((s) => s.message.metadata.custom?.[ORIGIN_METADATA])
+  const origin = readDisplayOrigin(marked)
+  if (!origin) return null
+  const { prefix, name, suffix, item } = originLabelParts(origin)
+  return (
+    <span
+      data-slot="aui_user-message-origin"
+      className="max-w-full min-w-0 break-words pe-1 text-xs text-ink-muted"
+    >
+      {prefix}
+      {name && <bdi>{name}</bdi>}
+      {suffix}
+      {item && <> on <bdi>{item}</bdi></>}
+    </span>
+  )
+}
+
 const UserMessage: FC = () => {
   const messageId = useAuiState((s) => s.message.id)
   return (
@@ -1389,6 +1414,7 @@ const UserMessageBody: FC = () => {
       className="flex flex-col items-end gap-1 ps-[20%] pe-2"
       data-role="user"
     >
+      <SentBy />
       <UserMessageAttachments />
       <div className="aui-user-message-content-wrapper flex max-w-full min-w-0 items-start gap-1">
         <div className="aui-user-action-bar-wrapper pt-1">
@@ -1462,6 +1488,15 @@ const UserTextPart: TextMessagePartComponent = (part) => {
 }
 
 const UserActionBar: FC = () => {
+  const marked = useAuiState((s) => s.message.metadata.custom?.[ORIGIN_METADATA])
+  const hasOriginPart = useAuiState((s) =>
+    s.message.parts.some(
+      (p) => p.type === 'data' && p.name === 'theorem-user_input' && (p.data as { origin?: unknown } | null)?.origin != null,
+    ),
+  )
+  // Assistant-ui's edit composer drops custom message metadata on the edited
+  // copy, so hide Edit on messages that did not come from the person.
+  if (readDisplayOrigin(marked) || hasOriginPart) return null
   return (
     <ActionBarPrimitive.Root
       hideWhenRunning

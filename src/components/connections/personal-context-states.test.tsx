@@ -84,7 +84,11 @@ function serve(route: (sent: Sent) => Reply = () => undefined) {
     const named = route(call)
     if (named) return named
     if (call.path.endsWith('/bootstrap'))
-      return Response.json({ csrfToken: 'test-csrf' })
+      return Response.json({
+        csrfToken: 'test-csrf',
+        tenantId: 't',
+        principalId: 'alice',
+      })
     if (call.path === ROOT) return Response.json(profile)
     if (call.path === CONFLICTS) return Response.json({ conflicts: [] })
     if (call.path === '/api/files/v1/entries')

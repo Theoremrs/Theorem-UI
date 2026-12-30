@@ -1,7 +1,9 @@
 import { TheoremError } from '@theoremharness/sdk'
+import { readDisplayOrigin } from './message-origin'
 
 const PREFIX = 'theorem.pending-send:'
 const REFUSED_PREFIX = 'theorem.refused-send:'
+const REFUSED_ORIGIN_PREFIX = 'theorem.refused-origin-v1:'
 /** The model a turn names cannot run, so replaying that turn fails the same way. */
 const MODEL_SETUP_FAILURES = new Set([
   'chat_model_credential_missing',
@@ -38,8 +40,31 @@ const OUTCOME_UNRESOLVED = new Set([
  * say nothing about the send itself.
  */
 const NO_VERDICT = new Set([401, 403, 408, 425, 429])
-type SendOwner = { tenantId: string; principalId: string }
+export type SendOwner = { tenantId: string; principalId: string }
+
+/** A refused App or card send retained in session storage for its account and thread. */
+export interface StoredRefusedOriginSend extends RefusedOriginItem {
+  readonly owner: SendOwner
+  readonly waiting?: ReadonlyArray<RefusedOriginItem>
+}
+export const REFUSED_LIMIT = 8
+const REFUSED_BYTES = 1024 * 1024
+
+interface RefusedOriginItem {
+  readonly checkHistory?: boolean
+  readonly retryBody: string
+  readonly retryRevision?: string
+  readonly retryKey: string
+  readonly text: string
+  readonly reason: string
+  readonly origin: unknown
+}
+// Only a retry still in preparation is known never to have reached the server.
+export class DismissedRetry extends Error {}
+
 type PendingSend = {
+  retryPhase?: 'preparing' | 'submitted'
+  dismissed?: true
   body: string
   key: string
   revision: string
@@ -192,7 +217,10 @@ export class RefusedSend extends TheoremError {
     readonly text: string,
     statusCode: number,
     body: unknown,
+    readonly retryBody: string,
     readonly agent?: string,
+    readonly origin?: unknown,
+    readonly owner?: SendOwner,
   ) {
     super({ statusCode, body })
   }
@@ -262,13 +290,78 @@ function settles(
  * Session storage survives reloads without persisting credentials or CSRF.
  */
 export function createSendRecovery(
-  storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
+  storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> &
+    Partial<Pick<Storage, 'length' | 'key'>>,
   transport: typeof fetch,
 ) {
   const slot = (threadId: string) => `${PREFIX}${threadId}`
   const refusedSlot = (threadId: string, agent?: string) => agent
     ? `${REFUSED_PREFIX}recipient:${JSON.stringify([threadId, agent])}`
     : `${REFUSED_PREFIX}${threadId}`
+  const refusedOriginSlot = (threadId: string) =>
+    `${REFUSED_ORIGIN_PREFIX}${threadId}`
+  const parseItem = (parsed: unknown): RefusedOriginItem | undefined => {
+    if (
+      !isRecord(parsed) ||
+      typeof parsed.retryKey !== 'string' ||
+      !parsed.retryKey ||
+      typeof parsed.retryBody !== 'string' ||
+      !readDisplayOrigin(parsed.origin) ||
+      typeof parsed.text !== 'string' ||
+      typeof parsed.reason !== 'string'
+    )
+      return undefined
+    try {
+      if (!isRecord(JSON.parse(parsed.retryBody))) return undefined
+    } catch {
+      return undefined
+    }
+    return {
+      ...(parsed.checkHistory === true ? { checkHistory: true } : {}),
+      retryKey: parsed.retryKey,
+      retryBody: parsed.retryBody,
+      ...(typeof parsed.retryRevision === 'string'
+        ? { retryRevision: parsed.retryRevision }
+        : {}),
+      text: parsed.text,
+      reason: parsed.reason,
+      origin: parsed.origin,
+    }
+  }
+  const parseRefusedOrigin = (
+    raw: string,
+  ): StoredRefusedOriginSend | undefined => {
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      if (!isRecord(parsed)) return undefined
+      const items = Array.isArray(parsed.waiting)
+        ? [parsed, ...parsed.waiting]
+        : [parsed]
+      const [first, ...waiting] = items
+        .map(parseItem)
+        .filter((item) => item !== undefined)
+      if (!first) return undefined
+      const storedOwner =
+        isRecord(parsed.owner) &&
+        typeof parsed.owner.tenantId === 'string' &&
+        parsed.owner.tenantId.length > 0 &&
+        typeof parsed.owner.principalId === 'string' &&
+        parsed.owner.principalId.length > 0
+          ? {
+              tenantId: parsed.owner.tenantId,
+              principalId: parsed.owner.principalId,
+            }
+          : undefined
+      if (!storedOwner) return undefined
+      return {
+        ...first,
+        ...(waiting.length ? { waiting } : {}),
+        owner: storedOwner,
+      }
+    } catch {
+      return undefined
+    }
+  }
   const read = (threadId: string): PendingSend | undefined => {
     const value = storage.getItem(slot(threadId))
     return value ? (JSON.parse(value) as PendingSend) : undefined
@@ -289,13 +382,28 @@ export function createSendRecovery(
     const oldest = owners.keys().next().value
     if (owners.size > 32 && oldest !== undefined) owners.delete(oldest)
   }
-  const trackedFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+  const trackedFetch = async (input: RequestInfo | URL, init?: RequestInit, replay = false) => {
     const request = new Request(input, init)
     const path = new URL(request.url).pathname
     if (request.method === 'GET' && path === '/api/chat/v1/bootstrap') {
       const response = await transport(request)
       await rememberOwner(response)
       return response
+    }
+    // The adapter decides between edit and regenerate after reading history.
+    // Regenerate uses the stored message's attribution, so send only turn options.
+    if (
+      request.method === 'POST' &&
+      /^\/api\/chat\/v1\/messages\/[^/]+\/retry$/.test(path)
+    ) {
+      const payload = (await request.clone().json()) as Record<string, unknown>
+      if ('origin' in payload) {
+        delete payload.origin
+        return transport(
+          new Request(request, { body: JSON.stringify(payload) }),
+        )
+      }
+      return transport(request)
     }
     const match = /^\/api\/chat\/v1\/threads\/([^/]+)\/messages$/.exec(path)
     if (request.method !== 'POST' || !match?.[1]) return transport(request)
@@ -315,6 +423,9 @@ export function createSendRecovery(
       owner,
     }
     const existing = read(threadId)
+    // Dismiss may have removed the journal while the request body was read.
+    if (replay && !existing)
+      throw new DismissedRetry('This saved send was dismissed.')
     if (existing?.owner && (
       owner?.tenantId !== existing.owner.tenantId || owner.principalId !== existing.owner.principalId
     )) {
@@ -329,6 +440,9 @@ export function createSendRecovery(
         'A previous message is awaiting recovery. Reload this conversation to resume it.',
       )
     }
+    // Persist before transport. A lost answer still needs the exact key,
+    // even when the person has since dismissed the refusal card.
+    if (existing?.retryPhase === 'preparing') existing.retryPhase = 'submitted'
     storage.setItem(slot(threadId), JSON.stringify(existing ?? pending))
     // The SDK can retry its original request after the compatibility rewrite.
     // Keep the already-selected wire body paired with this idempotency key.
@@ -365,7 +479,7 @@ export function createSendRecovery(
       response = await transport(new Request(request, { body: retryPlan.body }))
       answer = await turnAnswer(response)
     }
-    if (settles(response, answer, existing !== undefined))
+    if (settles(response, answer, existing !== undefined) && read(threadId)?.key === key)
       storage.removeItem(slot(threadId))
     return response
   }
@@ -402,12 +516,29 @@ export function createSendRecovery(
           },
           body: pending.body,
         },
+        true,
       )
       const body = await response.json().catch(() => undefined)
       if (!response.ok) {
         if (!read(threadId) && body?.code !== 'chat_run_start_pending') {
-          const { text: refused, agent } = JSON.parse(pending.body)
-          throw new RefusedSend(refused, response.status, body, agent)
+          const {
+            text: refused,
+            agent,
+            origin: refusedOrigin,
+          } = JSON.parse(pending.body) as {
+            text: string
+            agent?: string
+            origin?: unknown
+          }
+          throw new RefusedSend(
+            refused,
+            response.status,
+            body,
+            pending.body,
+            agent,
+            refusedOrigin,
+            pending.owner,
+          )
         }
         throw new TheoremError({ statusCode: response.status, body })
       }
@@ -425,13 +556,43 @@ export function createSendRecovery(
     pendingKey(threadId: string) {
       return read(threadId)?.key
     },
+    pendingDismissed(threadId: string, key: string) {
+      const pending = read(threadId)
+      return pending?.key === key && pending.dismissed === true
+    },
+    dismissPending(threadId: string, key: string, owner: SendOwner) {
+      const pending = read(threadId)
+      if (
+        pending?.key !== key ||
+        pending.owner?.tenantId !== owner.tenantId ||
+        pending.owner.principalId !== owner.principalId
+      )
+        return false
+      // Only an unsent retry can be cancelled. Otherwise retain the exact
+      // request for recovery and remember that its card was dismissed.
+      if (pending.retryPhase !== 'preparing') {
+        storage.setItem(
+          slot(threadId),
+          JSON.stringify({ ...pending, dismissed: true }),
+        )
+        return false
+      }
+      storage.removeItem(slot(threadId))
+      return true
+    },
     pendingOwner(threadId: string) {
       return read(threadId)?.owner
+    },
+    pendingRequest(threadId: string) {
+      const pending = read(threadId)
+      return pending && { key: pending.key, body: pending.body }
     },
     pendingResponseStyle(threadId: string) {
       const pending = read(threadId)
       if (!pending) return
-      const { responseStyle } = JSON.parse(pending.body) as { responseStyle?: unknown }
+      const { responseStyle } = JSON.parse(pending.body) as {
+        responseStyle?: unknown
+      }
       return typeof responseStyle === 'string' ? responseStyle : undefined
     },
     /** The text of the send saved for this thread, once that write has happened. */
@@ -448,12 +609,116 @@ export function createSendRecovery(
     /** Keeps a refused send's text, which only this holds, for its chat's composer. */
     holdRefused(threadId: string, text: string, agent?: string) {
       const held = storage.getItem(refusedSlot(threadId, agent))
-      storage.setItem(refusedSlot(threadId, agent), held ? `${held}\n\n${text}` : text)
+      storage.setItem(
+        refusedSlot(threadId, agent),
+        held ? `${held}\n\n${text}` : text,
+      )
     },
     takeRefused(threadId: string, agent?: string) {
       const text = storage.getItem(refusedSlot(threadId, agent))
       if (text !== null) storage.removeItem(refusedSlot(threadId, agent))
       return text ?? undefined
+    },
+    pendingOrigin(threadId: string) {
+      const pending = read(threadId)
+      return (
+        pending && (JSON.parse(pending.body) as { origin?: unknown }).origin
+      )
+    },
+    // Use the existing journal and replay path, including its owner checks.
+    stageRetry(threadId: string, pending: PendingSend) {
+      if (read(threadId)) throw new Error('Finish the saved send first.')
+      storage.setItem(
+        slot(threadId),
+        JSON.stringify({ ...pending, retryPhase: 'preparing' }),
+      )
+    },
+    /** Keeps a refused originated send in session storage for its thread and account. */
+    holdRefusedOrigin(threadId: string, record: StoredRefusedOriginSend) {
+      if (!record.owner.tenantId || !record.owner.principalId) return false
+      const raw = JSON.stringify(record)
+      if (
+        (record.waiting?.length ?? 0) >= REFUSED_LIMIT ||
+        new TextEncoder().encode(raw).length > REFUSED_BYTES
+      )
+        return false
+      try {
+        storage.setItem(refusedOriginSlot(threadId), raw)
+        return true
+      } catch {
+        return false
+      }
+    },
+    /** Reads a refused originated send only when the signed-in account matches its owner. */
+    readRefusedOrigin(
+      threadId: string,
+      owner?: SendOwner | null,
+    ): StoredRefusedOriginSend | undefined {
+      const slotKey = refusedOriginSlot(threadId)
+      let raw: string | null
+      try {
+        raw = storage.getItem(slotKey)
+      } catch {
+        return undefined
+      }
+      if (raw === null) return undefined
+      const parsed = parseRefusedOrigin(raw)
+      if (!parsed) {
+        try {
+          storage.removeItem(slotKey)
+        } catch {
+          // Ignore restricted storage failures.
+        }
+        return undefined
+      }
+      if (
+        !owner ||
+        owner.tenantId !== parsed.owner.tenantId ||
+        owner.principalId !== parsed.owner.principalId
+      ) {
+        return undefined
+      }
+      return parsed
+    },
+    clearRefusedOrigin(threadId: string) {
+      try {
+        storage.removeItem(refusedOriginSlot(threadId))
+      } catch {
+        // Ignore restricted storage failures.
+      }
+    },
+    /** Removes stored refused originated sends that do not belong to `owner`, or all when `null`. */
+    sweepRefusedOrigins(owner: SendOwner | null) {
+      try {
+        if (
+          typeof storage.length !== 'number' ||
+          typeof storage.key !== 'function'
+        ) {
+          return
+        }
+        const keys: string[] = []
+        for (let i = 0; i < storage.length; i += 1) {
+          const key = storage.key(i)
+          if (key?.startsWith(REFUSED_ORIGIN_PREFIX)) keys.push(key)
+        }
+        for (const key of keys) {
+          if (!owner) {
+            storage.removeItem(key)
+            continue
+          }
+          const raw = storage.getItem(key)
+          const parsed = raw !== null ? parseRefusedOrigin(raw) : undefined
+          if (
+            !parsed ||
+            parsed.owner.tenantId !== owner.tenantId ||
+            parsed.owner.principalId !== owner.principalId
+          ) {
+            storage.removeItem(key)
+          }
+        }
+      } catch {
+        // Storage access errors must never break session lifecycle.
+      }
     },
   }
 }
