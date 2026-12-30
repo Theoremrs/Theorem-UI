@@ -23,8 +23,16 @@ import type {
   SourceControlCommand,
 } from '@/lib/theorem/memory'
 import { describeControlOutcome, describeSource } from './model'
+import { sourceKey } from './source-actions'
 import type { useSourceActions } from './source-actions'
 import { COMMANDS } from './source-status'
+
+export interface SourceOutcome {
+  words: string
+  surviving: readonly string[]
+  sourceKey: string
+  paired: boolean
+}
 
 type Asked = 'disconnect' | 'stop_using' | 'remove_imported_data'
 
@@ -105,7 +113,7 @@ export function SourceMenu({
   fileOnly: boolean
   actions: ReturnType<typeof useSourceActions>
   /** What a change to the source did, in words, and what it could not take. */
-  onOutcome: (words: string, surviving: readonly string[]) => void
+  onOutcome: (outcome: SourceOutcome) => void
 }) {
   const { openSources, openReview, tryWithout } = useMemoryNavigate()
   const [asked, setAsked] = useState<Asked>()
@@ -118,10 +126,12 @@ export function SourceMenu({
       .mutateAsync({ source, command, retainAllowedHistory: retain })
       .catch(() => undefined)
     if (res)
-      onOutcome(
-        describeControlOutcome(command, res),
-        res.survivingIndependentRecords ?? [],
-      )
+      onOutcome({
+        words: describeControlOutcome(command, res),
+        surviving: res.survivingIndependentRecords ?? [],
+        sourceKey: sourceKey(source),
+        paired: Boolean(source.pairedNode),
+      })
   }
   return (
     <>
@@ -144,23 +154,28 @@ export function SourceMenu({
             </MenuItem>
           )}
           {fileOnly && (
-            <MenuItem onClick={() => openSources(`newer:${source.id}`)}>
+            <MenuItem onClick={() => openSources(`newer:${sourceKey(source)}`)}>
               Import a newer export
             </MenuItem>
           )}
-          {/* The review list cannot be narrowed to one source. */}
-          <MenuItem onClick={openReview}>Review all questions</MenuItem>
-          <MenuItem
-            onClick={() =>
-              void tryWithout({
-                kind: 'source',
-                id: source.id,
-                name: describeSource(label, source.accountRef),
-              })
-            }
-          >
-            Try without this source…
-          </MenuItem>
+          {source.pairedNode ? (
+            <MenuItem disabled>Review local records in Platinum</MenuItem>
+          ) : (
+            <>
+              <MenuItem onClick={openReview}>Review all questions</MenuItem>
+              <MenuItem
+                onClick={() =>
+                  void tryWithout({
+                    kind: 'source',
+                    id: source.id,
+                    name: describeSource(label, source.accountRef),
+                  })
+                }
+              >
+                Try without this source…
+              </MenuItem>
+            </>
+          )}
           {can.size > 0 && <MenuSeparator />}
           {can.has('resume') && (
             <MenuItem disabled={busy} onClick={() => void send('resume')}>

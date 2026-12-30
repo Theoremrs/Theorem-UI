@@ -1,3 +1,4 @@
+import { disconnectSourcePairing, pairSourceNode } from '@/lib/machine/source-pairing'
 import {
   afterAll,
   afterEach,
@@ -18,6 +19,7 @@ import {
   explainTarget,
   exportMemoryArchive,
   getBeliefHistory,
+  getSourceConnection,
   listReviews,
   listSourceAdapters,
   markDraftSent,
@@ -95,6 +97,28 @@ afterEach(() => {
   window.fetch = realFetch
   useIncognitoMode.setState({ byThread: {} })
   useActiveMemoryFork.setState({ byThread: {} })
+})
+
+test('the paired lifecycle stays on the device, including after loss', async () => {
+  const url = 'http://127.0.0.1:8390'
+  nextResponse = { status: 200, body: { id: 'opaque-pair', credential: 'a'.repeat(64), expiresInSeconds: 3600 } }
+  const paired = await pairSourceNode(url, 'b'.repeat(64))
+  nextResponse = { status: 200, body: { sources: [] } }
+  await listSources({ projectId: 'only-local' }, paired)
+  await getSourceConnection('same:id', paired)
+  await syncSource('same:id', { expectedGrantRevision: 3 }, paired)
+  await observeSourceRun('local:run', 5, paired)
+  await controlSource('same:id', { command: 'disconnect', retainAllowedHistory: false }, paired)
+  expect(calls.slice(-5).every((call) =>
+    call.url.origin === url &&
+    call.headers.get('x-theorem-source-pairing') === 'a'.repeat(64) &&
+    !call.headers.has('authorization'),
+  )).toBe(true)
+  expect(calls.at(-5)?.url.searchParams.get('projectId')).toBe('only-local')
+  await disconnectSourcePairing()
+  const sent = calls.length
+  await expect(listSources({}, paired)).rejects.toThrow('pairing ended')
+  expect(calls).toHaveLength(sent)
 })
 
 test('sources preview, connect, list, sync, observe, control, and explain hit exact native contract routes', async () => {

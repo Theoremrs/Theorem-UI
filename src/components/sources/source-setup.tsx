@@ -3,10 +3,10 @@ import type { ComponentProps } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Code2, MessagesSquare, Upload } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Input } from '@/components/coss/input'
 import { Button } from '@/components/ui/button'
-import { useMachinePairing } from '@/lib/machine/machine'
+import { useSourcePairing } from '@/lib/machine/source-pairing'
 import { describeError } from '@/lib/theorem/client'
 import { cn } from '@/lib/utils'
 import { uploadFile } from '@/lib/theorem/imports'
@@ -47,6 +47,7 @@ import { TransportDisclosure } from './transport-disclosure'
 export interface NewerExport {
   readonly adapter: string
   readonly accountRef?: string
+  readonly pairedNode?: PairedNode
 }
 
 interface Selection {
@@ -283,11 +284,30 @@ function useScopedPreview(key: string, described: readonly unknown[]) {
   const [held, setHeld] = useHeld<{
     scope: string
     preview: SourcePreviewResponse
+    node?: PairedNode
   } | null>(`${key}:preview`, null)
-  const preview = held?.scope === scope ? held.preview : null
-  const setPreview = (next: SourcePreviewResponse | null) =>
-    setHeld(next && { scope, preview: next })
-  return [preview, setPreview] as const
+  const requestScope = useMemo(() => ({ scope }), [scope])
+  const liveScope = useRef<typeof requestScope | undefined>(undefined)
+  useLayoutEffect(() => {
+    liveScope.current = requestScope
+    return () => { liveScope.current = undefined }
+  }, [requestScope])
+
+  const selected = held?.scope === scope ? held : null
+  useEffect(() => {
+    if (!held || held.scope === scope) return
+    void cancelSourcePreview(held.preview.previewId, held.node).catch(() => {})
+    setHeld(null)
+  }, [held, scope, setHeld])
+
+  return {
+    preview: selected?.preview ?? null,
+    node: selected?.node,
+    requestScope,
+    current: (candidate: typeof requestScope) => liveScope.current === candidate,
+    keep: (preview: SourcePreviewResponse | null, node?: PairedNode) =>
+      setHeld(preview && { scope, preview, node }),
+  }
 }
 
 function buildPreviewRequest(args: {
@@ -323,7 +343,7 @@ function useTransport(
   newerExport: NewerExport | undefined,
   localProcessorAvailable: boolean,
 ) {
-  const paired = useMachinePairing()
+  const paired = useSourcePairing()
   // Offered only once its own node has answered for the sources it can read.
   const node = usePairedAdapters(paired)
   const pairing = node ? paired : undefined
@@ -348,7 +368,7 @@ function useTransport(
   return {
     pairing,
     /** Where this setup's calls go: the paired computer's node, else this one. */
-    node: mode === 'paired_device' ? pairing : undefined,
+    node: mode === 'paired_device' ? paired : undefined,
     adapters: mode === 'paired_device' ? node?.adapters : undefined,
     mode,
     changeMode: (next: ProcessingMode) => {
@@ -371,7 +391,7 @@ function initialMode(
   newerExport: NewerExport | undefined,
   paired: boolean,
 ): ProcessingMode {
-  if (newerExport) return 'hosted_opt_in'
+  if (newerExport) return newerExport.pairedNode ? 'paired_device' : 'hosted_opt_in'
   return paired ? 'paired_device' : 'local_only'
 }
 
@@ -380,24 +400,30 @@ function useSelection(
   key: string,
   newerExport: NewerExport | undefined,
   offered: readonly SourceAdapterView[],
+  { mode, node }: Transport,
 ) {
-  const [chosenId, setChosenId] = useHeld<string | undefined>(
-    `${key}:adapter`,
-    newerExport?.adapter,
-  )
-  const [selection, setSelection] = useHeld<Selection>(`${key}:selection`, {
-    account: newerExport?.accountRef ?? '',
-    folders: '',
-    since: '',
-    until: '',
-    file: undefined,
-  })
+  const boundary = `${mode}:${node?.id ?? ''}`
+  const previousSourceMatches = newerExport?.pairedNode
+    ? mode === 'paired_device' && node?.id === newerExport.pairedNode.id
+    : mode === 'hosted_opt_in'
+  const preferredAdapter = previousSourceMatches ? newerExport?.adapter : undefined
+  const account = previousSourceMatches ? newerExport?.accountRef ?? '' : ''
+  const fresh = useMemo(() => ({
+    boundary,
+    adapter: preferredAdapter,
+    selection: { account, folders: '', since: '', until: '', file: undefined } as Selection,
+  }), [boundary, preferredAdapter, account])
+  const [held, setHeld] = useHeld(`${key}:selection`, fresh)
+  const current = held.boundary === boundary ? held : fresh
+  useLayoutEffect(() => {
+    if (held.boundary !== boundary) setHeld(fresh)
+  }, [boundary, fresh, held.boundary, setHeld])
   return {
-    selection,
+    selection: current.selection,
     change: (next: Partial<Selection>) =>
-      setSelection((prev) => ({ ...prev, ...next })),
-    adapter: usableAdapter(offered, chosenId),
-    choose: setChosenId,
+      setHeld({ ...current, selection: { ...current.selection, ...next } }),
+    adapter: usableAdapter(offered, current.adapter),
+    choose: (adapter: string | undefined) => setHeld({ ...current, adapter }),
   }
 }
 
@@ -471,34 +497,39 @@ function usePreview({
   selection,
   adapter,
   uploadIdFor,
+  scope,
   onPreviewed,
 }: {
+  scope: { scope: string }
   preset: StartingPreset
   transport: Transport
   selection: Selection
   adapter: SourceAdapterView | undefined
   uploadIdFor: (file: File) => Promise<string>
-  onPreviewed: (preview: SourcePreviewResponse) => void
+  onPreviewed: (result: { preview: SourcePreviewResponse; node?: PairedNode; scope: { scope: string } }) => void
 }) {
   return useMutation({
     mutationFn: async () => {
-      if (transport.guard.blocked || !adapter) {
+      if (transport.guard.blocked || !adapter ||
+          transport.mode === 'paired_device' && !transport.node) {
         throw new Error('Nothing can be previewed with these choices.')
       }
-      return previewSource(
+      const node = transport.node
+      const preview = await previewSource(
         buildPreviewRequest({
           adapter: adapter.id,
           preset,
           mode: transport.mode,
           allowRemoteModel: transport.allowRemoteModel,
-          deviceRef: transport.pairing?.url,
+          deviceRef: node?.url,
           selection,
           uploadId: readsFile(transport, adapter)
             ? await uploadIdFor(selection.file!)
             : undefined,
         }),
-        transport.node,
+        node,
       )
+      return { preview, node, scope }
     },
     onSuccess: onPreviewed,
   })
@@ -534,7 +565,7 @@ function useSetupRequests({
   const needsFile = readsFile(transport, adapter)
   // Everything a preview describes. Change any of it and the preview no longer
   // says what would be read, so it is not shown or connected.
-  const [preview, setPreview] = useScopedPreview(heldKey, [
+  const staged = useScopedPreview(heldKey, [
     preset,
     mode,
     adapter?.id,
@@ -547,11 +578,13 @@ function useSetupRequests({
       selection.file.size,
       selection.file.lastModified,
     ],
-    pairing?.url,
+    pairing?.id,
+    transport.node?.id,
     localProcessorAvailable,
     grants.allowServerStorage,
     grants.allowRemoteModel,
   ])
+  const preview = staged.preview
   const connectGuard = connectGuardFor(transport, preview)
 
   const previewMut = usePreview({
@@ -560,10 +593,16 @@ function useSetupRequests({
     selection,
     adapter,
     uploadIdFor,
-    onPreviewed: (res) => {
-      setPreview(res)
+    scope: staged.requestScope,
+    onPreviewed: (result) => {
+      if (!staged.current(result.scope)) {
+        void cancelSourcePreview(result.preview.previewId, result.node).catch(() => {})
+        return
+      }
+      if (preview) void cancelSourcePreview(preview.previewId, staged.node).catch(() => {})
+      staged.keep(result.preview, result.node)
       setKeepUpToDate(false)
-      setExcluded(suggestedExclusions(res))
+      setExcluded(suggestedExclusions(result.preview))
     },
   })
 
@@ -571,8 +610,8 @@ function useSetupRequests({
   const stopped = unread && preview.reading?.stopped === true
   const reading = unread && !stopped
   const followed = useQuery({
-    queryKey: ['theorem', 'memory', 'source-preview', preview?.previewId],
-    queryFn: () => getSourcePreview(preview!.previewId, transport.node),
+    queryKey: ['theorem', 'memory', 'source-preview', staged.node?.id, preview?.previewId],
+    queryFn: () => getSourcePreview(preview!.previewId, staged.node),
     enabled: reading,
     refetchInterval: 1000,
     retry: false,
@@ -587,20 +626,20 @@ function useSetupRequests({
     const seen = new Set(preview.mixedContentWarnings.map((w) => w.itemRef))
     const found = [...suggestedExclusions(next)].filter((ref) => !seen.has(ref))
     if (found.length) setExcluded((prev) => new Set([...prev, ...found]))
-    setPreview(next)
+    staged.keep(next, staged.node)
     // Only a new answer moves this on; the rest is read as it stands then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [followed.data])
 
   const connectMut = useConnect({
-    node: transport.node,
+    node: staged.node,
     preset,
     preview: connectGuard.blocked ? null : preview,
     grants: { ...grants, allowRemoteModel },
     keepUpToDate,
     excluded,
     onConnected: (res) => {
-      setPreview(null)
+      staged.keep(null)
       onConnected(res)
     },
   })
@@ -615,18 +654,14 @@ function useSetupRequests({
     previewMut,
     connectMut,
     preview,
-    setPreview,
     connectGuard,
     reading,
     stopped,
     /** Leaves the preview, and tells the server not to read the rest of it. */
     cancel: () => {
-      // A reading nobody follows stops by itself, so a lost DELETE costs little.
-      if (preview && unread)
-        void cancelSourcePreview(preview.previewId, transport.node).catch(
-          () => {},
-        )
-      setPreview(null)
+      if (preview)
+        void cancelSourcePreview(preview.previewId, staged.node).catch(() => {})
+      staged.keep(null)
       connectMut.reset()
     },
     readingError: reading ? followed.error : null,
@@ -881,11 +916,15 @@ export function SourceSetupFlow({
   // What has been filled in is held, so a change of width loses none of it.
   const heldKey = `setup:${newerExport?.accountRef ?? 'new'}`
   const transport = useTransport(heldKey, newerExport, localProcessorAvailable)
-  const offered = adaptersForPreset(preset, transport.adapters ?? adapters)
+  const offered = adaptersForPreset(
+    preset,
+    transport.mode === 'paired_device' ? transport.adapters ?? [] : adapters,
+  )
   const { selection, change, adapter, choose } = useSelection(
     heldKey,
     newerExport,
     offered,
+    transport,
   )
   const requests = useSetupRequests({
     heldKey,

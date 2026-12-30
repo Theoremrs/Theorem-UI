@@ -57,6 +57,7 @@ import {
 import { OnboardingCard, STEPS } from './onboarding-card'
 import {
   noteRun,
+  sourceKey,
   useSourceActions,
   useSourceAdapters,
   useSourceRun,
@@ -64,6 +65,7 @@ import {
 } from './source-actions'
 import { SurvivingRecords } from './surviving-records'
 import { SourceMenu } from './source-menu'
+import type { SourceOutcome } from './source-menu'
 import { SourceSetupFlow } from './source-setup'
 import { SourceStatusTag } from './source-status'
 
@@ -115,8 +117,8 @@ function Arriving({
   sourceId: string
   onDone: () => void
 }) {
-  const source = useSources().data?.find((s) => s.id === sourceId)
-  const run = useSourceRun(sourceId, source?.lastRunId)
+  const source = useSources().data?.find((s) => sourceKey(s) === sourceId)
+  const run = useSourceRun(source)
   return (
     <OnboardingCard
       {...STEPS.arrive}
@@ -208,8 +210,8 @@ function Onboarding({
       onSkip={onDone}
       onConnected={({ connection, initialRunId }) => {
         releaseUnder('setup:')
-        noteRun(connection.id, initialRunId)
-        onArriving(connection.id)
+        noteRun(sourceKey(connection), initialRunId)
+        onArriving(sourceKey(connection))
         void queryClient.invalidateQueries({
           queryKey: ['theorem', 'memory', 'sources'],
         })
@@ -261,7 +263,7 @@ const covers = (source: SourceConnectionView) => {
 
 /** A run still going, said in the row; one that cannot be read, said too. */
 function RunState({ source }: { source: SourceConnectionView }) {
-  const run = useSourceRun(source.id, source.lastRunId)
+  const run = useSourceRun(source)
   if (run.error)
     return (
       <span className="truncate text-xs text-error-ink">
@@ -298,7 +300,7 @@ function Day({ at, none }: { at: string | null | undefined; none: string }) {
 function useColumns(
   adapters: readonly SourceAdapterView[],
   actions: ReturnType<typeof useSourceActions>,
-  onOutcome: (words: string, surviving: readonly string[]) => void,
+  onOutcome: (outcome: SourceOutcome) => void,
 ) {
   const { openSource } = useMemoryNavigate()
   const adapterOf = (s: SourceConnectionView) =>
@@ -318,7 +320,7 @@ function useColumns(
       cell: (source) => (
         <button
           type="button"
-          onClick={() => openSource(source.id)}
+          onClick={() => openSource(sourceKey(source))}
           className="max-w-full truncate rounded-sm text-start font-medium text-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-focus"
         >
           {nameOf(source)}
@@ -457,7 +459,7 @@ function Notices({
 }: {
   /** The list is of one person's sources. */
   narrowed: boolean
-  outcome: { words: string; surviving: readonly string[] } | undefined
+  outcome: SourceOutcome | undefined
   error: unknown
 }) {
   const online = useOnline()
@@ -484,7 +486,7 @@ function Notices({
       {outcome && (
         <InlineBanner>
           {outcome.words}
-          <SurvivingRecords records={outcome.surviving} />
+          <SurvivingRecords records={outcome.surviving} paired={outcome.paired} />
         </InlineBanner>
       )}
       {Boolean(error) && (
@@ -565,7 +567,7 @@ function SourceList({
   adapters: readonly SourceAdapterView[]
   actions: ReturnType<typeof useSourceActions>
   options: ReactNode
-  onOutcome: (words: string, surviving: readonly string[]) => void
+  onOutcome: (outcome: SourceOutcome) => void
 }) {
   const columns = useColumns(adapters, actions, onOutcome)
   const openId = useCrmPanelItem('source:')
@@ -574,12 +576,12 @@ function SourceList({
     <ListTable
       label="sources"
       rows={rows}
-      rowId={(s) => s.id}
+      rowId={sourceKey}
       rowLabel={(s) => describeAccount(s.accountRef)}
       columns={columns}
       filters={FILTERS}
       openId={openId}
-      onOpen={(s) => openSource(s.id)}
+      onOpen={(s) => openSource(sourceKey(s))}
       options={options}
       empty={
         <p className="px-3 py-3 text-ink-muted">No sources connected yet.</p>
@@ -598,7 +600,7 @@ function useAdding(request: string, sources: ReturnType<typeof useSources>) {
     'sources:arriving',
     undefined,
   )
-  const newer = sources.data?.find((s) => s.id === newerId)
+  const newer = sources.data?.find((s) => sourceKey(s) === newerId)
   const firstRun = sources.data?.length === 0 && !skipped && !filter.personId
   const done = () => {
     releaseUnder('setup:')
@@ -632,7 +634,7 @@ function SourcesBody({
   cards: ReturnType<typeof useAdding>
   adapters: readonly SourceAdapterView[]
   actions: ReturnType<typeof useSourceActions>
-  onOutcome: (words: string, surviving: readonly string[]) => void
+  onOutcome: (outcome: SourceOutcome) => void
   onArchive: (mode: 'export' | 'restore') => void
 }) {
   if (sources.isPending)
@@ -662,7 +664,7 @@ function SourcesBody({
     )
   return (
     <SourceList
-      rows={sources.data}
+      rows={sources.data ?? []}
       adapters={adapters}
       actions={actions}
       onOutcome={onOutcome}
@@ -689,7 +691,7 @@ export function SourcesView({ request = '' }: { request?: string }) {
     undefined,
   )
   const [outcome, setOutcome] = useHeld<
-    { words: string; surviving: readonly string[] } | undefined
+    SourceOutcome | undefined
   >('sources:outcome', undefined)
   const cards = useAdding(request, sources)
   const { adding } = cards
@@ -713,13 +715,18 @@ export function SourcesView({ request = '' }: { request?: string }) {
         outcome={outcome}
         error={actions.sync.error ?? actions.control.error}
       />
+      {sources.pairedError && (
+        <p role="alert" className="px-4 py-2 text-xs text-error-ink">
+          Local Sources are unavailable. Check the node in Platinum and pair again in Settings.
+        </p>
+      )}
       <SourcesBody
         request={request}
         sources={sources}
         cards={cards}
         adapters={adapters.data?.adapters ?? []}
         actions={actions}
-        onOutcome={(words, surviving) => setOutcome({ words, surviving })}
+        onOutcome={setOutcome}
         onArchive={setArchive}
       />
       <ArchiveDialog open={archive} onClose={() => setArchive(undefined)} />

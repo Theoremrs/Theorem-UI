@@ -3,6 +3,9 @@ import { TheoremError } from '@theoremharness/sdk'
 import { mutate } from './client'
 import type { MutationHeaders } from './client'
 import { theoremJson } from './passthrough'
+import { pairedSourceJson } from '@/lib/machine/source-pairing'
+import type { PairedNode } from '@/lib/machine/source-pairing'
+export type { PairedNode } from '@/lib/machine/source-pairing'
 
 const MEMORY_API = '/api/memory/v1'
 
@@ -291,6 +294,8 @@ export interface SourceActionableError {
 
 export interface SourceConnectionView {
   id: string
+  /** Browser-only provenance for a row read from a paired node. */
+  pairedNode?: PairedNode
   adapter: string
   preset: string
   accountRef?: string
@@ -414,32 +419,33 @@ export interface SourceAdaptersResponse {
   adapters: SourceAdapterView[]
 }
 
-/** A paired computer's own server, where it serves these routes. */
-export interface PairedNode {
-  url: string
-  token: string
-}
-
-/** One call to a paired computer: its own token, never this server's session. */
 async function onNode<T>(
   node: PairedNode,
   path: string,
   body?: unknown,
   method = body === undefined ? 'GET' : 'POST',
 ): Promise<T> {
-  const response = await fetch(`${node.url}${path}`, {
+  return plainAnswer(await pairedSourceJson<unknown>(node, path, {
     method,
     headers: {
       Accept: 'application/json',
-      Authorization: `Bearer ${node.token}`,
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  const answer: unknown = await response.json().catch(() => undefined)
-  if (!response.ok)
-    throw new TheoremError({ statusCode: response.status, body: answer })
-  return answer as T
+  })) as T
+}
+
+async function onNodeWrite<T>(
+  node: PairedNode,
+  path: string,
+  request: { operationId?: string },
+): Promise<T> {
+  const key = `${node.id}\n${path}\n${JSON.stringify(request)}`
+  const operationId = request.operationId ?? pendingOperations.get(key) ?? crypto.randomUUID()
+  pendingOperations.set(key, operationId)
+  const result = await onNode<T>(node, path, { ...request, operationId })
+  pendingOperations.delete(key)
+  return result
 }
 
 const ADAPTERS = `${MEMORY_API}/sources/adapters`
@@ -486,46 +492,48 @@ const connectHere = postIdempotentRoute<
   SourceConnectRequest,
   SourceConnectResponse
 >(CONNECT)
-export const connectSource = (
-  request: SourceConnectRequest,
-  node?: PairedNode,
-) =>
-  node
-    ? onNode<SourceConnectResponse>(node, CONNECT, {
-        operationId: crypto.randomUUID(),
-        ...request,
-      })
-    : connectHere(request)
-
-export const getSourceConnection = getByIdRoute<{ erasure?: SourceErasure }>(
-  'sources/connections',
-)
-
-export const listSources = getWithQueryRoute<
-  SourceListFilter,
-  { sources: SourceConnectionView[] }
->(`${MEMORY_API}/sources`)
-
-export const syncSource = postByIdIdempotentRoute<
-  SourceSyncRequest,
-  SourceSyncResponse
->('sources', '/sync')
-
-export function observeSourceRun(
-  runId: string,
-  after = 0,
-): Promise<SourceRunEventsResponse> {
-  return memoryJson<SourceRunEventsResponse>(
-    withQuery(`${MEMORY_API}/runs/${encodeURIComponent(runId)}/events`, {
-      after,
-    }),
-  )
+export async function connectSource(request: SourceConnectRequest, node?: PairedNode) {
+  if (!node) return connectHere(request)
+  const result = await onNodeWrite<SourceConnectResponse>(node, CONNECT, request)
+  return { ...result, connection: { ...result.connection, pairedNode: node } }
 }
 
-export const controlSource = postByIdIdempotentRoute<
-  SourceControlRequest,
-  SourceControlResponse
->('sources', '/control')
+const sourcePath = `${MEMORY_API}/sources`
+
+export function getSourceConnection(id: string, node?: PairedNode) {
+  const path = `${sourcePath}/connections/${encodeURIComponent(id)}`
+  return node
+    ? onNode<{ erasure?: SourceErasure }>(node, path)
+    : memoryJson<{ erasure?: SourceErasure }>(path)
+}
+
+export async function listSources(params: SourceListFilter = {}, node?: PairedNode) {
+  const path = withQuery(sourcePath, { ...params })
+  if (!node) return memoryJson<{ sources: SourceConnectionView[] }>(path)
+  const result = await onNode<{ sources: SourceConnectionView[] }>(node, path)
+  return { sources: result.sources.map((source) => ({ ...source, pairedNode: node })) }
+}
+
+export function syncSource(id: string, request: SourceSyncRequest, node?: PairedNode) {
+  const path = `${sourcePath}/${encodeURIComponent(id)}/sync`
+  return node
+    ? onNodeWrite<SourceSyncResponse>(node, path, request)
+    : postIdempotent<SourceSyncRequest, SourceSyncResponse>(path, request)
+}
+
+export function observeSourceRun(runId: string, after = 0, node?: PairedNode) {
+  const path = withQuery(`${MEMORY_API}/runs/${encodeURIComponent(runId)}/events`, { after })
+  return node
+    ? onNode<SourceRunEventsResponse>(node, path)
+    : memoryJson<SourceRunEventsResponse>(path)
+}
+
+export function controlSource(id: string, request: SourceControlRequest, node?: PairedNode) {
+  const path = `${sourcePath}/${encodeURIComponent(id)}/control`
+  return node
+    ? onNodeWrite<SourceControlResponse>(node, path, request)
+    : postIdempotent<SourceControlRequest, SourceControlResponse>(path, request)
+}
 
 export const explainTarget = getByIdRoute<BeliefExplanationView>('explain')
 

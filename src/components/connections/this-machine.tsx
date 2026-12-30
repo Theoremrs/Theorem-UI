@@ -17,6 +17,12 @@ import {
   setMachinePairing,
   useMachinePairing,
 } from '@/lib/machine/machine'
+import {
+  disconnectSourcePairing,
+  localSourceAddress,
+  pairSourceNode,
+  useSourcePairing,
+} from '@/lib/machine/source-pairing'
 import type { MachinePairing } from '@/lib/machine/machine'
 
 const DEFAULT_URL = 'http://127.0.0.1:8083'
@@ -157,6 +163,51 @@ function Unpaired({ linked }: { linked?: MachinePairing }) {
   )
 }
 
+function PairedSources() {
+  const pairing = useSourcePairing()
+  const [url, setUrl] = useState('http://127.0.0.1:8390')
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const submit = async () => {
+    setError(undefined)
+    setBusy(true)
+    try {
+      if (pairing) await disconnectSourcePairing()
+      else await pairSourceNode(url, code)
+    } catch {
+      setError(pairing
+        ? 'This browser no longer has access. Revoke its connection in Platinum if the node is offline.'
+        : 'Pairing did not finish. Check the node and use a fresh code for this browser address.')
+    } finally {
+      setCode('')
+      setBusy(false)
+    }
+  }
+  return (
+    <SettingsRow
+      Mark={Icon.Terminal}
+      title="Sources on this computer"
+      description={error ?? (pairing
+        ? `Connected to ${pairing.url}. Source access can also be revoked in Platinum.`
+        : 'In Platinum, open Devices & Runtimes and create a Sources pairing code for this browser address.')}
+    >
+      <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => {
+        event.preventDefault()
+        void submit()
+      }}>
+        {!pairing && <>
+          <Input aria-label="Local Sources node" size="sm" value={url} onChange={(event) => setUrl(event.target.value)} />
+          <Input aria-label="Sources pairing code" type="password" size="sm" autoComplete="off" value={code} onChange={(event) => setCode(event.target.value)} />
+        </>}
+        <Button size="sm" variant="outline" type="submit" disabled={busy || !pairing && (!localSourceAddress(url) || code.trim().length !== 64)}>
+          {pairing ? 'Disconnect browser' : 'Pair Sources'}
+        </Button>
+      </form>
+    </SettingsRow>
+  )
+}
+
 /** Computing on the person's own machine: pairing this browser with its server. */
 export function ThisMachine() {
   const pairing = useMachinePairing()
@@ -179,6 +230,7 @@ export function ThisMachine() {
     <SettingsSection title="Compute">
       <SettingsBox>
         {pairing ? <Paired pairing={pairing} /> : <Unpaired linked={linked} />}
+        <PairedSources />
       </SettingsBox>
     </SettingsSection>
   )

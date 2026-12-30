@@ -11,7 +11,7 @@ import { Tag } from '@/components/crm/twenty/tag'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Button } from '@/components/ui/button'
 import type { ProcessingMode, SourceGrants } from '@/lib/theorem/memory'
-import type { MachinePairing } from '@/lib/machine/machine'
+import type { PairedNode } from '@/lib/machine/source-pairing'
 import { cn } from '@/lib/utils'
 import type { TransportGuardResult } from './model'
 
@@ -86,7 +86,7 @@ export function TransportDisclosure({
 }: {
   mode: ProcessingMode
   onModeChange: (mode: ProcessingMode) => void
-  pairing: MachinePairing | undefined
+  pairing: PairedNode | undefined
   grants: SourceGrants
   onGrantsChange: (next: SourceGrants) => void
   guard: TransportGuardResult

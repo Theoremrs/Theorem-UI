@@ -29,6 +29,7 @@ import {
   formatStageCounts,
 } from './model'
 import {
+  sourceKey,
   useErasure,
   useSourceActions,
   useSourceAdapters,
@@ -36,6 +37,7 @@ import {
   useSources,
 } from './source-actions'
 import { SourceMenu } from './source-menu'
+import type { SourceOutcome } from './source-menu'
 import { SourceStatusTag } from './source-status'
 import { ServerFailure, TechnicalDetail } from './technical-detail'
 import { SurvivingRecords } from './surviving-records'
@@ -46,7 +48,7 @@ import { SurvivingRecords } from './surviving-records'
  * would look like there was nothing to wait for.
  */
 function Removal({ source }: { source: SourceConnectionView }) {
-  const { erasure, failed, checking, retry } = useErasure(source.id)
+  const { erasure, failed, checking, retry } = useErasure(source)
   const unread = failed && (erasure !== undefined || source.status === 'erasing')
   if (!erasure && !unread) return null
   return (
@@ -86,11 +88,6 @@ function Removal({ source }: { source: SourceConnectionView }) {
       )}
     </div>
   )
-}
-
-interface Outcome {
-  words: string
-  surviving: readonly string[]
 }
 
 function SourceErrorList({
@@ -138,11 +135,20 @@ function SourceErrorList({
 }
 
 /** Where each record of a run went, with the explanation behind any one of them. */
-function RunEvents({ events }: { events: readonly SourceRunEvent[] }) {
+function RunEvents({
+  events,
+  paired,
+}: {
+  events: readonly SourceRunEvent[]
+  paired: boolean
+}) {
   const { openBelief } = useMemoryNavigate()
   return (
     <div>
       <p className="font-medium text-ink">Where recent records went</p>
+      {paired && events.some((event) => event.explainId) && (
+        <p className="text-ink-muted">Open Platinum on the paired computer to review explanations.</p>
+      )}
       <ul className="mt-1 flex flex-col gap-1 text-ink-muted">
         {events.slice(0, 5).map((event) => (
           <li key={event.seq} className="flex flex-wrap items-center gap-2">
@@ -153,7 +159,7 @@ function RunEvents({ events }: { events: readonly SourceRunEvent[] }) {
                 : `: ${predicateWords(event.disposition)}`}
               {event.title ? ` · ${event.title}` : ''}
             </span>
-            {event.explainId && (
+            {!paired && event.explainId && (
               <Button
                 size="xs"
                 variant="ghost"
@@ -239,14 +245,16 @@ function CoverageGaps({ gaps }: { gaps: SourceConnectionView['gaps'] }) {
 }
 
 function LastRun({ source }: { source: SourceConnectionView }) {
-  const run = useSourceRun(source.id, source.lastRunId)
+  const run = useSourceRun(source)
   if (run.error)
     return (
       <p role="alert" className="text-error-ink">
         Could not read what the last run did: {describeError(run.error)}
       </p>
     )
-  return run.data?.events.length ? <RunEvents events={run.data.events} /> : null
+  return run.data?.events.length ? (
+    <RunEvents events={run.data.events} paired={Boolean(source.pairedNode)} />
+  ) : null
 }
 
 /** What the last change did, or why it did not happen. */
@@ -254,7 +262,7 @@ function ChangeLines({
   outcome,
   error,
 }: {
-  outcome: Outcome | null
+  outcome: SourceOutcome | null
   error: unknown
 }) {
   return (
@@ -262,7 +270,7 @@ function ChangeLines({
       {outcome && (
         <div role="status" className="flex flex-col gap-1 text-ink">
           <p>{outcome.words}</p>
-          <SurvivingRecords records={outcome.surviving} />
+          <SurvivingRecords records={outcome.surviving} paired={outcome.paired} />
         </div>
       )}
       {Boolean(error) && <ServerFailure error={error} />}
@@ -281,7 +289,7 @@ function SourceBody({
   label: string
   fileOnly: boolean
   actions: ReturnType<typeof useSourceActions>
-  outcome: Outcome | null
+  outcome: SourceOutcome | null
 }) {
   const { sync, control } = actions
   return (
@@ -325,7 +333,7 @@ function Absent({ sources }: { sources: ReturnType<typeof useSources> }) {
 function useNamedSource(connectionId: string) {
   const sources = useSources()
   const adapters = useSourceAdapters()
-  const source = sources.data?.find((item) => item.id === connectionId)
+  const source = sources.data?.find((item) => sourceKey(item) === connectionId)
   if (!source) return { sources, found: undefined }
   const adapter = adapters.data?.adapters.find((a) => a.id === source.adapter)
   return {
@@ -349,7 +357,7 @@ export function SourcePanel({
 }) {
   const { sources, found } = useNamedSource(connectionId)
   const actions = useSourceActions()
-  const [outcome, setOutcome] = useState<Outcome | null>(null)
+  const [outcome, setOutcome] = useState<SourceOutcome | null>(null)
   return (
     <SidePanel
       item={`source:${connectionId}`}
@@ -358,7 +366,7 @@ export function SourcePanel({
           <SourceMenu
             {...found}
             actions={actions}
-            onOutcome={(words, surviving) => setOutcome({ words, surviving })}
+            onOutcome={setOutcome}
           />
         )
       }
@@ -368,7 +376,7 @@ export function SourcePanel({
       className={className}
     >
       {found ? (
-        <SourceBody {...found} actions={actions} outcome={outcome} />
+        <SourceBody {...found} actions={actions} outcome={outcome && outcome.sourceKey === connectionId ? outcome : null} />
       ) : (
         <Absent sources={sources} />
       )}
