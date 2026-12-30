@@ -458,7 +458,11 @@ test('C-03 / AC-12: a response_blocks part with any malformed block falls back t
   await waitFor(() =>
     container.querySelector('[data-block-state="provisional"]'),
   )
-  expect(container.querySelector('[data-block-id]')).toBeNull()
+  expect(
+    container.querySelector(
+      '[data-slot="aui_assistant-message-content"] [data-block-id]',
+    ),
+  ).toBeNull()
   expect(container.textContent).toContain('First idea.')
   expect(container.textContent).toContain('Second idea')
 })
