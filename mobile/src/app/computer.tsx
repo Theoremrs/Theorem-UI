@@ -10,15 +10,22 @@ import { Pressable, ScrollView, StyleSheet, TextInput, View, type TextInputProps
 import { router } from 'expo-router'
 import * as Crypto from 'expo-crypto'
 import { refreshComputers } from '@/features/agents/computers'
+import { formatHostKeyPrompt, hostKeySettleKey } from '@/features/agents/host-key'
 import { NoteStrip } from '@/features/chat/conversation-surface'
 import { describeError } from '@/lib/theorem'
+import { useActiveSettle } from '@/lib/use-active-settle'
 import { fonts, radius, space, touchTarget, type as typeScale } from '@/theme/tokens'
 import { Button } from '@/ui/button'
 import { Screen } from '@/ui/screen'
 import { Text } from '@/ui/text'
 import { useTheme } from '@/ui/theme'
 import { Unavailable } from '@/ui/unavailable'
-import { computers, NO_NATIVE_MODULE, type ComputerCredential, type HostKeyChallenge } from '../../modules/theorem-session'
+import {
+  computers,
+  NO_NATIVE_MODULE,
+  type ComputerCredential,
+  type HostKeyChallenge,
+} from '../../modules/theorem-session'
 
 type Method = 'password' | 'privateKey'
 
@@ -63,6 +70,7 @@ export default function AddComputerScreen() {
   const [busy, setBusy] = useState<string>()
   const [error, setError] = useState<unknown>()
   const [challenge, setChallenge] = useState<HostKeyChallenge>()
+  const hostKeySettled = useActiveSettle(challenge ? hostKeySettleKey(challenge) : null)
 
   if (!api)
     return (
@@ -107,7 +115,7 @@ export default function AddComputerScreen() {
   }
 
   const trust = async () => {
-    if (!challenge) return
+    if (!challenge || !hostKeySettled) return
     setBusy('Trusting the key…')
     try {
       await api.trustHostKey(id.current, challenge.fingerprint)
@@ -127,10 +135,16 @@ export default function AddComputerScreen() {
         contentContainerStyle={styles.scroll}
       >
         <Text tone="muted">
-          Theorem connects over SSH to read Claude Code and Codex conversations on this computer and to type your
-          replies into them. It signs in once now to check these details.
+          Theorem connects over SSH to read Claude Code and Codex conversations on this computer and to type
+          your replies into them. It signs in once now to check these details.
         </Text>
-        <Field label="Name" value={name} onChangeText={setName} placeholder="Studio Mac" autoCapitalize="words" />
+        <Field
+          label="Name"
+          value={name}
+          onChangeText={setName}
+          placeholder="Studio Mac"
+          autoCapitalize="words"
+        />
         <Field
           label="Host"
           value={host}
@@ -158,7 +172,10 @@ export default function AddComputerScreen() {
           <Text variant="label" tone="muted">
             Sign in with
           </Text>
-          <View style={[styles.segments, { borderColor: palette.lineControl }]} accessibilityRole="radiogroup">
+          <View
+            style={[styles.segments, { borderColor: palette.lineControl }]}
+            accessibilityRole="radiogroup"
+          >
             {(
               [
                 ['password', 'Password'],
@@ -215,10 +232,7 @@ export default function AddComputerScreen() {
           <NoteStrip
             note={{
               tone: challenge.kind === 'changed' ? 'error' : 'attention',
-              text:
-                challenge.kind === 'changed'
-                  ? `${challenge.host} now presents a different host key (${challenge.keyType} ${challenge.fingerprint}). Someone may be intercepting the connection. Trust it only if you changed the computer's key.`
-                  : `${challenge.host} is new to this device. Its key is ${challenge.keyType} ${challenge.fingerprint}. Trust it if this matches the computer's key.`,
+              text: formatHostKeyPrompt(challenge, 'add'),
             }}
           />
         ) : null}
@@ -230,7 +244,16 @@ export default function AddComputerScreen() {
         ) : null}
 
         {challenge ? (
-          <Button label="Trust and add" variant="primary" busy={!!busy} onPress={trust} />
+          <Button
+            label="Trust and add"
+            variant="primary"
+            busy={!!busy}
+            disabled={!hostKeySettled}
+            accessibilityHint={
+              !hostKeySettled ? 'Wait a moment to review the host key before trusting.' : undefined
+            }
+            onPress={trust}
+          />
         ) : (
           <Button label="Add computer" variant="primary" busy={!!busy} disabled={!complete} onPress={save} />
         )}

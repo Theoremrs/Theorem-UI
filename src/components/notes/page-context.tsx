@@ -1,4 +1,6 @@
 // SOURCING: the Paper reference's document (docs/plans/notes-redesign/PAPER-REFERENCE-2026-11-28.md, artboard 01 and 02): a meta row over the title (the class as a chip, the folder it is filed in) and Related concepts under the last line. Everything is read, never made up: the class from the object registry (lib/objects useObjectEntry), the folder chain from Theorem's document collections and the note's filing receipt (lib/theorem/note-folders useNoteFolders, useFiledFolder, folderPath), the related objects from the one-hop graph Explore reads (notes-explore useLocalGraph, connectedEntries); useOpenObject opens one. Theorem's document summary carries history positions, not dates, so the row shows none.
+import { FileText } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
 import { useOpenObject } from '@/components/objects/object-actions'
 import { useObjectEntry } from '@/lib/objects/graph'
 import { useClassRegistry } from '@/lib/objects/register'
@@ -23,11 +25,14 @@ export function PageMeta({ documentId }: { documentId: string }) {
   const { created, edited } = useNoteFacts(documentId)
   if (!cls && !path.length && !edited) return null
   return (
-    <div data-page-meta="" className="notes-page-aside notes-page-meta">
-      {cls && <span className="notes-page-chip">{cls.label}</span>}
+    <div data-page-meta="" className="notes-page-meta">
+      <Badge variant="ghost" className="notes-page-chip">
+        <FileText aria-hidden="true" />
+        {cls?.label ?? 'Page'}
+      </Badge>
       {path.length > 0 && <span>{path.join(' / ')}</span>}
-      {created && <span>Created {created}</span>}
-      {edited && <span>Edited {edited}</span>}
+      {created && <span className="sr-only">Created {created}</span>}
+      {edited && <span className="notes-page-edited" title={created ? `Created ${created}` : undefined}>Edited {edited}</span>}
     </div>
   )
 }

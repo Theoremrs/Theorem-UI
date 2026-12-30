@@ -4,13 +4,17 @@
 // copy control. The editor is the real CodeMirror view; there is no second
 // document anywhere in the test either.
 import { afterEach, describe, expect, test } from 'bun:test'
+import { act } from 'react'
+import { click, waitFor } from '../../../test/blocks/render'
 import { createCodeSurface } from './composer-code-block'
 import type { CodeSurfaceOptions } from './composer-code-block'
 
 const mounted: Array<() => void> = []
 
-afterEach(() => {
-  for (const dispose of mounted.splice(0)) dispose()
+afterEach(async () => {
+  await act(async () => {
+    for (const dispose of mounted.splice(0)) dispose()
+  })
 })
 
 /** One code block, with the model the surface reads and writes. */
@@ -87,14 +91,37 @@ function key(element: HTMLElement, name: string, init: KeyboardEventInit = {}) {
 }
 
 /** The word the block's own control states. */
-const word = (element: HTMLElement) =>
-  element.querySelector('.language-button__word')?.textContent
+const word = (element: HTMLElement, value: string) =>
+  waitFor(
+    () =>
+      element.querySelector('.language-button__word')?.textContent === value,
+  )
+
+const languageButton = (element: HTMLElement) =>
+  waitFor(() => element.querySelector<HTMLButtonElement>('.language-button'))
+
+async function openLanguage(element: HTMLElement) {
+  await click(await languageButton(element))
+  return waitFor(() =>
+    document.querySelector<HTMLInputElement>(
+      '.language-picker input[role="combobox"]',
+    ),
+  )
+}
 
 describe('a code block’s editor', () => {
   test('is a CodeMirror view showing the block’s text', () => {
     const { element } = block('const first = 1')
     expect(content(element)).not.toBeNull()
     expect(lines(element)).toEqual(['const first = 1'])
+  })
+
+  test('draws its own selection and caret layers, so the theme colors them', () => {
+    const { element } = block('const first = 1')
+    // drawSelection: the view paints the selection and caret in its own layers,
+    // which the composer's code theme colors in every palette.
+    expect(element.querySelector('.cm-selectionLayer')).not.toBeNull()
+    expect(element.querySelector('.cm-cursorLayer')).not.toBeNull()
   })
 
   test('follows the model, which is the text the message carries', () => {
@@ -118,27 +145,39 @@ describe('a code block’s editor', () => {
     expect(edits).toEqual([])
   })
 
-  test('states its fence word, and offers the picker the search opens', () => {
-    const { element, model, surface } = block('const a = 1', 'ts')
-    const button = element.querySelector<HTMLElement>('.language-button')
-    expect(button?.textContent).toContain('ts')
-    button?.click()
-    const search = element.querySelector<HTMLInputElement>('.search-input')
-    expect(search?.placeholder).toBe('Search language')
-    if (search === null) throw new Error('no search field')
-    search.value = 'python'
-    search.dispatchEvent(new Event('input', { bubbles: true }))
-    search.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+  test('searches by file extension and updates the existing code block on selection', async () => {
+    const { element, model, surface, languages } = block('const a = 1', 'ts')
+    await word(element, 'ts')
+    expect(element.querySelector('.tools input')).toBeNull()
+    const editor = content(element)
+    const search = await openLanguage(element)
+    expect(search.placeholder).toBe('Search language')
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )!.set!
+      setter.call(search, 'pyw')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const python = await waitFor(() =>
+      [...document.querySelectorAll('[role="option"]')].find(
+        (option) => option.textContent === 'Python',
+      ),
     )
+    await click(python)
     expect(model.language).toBe('Python')
-    surface.setLanguage('ts')
-    expect(button?.textContent).toContain('ts')
+    expect(languages).toEqual(['Python'])
+    expect(content(element)).toBe(editor)
+    expect(document.activeElement).toBe(editor)
+    await act(async () => surface.setLanguage('ts'))
+    await word(element, 'ts')
   })
 
-  test('keeps a copy control beside the language', () => {
+  test('keeps a copy control beside the language', async () => {
     const { element } = block('const a = 1')
-    expect(element.querySelector('.copy-button')).not.toBeNull()
+    const copy = await waitFor(() => element.querySelector('.copy-button'))
+    expect(copy.getAttribute('aria-label')).toBe('Copy code')
   })
 })
 
@@ -146,19 +185,19 @@ describe('a code block’s editor', () => {
 // it between the backticks and the code, and it is the block's language rather
 // than its first line of code.
 describe('the word a fence is typed with', () => {
-  test('is the block’s language, never its first line of code', () => {
+  test('is the block’s language, never its first line of code', async () => {
     const { element, model } = block('', '', { fence: true })
     for (const character of 'py') {
       const event = key(element, character)
       expect(event.defaultPrevented).toBe(true)
     }
     // Shown while it is being typed, and still no text in the block.
-    expect(word(element)).toBe('py')
+    await word(element, 'py')
     expect(model.text).toBe('')
     key(element, ' ')
     expect(model.language).toBe('py')
     expect(model.text).toBe('')
-    expect(word(element)).toBe('py')
+    await word(element, 'py')
     // The code then goes in as the code, the word being the block's already.
     key(element, 'p')
     expect(model.text).toBe('')
@@ -172,12 +211,12 @@ describe('the word a fence is typed with', () => {
     expect(model.language).toBe('c')
   })
 
-  test('is taken back a character at a time', () => {
+  test('is taken back a character at a time', async () => {
     const { element, model } = block('', '', { fence: true })
     key(element, 'p')
     key(element, 'y')
     key(element, 'Backspace')
-    expect(word(element)).toBe('p')
+    await word(element, 'p')
     key(element, ' ')
     expect(model.language).toBe('p')
   })
@@ -253,15 +292,15 @@ describe('a code block that holds nothing', () => {
     expect(model.text).toBe('et a = 1')
   })
 
-  test('takes a typed word back a letter at a time, then leaves', () => {
+  test('takes a typed word back a letter at a time, then leaves', async () => {
     const { element, exits } = block('', '', { fence: true })
     key(element, 'p')
     key(element, 'y')
     key(element, 'Backspace')
-    expect(word(element)).toBe('p')
+    await word(element, 'p')
     expect(exits()).toBe(0)
     key(element, 'Backspace')
-    expect(word(element)).toBe('Text')
+    await word(element, 'Text')
     expect(exits()).toBe(0)
     // The word is done and empty, so the same key now leaves the block.
     key(element, 'Backspace')
@@ -283,11 +322,9 @@ describe('a code block that holds nothing', () => {
     }
   })
 
-  test('is not left from the language control’s own keys', () => {
+  test('is not left from the language control’s own keys', async () => {
     const { element, exits } = block()
-    element.querySelector<HTMLElement>('.language-button')?.click()
-    const search = element.querySelector<HTMLInputElement>('.search-input')
-    if (search === null) throw new Error('no search field')
+    const search = await openLanguage(element)
     search.focus()
     // Backspace in the search takes back a letter of the query there; the block
     // is not the field's to leave.
@@ -305,5 +342,49 @@ describe('a code block that holds nothing', () => {
     const { element, exits } = block('', '', {}, { readOnly: true })
     key(element, 'Backspace')
     expect(exits()).toBe(0)
+  })
+})
+
+describe('Tab in a code block', () => {
+  // Editor.js listens for Tab on the block's holder, above the view: it moves
+  // on to the next block, or makes one at the end of the draft, and cancels
+  // the key. The view's Tab (indentation, or the way out after Escape) is the
+  // whole of the block's Tab, so the key stops at the block.
+  const tab = (init: KeyboardEventInit = {}) => ({
+    key: 'Tab',
+    keyCode: 9,
+    ...init,
+  })
+  const above = () => {
+    // A count: a failing diff of DOM events is slow to print.
+    const seen = { count: 0 }
+    const count = () => {
+      seen.count += 1
+    }
+    document.body.addEventListener('keydown', count)
+    mounted.push(() => document.body.removeEventListener('keydown', count))
+    return seen
+  }
+
+  test('indents in the view and goes no further', () => {
+    const { element } = block('a')
+    const seen = above()
+    const event = key(element, 'Tab', tab())
+    expect(event.defaultPrevented).toBe(true)
+    expect(seen.count).toBe(0)
+  })
+
+  test('is left to the browser after Escape, forwards and backwards, and goes no further', () => {
+    const { element } = block('a')
+    const seen = above()
+    key(element, 'Escape', { keyCode: 27 })
+    seen.count = 0
+    const forwards = key(element, 'Tab', tab())
+    expect(forwards.defaultPrevented).toBe(false)
+    key(element, 'Escape', { keyCode: 27 })
+    seen.count = 0
+    const backwards = key(element, 'Tab', tab({ shiftKey: true }))
+    expect(backwards.defaultPrevented).toBe(false)
+    expect(seen.count).toBe(0)
   })
 })

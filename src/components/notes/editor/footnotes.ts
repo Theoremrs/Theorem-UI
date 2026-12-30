@@ -1,4 +1,4 @@
-// SOURCING: unified + remark-parse + remark-gfm (the footnote grammar Crepe's gfm preset reads), mdast-util-to-string for a definition's words, unist-util-visit; React's useMemo for the hook.
+// SOURCING: unified + remark-parse + remark-gfm (the footnote grammar), mdast-util-to-string for a definition's words, unist-util-visit; React's useMemo for the hook.
 //
 // The footnotes of a note, for Info to list. A selector over the Markdown, so
 // it needs no editor: Info reads the note's text the way the editor wrote it.

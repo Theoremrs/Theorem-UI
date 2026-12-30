@@ -1,4 +1,4 @@
-// SOURCING: components/blocks/query-calendar's FullCalendar month grid (@fullcalendar/daygrid, the same app-token styling), each event a @dnd-kit/core draggable (the library @fullcalendar/interaction is not installed, and dnd-kit is what Notes already drags with); a drop reads the day under the pointer from FullCalendar's own `data-date` on each day cell, so the grid stays FullCalendar's and nothing is laid out twice. NP-QUERY-09
+// SOURCING: FullCalendar's month grid (@fullcalendar/daygrid, the same app-token styling), each event a @dnd-kit/core draggable (the library @fullcalendar/interaction is not installed, and dnd-kit is what Notes already drags with); a drop reads the day under the pointer from FullCalendar's own `data-date` on each day cell, so the grid stays FullCalendar's and nothing is laid out twice. NP-QUERY-09
 import {
   DndContext,
   PointerSensor,

@@ -2,6 +2,7 @@
 import { launchReviewBrowser, reviewOutput } from './review-browser.mjs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { composerInput } from '../e2e/composer-input.mjs'
 
 const engine = process.env.ORACLE_BROWSER ?? 'chromium'
 const base = process.env.ORACLE_BASE ?? 'http://127.0.0.1:3117'
@@ -21,10 +22,7 @@ const check = (name, pass, observed) => {
 page.on('pageerror', (e) => errors.push(e.message))
 try {
   await page.goto(`${base}/story/compare-pane-standalone`)
-  const editor = page.getByRole('textbox', {
-    name: 'Message input',
-    exact: true,
-  })
+  const editor = composerInput(page)
   await editor.waitFor()
   await page.evaluate(() => {
     const original = window.fetch

@@ -21,8 +21,20 @@ import type { ChatModelRunOptions, ChatModelRunResult } from '@assistant-ui/reac
 import { act, createElement, useEffect, useState } from 'react'
 import { cleanup, render, waitFor } from '../../../test/workspace'
 import { ComposerSavedSend } from '@/components/chat/composer-saved-send'
-import { usePlanning, useWebSearch } from '@/components/chat/composer-tools'
+import { usePlanning } from '@/components/chat/composer-tools'
+import {
+  useAccessDefaults,
+  useAccessOverrides,
+  useProjectAccess,
+} from './access'
 import { usePendingStyle } from './response-styles'
+import {
+  acpTurnOptions,
+  chosenRuntimeEntry,
+  ensureAcpBinding,
+  useChosenRuntime,
+} from './agent-runtime'
+import { usePickedModels } from './models'
 import {
   bootstrap,
   mutateThread,
@@ -54,6 +66,9 @@ type Send = {
   executionMode?: string
   responseStyle?: string
   uploadIds?: string[]
+  acpBinding?: { agentId: string; sessionId: string }
+  regime?: string
+  workspaceId?: string
   responseDetail?: string
   effort?: string
   maxOutputTokens?: number
@@ -61,6 +76,14 @@ type Send = {
 }
 
 let sends: Send[] = []
+/** What GET /api/chat/v1/acp/agents answers, the sessions it lists, and the starts it received. */
+let acpAgents: Array<{ agentId: string; label: string; available: boolean; unavailableReason?: string }> = []
+let acpSessions: Array<Record<string, unknown>> = []
+/** Xanadu rosters by thread; `null` answers 500. Absent is not served. */
+const threadRosters = new Map<string, Record<string, unknown> | null>()
+let acpStarts: Array<Record<string, unknown>> = []
+let acpRequests: string[] = []
+let acpStartDelay = 0
 let bootstrapFailures = 0
 let bootstrapRequests = 0
 let bootstrapTokens: string[] = []
@@ -222,6 +245,26 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
     }
     return Response.json({ csrfToken: bootstrapTokens.shift() ?? 'csrf', tenantId: 't', principalId: bootstrapPrincipal })
   }
+  const rosterThread = /^\/api\/xanadu\/v1\/threads\/([^/]+)\/roster$/.exec(path)?.[1]
+  if (rosterThread) {
+    const served = threadRosters.get(rosterThread)
+    if (served) return Response.json(served)
+    return Response.json({ code: 'refused' }, { status: served === null ? 500 : 404 })
+  }
+  if (path.includes('/api/chat/v1/acp/')) {
+    acpRequests.push(`${request.method} ${path.split('/api/chat/v1')[1]}`)
+    if (path.endsWith('/acp/agents')) return Response.json({ agents: acpAgents })
+    if (path.endsWith('/acp/sessions') && request.method === 'GET') return Response.json({ sessions: acpSessions })
+    if (path.endsWith('/acp/sessions') && request.method === 'POST') {
+      const body = (await request.json()) as Record<string, unknown>
+      acpStarts.push(body)
+      if (acpStartDelay) await Bun.sleep(acpStartDelay)
+      return Response.json({
+        agentId: body.agentId, sessionId: `acp-session-${acpStarts.length}`, available: true,
+        projectId: body.projectId, workspaceId: `ws-${acpStarts.length}`,
+      })
+    }
+  }
   if (path.endsWith('/events')) {
     const match = /\/runs\/([^/]+)\/events$/.exec(path)
     eventRequests.push({
@@ -267,10 +310,11 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
       ...(planning !== undefined ? { planning } : {}),
       ...(toolSelection ? { toolSelection } : {}),
       ...(skills ? { skills } : {}),
+      ...(limits.acpBinding ? { acpBinding: limits.acpBinding } : {}),
       ...(model ? { model } : {}),
       ...(executionMode ? { executionMode } : {}),
       ...Object.fromEntries(
-        ['responseStyle', 'uploadIds', 'responseDetail', 'effort', 'maxOutputTokens', 'runBudget'].flatMap((field) =>
+        ['responseStyle', 'uploadIds', 'responseDetail', 'effort', 'maxOutputTokens', 'runBudget', 'regime', 'workspaceId'].flatMap((field) =>
           field in limits ? [[field, (limits as Record<string, unknown>)[field]]] : [],
         ),
       ),
@@ -361,6 +405,16 @@ afterAll(() => {
 })
 beforeEach(() => {
   sends = []
+  acpAgents = [
+    { agentId: 'claude', label: 'Claude Code', available: false, unavailableReason: 'provider_login_unavailable_on_host' },
+    { agentId: 'codex', label: 'Codex', available: true },
+  ]
+  acpSessions = []
+  threadRosters.clear()
+  acpStarts = []
+  acpRequests = []
+  acpStartDelay = 0
+  useChosenRuntime.setState({ chosen: {} })
   bootstrapFailures = 0
   bootstrapRequests = 0
   bootstrapTokens = []
@@ -385,7 +439,9 @@ beforeEach(() => {
   runSnapshotHandlers = []
   eventRequests = []
   cancels = []
-  useWebSearch.setState({ on: false })
+  useAccessDefaults.setState({ defaults: {}, onServer: undefined, saved: undefined })
+  useProjectAccess.setState({ byProject: {} })
+  useAccessOverrides.setState({ byThread: {}, unsaved: {} })
   usePlanning.setState({ byThread: {} })
   useToolSelections.setState({ byThread: {} })
   usePendingStyle.setState({ drafts: {}, held: {} })
@@ -794,8 +850,8 @@ test.each<[boolean, boolean]>([
   [false, true],
   [false, false],
 ])('a send with Web %p and Plan %p keeps research additive', async (on, planning) => {
-  useWebSearch.setState({ on })
   const threadId = `thread-${crypto.randomUUID()}`
+  if (on) useAccessOverrides.getState().change(threadId, { webMode: 'research' })
   usePlanning.getState().set(threadId, planning)
   function Sender() {
     const aui = useAui()
@@ -2038,4 +2094,479 @@ test('a private message never names a thread', async () => {
   let title = ''
   for await (const chunk of stream) if (chunk.type === 'text-delta') title += chunk.textDelta
   expect(title).toBe('New chat')
+})
+
+test('tailRun settles tool_approval on CHAT.APPROVAL.DECIDED during live SSE and snapshot reconciliation', async () => {
+  const sseBody = [
+    {
+      seq: 1,
+      sourceEventType: 'CHAT.MESSAGE.PART',
+      payload: {
+        part: {
+          partId: 'call-1',
+          type: 'tool_call',
+          toolCallId: 'tc-1',
+          toolName: 'terminal',
+          safeArguments: { command: 'git status' },
+          status: 'requires_action',
+        },
+      },
+    },
+    {
+      seq: 2,
+      sourceEventType: 'CHAT.MESSAGE.PART',
+      payload: {
+        part: {
+          partId: 'appr-1',
+          type: 'tool_approval',
+          approvalId: 'approval-1',
+          toolCallId: 'tc-1',
+          toolName: 'terminal',
+          summary: 'Allow terminal to run git status?',
+          risk: 'provider_declared',
+          status: 'requires_action',
+          options: [
+            { optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' },
+          ],
+          acpPermission: { requestId: 'req-42' },
+        },
+      },
+    },
+    {
+      seq: 3,
+      sourceEventType: 'CHAT.APPROVAL.DECIDED',
+      payload: {
+        approvalId: 'approval-1',
+        toolCallId: 'tc-1',
+        decision: 'allow',
+        part: {
+          type: 'tool_approval',
+          partId: 'appr-1',
+          approvalId: 'approval-1',
+          toolCallId: 'tc-1',
+          risk: 'provider_declared',
+          status: 'complete',
+          approved: true,
+          selectedOptionId: 'allow_once',
+          reason: null,
+        },
+      },
+    },
+  ]
+    .map((e) => `data: ${JSON.stringify(e)}\n\n`)
+    .join('')
+
+  runEventHandlers = [
+    () =>
+      new Response(sseBody, {
+        headers: { 'content-type': 'text/event-stream' },
+      }),
+  ]
+  // Stream drops before terminal event; runs.get reconciles a second minimal CHAT.APPROVAL.DECIDED + RUN.CLOSED.
+  runSnapshotHandlers = [
+    () =>
+      Response.json({
+        runId: 'run-appr',
+        status: 'closed',
+        terminal: true,
+        hasMore: false,
+        events: [
+          {
+            seq: 4,
+            sourceEventType: 'CHAT.MESSAGE.PART',
+            payload: {
+              part: {
+                partId: 'appr-2',
+                type: 'tool_approval',
+                approvalId: 'approval-2',
+                toolCallId: 'tc-2',
+                toolName: 'terminal',
+                summary: 'Allow git push?',
+                status: 'requires_action',
+              },
+            },
+          },
+          {
+            seq: 5,
+            sourceEventType: 'CHAT.APPROVAL.DECIDED',
+            payload: {
+              approvalId: 'approval-2',
+              toolCallId: 'tc-2',
+              decision: 'reject',
+              reason: 'User declined',
+            },
+          },
+          { seq: 6, sourceEventType: 'RUN.CLOSED', payload: {} },
+        ],
+      }),
+  ]
+
+  const steps: ChatModelRunResult[] = []
+  for await (const step of tailRun('run-appr', new AbortController().signal, {
+    sleep: async () => {},
+  })) {
+    steps.push(step)
+  }
+  const afterDecided1 = steps.find(
+    (s) =>
+      (s.metadata?.custom as { theoremCursor?: number } | undefined)
+        ?.theoremCursor === 3,
+  )
+  expect(afterDecided1).toBeDefined()
+  const tool1 = afterDecided1?.content?.find(
+    (p) => p.type === 'tool-call' && p.toolCallId === 'tc-1',
+  )
+  expect(tool1?.type).toBe('tool-call')
+  if (tool1?.type === 'tool-call') {
+    expect(tool1.interrupt).toBeUndefined()
+    const appr = (
+      tool1.artifact as { theoremApproval?: Record<string, unknown> } | undefined
+    )?.theoremApproval
+    expect(appr?.status).toBe('complete')
+    expect(appr?.approved).toBe(true)
+    expect(appr?.selectedOptionId).toBe('allow_once')
+    expect(appr?.summary).toBe('Allow terminal to run git status?')
+    expect(appr?.acpPermission).toEqual({ requestId: 'req-42' })
+  }
+
+  const finalStep = steps.at(-1)
+  const tool2 = finalStep?.content?.find(
+    (p) => p.type === 'tool-call' && p.toolCallId === 'tc-2',
+  )
+  expect(tool2?.type).toBe('tool-call')
+  if (tool2?.type === 'tool-call') {
+    expect(tool2.interrupt).toBeUndefined()
+    const appr = (
+      tool2.artifact as { theoremApproval?: Record<string, unknown> } | undefined
+    )?.theoremApproval
+    expect(appr?.status).toBe('complete')
+    expect(appr?.approved).toBe(false)
+    expect(appr?.reason).toBe('User declined')
+  }
+})
+
+test('what one conversation chose is not what another sends', async () => {
+  for (const mode of ['off', 'auto', undefined] as const) {
+    sends = []
+    wireSends = []
+    // Another conversation, and a new one not sent yet, both opened wide.
+    for (const other of ['thread-other', '__LOCALID_draft', ''])
+      useAccessOverrides.getState().change(other, {
+        webMode: 'research',
+        permissionMode: 'full_access',
+      })
+    const threadId = `thread-${crypto.randomUUID()}`
+    if (mode) useAccessOverrides.getState().change(threadId, { webMode: mode })
+
+    function Sender() {
+      const aui = useAui()
+      useEffect(() => {
+        aui.composer.setText(`Check offline behavior (${mode})`)
+        aui.composer.send()
+      }, [aui])
+      return null
+    }
+
+    await render(
+      createElement(TheoremRuntimeProvider, {
+        projectId: 'project',
+        threadId,
+        onThreadIdChange: () => {},
+        children: createElement(Sender),
+      }),
+    )
+    await waitFor(() => wireSends.length === 1)
+    const payload = JSON.parse(wireSends[0]!.body) as Record<string, unknown>
+    expect(payload.webMode).toBe(mode ?? 'auto')
+    expect(payload.permissionMode).toBe('auto')
+    expect(payload.webResearch).toBeUndefined()
+    await cleanup()
+  }
+})
+
+// ── agent runtimes (Claude Code, Codex) ─────────────────────────────────────
+
+/** A mounted conversation whose composer can be driven; the runtime is the one the conversation chose. */
+async function mountedConversation(threadId: string) {
+  let aui: ReturnType<typeof useAui>
+  const queryClient = new QueryClient()
+  function Probe() {
+    aui = useAui()
+    return null
+  }
+  await render(
+    createElement(QueryClientProvider, { client: queryClient },
+      createElement(TheoremRuntimeProvider, {
+        projectId: 'project', threadId, onThreadIdChange: () => {},
+        children: createElement(Probe),
+      }),
+    ),
+  )
+  await waitFor(() => aui.threadListItem().getState().remoteId === threadId)
+  return {
+    queryClient,
+    send: async (text: string) => {
+      await act(async () => {
+        aui.composer().setText(text)
+        aui.composer().send()
+      })
+    },
+  }
+}
+
+test('a Codex send starts one session for the conversation and carries its exact binding', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  useChosenRuntime.getState().choose(threadId, 'codex')
+  const chat = await mountedConversation(threadId)
+  await chat.send('First')
+  await waitFor(() => sends.length === 1)
+  expect(acpStarts).toEqual([{ agentId: 'codex', projectId: 'project' }])
+  // The server runs an ACP turn only in the ACP regime and in the workspace
+  // the session was admitted to (live: chat_acp_workspace_required).
+  expect(sends[0]).toMatchObject({
+    text: 'First',
+    regime: 'acp',
+    workspaceId: 'ws-1',
+    acpBinding: { agentId: 'codex', sessionId: 'acp-session-1' },
+  })
+  expect(useChosenRuntime.getState().chosen[threadId]?.sessions.codex).toEqual({ sessionId: 'acp-session-1', workspaceId: 'ws-1' })
+  chat.queryClient.clear()
+})
+
+test('a Codex send leaves out the picked model, which the bound session owns', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  usePickedModels.setState({ selected: 'openrouter/deepseek/picked' })
+  try {
+    useChosenRuntime.getState().choose(threadId, 'codex')
+    const chat = await mountedConversation(threadId)
+    await chat.send('First')
+    await waitFor(() => sends.length === 1)
+    // live: chat_acp_selection_mismatch when an ACP run names a model
+    expect(sends[0]?.regime).toBe('acp')
+    expect(sends[0]?.model).toBeUndefined()
+    useChosenRuntime.getState().choose(threadId, 'theorem')
+    await chat.send('Second')
+    await waitFor(() => sends.length === 2)
+    expect(sends[1]?.model).toEqual({ provider: 'openrouter', model: 'deepseek/picked' })
+    chat.queryClient.clear()
+  } finally {
+    usePickedModels.setState({ selected: undefined })
+  }
+})
+
+test('a Codex send leaves out web and permission choices, which the bound session owns', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  useChosenRuntime.getState().choose(threadId, 'codex')
+  useAccessOverrides.getState().change(threadId, { webMode: 'research', permissionMode: 'full_access' })
+  const chat = await mountedConversation(threadId)
+  await chat.send('First')
+  await waitFor(() => wireSends.length === 1)
+  // live: chat_web_research_regime_unsupported when an ACP run asks for research
+  const payload = JSON.parse(wireSends[0]!.body) as Record<string, unknown>
+  expect(payload.regime).toBe('acp')
+  for (const field of ['webMode', 'webResearch', 'permissionMode'])
+    expect(payload[field]).toBeUndefined()
+  chat.queryClient.clear()
+})
+
+test('the second send reuses the conversation session instead of starting another', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  useChosenRuntime.getState().choose(threadId, 'codex')
+  const chat = await mountedConversation(threadId)
+  await chat.send('First')
+  await waitFor(() => sends.length === 1)
+  await chat.send('Second')
+  await waitFor(() => sends.length === 2)
+  expect(acpStarts).toHaveLength(1)
+  expect(sends.map((send) => send.acpBinding?.sessionId)).toEqual(['acp-session-1', 'acp-session-1'])
+  expect(sends.map((send) => send.workspaceId)).toEqual(['ws-1', 'ws-1'])
+  chat.queryClient.clear()
+})
+
+test('a session already listed for the thread is adopted, not duplicated', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  acpSessions = [
+    { agentId: 'codex', sessionId: 'other-thread', available: true, threadId: 'someone-else', workspaceId: 'ws-x' },
+    { agentId: 'codex', sessionId: 'listed-session', available: true, threadId, workspaceId: 'ws-listed' },
+  ]
+  const target = await ensureAcpBinding(threadId, 'codex', undefined)
+  expect(target).toEqual({ acpBinding: { agentId: 'codex', sessionId: 'listed-session' }, workspaceId: 'ws-listed' })
+  expect(acpStarts).toHaveLength(0)
+})
+
+test('a double submit shares one session start', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  acpStartDelay = 30
+  const [first, second] = await Promise.all([
+    acpTurnOptions(threadId, 'codex', undefined),
+    acpTurnOptions(threadId, 'codex', undefined),
+  ])
+  expect(acpStarts).toHaveLength(1)
+  expect(first.acpBinding).toEqual(second.acpBinding)
+})
+
+test('a folder chosen before the first send is where the session runs', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  useChosenRuntime.getState().choose(threadId, 'codex')
+  useChosenRuntime.getState().setFolder(threadId, '  /Users/me/Code/repo  ')
+  await acpTurnOptions(threadId, 'codex', undefined)
+  expect(acpStarts).toEqual([{ agentId: 'codex', projectId: 'project', cwd: '/Users/me/Code/repo' }])
+})
+
+test('a blank folder sends no cwd, so the server picks the workspace', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  useChosenRuntime.getState().choose(threadId, 'codex')
+  useChosenRuntime.getState().setFolder(threadId, '   ')
+  expect(useChosenRuntime.getState().chosen[threadId]?.folder).toBeUndefined()
+  await acpTurnOptions(threadId, 'codex', undefined)
+  expect(acpStarts).toEqual([{ agentId: 'codex', projectId: 'project' }])
+})
+
+test('the folder is fixed once the conversation has a session, so every runtime shares it', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  useChosenRuntime.getState().choose(threadId, 'codex')
+  useChosenRuntime.getState().setFolder(threadId, '/repo/a')
+  await acpTurnOptions(threadId, 'codex', undefined)
+  useChosenRuntime.getState().setFolder(threadId, '/repo/b')
+  expect(useChosenRuntime.getState().chosen[threadId]?.folder).toBe('/repo/a')
+  acpAgents = acpAgents.map((agent) => ({ ...agent, available: true, unavailableReason: undefined }))
+  useChosenRuntime.getState().choose(threadId, 'claude')
+  await acpTurnOptions(threadId, 'claude', undefined)
+  expect(acpStarts.map((start) => start.cwd)).toEqual(['/repo/a', '/repo/a'])
+})
+
+test('a runtime the host cannot run starts no session and says why', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  await expect(acpTurnOptions(threadId, 'claude', undefined)).rejects.toThrow("Sign-in isn't available on this host")
+  expect(acpStarts).toHaveLength(0)
+})
+
+test('a Theorem send is unchanged: no acp request and no binding', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  const chat = await mountedConversation(threadId)
+  await chat.send('Plain')
+  await waitFor(() => sends.length === 1)
+  expect(sends[0]).toEqual({ key: sends[0]!.key, text: 'Plain' })
+  expect(acpRequests).toEqual([])
+  expect(await acpTurnOptions(threadId, 'theorem', undefined)).toEqual({})
+  chat.queryClient.clear()
+})
+
+test('ensureAcpBinding selects the foreground session regardless of session listing order and never adopts a participant session', async () => {
+  acpAgents = [
+    { agentId: 'claude', label: 'Claude Code', available: true },
+    { agentId: 'codex', label: 'Codex', available: true },
+  ]
+  const threadA = `thread-${crypto.randomUUID()}`
+  acpSessions = [
+    {
+      agentId: 'claude',
+      sessionId: 'claude-margin-reviewer',
+      role: 'participant',
+      available: true,
+      threadId: threadA,
+      workspaceId: 'ws-margin',
+    },
+    {
+      agentId: 'claude',
+      sessionId: 'claude-foreground',
+      role: 'foreground',
+      available: true,
+      threadId: threadA,
+      workspaceId: 'ws-fg',
+    },
+  ]
+  expect(await ensureAcpBinding(threadA, 'claude', undefined)).toEqual({
+    acpBinding: { agentId: 'claude', sessionId: 'claude-foreground' },
+    workspaceId: 'ws-fg',
+  })
+
+  // Reversing the order of the two Claude sessions still selects the foreground one.
+  const threadB = `thread-${crypto.randomUUID()}`
+  acpSessions = [
+    {
+      agentId: 'claude',
+      sessionId: 'claude-foreground-b',
+      role: 'foreground',
+      available: true,
+      threadId: threadB,
+      workspaceId: 'ws-fg-b',
+    },
+    {
+      agentId: 'claude',
+      sessionId: 'claude-margin-reviewer-b',
+      role: 'participant',
+      available: true,
+      threadId: threadB,
+      workspaceId: 'ws-margin-b',
+    },
+  ]
+  expect(await ensureAcpBinding(threadB, 'claude', undefined)).toEqual({
+    acpBinding: { agentId: 'claude', sessionId: 'claude-foreground-b' },
+    workspaceId: 'ws-fg-b',
+  })
+  expect(acpStarts).toHaveLength(0)
+
+  // When only peer sessions exist on the thread, ensureAcpBinding starts a new
+  // foreground session rather than hijacking one. An engine older than session
+  // roles lists a peer without a role; only the thread's roster names it.
+  const threadC = `thread-${crypto.randomUUID()}`
+  titleThreads.set(threadC, { title: 'C', revision: 1, text: '' })
+  threadRosters.set(threadC, {
+    threadId: threadC,
+    participants: [
+      {
+        participantId: 'claude-peer',
+        runtimeBinding: { agentId: 'claude', sessionId: 'legacy-peer-session' },
+      },
+    ],
+    activeFamilyCounts: {},
+  })
+  acpSessions = [
+    {
+      agentId: 'claude',
+      sessionId: 'claude-only-participant',
+      role: 'participant',
+      available: true,
+      threadId: threadC,
+      workspaceId: 'ws-peer',
+    },
+    {
+      agentId: 'claude',
+      sessionId: 'legacy-peer-session',
+      available: true,
+      threadId: threadC,
+      workspaceId: 'ws-legacy-peer',
+    },
+  ]
+  const started = await ensureAcpBinding(threadC, 'claude', undefined)
+  expect(acpStarts).toEqual([{ agentId: 'claude', projectId: 'project' }])
+  expect(started).toEqual({
+    acpBinding: { agentId: 'claude', sessionId: 'acp-session-1' },
+    workspaceId: 'ws-1',
+  })
+
+  // A roster that cannot be read is not an empty one: nothing is adopted and
+  // nothing is started.
+  const threadD = `thread-${crypto.randomUUID()}`
+  threadRosters.set(threadD, null)
+  acpSessions = [
+    { agentId: 'claude', sessionId: 'unlabelled', available: true, threadId: threadD, workspaceId: 'ws-d' },
+  ]
+  await expect(ensureAcpBinding(threadD, 'claude', undefined)).rejects.toThrow()
+  expect(acpStarts).toHaveLength(1)
+  expect(useChosenRuntime.getState().chosen[threadD]?.sessions.claude).toBeUndefined()
+})
+
+test('draft local runtime folder fallback works before adopt moves it to durable conversation id', () => {
+  const local = `local-${crypto.randomUUID()}`
+  const durable = `durable-${crypto.randomUUID()}`
+  useChosenRuntime.getState().choose(local, 'codex')
+  useChosenRuntime.getState().setFolder(durable, '/Users/me/draft', local)
+  expect(chosenRuntimeEntry(useChosenRuntime.getState(), durable, local)?.folder).toBe(
+    '/Users/me/draft',
+  )
+  useChosenRuntime.getState().adopt(local, durable)
+  expect(useChosenRuntime.getState().chosen[durable]?.folder).toBe('/Users/me/draft')
+  expect(useChosenRuntime.getState().chosen[local]).toBeUndefined()
 })

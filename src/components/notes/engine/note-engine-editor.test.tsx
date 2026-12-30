@@ -37,7 +37,10 @@ import {
   settleClosedEngineNote,
 } from './document'
 import type { EngineDocumentDeps } from './document'
-import { NoteEngineEditor, paneOnScreen } from './note-engine-editor'
+import {
+  NotePageEditor as NoteEngineEditor,
+  paneOnScreen,
+} from '../page/note-page-editor'
 import { pagesServer, SCHEMA } from './test-pages'
 
 const DOCUMENT = 'note-engine-1'
@@ -90,15 +93,19 @@ interface Authority {
   readonly deps: EngineDocumentDeps
   readonly statuses: string[]
   readonly server: ReturnType<typeof pagesServer>
+  /** What the page wrote to localStorage as it went (the last write). */
+  readonly leaving: Map<string, string>
 }
 
 /** The note mounted over one authority and one device. */
 function authorityFor(source: Seed): Authority {
   const statuses: string[] = []
   const database = memoryDatabase()
+  const leaving = new Map<string, string>()
   return {
     server: source.server,
     statuses,
+    leaving,
     deps: {
       sync: {
         routes: source.server,
@@ -109,6 +116,15 @@ function authorityFor(source: Seed): Authority {
             open: async () => database,
           }),
         scope: async () => ({ account: 't1:p1', tenant: 't1' }),
+        leaving: {
+          get length() {
+            return leaving.size
+          },
+          key: (index: number) => [...leaving.keys()][index] ?? null,
+          getItem: (key: string) => leaving.get(key) ?? null,
+          setItem: (key: string, value: string) => void leaving.set(key, value),
+          removeItem: (key: string) => void leaving.delete(key),
+        },
       },
       csrfToken: async () => source.server.csrf,
       status: (_documentId, status) => {
@@ -174,7 +190,6 @@ function noteFor(source: Seed): Note {
     documentId: DOCUMENT,
     title: 'Title',
     markdown: '# Title\n\nBody',
-    savedMarkdown: '# Title\n\nBody',
     revision: source.revision,
     canonical: source.bytes,
     documentKind: 'authored',
@@ -352,17 +367,98 @@ describe('the Notes editor on the Automerge page', () => {
     expect(blockView(authority.server.doc, BODY).text).toBe('Body!')
   })
 
+  test('the note says saving from the first key, and saved only once the authority has it', async () => {
+    const seedValue = await seed()
+    const authority = authorityFor(seedValue)
+    const { container } = await render(
+      <NoteEngineEditor
+        note={noteFor(seedValue)}
+        paneKey="pane-1"
+        deps={authority.deps}
+      />,
+    )
+    await waitFor(
+      () => container.querySelectorAll('.ce-block[data-id]').length === 2,
+    )
+    authority.statuses.length = 0
+    await act(async () => {
+      type(blockElement(container, BODY), '!')
+    })
+    // Editor.js has not reported the input and the binding has not written it: the page is not saved.
+    expect(authority.statuses.at(-1)).toBe('saving')
+    await waitFor(() => authority.server.applied.length === 1)
+    await waitFor(() => authority.statuses.at(-1) === 'saved')
+    expect(authority.statuses.slice(0, -1)).not.toContain('saved')
+  })
+
+  test('half-composed text is not written while the person is still composing', async () => {
+    const seedValue = await seed()
+    const authority = authorityFor(seedValue)
+    const { container } = await render(
+      <NoteEngineEditor
+        note={noteFor(seedValue)}
+        paneKey="pane-1"
+        deps={authority.deps}
+      />,
+    )
+    await waitFor(
+      () => container.querySelectorAll('.ce-block[data-id]').length === 2,
+    )
+    const document = await openEngineDocument(DOCUMENT, authority.deps)
+    const body = blockElement(container, BODY)
+    await act(async () => {
+      body.dispatchEvent(new Event('compositionstart', { bubbles: true }))
+      type(body, '!')
+    })
+    // Longer than the note waits before it asks the editor to write: a pause over the candidate list.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1400))
+    })
+    expect(blockView(document.session.doc, BODY).text).toBe('Body')
+    expect(authority.statuses.at(-1)).toBe('saving')
+    await act(async () => {
+      body.dispatchEvent(new Event('compositionend', { bubbles: true }))
+    })
+    await waitFor(() => blockView(document.session.doc, BODY).text === 'Body!')
+    await waitFor(() => authority.statuses.at(-1) === 'saved')
+  })
+
+  test('leaving the page keeps what the device has not answered for, and lets it go once it has', async () => {
+    const seedValue = await seed()
+    const authority = authorityFor(seedValue)
+    const { container } = await render(
+      <NoteEngineEditor
+        note={noteFor(seedValue)}
+        paneKey="pane-1"
+        deps={authority.deps}
+      />,
+    )
+    await waitFor(
+      () => container.querySelectorAll('.ce-block[data-id]').length === 2,
+    )
+    let kept = 0
+    await act(async () => {
+      type(blockElement(container, BODY), '!')
+      leavePage()
+      // Before the device's worker could answer for it: the text is in the page and nowhere durable.
+      kept = authority.leaving.size
+    })
+    expect(kept).toBe(1)
+    await waitFor(() => authority.server.applied.length === 1)
+    await waitFor(() => authority.leaving.size === 0)
+  })
+
   test('settling before Trash waits for the last DOM edit at the authority', async () => {
     const source = await seed()
     const authority = authorityFor(source)
-    const { container, queryClient } = await render(
+    const { container } = await render(
       <NoteEngineEditor note={noteFor(source)} deps={authority.deps} />,
     )
     await waitFor(
       () => container.querySelectorAll('.ce-block[data-id]').length === 2,
     )
     type(blockElement(container, BODY), '!')
-    await settleNote(queryClient, DOCUMENT)
+    await settleNote(DOCUMENT)
     expect(blockView(authority.server.doc, BODY).text).toBe('Body!')
   })
 
@@ -612,7 +708,7 @@ describe('the Notes editor on the Automerge page', () => {
   test('a held edit blocks Trash only for its own note until delivery', async () => {
     const source = await seed()
     const authority = authorityFor(source)
-    const { container, queryClient } = await render(
+    const { container } = await render(
       <NoteEngineEditor note={noteFor(source)} deps={authority.deps} />,
     )
     await waitFor(
@@ -620,16 +716,16 @@ describe('the Notes editor on the Automerge page', () => {
     )
     authority.server.down = true
     type(blockElement(container, BODY), '!')
-    await settleNote(queryClient, 'another-note')
+    await settleNote('another-note')
     expect(transacts(authority)).toHaveLength(0)
-    await expect(settleNote(queryClient, DOCUMENT)).rejects.toThrow()
+    await expect(settleNote(DOCUMENT)).rejects.toThrow()
     expect(blockView(authority.server.doc, BODY).text).toBe('Body')
     authority.server.down = false
     // The retry keeps its normal backoff. Settlement must not bypass it.
     await waitFor(() => authority.server.applied.length === 1, {
       timeout: 4000,
     })
-    await settleNote(queryClient, DOCUMENT)
+    await settleNote(DOCUMENT)
     expect(blockView(authority.server.doc, BODY).text).toBe('Body!')
   })
 
@@ -891,7 +987,7 @@ describe('the Notes editor on the Automerge page', () => {
         body: '<!DOCTYPE html><title>Worker exceeded resource limits</title>',
       })
     }
-    const { container, queryClient } = await render(
+    const { container } = await render(
       <NoteEngineEditor
         note={noteFor(source)}
         deps={{
@@ -915,7 +1011,7 @@ describe('the Notes editor on the Automerge page', () => {
     )
     expect(container.querySelector('[role=alert]')).toBeNull()
     type(blockElement(container, BODY), '!')
-    await settleNote(queryClient, DOCUMENT)
+    await settleNote(DOCUMENT)
     expect(blockView(server.doc, BODY).text).toBe('Body!')
     expect(useNoteStatus.getState().status[DOCUMENT]).toBe('saved')
   })

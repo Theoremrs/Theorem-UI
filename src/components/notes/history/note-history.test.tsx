@@ -37,7 +37,7 @@ const snapshot = (markdown: string, position: number) => ({
 })
 const settle = () => act(async () => new Promise((r) => setTimeout(r, 50)))
 
-test('restoring revision 2 of five saves revision 2 content as the note body through Files', async () => {
+test('restoring a revision the server sent without its page says so, and writes nothing through Files', async () => {
   const writes: Array<{ ifMatch: string | null; path: string; data: string }> =
     []
   refreshEntries()
@@ -107,11 +107,11 @@ test('restoring revision 2 of five saves revision 2 content as the note body thr
     )!
     await act(async () => restoreButton.click())
     await settle()
-    expect(writes).toHaveLength(1)
-    // Under the hash of the text the note was at, to the note's own path.
-    expect(writes[0]?.ifMatch).toMatch(/^[0-9a-f]{64}$/)
-    expect(writes[0]?.path).toBe('Notes/five.md')
-    expect(writes[0]?.data).toBe('two')
+    // The revision holds no page to restore, so nothing is written as Markdown and the person is told.
+    expect(writes).toHaveLength(0)
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      'This revision cannot be restored here.',
+    )
   } finally {
     restore()
   }

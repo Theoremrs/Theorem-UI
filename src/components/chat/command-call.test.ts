@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   copiedText,
   outputShows,
+  plainText,
   printedAnything,
   readCommand,
   readHostCommand,
@@ -9,11 +10,18 @@ import {
 } from '@/components/terminal/command-terminal'
 import {
   isStandaloneToolCall,
-  toolCallEntries,
   toolCallState,
 } from './theorem-parts'
 
 describe('a call that runs a command', () => {
+  test('does not freeze on many blank lines of output', () => {
+    const stdout = `${'\n'.repeat(128_000)}x`
+    const began = performance.now()
+    expect(printedAnything({ stdout, stderr: '' })).toBe(true)
+    expect(copiedText({ command: 'ls', stdout, stderr: '' })).toEndWith('x')
+    expect(performance.now() - began).toBeLessThan(5000)
+  }, 20_000)
+
   test('keeps the command, what it printed and how it ended', () => {
     expect(
       readCommand(
@@ -91,19 +99,54 @@ describe('a call that runs a command', () => {
 })
 
 describe('in the conversation', () => {
-  test('a command stands in the reply rather than in the folded tool row', () => {
+  test('commands fold into the collapsible Activity transcript rather than standing standalone in the reply (REQ-P1-04)', () => {
     expect(
       isStandaloneToolCall({
         type: 'tool-call',
         toolName: 'run_command',
         args: { command: 'bun test src/tiles' },
       }),
-    ).toBe(true)
+    ).toBe(false)
     expect(
       isStandaloneToolCall({
         type: 'tool-call',
         toolName: 'web_search',
         args: { query: 'tile cache' },
+      }),
+    ).toBe(false)
+    // Actively awaiting approvals still stand outside Activity so user attention is never buried.
+    expect(
+      isStandaloneToolCall({
+        type: 'tool-call',
+        toolName: 'run_command',
+        args: { command: 'rm -rf dist' },
+        artifact: {
+          theoremApproval: {
+            approvalId: 'appr-1',
+            toolCallId: 'call-1',
+            toolName: 'run_command',
+            summary: 'Allow removing dist?',
+            status: 'requires_action',
+          },
+        },
+      }),
+    ).toBe(true)
+    // Once decided, approvals collapse out of the reply body into Activity.
+    expect(
+      isStandaloneToolCall({
+        type: 'tool-call',
+        toolName: 'run_command',
+        args: { command: 'rm -rf dist' },
+        artifact: {
+          theoremApproval: {
+            approvalId: 'appr-1',
+            toolCallId: 'call-1',
+            toolName: 'run_command',
+            summary: 'Allow removing dist?',
+            status: 'complete',
+            approved: true,
+          },
+        },
       }),
     ).toBe(false)
   })
@@ -233,12 +276,6 @@ describe('the output under a command', () => {
 })
 
 describe('a command the agent runs on the host', () => {
-  const hostCall = (data: Record<string, unknown>) => ({
-    type: 'data',
-    name: 'theorem-host_call',
-    data: { name: 'terminal', effect: 'Write', ...data },
-  })
-
   test('shows what it has printed while it runs', () => {
     expect(
       readHostCommand({
@@ -272,27 +309,15 @@ describe('a command the agent runs on the host', () => {
     expect(readHostCommand({ name: 'search_memory' })).toBeUndefined()
     expect(readHostCommand({ terminal: { command: '' } })).toBeUndefined()
   })
-
-  test('stands in the reply in its terminal rather than as a row of the tool calls', () => {
-    const content = [
-      hostCall({ state: 'pending', terminal: { command: 'ls', stdout: '' } }),
-      hostCall({ name: 'search_memory', state: 'resolved' }),
-    ]
-    expect(
-      toolCallEntries(content, true).map(({ message }) => message),
-    ).toEqual(['Searched memory'])
-  })
-
-  test('a host call that ran a command before calls carried it keeps its row', () => {
-    expect(
-      toolCallEntries([hostCall({ state: 'resolved' })], false).map(
-        ({ message }) => message,
-      ),
-    ).toEqual(['Terminal'])
-  })
 })
 
 describe('the copy', () => {
+  test('reads a redrawn progress line as it was last drawn', () => {
+    expect(plainText('fetching 10%\rfetching 100%\r\n\x1b[32mdone\x1b[0m\n')).toBe(
+      'fetching 100%\ndone\n',
+    )
+  })
+
   test('takes the command and what it printed, as plain text', () => {
     expect(
       copiedText({
@@ -313,5 +338,13 @@ describe('the copy', () => {
     expect(copiedText({ command: 'true', stdout: '\n', stderr: '' })).toBe(
       'true',
     )
+  })
+
+  test('trims trailing LF and CRLF even after a joiner', () => {
+    expect(
+      copiedText({ command: 'ls', stdout: 'a\u200D\r\n', stderr: 'b\u200D\n' }),
+    ).toBe('$ ls\na\u200D\nb\u200D')
+    expect(printedAnything({ stdout: 'a\u200D\r\n', stderr: '' })).toBe(true)
+    expect(printedAnything({ stdout: '\r\n', stderr: '\n' })).toBe(false)
   })
 })

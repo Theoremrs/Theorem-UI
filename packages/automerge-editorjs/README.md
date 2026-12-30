@@ -81,8 +81,8 @@ Editor.js over a **page**: a `theorem.page` Automerge document (`automerge/1`), 
     writes a line break inside the block, and `language` is an attribute a controller writes with
     `setAttrs`, shown as `data-language`. A divider has no content; it is created, moved, trashed and
     restored as a block. A block the person makes with a tool is created as that tool's kind (`kindForTool`).
-  - List and checklist items are the lines of the block's text, as the Loro session keeps them
-    (`theorem-doc-session` `blocks.rs`), so a mark sits on its line; each line is one `<li>`, and Enter is
+  - List and checklist items are the lines of the block's text,
+    as `theorem-doc-session` `blocks.rs` keeps them, so a mark sits on its line; each line is one `<li>`, and Enter is
     the browser's own new item. A checklist's flags are the `checked` attribute, a list of booleans the
     page admits as storage of `items` (`page::field_for_attr`); `PageSession.setChecked` writes only the
     flags that changed, as one undo step, and a box click writes at once. The list's first write is one

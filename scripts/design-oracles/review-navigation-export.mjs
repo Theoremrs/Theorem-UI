@@ -1,5 +1,5 @@
 import { chooseOption } from './browser-controls.mjs'
-// PR #101 regressions: real shell/router, Base UI drawer, Milkdown and settings.
+// PR #101 regressions: real shell/router, Base UI drawer, the composer and settings.
 // The development story supplies deterministic SDK responses, not a live server.
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'

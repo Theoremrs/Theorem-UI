@@ -60,7 +60,8 @@ import {
 import { artifactStore } from './artifact-store'
 import { mutate, theorem } from './client'
 import { uploadFile } from './imports'
-import { createNote, fetchNote, noteKey, saveNote } from './notes'
+import { createNote, fetchNote, noteKey } from './notes'
+import { replacePageMarkdown } from '@/components/notes/page/page-edit'
 import { theoremJson } from './passthrough'
 import { closeReview, createReview, openReview } from './reviews'
 import type { CreateReviewInput } from './reviews'
@@ -221,7 +222,7 @@ export function SpatialRuntimeBridge({
       // Notes, for a settled output whose head moves on
       fetchNote,
       saveNote: (documentId: string, markdown: string) =>
-        saveNote(queryClient, documentId, markdown),
+        replacePageMarkdown(documentId, markdown),
       // Parts on the unified canvas (lib/patch): made, read and changed through the
       // native `patch` tool, as the canvas itself does.
       parts: {

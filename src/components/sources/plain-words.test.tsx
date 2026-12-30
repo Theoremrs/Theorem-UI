@@ -15,6 +15,7 @@ import {
 import { clearReceipts } from '@/components/crm/review-decisions'
 import { releaseAll } from '@/components/crm/held-state'
 import { ImportList } from '@/components/settings/import-list'
+import { useImports } from '@/lib/theorem/imports'
 import { RestoreArchiveSection } from './archive-panel'
 import { endRestorePreview } from './restore-preview'
 
@@ -224,7 +225,12 @@ test('an import says what is wrong for the person, and never a code', async () =
       : undefined,
   )
   const { container } = await mountWithRouter(() => (
-    <ImportList projectId="p" />
+    <ImportList
+      projectId="p"
+      query={useImports('p')}
+      unsearchable={undefined}
+      hideRecallPromise={false}
+    />
   ))
   await waitFor(() => container.textContent.includes('Old page'))
   expect(inSight(container)).toContain('The model you chose does not exist.')

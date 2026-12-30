@@ -287,7 +287,9 @@ const settled = async (wanted) => {
   await page.waitForFunction(
     (count) =>
       document.querySelectorAll('[data-slot="app-problems"] li').length ===
-        count && !document.body.textContent.includes('Checking types'),
+        count &&
+      !document.body.textContent.includes('Checking types') &&
+      !document.querySelector('[data-slot="block-frame-standby"]'),
     wanted,
     { timeout: 60_000 },
   )
@@ -576,7 +578,11 @@ try {
         beforeAsk,
       )) &&
       (await page.evaluate(() =>
-        document.activeElement?.matches('.aui-composer-input .ProseMirror'),
+        Boolean(
+          document.activeElement?.matches(
+            '.aui-composer-input [data-block-id][contenteditable="true"], .aui-composer-input [data-appearance-part="editor-viewport"]',
+          ),
+        ),
       )),
   )
   // What a check costs here, once the checker is loaded: its own clock and

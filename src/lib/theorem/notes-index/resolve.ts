@@ -10,7 +10,7 @@ import {
   noteFolders,
   subfolders,
 } from '../note-folders'
-import { createNote } from '../notes'
+import { createNote, titledBlocks } from '../notes'
 
 const SCHEMA = 'theorem-files/1'
 
@@ -218,7 +218,7 @@ export async function createNoteForLink(
     newNoteFolder,
     from ? dirname(from) : undefined,
   ].find((candidate): candidate is string => !!candidate && candidate !== '.')
-  const note = await createNote(`# ${title}\n`)
+  const note = await createNote(titledBlocks(title))
   const collection = folder && (await folderIdFor(folder))
   if (collection) await moveNote(note.documentId, collection)
   refreshEntries()

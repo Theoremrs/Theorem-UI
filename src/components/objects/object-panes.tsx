@@ -138,7 +138,10 @@ function LibraryPane({ api, params }: Props) {
 function RecordPane({ api, params }: Props) {
   useTitle(api, specOf('record', params.key))
   return (
-    <ObjectPage objectRef={params.key} inspector={false} toolsKey={api.id} />
+    // Names the pane, so the tools beside it act on the record's page.
+    <div data-note-pane={api.id} className="h-full">
+      <ObjectPage objectRef={params.key} inspector={false} />
+    </div>
   )
 }
 
@@ -184,7 +187,7 @@ export function TabClose({
         event.stopPropagation()
         onClose()
       }}
-      className="flex size-4 shrink-0 items-center justify-center rounded-sm text-(--notes-muted) outline-hidden hover:text-(--notes-ink) focus-visible:outline-2 focus-visible:outline-focus"
+      className="flex size-6 shrink-0 items-center justify-center rounded-sm text-(--notes-muted) outline-hidden hover:text-(--notes-ink) focus-visible:outline-2 focus-visible:outline-focus"
     >
       <Icon.Close className="size-3" />
     </button>

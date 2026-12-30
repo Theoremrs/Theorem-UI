@@ -1,7 +1,7 @@
 // SOURCING: @codemirror/view (the editor this block is), @codemirror/state
 // (its document, its selection and the compartment its language loads into),
 // @codemirror/commands (the standard keymap, Tab as indentation),
-// @codemirror/language-data (the languages the fence word's picker lists), the
+// the Coss code block controls (./composer-code-controls), the
 // composer's own CodeMirror configuration (./composer-code-mirror: the theme,
 // the content attributes, the language support a fence word names), the
 // detection rule a bare fence is read by (./code-language-detect), the rule a
@@ -14,10 +14,12 @@
 // operation on it, exactly as the surrounding blocks' edits are. Nothing here
 // serializes the draft, reads another block, or holds text of its own.
 import { defaultKeymap, indentWithTab } from '@codemirror/commands'
-import { languages } from '@codemirror/language-data'
 import { Compartment, EditorSelection, EditorState } from '@codemirror/state'
 import type { Extension } from '@codemirror/state'
-import { EditorView, keymap } from '@codemirror/view'
+import { EditorView, drawSelection, keymap } from '@codemirror/view'
+import { createElement } from 'react'
+import { createRoot } from 'react-dom/client'
+import { ComposerCodeControls } from './composer-code-controls'
 import { SETTLE_MS, detectCodeLanguage } from './code-language-detect'
 import { minimalTextDelta } from './composer-dom'
 import { fenceKey } from './composer-fence'
@@ -127,53 +129,15 @@ export function createCodeSurface(
 
   const tools = document.createElement('div')
   tools.className = 'tools'
-  const language = document.createElement('button')
-  language.type = 'button'
-  language.className = 'language-button'
-  language.dataset.expanded = 'false'
-  language.setAttribute('aria-haspopup', 'listbox')
-  language.setAttribute('aria-expanded', 'false')
-  const word = document.createElement('span')
-  word.className = 'language-button__word'
-  const expand = document.createElement('span')
-  expand.className = 'expand-icon'
-  expand.setAttribute('aria-hidden', 'true')
-  expand.textContent = '\u25be'
-  language.append(word, expand)
-
-  const group = document.createElement('div')
-  group.className = 'tools-button-group'
-  const copy = document.createElement('button')
-  copy.type = 'button'
-  copy.className = 'copy-button'
-  copy.setAttribute('aria-label', 'Copy code')
-  copy.textContent = 'Copy'
-  group.append(copy)
-  tools.append(language, group)
-
-  const picker = document.createElement('div')
-  picker.className = 'language-picker'
-  picker.hidden = true
-  const wrapper = document.createElement('div')
-  wrapper.className = 'list-wrapper'
-  const box = document.createElement('div')
-  box.className = 'search-box'
-  const search = document.createElement('input')
-  search.type = 'search'
-  search.className = 'search-input'
-  search.placeholder = 'Search language'
-  search.setAttribute('aria-label', 'Search language')
-  box.append(search)
-  const list = document.createElement('ul')
-  list.className = 'language-list'
-  list.setAttribute('role', 'listbox')
-  list.setAttribute('aria-label', 'Code language')
-  wrapper.append(box, list)
-  picker.append(wrapper)
+  tools.dataset.mutationFree = 'true'
+  // Base UI creates an input for form submission. The picker writes through
+  // the draft, and the detached input stays out of Editor.js's editable-input
+  // scan. The visible controls portal into this toolbar.
+  const controls = createRoot(element.ownerDocument.createDocumentFragment())
 
   const host = document.createElement('div')
   host.className = 'codemirror-host'
-  shell.append(tools, picker, host)
+  shell.append(tools, host)
   element.append(shell)
 
   let destroyed = false
@@ -184,9 +148,17 @@ export function createCodeSurface(
   const support = new Compartment()
 
   /** The fence word the block shows, in its own control. */
-  const labelLanguage = (next: string): void => {
-    word.textContent = next === '' ? 'Text' : next
-    language.setAttribute('aria-label', `Code language: ${next || 'text'}`)
+  const labelLanguage = (word: string): void => {
+    controls.render(
+      createElement(ComposerCodeControls, {
+        word,
+        toolbar: tools,
+        readOnly: port.readOnly,
+        onPick: chooseLanguage,
+        onReturn: focusCode,
+        onCopy: copyCode,
+      }),
+    )
   }
 
   const applyLanguage = (next: string): void => {
@@ -237,6 +209,10 @@ export function createCodeSurface(
     extensions: [
       EditorView.editable.of(!port.readOnly),
       EditorView.lineWrapping,
+      // The selection and the caret are drawn by the view, in the theme's own
+      // colors, so a selected range reads the same focused or not and in every
+      // palette, instead of the platform's.
+      drawSelection(),
       composerCodeTheme,
       composerCodeAttributes,
       EditorState.tabSize.of(2),
@@ -366,126 +342,38 @@ export function createCodeSurface(
     if (event.key === '/' || event.code === 'Slash') event.stopPropagation()
   }
   host.addEventListener('keydown', keepCodeSlash)
+  // Tab is the view's whole: indentation, and, after Escape, the way out of the
+  // block. Editor.js reads the same key on the block's holder and, with the
+  // caret at the end, makes a block after this one and cancels the key, so
+  // the way out is shut. The view has already had the key; the editor does not.
+  const keepCodeTab = (event: KeyboardEvent) => {
+    if (event.key === 'Tab') event.stopPropagation()
+  }
+  host.addEventListener('keydown', keepCodeTab)
   // A paste is code, so the word is done before it arrives; leaving the block
   // (a click elsewhere, the composer's leave gesture, a send) writes it too.
   host.addEventListener('paste', endFence, true)
   const onLeave = (): void => endFence()
   view.contentDOM.addEventListener('blur', onLeave)
 
-  // --------------------------------------------------------------- the picker
-
-  const closePicker = (): void => {
-    picker.hidden = true
-    language.dataset.expanded = 'false'
-    language.setAttribute('aria-expanded', 'false')
+  function focusCode(): void {
+    if (!destroyed) view.focus()
   }
 
-  const choose = (next: string): void => {
-    closePicker()
+  function chooseLanguage(next: string): void {
+    if (destroyed) return
     if (next !== languageWord || next !== port.language()) {
       detected = null
       port.setLanguage(next)
-      applyLanguage(next)
-    }
-    view.focus()
-  }
-
-  /** The languages a search names, as the picker lists them. */
-  const matches = (query: string): string[] => {
-    const wanted = query.trim().toLowerCase()
-    const seen = new Set<string>()
-    const names: string[] = []
-    for (const description of languages) {
-      if (wanted !== '') {
-        const haystack = [
-          description.name,
-          ...description.alias,
-          ...description.extensions,
-        ].map((value) => value.toLowerCase())
-        if (!haystack.some((value) => value.includes(wanted))) continue
-      }
-      const name = description.name
-      if (seen.has(name)) continue
-      seen.add(name)
-      names.push(name)
-      if (names.length >= 50) break
-    }
-    return names
-  }
-
-  const fill = (): void => {
-    const names = matches(search.value)
-    list.replaceChildren(
-      ...names.map((name) => {
-        const item = document.createElement('li')
-        item.className = 'language-list-item'
-        item.setAttribute('role', 'option')
-        item.setAttribute('aria-selected', String(name === languageWord))
-        item.tabIndex = 0
-        item.dataset.language = name
-        item.textContent = name
-        item.addEventListener('click', () => choose(name))
-        return item
-      }),
-    )
-    if (names.length === 0) {
-      const empty = document.createElement('li')
-      empty.className = 'language-list-item no-result'
-      empty.textContent = 'No result'
-      list.append(empty)
+      if (next !== languageWord) applyLanguage(next)
     }
   }
 
-  language.addEventListener('mousedown', (event) => event.preventDefault())
-  language.addEventListener('click', () => {
-    if (port.readOnly) return
-    if (!picker.hidden) {
-      closePicker()
-      return
-    }
-    picker.hidden = false
-    language.dataset.expanded = 'true'
-    language.setAttribute('aria-expanded', 'true')
-    search.value = ''
-    fill()
-    search.focus()
-  })
-  search.addEventListener('input', fill)
-  search.addEventListener('keydown', (event) => {
-    // The composer keeps this field's keys, so Enter in it never sends; what
-    // Enter does here is take the first language the search names.
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      closePicker()
-      view.focus()
-      return
-    }
-    if (event.key !== 'Enter') return
-    event.preventDefault()
-    const name =
-      list.querySelector<HTMLElement>('[data-language]')?.dataset.language
-    if (name === undefined) closePicker()
-    else choose(name)
-  })
-  const dismiss = (event: MouseEvent): void => {
-    if (picker.hidden) return
-    const target = event.target as Node | null
-    if (target === null || picker.contains(target) || language.contains(target))
-      return
-    closePicker()
+  function copyCode(): void {
+    const browser: Partial<Navigator> | undefined = element.ownerDocument.defaultView?.navigator
+    void browser?.clipboard?.writeText(view.state.doc.toString())
+      .catch(() => undefined)
   }
-  document.addEventListener('mousedown', dismiss)
-
-  copy.addEventListener('click', () => {
-    // A copy the browser refuses leaves the code where it is.
-    try {
-      void navigator.clipboard
-        .writeText(view.state.doc.toString())
-        .catch(() => undefined)
-    } catch {
-      // No clipboard on this page (an insecure context): nothing to copy to.
-    }
-  })
 
   const surface: CodeSurface = {
     text() {
@@ -553,14 +441,16 @@ export function createCodeSurface(
     destroy() {
       destroyed = true
       clearTimeout(timer)
-      document.removeEventListener('mousedown', dismiss)
       host.removeEventListener('keydown', onCodeKey, true)
       host.removeEventListener('keydown', keepCodeSlash)
+      host.removeEventListener('keydown', keepCodeTab)
       host.removeEventListener('paste', endFence, true)
       view.contentDOM.removeEventListener('blur', onLeave)
       surfaces.delete(element)
       view.destroy()
       shell.remove()
+      // The block can be disposed from the parent composer's React cleanup.
+      queueMicrotask(() => controls.unmount())
     },
   }
 

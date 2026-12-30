@@ -16,6 +16,7 @@
 // Long tasks are collected separately so a stall is a number, not an impression.
 import { chromium } from 'playwright-core'
 import { servePage } from './harness.mjs'
+import { composerInput } from './composer-input.mjs'
 
 const SIZES = [200, 20000, 100000, 300000]
 const KEYS = 30
@@ -38,7 +39,7 @@ try {
   })
   const page = await browser.newPage()
   await page.goto(served.url)
-  const input = page.getByRole('textbox', { name: 'Message input' })
+  const input = composerInput(page)
   await input.waitFor()
 
   for (const size of SIZES) {
@@ -70,7 +71,7 @@ try {
       )
     }
     await page.keyboard.press('End')
-    // Let the paste's own work and Milkdown's debounced listener settle, so
+    // Let the paste's own work and the editor's own debounced work settle, so
     // the window under test holds only single keystrokes.
     await page.waitForTimeout(400)
 
@@ -92,7 +93,7 @@ try {
       // overwritten by the next key before this key's second frame callback
       // runs, which produced negative and collapsed intervals.
       let current
-      // Bubble phase on the window runs after ProseMirror's own handler.
+      // Bubble phase on the window runs after the editor's own handler.
       window.addEventListener('keydown', (event) => {
         if (event.key.length !== 1) return
         const sample = { started: performance.now(), handler: 0 }
@@ -112,7 +113,13 @@ try {
         })
       })
       document.addEventListener('input', (event) => {
-        if (!event.target?.closest?.('.ProseMirror') || !current) return
+        if (
+          !event.target?.closest?.(
+            '[data-block-id][contenteditable="true"], [data-appearance-part="editor-viewport"]',
+          ) ||
+          !current
+        )
+          return
         current.handler = performance.now() - current.started
       })
       window.__tasks_observer = new PerformanceObserver((list) => {

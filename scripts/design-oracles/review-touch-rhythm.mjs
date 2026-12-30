@@ -1,3 +1,4 @@
+import { composerInput } from '../e2e/composer-input.mjs'
 import { launchReviewBrowser, reviewOutput } from './review-browser.mjs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -14,7 +15,7 @@ try {
   await p.goto(`${base}/story/design-oracle-navigation`)
   await p.locator('.appearance-thread-header button[aria-label="More"]').waitFor()
   await p.locator('.aui-composer-send').waitFor()
-  const editor=p.getByRole('textbox',{name:'Message input'})
+  const editor=composerInput(p)
   await editor.fill('Draft for density measurement')
   await p.waitForFunction(()=>document.querySelector('.aui-composer-send')?.disabled===false)
   await p.evaluate(async () => {

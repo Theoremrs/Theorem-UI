@@ -66,7 +66,7 @@ const CSRF_REFUSALS = new Set(['csrf_token_required', 'csrf_token_refused'])
  * would not make it granted.
  */
 const memoryMutate = <T>(run: (headers: MutationHeaders) => Promise<T>) =>
-  mutate(run, undefined, undefined, (error) => {
+  mutate(run, undefined, undefined, undefined, (error) => {
     const body = error instanceof TheoremError ? error.body : undefined
     return CSRF_REFUSALS.has(
       String((body as { code?: unknown } | undefined)?.code),

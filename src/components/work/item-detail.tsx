@@ -1,6 +1,6 @@
-// SOURCING: the app's MarkdownDocument (react-markdown) to read a body and a comment, and MarkdownBlocks (Milkdown Crepe, as the notes use it) to write the body; date-fns and ./date-picker for the due date; ./pickers for every property edit. The timeline is hand-rolled: an item's history as the tracker records it (created, comment, status, review, check) has no upstream component
+// SOURCING: the app's MarkdownDocument (react-markdown) to read a body and a comment, and Textarea for the body's Markdown source, which the tracker owns (./new-item writes it the same way); date-fns and ./date-picker for the due date; ./pickers for every property edit. The timeline is hand-rolled: an item's history as the tracker records it (created, comment, status, review, check) has no upstream component
 import { format, parseISO } from 'date-fns'
-import { Suspense, lazy, useContext, useRef, useState } from 'react'
+import { useContext, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useHotkeys } from '@tanstack/react-hotkeys'
 import { MarkdownDocument } from '@/components/artifacts/artifact-renderers'
@@ -34,13 +34,6 @@ import {
 import { useWorkSource } from './source'
 import { describeEvent } from './timeline'
 import type { TimelineEvent, TimelineEventType, WorkItem } from './contract'
-
-// Crepe is large and only wanted once someone edits a description.
-const MarkdownBlocks = lazy(() =>
-  import('@/components/notes/note-editor').then((m) => ({
-    default: m.MarkdownBlocks,
-  })),
-)
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -309,16 +302,13 @@ function Body({ item }: { item: WorkItem }) {
   if (draft !== undefined)
     return (
       <div className="flex flex-col gap-2">
-        <div className="rounded-lg border border-separator">
-          <Suspense fallback={<Skeleton className="h-24 w-full" />}>
-            <MarkdownBlocks
-              markdown={draft}
-              autoFocus
-              onChange={setDraft}
-              className="theorem-note-card"
-            />
-          </Suspense>
-        </div>
+        <Textarea
+          aria-label="Description, in Markdown"
+          autoFocus
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          className="min-h-24"
+        />
         <div className="flex gap-2">
           <Button
             size="sm"

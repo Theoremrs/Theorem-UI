@@ -1,4 +1,5 @@
 // SOURCING: coss ui Badge, Empty; the settings frame (Twenty's list of past imports with their state); lib/theorem/imports
+import { Alert, AlertDescription, AlertTitle } from '@/components/coss/alert'
 import { Badge } from '@/components/coss/badge'
 import { Empty, EmptyDescription, EmptyTitle } from '@/components/coss/empty'
 import { Icon } from '@/components/icons'
@@ -11,12 +12,12 @@ import { TechnicalDetail } from '@/components/sources/technical-detail'
 import { Button } from '@/components/ui/button'
 import { describeError } from '@/lib/theorem/client'
 import {
+  isImportRefusal,
   isRunning,
   useImportMutations,
   useImports,
 } from '@/lib/theorem/imports'
-import type { ImportRecord, ImportStatus } from '@/lib/theorem/imports'
-import { isNotServed } from '@/lib/theorem/passthrough'
+import type { ImportRecord, ImportStatus, RecallUnavailable } from '@/lib/theorem/imports'
 
 const STATUS: Record<
   ImportStatus,
@@ -80,31 +81,116 @@ function describe(record: ImportRecord) {
   return parts.filter(Boolean).join(' · ')
 }
 
-export function ImportList({ projectId }: { projectId: string }) {
-  const { data: imports, error, isPending } = useImports(projectId)
+const SEARCH_STATE: Record<RecallUnavailable, string> = {
+  not_set_up: 'Search for imports is not set up on this Theorem.',
+  starting: 'Search is still starting.',
+  failed: 'Search is not working at the moment.',
+}
+
+export function ImportList({
+  projectId,
+  query,
+  unsearchable,
+  hideRecallPromise,
+}: {
+  projectId: string
+  query: ReturnType<typeof useImports>
+  unsearchable: RecallUnavailable | undefined
+  hideRecallPromise: boolean
+}) {
+  const { data, error, isPending, isFetching, refetch } = query
   const { remove } = useImportMutations(projectId)
+  const refusal = isImportRefusal(data) ? data : undefined
+  const list = data && !isImportRefusal(data) ? data : undefined
+  const imports = list?.items
+  const activeError = error ?? refusal?.error
+  const terminal = Boolean(!error && refusal)
+  const unavailable =
+    !error &&
+    (refusal?.refusal === 'not-served' || refusal?.refusal === 'no-project')
+      ? refusal.refusal
+      : undefined
+  const keepList = Boolean(error && list)
+  const reason =
+    unsearchable && Object.hasOwn(SEARCH_STATE, unsearchable)
+      ? SEARCH_STATE[unsearchable]
+      : undefined
+  const failure =
+    unavailable === 'not-served'
+      ? 'This Theorem does not import yet'
+      : unavailable === 'no-project'
+        ? 'Theorem no longer has this project'
+        : 'Theorem did not list the imports'
 
   return (
     <SettingsSection
       title="Imported"
-      description="What your chats can draw on."
+      description={
+        hideRecallPromise
+          ? 'What you have brought into this project.'
+          : 'What your chats can draw on.'
+      }
     >
-      {error ? (
+      {unsearchable && (
+        <Alert variant="warning" role="status">
+          <AlertTitle>
+            Your imports are saved, but search is unavailable
+          </AlertTitle>
+          <AlertDescription>
+            {reason && <p>{reason}</p>}
+            <p>
+              Until it works, chats will not recall them, except through a
+              primary agent whose knowledge is set to Lexical search.
+            </p>
+          </AlertDescription>
+        </Alert>
+      )}
+      {/* A transient reload failure leaves the loaded list on screen, and focus in it. */}
+      {error && keepList && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <p role="alert" className="text-sm text-error-ink">
+            {failure}, so this list may be out of date. {describeError(error)}
+          </p>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="aria-busy:opacity-50"
+            aria-busy={isFetching}
+            onClick={() => {
+              void refetch({ cancelRefetch: false })
+            }}
+          >
+            Try again
+          </Button>
+        </div>
+      )}
+      {activeError && !keepList ? (
         <Empty className="rounded-lg border border-separator">
-          <EmptyTitle>
-            {isNotServed(error)
-              ? 'This Theorem does not import yet'
-              : 'Theorem did not list the imports'}
-          </EmptyTitle>
+          <EmptyTitle>{failure}</EmptyTitle>
           <EmptyDescription>
-            {isNotServed(error)
+            {unavailable === 'not-served'
               ? 'Until it does, attach a file to a message to put it in that turn.'
-              : describeError(error)}
+              : describeError(activeError)}
           </EmptyDescription>
+          {!terminal && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="aria-busy:opacity-50"
+              aria-busy={isFetching}
+              onClick={() => {
+                void refetch({ cancelRefetch: false })
+              }}
+            >
+              Try again
+            </Button>
+          )}
         </Empty>
       ) : isPending ? (
         <p className="px-1 text-sm text-ink-muted">Loading...</p>
-      ) : !imports.length ? (
+      ) : !imports?.length ? (
         <p className="px-1 text-sm text-ink-muted">
           Nothing imported into this project yet.
         </p>

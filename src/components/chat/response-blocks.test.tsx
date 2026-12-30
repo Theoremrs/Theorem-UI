@@ -190,7 +190,11 @@ test('text without published blocks stays provisional and has no identity', asyn
   await waitFor(() =>
     container.querySelector('[data-block-state="provisional"]'),
   )
-  expect(container.querySelector('[data-block-id]')).toBeNull()
+  expect(
+    container.querySelector(
+      '[data-slot="aui_assistant-message-content"] [data-block-id]',
+    ),
+  ).toBeNull()
   expect(container.textContent).toContain('Second idea')
 })
 
@@ -229,7 +233,11 @@ test('F-LEGACY / AC-12: partial-invalid or non-complete block sets fall back com
   await waitFor(() =>
     first.container.querySelector('[data-block-state="provisional"]'),
   )
-  expect(first.container.querySelector('[data-block-id]')).toBeNull()
+  expect(
+    first.container.querySelector(
+      '[data-slot="aui_assistant-message-content"] [data-block-id]',
+    ),
+  ).toBeNull()
   expect(first.container.textContent).toContain('First idea.')
   expect(first.container.textContent).toContain('Second idea')
   expect(first.container.textContent).toContain('of two')
@@ -244,7 +252,11 @@ test('F-LEGACY / AC-12: partial-invalid or non-complete block sets fall back com
   await waitFor(() =>
     second.container.querySelector('[data-block-state="provisional"]'),
   )
-  expect(second.container.querySelector('[data-block-id]')).toBeNull()
+  expect(
+    second.container.querySelector(
+      '[data-slot="aui_assistant-message-content"] [data-block-id]',
+    ),
+  ).toBeNull()
   expect(second.container.textContent).toContain('Second idea')
   await cleanup()
 
@@ -256,7 +268,11 @@ test('F-LEGACY / AC-12: partial-invalid or non-complete block sets fall back com
   await waitFor(() =>
     third.container.querySelector('[data-block-state="provisional"]'),
   )
-  expect(third.container.querySelector('[data-block-id]')).toBeNull()
+  expect(
+    third.container.querySelector(
+      '[data-slot="aui_assistant-message-content"] [data-block-id]',
+    ),
+  ).toBeNull()
   expect(third.container.textContent).toContain('const x = 1')
   await cleanup()
 
@@ -271,7 +287,11 @@ test('F-LEGACY / AC-12: partial-invalid or non-complete block sets fall back com
   await waitFor(() =>
     fourth.container.querySelector('[data-block-state="provisional"]'),
   )
-  expect(fourth.container.querySelector('[data-block-id]')).toBeNull()
+  expect(
+    fourth.container.querySelector(
+      '[data-slot="aui_assistant-message-content"] [data-block-id]',
+    ),
+  ).toBeNull()
   expect(fourth.container.textContent).toContain('First idea.')
 })
 
@@ -424,4 +444,25 @@ test('C-04: settled response blocks publish theorem-semantic-composition-v1 poli
       .querySelector('[data-block-id="chatblock_msg-freq_2"]')
       ?.getAttribute('data-semantic-template'),
   ).toBe('ordered-procedure')
+})
+
+test('C-03 / AC-12: a response_blocks part with any malformed block falls back to complete canonical MarkdownText instead of dropping prose', async () => {
+  const message = settled()
+  const blocksPart = message.parts.find((p) => p.type === 'response_blocks')!
+  const rawBlocks = blocksPart.payload.blocks as Array<Record<string, unknown>>
+  // Corrupt the second block's revisionId so partial decomposition would drop it.
+  rawBlocks[1] = { ...rawBlocks[1], revisionId: '' }
+  const { container } = await render(
+    <Harness messages={toAssistantMessages([message])} />,
+  )
+  await waitFor(() =>
+    container.querySelector('[data-block-state="provisional"]'),
+  )
+  expect(
+    container.querySelector(
+      '[data-slot="aui_assistant-message-content"] [data-block-id]',
+    ),
+  ).toBeNull()
+  expect(container.textContent).toContain('First idea.')
+  expect(container.textContent).toContain('Second idea')
 })

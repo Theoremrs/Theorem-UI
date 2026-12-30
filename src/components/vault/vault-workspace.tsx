@@ -1,7 +1,7 @@
 // SOURCING: dockview-react (the Vault's docking layout: tabs, splits, floating
 // groups, maximize, serialization, always-rendered panels), as the shell's
 // DockShell uses it; WorkspaceFileDockPanel (the handler registry's Panel, so
-// notes open in Milkdown Crepe) inside the DocumentScreen context; the
+// notes open in the block editor) inside the DocumentScreen context; the
 // inspector's Outline, Links and Graph panels over the Vault's own followed
 // file (InspectedFileStore); the Vault's layout rules (vault-layout.ts), Files
 // and empty tab panels and status bar; zustand stores for the layout, the

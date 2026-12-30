@@ -1,3 +1,4 @@
+import { pageForCredential } from '../../../test/session-page'
 import { beforeEach, describe, expect, test } from 'bun:test'
 import {
   invalidateCanvasViewportOwner,
@@ -128,7 +129,11 @@ describe('persisted participant viewport isolation', () => {
   test('same owner restores across mounts and reload, different principal and tenant start fresh', async () => {
     let tenant = 'tenant-one'
     let principal = 'alice'
-    const restore = fakeBootstrap(() => reply(tenant, principal))
+    const visit = pageForCredential()
+    const restore = fakeBootstrap(() => {
+      visit(JSON.stringify([tenant, principal]))
+      return reply(tenant, principal)
+    })
     const oldKey = 'theorem:canvas-view:v1:shared-space:space%3Ashared-space'
     try {
       invalidateCanvasViewportOwner()

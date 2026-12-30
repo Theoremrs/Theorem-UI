@@ -10,6 +10,7 @@
 import { join, resolve } from 'node:path'
 import { UI } from './config.mjs'
 import { READ, SHOTS, check, finish, log, open } from './lib.mjs'
+import { composerInput } from './composer-input.mjs'
 
 const CANDIDATES = ['compare-pane.png', 'review-card.png']
 const PROMPT =
@@ -54,7 +55,7 @@ const open_card = page.getByRole('button', { name: /Needs your choice/ }).first(
 const answered = page.getByRole('button', { name: /Answered/ }).first()
 // Write feedback has the conversation's composer answer the review.
 const writeFeedback = page.getByRole('button', { name: 'Write feedback' })
-const composer = (surface) => surface.getByLabel('Message input').filter({ visible: true }).first()
+const composer = (surface) => composerInput(surface)
 const feedback = composer(page)
 // Real key presses, over whatever a restored draft left there.
 const write = async (words) => {

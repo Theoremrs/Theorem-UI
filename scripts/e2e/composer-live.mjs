@@ -30,6 +30,7 @@ import {
 } from './config.mjs'
 import { check, finish, log, open } from './lib.mjs'
 import { actingPayload, turns } from './turns.mjs'
+import { composerInput } from './composer-input.mjs'
 
 /** The gate's own switch: the profile is asked for by name, never by default. */
 const ENGINE = '?composer=engine'
@@ -95,10 +96,7 @@ if (!(loopback && disposableAccount && disposableStore)) {
 const session = await open(`/${ENGINE}`)
 const { page, context, browser } = session
 const { ended, json, lastReply, setPreferences } = turns(session)
-const composer = page.getByRole('textbox', {
-  name: 'Message input',
-  exact: true,
-})
+const composer = composerInput(page)
 const editor = page.locator('[data-note-engine]')
 const readyEditor = editor
   .locator('[data-block-id][contenteditable=true]')
@@ -137,18 +135,13 @@ const scriptedPicked = async (label) => {
     )
 }
 
-/** What the input is: the profile's holder, or the Markdown editor's document. */
+/** What the input is: the engine's holder of block editables. */
 const mounted = async (scope) => ({
   engine: await scope.locator('[data-note-engine]').count(),
-  milkdown: await scope.locator('.milkdown').count(),
 })
 const profileMounted = async (scope = page, label = 'the input') => {
   const found = await mounted(scope)
-  check(
-    `${label} is the Document Engine profile`,
-    found.engine === 1 && found.milkdown === 0,
-    JSON.stringify(found),
-  )
+  check(`${label} is the composer engine`, found.engine === 1, JSON.stringify(found))
   return found
 }
 
@@ -358,7 +351,7 @@ try {
     JSON.stringify({ emptyChrome, typedChrome }),
   )
   await page.keyboard.press('Shift+Home')
-  await page.locator('.composer-selection').waitFor({ state: 'visible' })
+  await page.locator('[data-composer-formatting] .ec-bubble').waitFor({ state: 'visible' })
   const selection = await mark.evaluate((element) => {
     const colors = (node) => {
       const style = getComputedStyle(node, '::selection')

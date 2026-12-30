@@ -94,8 +94,8 @@ export const toolPaneId = (id: string) => paneId({ kind: TOOL, key: id })
 export const isToolPane = (panelId: string) =>
   specOfPane(panelId)?.kind === TOOL
 
-/** The width the tools' group opens at, as Paper's 1440 artboards draw it. */
-const TOOLS_WIDTH = 498
+/** Enough room for the tool switcher and the shell controls. */
+export const MIN_TOOL_WIDTH = 260
 
 /**
  * Makes the workspace's tools group show exactly `wanted`: the group is added
@@ -108,6 +108,7 @@ export function reconcileTools(
   api: DockviewApi,
   wanted: readonly NotesTool[],
   subject?: string,
+  width = MIN_TOOL_WIDTH,
 ) {
   const shown = api.panels.filter((panel) => isToolPane(panel.id))
   const want = new Set(wanted.map((tool) => toolPaneId(tool.id)))
@@ -134,7 +135,7 @@ export function reconcileTools(
       tabComponent: TOOL,
       params: { key: tool.id },
       title: tool.label,
-      minimumWidth: 280,
+      minimumWidth: MIN_TOOL_WIDTH,
     }
     const added = group
       ? api.addPanel({
@@ -145,7 +146,7 @@ export function reconcileTools(
       : api.addPanel({
           ...options,
           position: { direction: 'right' },
-          initialWidth: TOOLS_WIDTH,
+          initialWidth: width,
           inactive: true,
         })
     group = added.group

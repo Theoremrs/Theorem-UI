@@ -18,6 +18,8 @@ import {
   RunSettlement,
 } from '@/components/program/run-settlement'
 import { Button } from '@/components/ui/button'
+import { useAllowSettle } from '@/components/ui/use-allow-settle'
+import { VisibleText } from '@/components/ui/visible-text'
 import {
   cancelRun,
   loadProgram,
@@ -158,15 +160,28 @@ export function ProgramRunCard({
   }
   const failed = isFailedRun(status)
   const awaiting = !runId && part.state === 'awaiting_approval'
+  const approveReady =
+    awaiting && Boolean(saved.data) && Boolean(part.proposalId) && !changed
+  const settleFingerprint = JSON.stringify([
+    part.partId,
+    part.proposalId ?? null,
+    part.programId,
+    part.name,
+    part.effects,
+    saved.data && !changed
+      ? [saved.data.program.nodes, saved.data.layout?.pins ?? null]
+      : null,
+  ])
+  const { allowButtonProps } = useAllowSettle(approveReady, settleFingerprint)
   return (
     <div
       data-slot="program-run"
       data-run={runId}
       className="my-3 flex w-full max-w-md flex-col gap-2 rounded-artifact border border-separator bg-artifact p-3 text-xs text-ink-muted"
     >
-      <div className="flex items-center justify-between gap-2">
-        <p className="min-w-0 truncate text-sm font-medium text-ink">
-          {part.name}
+      <div className="flex items-start justify-between gap-2">
+        <p className="min-w-0 text-sm font-medium break-words whitespace-pre-wrap text-ink">
+          <VisibleText text={part.name} />
         </p>
         {status && (
           <Badge size="sm" variant={failed ? 'error' : 'secondary'}>
@@ -197,13 +212,13 @@ export function ProgramRunCard({
           <Button
             size="xs"
             className="self-start"
-            disabled={
+            {...allowButtonProps(
+              () => approve.mutate(),
               !saved.data ||
-              !part.proposalId ||
-              Boolean(changed) ||
-              approve.isPending
-            }
-            onClick={() => approve.mutate()}
+                !part.proposalId ||
+                Boolean(changed) ||
+                approve.isPending,
+            )}
           >
             {approve.isPending ? 'Starting' : 'Approve and run'}
           </Button>

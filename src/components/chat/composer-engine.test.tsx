@@ -1,4 +1,4 @@
-// SOURCING: the composer profile mounted over its own Loro draft
+// SOURCING: the composer profile mounted over its own page draft
 // (./composer-engine, ./composer-draft) inside assistant-ui's external-store
 // runtime, which is the composer's real surroundings: the text it holds IS the
 // composer's state and the message a send produces.
@@ -64,6 +64,19 @@ function Harness({
     </AssistantRuntimeProvider>
   )
 }
+
+test('focus put on the input as a whole goes to the end of the draft', async () => {
+  const { container } = await mounted('First\n\nSecond')
+  const holder = container.querySelector<HTMLElement>('[role="textbox"]')!
+  await act(async () => {
+    holder.focus()
+    await Bun.sleep(10)
+  })
+  const active = document.activeElement as HTMLElement
+  expect(active.dataset.blockId).toBeDefined()
+  expect(active.textContent).toBe('Second')
+  expect(window.getSelection()?.anchorOffset).toBe('Second'.length)
+})
 
 test('a composer disabled before Editor.js mounts opens read-only', async () => {
   const { container } = await render(
@@ -256,7 +269,7 @@ async function fence(block: HTMLElement) {
   for (const character of '```') await typeKey(block, character)
 }
 
-/** Shift+Enter: the line after this one, which is where the caret lands. */
+/** Shift+Enter: a line break in the block. */
 async function breakLine(block: HTMLElement) {
   await act(async () => {
     block.dispatchEvent(
@@ -269,6 +282,12 @@ async function breakLine(block: HTMLElement) {
     )
     await Bun.sleep(10)
   })
+}
+
+/** Shift+Enter twice: a blank line, which is the next paragraph. */
+async function nextParagraph(block: HTMLElement) {
+  await breakLine(block)
+  await breakLine(block)
 }
 
 test('three backticks make a code block at once, and its word is its language', async () => {
@@ -305,7 +324,7 @@ test('three backticks make a code block at once, and its word is its language', 
 test('a fence word is written when a send arrives before it is ended', async () => {
   const { container, sent, block } = await mounted('Draft')
   await placeCaret(block)
-  await breakLine(block)
+  await nextParagraph(block)
   const next = await waitFor(
     () => container.querySelectorAll<HTMLElement>('[data-block-id]')[1],
   )
@@ -326,7 +345,7 @@ test('a fence word is written when a send arrives before it is ended', async () 
 test('a fence word is written when the caret leaves the block', async () => {
   const { container, sent, block } = await mounted('Draft')
   await placeCaret(block)
-  await breakLine(block)
+  await nextParagraph(block)
   const next = await waitFor(
     () => container.querySelectorAll<HTMLElement>('[data-block-id]')[1],
   )
@@ -439,6 +458,99 @@ test('one undo takes the fence back', async () => {
   expect(restored.textContent).toBe('')
 })
 
+/** Type a line key by key and send it: what the model gets. */
+async function typedAndSent(line: string) {
+  const { container, sent, block } = await mounted()
+  await placeCaret(block)
+  for (const character of line) await typeKey(block, character)
+  const send = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="Send message"]',
+  )!
+  await waitFor(() => !send.disabled)
+  await click(send)
+  await waitFor(() => sent.length)
+  return { container, block, payload: payloadOf(sent) }
+}
+
+for (const line of [
+  'use snake_case_name here and my_var_2 and __init__.py, __main__ and _private_',
+  '2 * 3 * 4 and a_b_c and x *a)*b',
+  'a ~~ b ~~ c, ` x ` and == y ==',
+])
+  test(`${line}, typed key by key, stays what was typed and is sent as typed`, async () => {
+    const { block, payload } = await typedAndSent(line)
+    expect(block.textContent).toBe(line)
+    // Sent as Markdown that reads back as the typed text: an escape appears only where a pair would read.
+    expect(payload.replaceAll('\\', '')).toBe(line)
+  })
+
+const PAIRS: Array<[typed: string, shown: string, sentAs?: string]> = [
+  ['a *star*', 'a star'],
+  ['a **bold**', 'a bold'],
+  ['a ~~gone~~', 'a gone'],
+  ['a `code`', 'a code'],
+  // An underscore is never syntax: nothing is marked, and nothing is lost or escaped.
+  ['a _under_', 'a _under_'],
+  ['__init__.py', '__init__.py'],
+  ['**__init__**', '__init__'],
+]
+for (const [typed, shown, sentAs] of PAIRS)
+  test(`${typed} typed key by key is a mark, and is sent as Markdown that reads the same`, async () => {
+    const { block, payload } = await typedAndSent(typed)
+    expect(block.textContent).toBe(shown)
+    expect(payload).toBe(sentAs ?? typed)
+  })
+
+test('one undo after a typed pair gives back the characters that were typed', async () => {
+  const { block } = await mounted()
+  await placeCaret(block)
+  for (const character of 'x *star*') await typeKey(block, character)
+  await waitFor(() => block.textContent === 'x star')
+  await act(async () => {
+    block.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'z',
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+    await Bun.sleep(30)
+  })
+  await waitFor(() => block.textContent === 'x *star*')
+})
+
+test('a fence typed under a line of text opens a code block after it', async () => {
+  const { container, block } = await mounted()
+  await placeCaret(block)
+  for (const character of 'Before') await typeKey(block, character)
+  await breakLine(block)
+  for (const character of '```') await typeKey(block, character)
+  const code = await waitFor(() =>
+    container.querySelector<HTMLElement>('[data-kind="code"]'),
+  )
+  // The words stay a paragraph of their own; the fence is the code block after it.
+  expect(block.dataset.kind).toBe('paragraph')
+  expect(block.textContent).toBe('Before')
+  expect(code.dataset.blockId).not.toBe(block.dataset.blockId)
+})
+
+test('Enter on a fence line under other lines opens it, and sends nothing', async () => {
+  const { container, sent, block } = await mounted('Before')
+  await waitFor(() => block.textContent === 'Before')
+  await placeCaret(block)
+  await breakLine(block)
+  await type(block, 'Before\n```ts')
+  await placeCaret(block)
+  await press(block, 'Enter')
+  const code = await waitFor(() =>
+    container.querySelector<HTMLElement>('[data-kind="code"]'),
+  )
+  expect(code.querySelector('.language-button')?.textContent).toContain('ts')
+  expect(block.textContent).toBe('Before')
+  expect(sent).toHaveLength(0)
+})
+
 test('backticks inside a line are literal, not a fence', async () => {
   const { container, block } = await mounted('see')
   await waitFor(() => block.textContent === 'see')
@@ -533,4 +645,42 @@ test('a long paste in a private chat stays in the draft, where elsewhere it beco
   useIncognitoMode.getState().set(chat, false)
   await paste()
   await waitFor(() => attached.length === 1)
+})
+
+// The hint over an empty draft follows what is drawn in it, not the composer's text: that text is written after the
+// binding's flush, and not at all while an input method composes. The browser changes the block's markup on its own
+// (no React update is involved), so the blocks are changed here the same way.
+const holderOf = (container: HTMLElement) => container.querySelector<HTMLElement>('.theorem-composer-engine')!
+/** The observer answers in a microtask after the markup changes. */
+const seen = () => Bun.sleep(0)
+
+test('the hint is shown over an empty draft, hidden by a key, by a composed word and by a block with no words', async () => {
+  const { container, block } = await mounted('')
+  const holder = holderOf(container)
+  expect(holder.getAttribute('data-draft-empty')).toBe('true')
+  // A key: the block holds a word the moment it is typed, before the composer's own text has it.
+  block.textContent = 'a'
+  await seen()
+  expect(holder.getAttribute('data-draft-empty')).toBe('false')
+  block.textContent = ''
+  await seen()
+  expect(holder.getAttribute('data-draft-empty')).toBe('true')
+  // An input method's candidate text is in the block, and the hint is not drawn over it.
+  block.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+  block.textContent = 'に'
+  await seen()
+  expect(holder.getAttribute('data-draft-empty')).toBe('false')
+  block.textContent = ''
+  block.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+  await seen()
+  expect(holder.getAttribute('data-draft-empty')).toBe('true')
+  // A block that holds something with no words in it (a list's empty item, a chip) is drawn, as it always was.
+  block.innerHTML = '<ul><li></li></ul>'
+  await seen()
+  expect(holder.getAttribute('data-draft-empty')).toBe('false')
+})
+
+test('a draft restored from before is drawn, so the hint is not', async () => {
+  const { container } = await mounted('First words')
+  expect(holderOf(container).getAttribute('data-draft-empty')).toBe('false')
 })

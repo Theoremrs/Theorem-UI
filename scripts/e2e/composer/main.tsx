@@ -52,7 +52,10 @@ function Composer({ sent, reset }: { sent: string[]; reset: () => void }) {
       </nav>
       <ComposerPrimitive.Root
         data-slot="aui_composer-shell"
-        onSubmitCapture={() => setSubmits((count) => count + 1)}
+        onSubmitCapture={(event) => {
+          // Portaled forms (e.g. Link) share the React tree, not the message form.
+          if (event.target === event.currentTarget) setSubmits((count) => count + 1)
+        }}
       >
         <ComposerAttachments />
         <ComposerEditor label="Message input" />

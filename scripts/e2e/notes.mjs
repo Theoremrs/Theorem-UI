@@ -592,7 +592,7 @@ await bodyBlock.click()
 await page.keyboard.press(
   process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End',
 )
-// Use the live Editor.js bold command, not Markdown input rules.
+// Use the live Editorcn / Editor.js bold command, not Markdown input rules.
 const markedWord = 'Still'
 await page.keyboard.type(` It stayed. ${markedWord}`)
 for (let i = 0; i < markedWord.length; i++) {
@@ -604,7 +604,11 @@ check(
 )
 // Editor.js builds its selection toolbar asynchronously. A shortcut
 // dispatched before the toolbar exists has no registered action yet.
-await editor.locator('.ce-inline-toolbar [data-item-name="bold"]').click()
+await editor
+  .locator(
+    '[data-ec-surface="bubble"] [data-item-name="bold"], .ce-inline-toolbar [data-item-name="bold"]',
+  )
+  .click()
 const boldRun = bodyBlock.locator('b, strong').filter({ hasText: markedWord })
 await boldRun.waitFor(READ)
 await page.keyboard.press('ArrowRight')

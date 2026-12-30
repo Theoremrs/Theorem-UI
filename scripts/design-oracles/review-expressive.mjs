@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { launchReviewBrowser } from './review-browser.mjs'
 import { wcagContrast } from 'culori'
 import { applyOverrides, chooseOption } from './browser-controls.mjs'
+import { composerInput } from '../e2e/composer-input.mjs'
 
 const base = process.env.ORACLE_BASE ?? 'http://127.0.0.1:3117'
 const out =
@@ -70,10 +71,7 @@ try {
   await page
     .locator('[data-story-ready]')
     .waitFor({ state: 'attached', timeout: 60_000 })
-  const editor = page
-    .getByRole('textbox', { name: 'Message input', exact: true })
-    .filter({ visible: true })
-    .first()
+  const editor = composerInput(page)
   await editor.fill('Keep this draft while switching presets.')
   await editor.evaluate((element) => {
     window.__repairEditor = element
@@ -118,7 +116,26 @@ try {
               .selectPreset('calm'),
           )
           await settle()
-          assert.equal((await paint()).gradient, 'none')
+          if (dark) {
+            // Recovery (2026-12-16): dark Calm keeps the sheet's field when
+            // canvas material is inherited; an explicit flat canvas clears it.
+            assert((await paint()).gradient.startsWith('linear-gradient('))
+            await page.evaluate(async () =>
+              (await import('/src/lib/appearance.ts')).useAppearance
+                .getState()
+                .setOverrides({ materials: { canvas: 'flat' } }),
+            )
+            await settle()
+            assert.equal((await paint()).gradient, 'none')
+            await page.evaluate(async () =>
+              (await import('/src/lib/appearance.ts')).useAppearance
+                .getState()
+                .resetOverrideKey('materials.canvas'),
+            )
+            await settle()
+          } else {
+            assert.equal((await paint()).gradient, 'none')
+          }
           await page.evaluate(async () =>
             (await import('/src/lib/appearance.ts')).useAppearance
               .getState()

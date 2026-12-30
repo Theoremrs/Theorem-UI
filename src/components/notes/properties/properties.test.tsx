@@ -25,7 +25,6 @@ const note = (markdown: string): Note => ({
   documentId: 'doc-1',
   title: 'Glaze',
   markdown,
-  savedMarkdown: markdown,
   revision: { position: 1 } as Note['revision'],
   canonical: encodeNote(markdown),
   documentKind: 'note',
@@ -51,7 +50,7 @@ const button = (text: string) =>
     b.textContent.trim().startsWith(text),
   )
 
-test('NP-PROP-01: each property shows the control its type calls for, and a change rewrites that key of the YAML', async () => {
+test('NP-PROP-01: each property shows the control its type calls for', async () => {
   const client = new QueryClient()
   client.setQueryData(
     noteKey('doc-1'),
@@ -71,16 +70,48 @@ test('NP-PROP-01: each property shows the control its type calls for, and a chan
     expect(field('done').type).toBe('checkbox')
     expect(field('pages').type).toBe('number')
     expect(field('tags').value).toBe('a, b')
+    expect(document.querySelector('[data-properties-refusal]')).toBeNull()
+  } finally {
+    restore()
+  }
+})
+
+test('a change to a property says plainly that a page cannot keep it yet, saves nothing, and puts the old value back', async () => {
+  const start =
+    '---\ndue: 2026-12-01\ndone: false\npages: 3\n---\n\nBody\n'
+  const client = new QueryClient()
+  client.setQueryData(noteKey('doc-1'), note(start))
+  const requests: string[] = []
+  const restore = installFakeTheorem({
+    'GET /api/files/v1/properties/catalog': () => ({ properties: [] }),
+    'PUT /api/files/v1/content': () => {
+      requests.push('write')
+      return {}
+    },
+  })
+  try {
+    await render(wrap(client, <NoteProperties documentId="doc-1" />))
+    const field = (name: string) =>
+      document.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`)!
+    await waitFor(() => field('due'))
 
     await setValue(field('due'), '2026-12-09')
-    const after = () => client.getQueryData<Note>(noteKey('doc-1'))!.markdown
-    expect(after()).toContain('due: 2026-12-09')
-    expect(after().endsWith('\n\nBody\n')).toBe(true)
+    const refusal = () =>
+      document.querySelector('[data-properties-refusal]')?.textContent
+    expect(refusal()).toBe("Theorem can't save properties on a page yet.")
+    // The control shows the value the note holds again.
+    expect(field('due').value).toBe('2026-12-01')
 
     await click(field('done'))
-    expect(after()).toContain('done: true')
+    expect(field('done').checked).toBe(false)
     await click(document.querySelector('[aria-label="Remove pages"]'))
-    expect(after()).not.toContain('pages')
+    expect(field('pages').value).toBe('3')
+    await click(button('Add property'))
+    expect(document.querySelector('[data-property="pages"]')).toBeTruthy()
+
+    // Nothing was written, and the note is not left unsaved.
+    expect(requests).toEqual([])
+    expect(client.getQueryData<Note>(noteKey('doc-1'))!.markdown).toBe(start)
   } finally {
     restore()
   }
@@ -102,12 +133,13 @@ test('a note asks what types the vault gives its properties once it has one, and
     await act(() => new Promise((done) => setTimeout(done, 20)))
     expect(reads).toBe(0)
 
-    await click(button('Add property'))
-    await setValue(
-      document.querySelector('input[aria-label="Property name"]')!,
-      'due',
-    )
-    await click(button('Add'))
+    // The note gains a property: only now does it ask what type the vault gives it.
+    await act(async () => {
+      client.setQueryData(
+        noteKey('doc-1'),
+        note('---\ndue: 2026-12-01\n---\n\nBody\n'),
+      )
+    })
     const due = () =>
       document.querySelector<HTMLInputElement>('input[aria-label="due"]')
     await waitFor(() => (due()?.type === 'date' ? due() : undefined))

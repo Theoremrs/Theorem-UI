@@ -8,8 +8,7 @@
 // One open page per note, kept while a pane is showing it. Opening reads the
 // head and its snapshot once; navigating away and back reuses the same session,
 // so a pane's note does not re-bootstrap ("cached opening"). The last pane to
-// let go disposes it. There is no Loro session and no Loro fallback: a note is
-// an `automerge/1` page or it is not opened here.
+// let go disposes it. A note is an `automerge/1` page or it is not opened here.
 //
 // Saving is the sync core's, not a bare `transact`: every batch the editor
 // commits is first written to this account's store as an outbox segment (durable
@@ -20,11 +19,31 @@
 // after a reload, and goes out when it is reachable again -- and the status chip
 // only says `saved` once the authority has the bytes.
 //
+// A page that goes (a reload, a closed tab) cannot wait for the device's worker. What has not been
+// acknowledged by the store is written synchronously to localStorage (`keepForLeaving`), under the account,
+// the tenant and the note, and put back by the next open of the note (`recoverLeaving`) before anything else
+// is asked: an edit is never only in a tab's memory when the tab goes, and a record found twice applies once
+// (an Automerge change is its own hash, and a batch already in the page is skipped).
+//
 // Inbound bytes are the core's `applyRemote` -> `PageSession.importRemote` path:
 // an import, never a local change, so a note that arrived from another client
 // cannot be undone as if it were typed here, and is never pushed back.
 import * as A from '@automerge/automerge'
-import { decodeHeads, loadPage, PageSession } from '@theorem/automerge-editorjs'
+import {
+  decodeHeads,
+  loadPage,
+  pageCapabilities,
+  PageSession,
+} from '@theorem/automerge-editorjs'
+import type {
+  PageCapabilities,
+  RegistrationLike,
+} from '@theorem/automerge-editorjs'
+import { capturedRegistration } from '@/lib/pages/registry/captured'
+import { pageOwner } from '@/lib/pages/editorcn-owner'
+import type { PageOwner, SyncReport } from '@/lib/pages/editorcn-owner'
+import { NOTE_KIND_TOOLS } from '../page/kind-tools'
+import type { NoteKindToolRegistry } from '../page/kind-tools'
 import {
   createSync,
   decodeHead,
@@ -48,7 +67,7 @@ import type {
 } from '@/lib/sync/document-transport'
 import type { Outcome } from '@/lib/workbench/environment/result'
 import type { LocalStore } from '@/lib/workbench/layout/checkpoint'
-import { bootstrap } from '@/lib/theorem/client'
+import { bootstrap, theorem } from '@/lib/theorem/client'
 import { contentDigest } from '@/lib/theorem/note-canonical'
 import { useNoteStatus } from '@/lib/theorem/notes'
 import type { SaveStatus } from '@/lib/theorem/notes'
@@ -57,10 +76,20 @@ import {
   borrowed,
   documentRoutes,
   noteStore,
+  onNoteStoreReplaced,
   retryDelay,
   saveStatusOf,
   whenReachable,
 } from './sync'
+
+/**
+ * The part of `localStorage` the last write uses: synchronous, and scoped by the key it is given. A host
+ * without one (a worker, a test) has no last write, and a page that goes keeps only what the device took.
+ */
+export type LeavingStore = Pick<
+  Storage,
+  'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'
+>
 
 /** The Documents v2 schema every note is read and written under. */
 const DOCUMENT_SCHEMA = 'theorem-document/2'
@@ -114,6 +143,15 @@ export interface NoteSyncDeps {
   readonly store: (account: string) => LocalStore
   /** The signed-in account and tenant these records belong to. */
   readonly scope: () => Promise<SyncScope>
+  /** Where a page that is going writes what the device has not yet answered for (`keepForLeaving`). */
+  readonly leaving?: LeavingStore
+  /**
+   * Hear that the account's store was replaced because its file could not be committed to. When the old file
+   * could not be read, what only it held is gone, and a note does not say saved over that.
+   */
+  readonly replaced?: (
+    listener: (event: { complete: boolean }) => void,
+  ) => () => void
 }
 
 /**
@@ -124,6 +162,10 @@ export interface EngineDocumentDeps {
   readonly sync: NoteSyncDeps
   /** A CSRF token, asked for per commit because it expires. */
   readonly csrfToken: () => Promise<string>
+  /** Optional block registration provider (`GET /api/documents/v2/blocks`); defaults to capturedRegistration when omitted in unit tests. */
+  readonly registration?: () => Promise<RegistrationLike>
+  /** Hosted Editor.js tools shared by every mounted view of this document. */
+  readonly kindTools?: NoteKindToolRegistry
   /** Reports the note's save status where the Notes surface shows it. */
   readonly status?: (documentId: string, status: SaveStatus) => void
   /**
@@ -145,8 +187,12 @@ export interface EngineDocumentDeps {
 export class NoteEngineDocument {
   readonly documentId: string
   readonly session: PageSession
+  readonly capabilities: PageCapabilities
+  readonly kindTools: NoteKindToolRegistry
+  readonly owner: PageOwner
 
   private readonly deps: EngineDocumentDeps
+  private readonly scope: SyncScope
   /** This note's outbox, its frozen pushes and its status: the shared sync core. */
   private readonly sync: Sync
   /** The authority revision the page was opened at, for the first `adopt`. */
@@ -167,15 +213,28 @@ export class NoteEngineDocument {
    * can, so they stay until the account is disposed.
    */
   private unretained = 0
-  /** Authored batches the device has not answered for yet. */
-  private unacknowledged = 0
+  /** Text the editor holds that the page does not yet: the person is typing. */
+  private editing = false
+  /** Records of this note that the last write left in localStorage and this page could not apply. */
+  private unapplied = 0
+  /** The device's store was replaced by an empty one: what it held for this note, unsent, is not known to be anywhere. */
+  private deviceLost = false
+  /** Records of an earlier page that were put back and wait for the device to have what they held. */
+  private readonly recovered: Array<{ key: string; raw: string }> = []
+  private stopReplaced: (() => void) | undefined
+  /** The last write of this page's memory-only batches is in localStorage. */
+  private keptForLeaving = false
+  /** The session's heads as the batches stand for them: everything up to here is in `pending`, the outbox or the page's base. */
+  private covered: A.Heads | undefined
+  /** This tab's own record of what it kept for leaving; two tabs of one note never share one. */
+  private readonly tab = crypto.randomUUID()
   private chain: Promise<void> = Promise.resolve()
-  /** The batches authored so far, in the order they were committed. */
-  private appends: Promise<void> = Promise.resolve()
   /**
    * Authored batches the device has not accepted, in order. They stay here
    * until the store takes them, so a quota failure does not lose the edits and
-   * later batches cannot pass an earlier one into the outbox.
+   * later batches cannot pass an earlier one into the outbox. Every batch is
+   * here from the moment it is authored, so the last write of a page that is
+   * going has all of them in hand.
    */
   private pending: Array<{
     id: string
@@ -187,17 +246,27 @@ export class NoteEngineDocument {
   private draining: Promise<void> = Promise.resolve()
   private stopUpdates: (() => void) | undefined
   private stopReachable: (() => void) | undefined
+  private readonly ownerSyncListeners = new Set<(report: SyncReport) => void>()
+  private lastSyncReport: SyncReport = { pendingLocal: 0, refusal: null }
   private disposed = false
 
   private constructor(
     documentId: string,
     session: PageSession,
+    capabilities: PageCapabilities,
+    kindTools: NoteKindToolRegistry,
+    owner: PageOwner,
     sync: Sync,
     deps: EngineDocumentDeps,
+    scope: SyncScope,
     openedRevision: SyncRevision | undefined,
   ) {
+    this.scope = scope
     this.documentId = documentId
     this.session = session
+    this.capabilities = capabilities
+    this.kindTools = kindTools
+    this.owner = owner
     this.sync = sync
     this.deps = deps
     this.openedRevision = openedRevision
@@ -207,7 +276,17 @@ export class NoteEngineDocument {
     documentId: string,
     deps: EngineDocumentDeps,
   ): Promise<NoteEngineDocument> {
-    const scope = await deps.sync.scope()
+    const [scope, registration] = await Promise.all([
+      deps.sync.scope(),
+      deps.registration
+        ? deps.registration()
+        : Promise.resolve(capturedRegistration() as unknown as RegistrationLike),
+    ])
+    const registeredKinds = new Set(registration.blocks.map(({ kind }) => kind))
+    const kindTools = Object.fromEntries(
+      Object.entries(deps.kindTools ?? NOTE_KIND_TOOLS).filter(([kind]) => registeredKinds.has(kind)),
+    )
+    const capabilities = pageCapabilities(registration, new Set(Object.keys(kindTools)))
     // One account's records: the store, and the copy this device may have kept.
     const store = borrowed(deps.sync.store(scope.account))
     const transport = createDocumentTransport({
@@ -215,7 +294,7 @@ export class NoteEngineDocument {
       schema: DOCUMENT_SCHEMA,
       routes: deps.sync.routes,
       csrf: deps.csrfToken,
-      // A page's cursor is its Automerge heads, never a Loro version vector.
+      // A page's cursor is its Automerge heads.
       cursorOf: pageCursorForOpen,
     })
     const { session, revision } = await openPage(
@@ -224,6 +303,7 @@ export class NoteEngineDocument {
       scope,
       documentId,
     )
+    const owner = pageOwner({ session, capabilities })
     // One page as the core's `crdt` payload kind: the Automerge adapter reads
     // and applies to the live page session, and the SDK transport is the only
     // way its bytes leave or arrive. A core's `dispose` closes its store, and
@@ -238,8 +318,12 @@ export class NoteEngineDocument {
     const note = new NoteEngineDocument(
       documentId,
       session,
+      capabilities,
+      kindTools,
+      owner,
       sync,
       deps,
+      scope,
       revision,
     )
     await note.start()
@@ -272,7 +356,17 @@ export class NoteEngineDocument {
         this.record(await this.sync.restore())
       }
     }
+    // A push the server refused as a whole (an older version sent together changes it must judge apart) is judged
+    // again, a change at a time, by the cycle below; a change refused alone stays refused.
+    if (readable && this.sync.state().status === 'refused') this.record(await this.sync.retryRefused())
+    // What a page that went before the device answered kept for this note: back before anything is asked.
+    if (readable) await this.recoverLeaving()
     this.stopUpdates = this.followLocalChanges()
+    this.stopReplaced = this.deps.sync.replaced?.((event) => {
+      if (event.complete) return
+      this.deviceLost = true
+      this.report('error')
+    })
     // Coming back online is what a held push waits for, so the first thing asked
     // is a cycle that can send it; the head is then read so a note with nothing
     // to send still sees what another client did.
@@ -296,6 +390,15 @@ export class NoteEngineDocument {
     this.committed.add(listener)
     return () => {
       this.committed.delete(listener)
+    }
+  }
+
+  /** Subscribe a mounted editor's `PageOwner` to live sync pending/refusal updates. */
+  subscribeOwnerSync(listener: (report: SyncReport) => void): () => void {
+    this.ownerSyncListeners.add(listener)
+    listener(this.lastSyncReport)
+    return () => {
+      this.ownerSyncListeners.delete(listener)
     }
   }
 
@@ -344,7 +447,6 @@ export class NoteEngineDocument {
       this.poll = undefined
       return
     }
-    if (this.unacknowledged > 0) return
     // Only this document's own entry: an account switch may already have put a
     // document of the same id down here, and this pane letting go later must
     // not forget the one in use now.
@@ -377,17 +479,16 @@ export class NoteEngineDocument {
 
   /** One sync cycle: pull where the head says it must, push what is held once. */
   flush(): Promise<void> {
+    this.catchUp()
     clearTimeout(this.timer)
     this.timer = undefined
     this.clearRetry()
-    // Everything authored up to the ask is on the device before the cycle
-    // starts, so a flush asked for by a page going away covers the last
-    // keystrokes rather than the ones that happened to have landed.
-    const authored = this.appends
     return this.enqueue(async () => {
-      await authored
-      // A previous attempt may have left the store refusing the edit. This is
-      // the retry that a reopened pane or a Trash settlement asks for. Skip
+      // Everything authored up to the ask is on the device before the cycle
+      // starts, so a flush asked for by a page going away covers the last
+      // keystrokes rather than the ones that happened to have landed. A
+      // previous attempt may also have left the store refusing the edit: this
+      // is the retry that a reopened pane or a Trash settlement asks for. Skip
       // the await when there is nothing to write, so an ordinary cycle keeps
       // the timing it had before the retry queue.
       if (this.pending.length > 0) await this.drainPending()
@@ -403,7 +504,6 @@ export class NoteEngineDocument {
     if (
       this.disposed ||
       this.unretained > 0 ||
-      this.unacknowledged > 0 ||
       this.pending.length > 0 ||
       this.dirty ||
       saveStatusOf(this.sync.state()) !== 'saved'
@@ -417,9 +517,9 @@ export class NoteEngineDocument {
    */
   refresh(): Promise<void> {
     if (this.disposed) return Promise.resolve()
-    const authored = this.appends
+    this.catchUp()
     return this.enqueue(async () => {
-      await authored
+      if (this.pending.length > 0) await this.drainPending()
       if (this.disposed) return
       const before = this.sync.state()
       this.settled(before, await this.sync.poll())
@@ -478,33 +578,18 @@ export class NoteEngineDocument {
   /**
    * One batch of this peer's edits, made durable before anything claims it.
    *
-   * The batch is written to the account's store as an outbox segment first; the
-   * note is `pending` only once that commit is acknowledged, and the push that
-   * carries it follows on the debounce. A store that will not take it leaves the
-   * note `error`, never `saved`: the edit exists in this tab's memory only.
+   * It is in `pending` from this moment, in authored order, so whatever happens to the page the batch is in
+   * hand: the store takes it (one outbox segment, with whatever was authored while a write was under way),
+   * or a page that is going writes it down at once (`keepForLeaving`). The note is `pending` only once the
+   * store's commit is acknowledged, and the push that carries it follows on the debounce. A store that will
+   * not take it leaves the note `error`, never `saved`: the edit exists in this tab's memory only.
    */
   private authored(bytes: Uint8Array): void {
     if (this.disposed || bytes.length === 0) return
+    this.pending.push({ id: newSegmentId(), bytes })
     // Until the device answers, the edit is being saved rather than saved.
-    this.unacknowledged += 1
     this.report('saving')
-    this.appends = this.appends
-      .then(() => this.append(bytes))
-      // A batch the device would not take is already reported by `append`; the
-      // next one is still worth trying rather than wedging the queue.
-      .catch(() => undefined)
-  }
-
-  private async append(bytes: Uint8Array): Promise<void> {
-    try {
-      // Kept in memory in authored order until the store takes it, so a later
-      // batch cannot pass an earlier one into the outbox.
-      this.pending.push({ id: newSegmentId(), bytes })
-      await this.drainPending()
-    } finally {
-      this.unacknowledged -= 1
-      if (this.unretained > 0) this.report('error')
-    }
+    void this.drainPending()
   }
 
   /** One drain at a time, so the outbox sees the batches in authored order. */
@@ -516,6 +601,7 @@ export class NoteEngineDocument {
 
   private async drain(): Promise<void> {
     while (!this.disposed && this.pending.length > 0) {
+      this.joinPending()
       const batch = this.pending[0]!
       let done: Outcome<SyncState>
       try {
@@ -544,20 +630,198 @@ export class NoteEngineDocument {
         return
       }
       this.pending.shift()
-      if (batch.failed === true) {
-        this.unretained -= 1
-        if (this.unretained === 0) {
-          const status = saveStatusOf(this.sync.state())
-          if (status !== undefined) this.report(status)
-        }
-      }
+      if (batch.failed === true) this.unretained -= 1
+      // The batch is on the device: what is still held, if anything, is the only thing in memory.
+      const status = saveStatusOf(this.sync.state())
+      if (status !== undefined) this.report(status)
       // The batch is on the device; the push follows the typing debounce.
       this.schedule()
     }
+    // A page that has been let go keeps its record: the batches it held are the record's now.
+    if (!this.disposed && this.pending.length === 0) {
+      this.forgetLeaving()
+      this.releaseRecovered()
+    }
+  }
+
+  /**
+   * Everything authored while the last write was under way becomes the next one. A store write costs about
+   * the same whatever it carries, and typing is faster than the store: one write per key would leave seconds
+   * of work in memory on a busy machine. A batch is a run of Automerge changes, and runs written one after
+   * another are one run. A batch the store has already been asked for once keeps its id and its bytes, so
+   * asking again is the same write.
+   */
+  private joinPending(): void {
+    if (this.pending.length < 2 || this.pending[0]!.failed === true) return
+    const all = this.pending.splice(0)
+    const bytes = new Uint8Array(all.reduce((sum, entry) => sum + entry.bytes.length, 0))
+    let at = 0
+    for (const entry of all) {
+      bytes.set(entry.bytes, at)
+      at += entry.bytes.length
+    }
+    this.pending.push({ id: all[0]!.id, bytes })
+  }
+
+  /**
+   * The person is typing: Editor.js holds text the page does not yet, so the note is not saved. The host says
+   * so when the editor is touched and unsays it once the editor has written what it held.
+   */
+  setEditing(on: boolean): void {
+    if (this.disposed || this.editing === on) return
+    this.editing = on
+    if (on) return this.report('saving')
+    const status = saveStatusOf(this.sync.state())
+    if (status !== undefined) this.report(status)
+  }
+
+  /**
+   * The last write of a page that is going: whatever the store has not acknowledged, as one record in
+   * localStorage, synchronously. True when nothing is left that only this page's memory holds. The record is
+   * this tab's own, under the account, the tenant and the note, and goes once the store has the batches.
+   */
+  keepForLeaving(): boolean {
+    this.catchUp()
+    if (this.disposed) return this.pending.length === 0
+    if (this.pending.length === 0) {
+      this.forgetLeaving()
+      return true
+    }
+    const storage = this.deps.sync.leaving
+    if (storage === undefined) return false
+    try {
+      storage.setItem(
+        leavingKey(this.scope, this.documentId, this.tab),
+        JSON.stringify({
+          v: 1,
+          account: this.scope.account,
+          tenant: this.scope.tenant,
+          documentId: this.documentId,
+          batches: this.pending.map((entry) => ({
+            id: entry.id,
+            payload: toBase64(entry.bytes),
+          })),
+        }),
+      )
+      this.keptForLeaving = true
+      return true
+    } catch {
+      // A full or refused browser store leaves what it already holds as it was: an earlier record of this tab
+      // still has the batches it kept, and is only dropped once the device has them. The newest work is not
+      // kept, so the page says so by still asking before it goes.
+      this.keptForLeaving = false
+      return false
+    }
+  }
+
+  /**
+   * Work that only this page's memory holds: the store has not taken it and the last write has not kept it.
+   * The page going now would lose it, so it asks first.
+   */
+  get exposed(): boolean {
+    return this.unretained > 0 && !this.keptForLeaving
+  }
+
+  /** The record this tab wrote is not needed once the store has everything it held. */
+  private forgetLeaving(): void {
+    this.keptForLeaving = false
+    try {
+      this.deps.sync.leaving?.removeItem(
+        leavingKey(this.scope, this.documentId, this.tab),
+      )
+    } catch {
+      // Nothing to forget.
+    }
+  }
+
+  /**
+   * Put back what a page that went before the device answered kept for this note, then make it durable the
+   * way any edit is. A batch the page already holds (the device had it after all, or the authority did) is
+   * skipped, so a record read twice applies once. A record of another account or another note is not read:
+   * the key says whose it is, and so does what it holds.
+   */
+  private async recoverLeaving(): Promise<void> {
+    const storage = this.deps.sync.leaving
+    if (storage === undefined) return
+    const found = leftBehind(storage, this.scope, this.documentId)
+    if (found.length === 0) return
+    const wanted: Array<{ id: string; bytes: Uint8Array }> = []
+    const applied: Array<{ key: string; raw: string }> = []
+    for (const record of found) {
+      // One record that cannot be read holds back neither the batches before it nor any other record.
+      let readable = true
+      for (const batch of record.batches) {
+        const before = headsKey(this.session.heads())
+        try {
+          // Bytes that carry no change at all are not a batch (Automerge reads them as nothing, which would
+          // look like a batch the page already holds): such a record is kept, not forgotten.
+          if (!carriesChanges(fromBase64(batch.payload))) throw new Error('not a batch')
+          this.session.importRemote(fromBase64(batch.payload))
+        } catch {
+          readable = false
+          break
+        }
+        // A batch that waits for history this device does not hold is not applied.
+        if (A.getMissingDeps(this.session.doc, []).length > 0) {
+          readable = false
+          break
+        }
+        if (headsKey(this.session.heads()) !== before) {
+          wanted.push({ id: batch.id, bytes: fromBase64(batch.payload) })
+        }
+      }
+      if (readable && record.whole) applied.push({ key: record.key, raw: record.raw })
+    }
+    // What applied is on the page now, so it is made durable like any edit; a record that did not apply stays
+    // where it is, and the note does not say saved while it does.
+    this.unapplied = found.length - applied.length
+    this.pending.push(...wanted)
+    if (this.unapplied > 0) this.report('error')
+    await this.drainPending()
+    // Forgotten only once the device has them (or they were already in the page).
+    this.recovered.push(...applied)
+    if (this.pending.length === 0) this.releaseRecovered()
+  }
+
+  /**
+   * The records put back are not needed once the device has what they held. A record is removed only while it
+   * still says what was read: its own tab may have written again under the same key since, and that is not this
+   * page's to delete.
+   */
+  private releaseRecovered(): void {
+    const storage = this.deps.sync.leaving
+    for (const { key, raw } of this.recovered.splice(0)) {
+      try {
+        if (storage?.getItem(key) === raw) storage.removeItem(key)
+      } catch {
+        // Read again next time, and skipped.
+      }
+    }
+  }
+
+  /** Keep the EditorCN page owner informed of pending outbox batches and server admission refusals. */
+  private syncOwner(): void {
+    const state = this.sync.state()
+    const pendingLocal =
+      state.segments.count +
+      this.pending.length +
+      (state.inflight !== undefined ? 1 : 0)
+    const refusal =
+      state.status === 'refused' && state.refused !== undefined
+        ? {
+            code: state.refused.code,
+            reason: state.refused.reason,
+          }
+        : null
+    const report: SyncReport = { pendingLocal, refusal }
+    this.lastSyncReport = report
+    this.owner.sync(report)
+    for (const listener of this.ownerSyncListeners) listener(report)
   }
 
   /** Reads an operation's answer into the note's status; false when it was not accepted. */
   private record(done: Outcome<SyncState>): boolean {
+    this.syncOwner()
     if (done.outcome === 'accepted') {
       // The record as it stands NOW, not as the operation left it: an edit that
       // landed while an answer was in flight is newer than that answer, and a
@@ -578,10 +842,14 @@ export class NoteEngineDocument {
    * A status is never issued on the strength of memory alone.
    */
   private report(status: SaveStatus): void {
+    // Anything only in memory is not saved, whatever the device last said: a batch waiting for the store,
+    // or text the editor has not written.
+    const unwritten = this.pending.length > 0 || this.editing
     const shown: SaveStatus =
-      this.unretained > 0 && status !== 'saving'
+      (this.unretained > 0 || this.unapplied > 0 || this.deviceLost) &&
+      status !== 'saving'
         ? 'error'
-        : status === 'saved' && this.unacknowledged > 0
+        : unwritten && (status === 'saved' || status === 'pending')
           ? 'saving'
           : status
     try {
@@ -638,13 +906,18 @@ export class NoteEngineDocument {
 
   dispose(): void {
     if (this.disposed) return
+    // What only this tab holds goes with the tab, unless the browser will keep it for the account's next open.
+    this.keepForLeaving()
     this.disposed = true
     clearTimeout(this.timer)
     clearInterval(this.poll)
     this.poll = undefined
     this.clearRetry()
     this.stopUpdates?.()
+    this.stopReplaced?.()
     this.stopReachable?.()
+    this.ownerSyncListeners.clear()
+    this.owner.dispose()
     // In-memory-only edits go with an explicit account disposal (sign-out or an
     // account switch). A pane close keeps them; this is not one.
     this.pending = []
@@ -657,31 +930,53 @@ export class NoteEngineDocument {
   /**
    * The local changes this session authored, as the bytes the outbox stores.
    *
-   * `PageSession` reports a change after it lands and names its origin. The heads
-   * before it are the ones this listener last saw, so a local/undo/redo change
-   * exports exactly its own bytes. A remote import moves the same heads but is not
-   * this device's work: it is skipped, never re-queued, and never pushed back.
+   * `PageSession` reports a change after it lands and names its origin. The page does not trust to be told:
+   * it keeps the heads its batches cover (`covered`) and, whenever it is told of a change, asked to flush,
+   * asked to keep what it holds for leaving, or about to take another client's bytes, it compares them with
+   * the session's own and exports the difference (`catchUp`). A change nobody was told of (a listener that
+   * threw, a path that never reported) is found by the next of those, and sent. A remote import moves the
+   * same heads but is not this device's work: it is not exported, and never pushed back.
    */
   private followLocalChanges(): () => void {
-    let heads = this.session.heads()
-    return this.session.onChange((change) => {
-      const before = heads
-      heads = this.session.heads()
-      if (change.origin === 'remote') return
-      let bytes: Uint8Array
-      try {
-        bytes = this.session.exportSince(before)
-      } catch {
-        // A replaced document (origin `reset`) has no history in common with the
-        // heads before it. Notes never replaces a page; if one ever is, its bytes
-        // are in this tab's memory and nowhere durable, which is an error, never
-        // a save.
-        this.unretained += 1
-        this.report('error')
+    this.covered = this.session.heads()
+    // What was written and never reported is found before another client's bytes are applied over it.
+    const stopBefore = this.session.onBeforeRemote(() => this.catchUp())
+    const stop = this.session.onChange((change) => {
+      if (change.origin === 'remote') {
+        this.covered = this.session.heads()
         return
       }
-      if (bytes.length > 0) this.authored(bytes)
+      this.catchUp()
     })
+    return () => {
+      stopBefore()
+      stop()
+    }
+  }
+
+  /**
+   * Whatever the session holds that no batch covers, as one batch: the page's own heads against the ones the
+   * batches stand for. Cheap when there is nothing (a comparison of heads); the difference only, never the page.
+   */
+  private catchUp(): void {
+    if (this.disposed || this.covered === undefined) return
+    const now = this.session.heads()
+    if (headsKey(now) === headsKey(this.covered)) return
+    const before = this.covered
+    this.covered = now
+    let bytes: Uint8Array
+    try {
+      bytes = this.session.exportSince(before)
+    } catch {
+      // A replaced document (origin `reset`) has no history in common with the
+      // heads before it. Notes never replaces a page; if one ever is, its bytes
+      // are in this tab's memory and nowhere durable, which is an error, never
+      // a save.
+      this.unretained += 1
+      this.report('error')
+      return
+    }
+    if (bytes.length > 0) this.authored(bytes)
   }
 }
 
@@ -802,6 +1097,85 @@ function exactPositionOf(text: string): number | bigint {
   return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : value
 }
 
+/** The key this tab's last write of one note lives under: the account, the tenant and the note come first. */
+function leavingKey(scope: SyncScope, documentId: string, tab: string): string {
+  return `${leavingPrefix(scope, documentId)}${tab}`
+}
+
+function leavingPrefix(scope: SyncScope, documentId: string): string {
+  return `theorem-note-leaving/${encodeURIComponent(scope.account)}/${encodeURIComponent(scope.tenant)}/${encodeURIComponent(documentId)}/`
+}
+
+/** Whether bytes hold at least one Automerge change, whatever they depend on. */
+function carriesChanges(bytes: Uint8Array): boolean {
+  const probe = A.loadIncremental(A.init<unknown>(), bytes)
+  return A.getAllChanges(probe).length > 0 || A.getMissingDeps(probe, []).length > 0
+}
+
+/** A page's heads as one comparable string. */
+const headsKey = (heads: readonly string[]): string => [...heads].sort().join(',')
+
+interface LeftBehind {
+  readonly key: string
+  /** The text that was read under the key: a record is released only while it still says this. */
+  readonly raw: string
+  readonly batches: ReadonlyArray<{ id: string; payload: string }>
+  /** Every batch the record lists could be read as one; a record that lists others is kept, not used up. */
+  readonly whole: boolean
+}
+
+/**
+ * The records a page left for this account's note: by key, and by what each one says it is for. A record
+ * that does not say the same account, tenant and note as its key, or that cannot be read, is not used.
+ */
+function leftBehind(
+  storage: LeavingStore,
+  scope: SyncScope,
+  documentId: string,
+): LeftBehind[] {
+  const prefix = leavingPrefix(scope, documentId)
+  const keys: string[] = []
+  try {
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index)
+      if (key !== null && key.startsWith(prefix)) keys.push(key)
+    }
+  } catch {
+    return []
+  }
+  const found: LeftBehind[] = []
+  for (const key of keys) {
+    try {
+      const raw = storage.getItem(key) ?? 'null'
+      const record = JSON.parse(raw) as {
+        v?: unknown
+        account?: unknown
+        tenant?: unknown
+        documentId?: unknown
+        batches?: unknown
+      } | null
+      if (
+        record === null ||
+        record.v !== 1 ||
+        record.account !== scope.account ||
+        record.tenant !== scope.tenant ||
+        record.documentId !== documentId ||
+        !Array.isArray(record.batches)
+      ) {
+        continue
+      }
+      const batches = record.batches.filter(
+        (batch): batch is { id: string; payload: string } =>
+          typeof batch?.id === 'string' && typeof batch?.payload === 'string',
+      )
+      found.push({ key, raw, batches, whole: batches.length === record.batches.length })
+    } catch {
+      // A record this version cannot read is not this version's to use or to delete.
+    }
+  }
+  return found
+}
+
 /** The documents open in this app session: one account's, by note. */
 interface OpenNote {
   /** The open, which a second pane joins rather than repeating. */
@@ -811,6 +1185,27 @@ interface OpenNote {
 }
 
 const openDocuments = new Map<string, OpenNote>()
+
+/**
+ * The last write of every note this page has open, whether or not a pane shows it: what a page that is
+ * going does for notes whose editor is already closed. (A mounted editor does its own after it has written
+ * what it held; this one is for the batches a closed pane left waiting for the store.)
+ */
+export function keepOpenNotesForLeaving(): void {
+  for (const entry of openDocuments.values()) entry.document?.keepForLeaving()
+}
+
+let watchingLeaving = false
+
+/** The browser's last words, once: the page is hidden or going. */
+function watchLeaving(): void {
+  if (watchingLeaving || typeof window === 'undefined') return
+  watchingLeaving = true
+  window.addEventListener('pagehide', keepOpenNotesForLeaving)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') keepOpenNotesForLeaving()
+  })
+}
 
 /**
  * The last pane's final flush, while it is still running. A settlement that
@@ -923,6 +1318,28 @@ function requireAccount(account: string) {
     throw new Error('The account changed while opening this note.')
 }
 
+let cachedBlocksRegistration: Promise<RegistrationLike> | undefined
+
+function appBlocksRegistration(): Promise<RegistrationLike> {
+  cachedBlocksRegistration ??= theorem()
+    .documents.blocks({ schema: DOCUMENT_SCHEMA })
+    .then((answer) => answer as unknown as RegistrationLike)
+    .catch(() => {
+      cachedBlocksRegistration = undefined
+      return capturedRegistration()
+    })
+  return cachedBlocksRegistration
+}
+
+/** The browser's localStorage, when it has one and lets this page use it. */
+function browserStorage(): LeavingStore | undefined {
+  try {
+    return typeof localStorage === 'undefined' ? undefined : localStorage
+  } catch {
+    return undefined
+  }
+}
+
 /** The app's own dependencies: the SDK's document routes and CSRF bootstrap. */
 function appDeps(): EngineDocumentDeps {
   return {
@@ -932,7 +1349,10 @@ function appDeps(): EngineDocumentDeps {
       routes: documentRoutes(),
       store: noteStore,
       scope: appSyncScope,
+      ...(browserStorage() === undefined ? {} : { leaving: browserStorage()! }),
+      replaced: onNoteStoreReplaced,
     },
+    registration: appBlocksRegistration,
     csrfToken: async () => (await bootstrap()).csrfToken,
     // The same status the Markdown editor's saves report, so the note's chip
     // speaks for this editor too. `error` is the one status that asks the note's
@@ -979,6 +1399,7 @@ async function openClaimedDocument(
   requireAccount(scope.account)
   const again = openDocuments.get(documentId)
   if (again !== undefined) return again.promise
+  watchLeaving()
   const entry: OpenNote = {
     promise: NoteEngineDocument.open(documentId, {
       ...deps,

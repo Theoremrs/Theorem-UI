@@ -31,7 +31,7 @@
 //   asserts an edge (decision F).
 // - **A cycle is refused before the read.** A chain at the substrate's depth bound
 //   answers `recursive` locally, so a client cannot make the server walk it.
-import type { BlockDescriptor } from '@theorem/document-engine'
+import type { BlockDescriptor } from '@/lib/pages/registry/registry'
 import type { Theorem } from '@theoremharness/sdk'
 
 /** The schema identifier a projection answer carries. */

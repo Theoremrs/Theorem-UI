@@ -52,10 +52,15 @@ export type LatestRun = {
 
 export type Waypoint = { x: number; y: number }
 
-/** A note carries text, has no ports, and is not part of the program. */
+/**
+ * A note on the canvas: a page document (`documentId`) placed here, with no
+ * ports, and not part of the program. `text` is a note kept in the layout
+ * before notes here were pages; it is read until the note is first written in.
+ */
 export type CanvasNote = {
   id: string
-  text: string
+  documentId?: string
+  text?: string
   x: number
   y: number
   width: number
@@ -282,6 +287,18 @@ export const loadCatalog = () =>
     catalog: { entries: Array<OperationDescriptor> }
     published_blocks: Array<CatalogEntry>
   }>({ action: 'catalog' }).then((answer) => answer.catalog.entries)
+
+/**
+ * The content ids of the versions this signed-in person has published. Theorem lists no
+ * one else's publications here, and none of them says whether host access was held.
+ */
+export const publishedVersions = () =>
+  read<{ published_blocks?: Array<CatalogEntry> }>({ action: 'catalog' }).then(
+    (answer) =>
+      (answer.published_blocks ?? []).flatMap((block) =>
+        block.published_program_id ? [block.published_program_id] : [],
+      ),
+  )
 
 export const loadProgram = (nodeId: string) =>
   read<LoadedProgram>({ action: 'load', node_id: nodeId })

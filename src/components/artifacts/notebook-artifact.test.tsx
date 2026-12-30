@@ -10,7 +10,6 @@ import {
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import * as esbuild from 'esbuild-wasm'
 import * as A from '@automerge/automerge'
-import { loadPage, setAttr, setKind } from '@theorem/automerge-editorjs'
 import { act } from 'react'
 import type { ReactNode } from 'react'
 import * as bundles from '@/lib/blocks/export'
@@ -31,14 +30,6 @@ import {
 } from '@/lib/generative/view-instances'
 import type { NotebookForm, RetainedOutputs } from '@/lib/notebooks/forms'
 import { BROWSER_RUN_HOSTS } from '@/lib/notebooks/marimo'
-import { encodeNote } from '@/lib/theorem/note-canonical'
-import {
-  editNote,
-  noteKey,
-  settleNote,
-  useNoteStatus,
-} from '@/lib/theorem/notes'
-import type { Note } from '@/lib/theorem/notes'
 import type { ExecuteEnvironment } from '@/lib/theorem/artifact-host'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import {
@@ -1111,96 +1102,10 @@ test("a notebook opened from Notes runs as its form from its document's head, ne
     const built = capture.documents.at(-1)!
     expect(built).toContain('rent * 12')
     expect(built).toContain('"params":{"rent":1600}')
-    expect(container.querySelector('.ProseMirror')).toBeNull()
+    expect(container.querySelector('.codex-editor')).toBeNull()
     expect(head.writes.length).toBe(0)
   } finally {
     close()
     capture.restore()
   }
 }, 30_000)
-
-test('a note save that meets a revision saved as an App stops instead of filing it as a note', async () => {
-  // The note as it was cached, and the same document since saved as a
-  // notebook: one history, so Automerge would merge the two.
-  const typed = encodeNote('Rents')
-  const doc = A.change(loadPage(typed, 'notebook'), (page) => {
-    const id = Object.keys(page.blocks)[0]!
-    setKind(page, id, 'code')
-    setAttr(page, id, 'language', 'observable')
-    A.updateText(page, ['blocks', id, 'richText'], JSON.stringify(RENTS_HEAD))
-  })
-  const head = await appDocumentFixture({
-    documentId: 'rents-retagged',
-    position: 2,
-    canonical: A.save(doc),
-  })
-  // A note body saves through Files, and Theorem's Files write refuses an
-  // App: the document is listed, but a write to it is a 409.
-  const puts: string[] = []
-  serve({
-    documents: [head],
-    routes: {
-      'GET /api/files/v1/entries': () => ({
-        schema: 'theorem-files/1',
-        entries: [
-          {
-            entryId: 'doc:rents-retagged',
-            path: 'Apps/Rents.md',
-            kind: 'file',
-            size: 5,
-            mtimeMs: 0,
-            backing: 'document',
-            readOnly: false,
-            placed: true,
-            contentHash: 'app',
-            document: {
-              documentId: 'rents-retagged',
-              documentKind: 'theorem.app',
-              origin: head.saved().summary.origin,
-              revision: head.saved().summary.revision,
-              collectionIds: [],
-            },
-          },
-        ],
-      }),
-      'PUT /api/files/v1/content': async (_params, request) => {
-        puts.push(((await request.json()) as { path: string }).path)
-        return new Response(
-          JSON.stringify({
-            type: 'about:blank',
-            title: 'Apps/Rents.md is an App, not a note',
-            status: 409,
-          }),
-          {
-            status: 409,
-            headers: { 'content-type': 'application/problem+json' },
-          },
-        )
-      },
-    },
-  })
-  const note: Note = {
-    documentId: 'rents-retagged',
-    title: 'Rents',
-    markdown: 'Rents',
-    savedMarkdown: 'Rents',
-    revision: { position: 1, contentDigest: 'earlier' },
-    canonical: typed,
-    documentKind: 'authored',
-    editable: true,
-    origin: {
-      kind: 'user_authored',
-      actorId: 'person:test',
-      originSurface: 'test',
-    },
-    retired: false,
-  }
-  const queryClient = new QueryClient()
-  queryClient.setQueryData(noteKey(note.documentId), note)
-  editNote(queryClient, note.documentId, 'Rents, revised')
-  await settleNote(queryClient, note.documentId).catch(() => undefined)
-  expect(puts).toEqual(['Apps/Rents.md'])
-  expect(useNoteStatus.getState().status[note.documentId]).toBe('conflict')
-  expect(head.writes.length).toBe(0)
-  expect(head.saved().summary.documentKind).toBe('theorem.app')
-})

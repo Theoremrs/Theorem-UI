@@ -61,6 +61,9 @@ export interface SyncInflight {
    * in afterwards, and the answer to a push has to: this is it, frozen with them and kept across a reload.
    */
   cursorAfter?: string
+  /** How many parts (changes) the payload carries, and whether more are still unsent after them (`SyncPending`). */
+  parts?: number
+  more?: boolean
   startedAtMs: number
 }
 
@@ -94,7 +97,7 @@ export interface SyncHead {
    * Why the held material was refused, beside the `SyncRefused` record that keeps the material itself, so
    * a host can say what happened after a reload without reading anything else.
    */
-  refused?: { code: string; reason: string; atMs: number }
+  refused?: { code: string; reason: string; atMs: number; alone?: boolean }
   savedAtMs: number
 }
 
@@ -125,6 +128,9 @@ const LABEL = {
   segment: 'TheoremSyncSegment',
   refused: 'TheoremSyncRefused',
 } as const
+
+/** Every label the sync records are kept under: what carrying an account's records to a new store reads out. */
+export const RECORD_LABELS: readonly string[] = Object.values(LABEL)
 
 /** Node ids. Free of `/` and of `_rr_`/`ownership` keys, beside the account the store stamps. */
 export const headId = ({ tenant, kind, recordId }: SyncKey) =>
@@ -227,6 +233,8 @@ function inflightOf(value: unknown): SyncInflight {
     ...(digest !== undefined ? { expectedDigest: digest } : {}),
     ...(through !== undefined ? { through } : {}),
     ...(cursorAfter !== undefined ? { cursorAfter } : {}),
+    ...(typeof value.parts === 'number' && Number.isInteger(value.parts) && value.parts > 0 ? { parts: value.parts } : {}),
+    ...(value.more === true ? { more: true } : {}),
     startedAtMs: value.startedAtMs,
   }
 }
@@ -367,6 +375,7 @@ function refusedOf(value: unknown): {
   code: string
   reason: string
   atMs: number
+  alone?: boolean
 } {
   if (!isObject(value)) {
     throw new CorruptRecord(
@@ -377,6 +386,7 @@ function refusedOf(value: unknown): {
     code: text(value.code, "The head's refusal has no code"),
     reason: text(value.reason, "The head's refusal has no reason"),
     atMs: count(value.atMs, "The head's refusal has no time"),
+    ...(value.alone === true ? { alone: true } : {}),
   }
 }
 

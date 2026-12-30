@@ -5,11 +5,10 @@
 // editor that touches the DOM at module load: a server render of the shell (the
 // /login route) has no `Element`, and Editor.js's bundle is evaluated on import.
 //
-// Neither editor is named here. What a control needs from "the input" is the
-// wrapper it is mounted in and the element its caret sits in, and both editors
-// state those in the same terms: the composer wrapper carries its own class,
-// and the caret's surface is the appearance part of an editor viewport (the
-// Markdown editor's ProseMirror element, the profile's block holder).
+// The editor is not named here. What a control needs from "the input" is the
+// wrapper it is mounted in and the element its caret sits in: the composer
+// wrapper carries its own class, and the caret's surface is the appearance
+// part of an editor viewport (the block holder).
 
 /** The event a control dispatches on the editor to write text at the end of the
  draft. */
@@ -25,7 +24,8 @@ const editorIn = (from: Element | null) =>
     ?.querySelector('.theorem-composer')
 
 /** The element a caret sits in, once an editor has taken the text. */
-const CARET_TARGET = '[data-appearance-part="editor-viewport"], .ProseMirror'
+const CARET_TARGET =
+  '[data-block-id][contenteditable="true"], [data-appearance-part="editor-viewport"]'
 
 /** Inserts text at the end of the draft, or opens an empty code block there. */
 export function insertInComposer(from: Element | null, text?: string) {

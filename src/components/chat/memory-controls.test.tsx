@@ -322,7 +322,7 @@ test('E-02: a different account signing in ends the sessions held for the earlie
   await bootstrap(true)
   await startIncognitoTurn('thread-3')
   principal = 'p2'
-  await bootstrap(true)
+  await expect(bootstrap(true)).rejects.toThrow('Another account is signed in')
   await waitFor(() => closes(seen).length === 1)
   expect(useIncognitoMode.getState().byThread['thread-3']).toBeUndefined()
 })

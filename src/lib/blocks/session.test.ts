@@ -10,7 +10,6 @@ import {
 import { settled, testSession, until } from '../../../test/blocks/session'
 import { liveBlocksIn, parseMarkdown, pinnedBody } from './format'
 import type { LastRun } from './last-run'
-import { outputMarkdown } from './output'
 import type { QueryResult } from './query'
 import { recordedAgentRuns } from './runs'
 import type { BlockSession } from './session'
@@ -74,7 +73,7 @@ describe('Today.md, end to end', () => {
     expect(value(today, 'streak')).toBe(4)
     // The pinned output is what the block computes.
     const streakBlock = liveBlocksIn(text).find((b) => b.info.id === 'streak')!
-    expect(pinnedBody(streakBlock.output!)).toBe(outputMarkdown(4))
+    expect(pinnedBody(streakBlock.output!)).toBe('`4`')
     expect(
       (value(today, 'recent') as QueryResult).rows.map((row) => [
         row.date,

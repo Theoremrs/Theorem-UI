@@ -19,7 +19,7 @@ import { useActiveProject } from '@/components/shell/projects'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { describeError } from '@/lib/theorem/client'
-import { useImportMutations } from '@/lib/theorem/imports'
+import { isImportRefusal, searchNotice, useImportMutations, useImports } from '@/lib/theorem/imports'
 
 export const Route = createFileRoute('/settings/import')({
   component: ImportSettings,
@@ -30,13 +30,21 @@ const ACCEPT = '.pdf,.docx,.md,.markdown,.txt,.html,.htm,.csv,.json'
 
 function ImportSettings() {
   const { project, isPending, error } = useActiveProject()
+  const imports = useImports(project?.projectId)
+  const refusal = isImportRefusal(imports.data) ? imports.data : undefined
+  const list =
+    imports.data && !isImportRefusal(imports.data) ? imports.data : undefined
+  const unsearchable = imports.error ? undefined : searchNotice(list)
+  const hideRecallPromise = Boolean(
+    imports.error || refusal || list?.recallUnavailable,
+  )
   return (
     <SettingsPage
       title="Import context"
       description={
         project
-          ? `Bring pages, files, notes and chat exports into ${project.title}. Theorem extracts and indexes them as your context, your chats recall the parts that matter without you attaching anything, and your own statements in them can update your UserModel.`
-          : 'Bring pages, files, notes and chat exports into a project, where your chats can recall them.'
+          ? `Bring pages, files, notes and chat exports into ${project.title}. Theorem extracts and indexes them as your context, ${hideRecallPromise ? '' : 'your chats recall the parts that matter without you attaching anything, '}and your own statements in them can update your UserModel.`
+          : 'Bring pages, files, notes and chat exports into a project as context.'
       }
     >
       <SettingsBox>
@@ -58,7 +66,12 @@ function ImportSettings() {
       {project ? (
         <>
           <AddImport projectId={project.projectId} />
-          <ImportList projectId={project.projectId} />
+          <ImportList
+            projectId={project.projectId}
+            query={imports}
+            unsearchable={unsearchable}
+            hideRecallPromise={hideRecallPromise}
+          />
         </>
       ) : error ? (
         <Empty className="rounded-lg border border-separator">
@@ -69,7 +82,9 @@ function ImportSettings() {
         !isPending && (
           <Empty className="rounded-lg border border-separator">
             <EmptyTitle>No project yet</EmptyTitle>
-            <EmptyDescription>Imports belong to a project. Create one from the sidebar first.</EmptyDescription>
+            <EmptyDescription>
+              Imports belong to a project. Create one from the sidebar first.
+            </EmptyDescription>
           </Empty>
         )
       )}
@@ -92,7 +107,10 @@ function AddImport({ projectId }: { projectId: string }) {
   }
 
   return (
-    <SettingsSection title="Add" description="A link, a file (a ChatGPT or Claude export's conversations.json works too) or pasted text.">
+    <SettingsSection
+      title="Add"
+      description="A link, a file (a ChatGPT or Claude export's conversations.json works too) or pasted text."
+    >
       <Tabs defaultValue="url" className="gap-3">
         <TabsList className="self-start">
           <TabsTab value="url" className="gap-1.5">
@@ -113,7 +131,10 @@ function AddImport({ projectId }: { projectId: string }) {
             className="flex gap-2"
             onSubmit={(event) =>
               submit(event, () =>
-                start.mutate({ kind: 'url', url: url.trim() }, { onSuccess: () => setUrl('') }),
+                start.mutate(
+                  { kind: 'url', url: url.trim() },
+                  { onSuccess: () => setUrl('') },
+                ),
               )
             }
           >
@@ -126,7 +147,11 @@ function AddImport({ projectId }: { projectId: string }) {
               onChange={(event) => setUrl(event.target.value)}
               className="flex-1"
             />
-            <Button type="submit" className="h-9" disabled={!url.trim() || pending}>
+            <Button
+              type="submit"
+              className="h-9"
+              disabled={!url.trim() || pending}
+            >
               Import
             </Button>
           </form>
@@ -140,7 +165,9 @@ function AddImport({ projectId }: { projectId: string }) {
           >
             <Icon.Attachment className="size-4" />
             {startFile.isPending ? 'Uploading...' : 'Choose a file'}
-            <span className="text-xs text-ink-faint">PDF, Word, Markdown, text, HTML, CSV or JSON</span>
+            <span className="text-xs text-ink-faint">
+              PDF, Word, Markdown, text, HTML, CSV or JSON
+            </span>
           </button>
           <input
             ref={fileInput}
@@ -184,7 +211,11 @@ function AddImport({ projectId }: { projectId: string }) {
               value={text}
               onChange={(event) => setText(event.target.value)}
             />
-            <Button type="submit" className="self-end" disabled={!text.trim() || pending}>
+            <Button
+              type="submit"
+              className="self-end"
+              disabled={!text.trim() || pending}
+            >
               Import
             </Button>
           </form>

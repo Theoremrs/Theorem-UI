@@ -1021,7 +1021,7 @@ async function chatTransfer(h, request) {
           const seed = {
             object_id: settled.documentId,
             revision: revisionOf(settledNote),
-            source_sha256: rt.sha256Hex(settledNote.savedMarkdown),
+            source_sha256: rt.sha256Hex(settledNote.markdown),
             run_id: settledRunId,
             runtime_instance_id: settledRuntimeId,
           }
@@ -1039,7 +1039,7 @@ async function chatTransfer(h, request) {
             objectId: seed.object_id,
             pinnedRevision: seed.revision,
             sourceSha256: seed.source_sha256,
-            markdown: settledNote.savedMarkdown,
+            markdown: settledNote.markdown,
             followPolicy: 'pinned',
             runId: seed.run_id,
             runtimeInstanceId: seed.runtime_instance_id,

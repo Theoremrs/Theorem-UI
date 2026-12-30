@@ -3,7 +3,7 @@
 // shared and counted so every view of one file sees one graph, and closed
 // after a grace period the way React Query collects queries; the defaults
 // bind the compile worker and store (compiler.ts), the formula worker
-// (formulas/worker-client.ts) and the workspace's Loro state (state.ts).
+// (formulas/worker-client.ts) and the workspace's block state (state.ts).
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 import type { WorkspaceClient } from '@/lib/workspace/types'
 import { cachedCompiler, compileInWorker } from './compiler'

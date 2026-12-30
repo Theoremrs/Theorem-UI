@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react'
 import {
-  bootstrap,
+  refreshSessionOwner,
   isSignedOut,
   subscribeSessionOwner,
 } from '@/lib/theorem/client'
@@ -21,13 +21,15 @@ export const OwnerContext = createContext('')
 /** The signed-in person the surrounding screen belongs to. */
 export const useOwner = () => useContext(OwnerContext)
 
+const PERSONAL_CACHE_ROOTS: ReadonlyArray<string> = ['personal-context']
+
 /**
  * Who is signed in, asked again when the window is returned to: another tab may
  * have signed someone else in. A check that fails for any reason but a sign-out
  * keeps the last answer; every read and write asks again for itself. What was
  * cached for a person who is no longer signed in is dropped.
  */
-export function useSessionOwner() {
+export function useSessionOwner(cacheRoots = PERSONAL_CACHE_ROOTS) {
   const [owner, setOwner] = useState<string>()
   const [error, setError] = useState<unknown>()
   const [switched, setSwitched] = useState(false)
@@ -43,29 +45,27 @@ export function useSessionOwner() {
   const held = useRef<string>(undefined)
   useEffect(() => {
     if (held.current !== undefined && held.current !== owner)
-      client.removeQueries({ queryKey: ['personal-context', held.current] })
+      for (const root of cacheRoots)
+        client.removeQueries({ queryKey: [root, held.current] })
     held.current = owner
-  }, [client, owner])
+  }, [client, owner, cacheRoots])
+  // Another view may be the one that discovered the session ended.
+  const fail = useCallback((failure: unknown) => {
+    if (seen.current !== undefined && !isSignedOut(failure)) return
+    setOwner(undefined)
+    setError(failure)
+  }, [])
   const check = useCallback(
     () =>
-      bootstrap(true)
-        // A newer check may have replaced this one; its answer is the one kept.
-        .then(() => bootstrap())
-        .then(
-          (session) => adopt(ownerOf(session)),
-          (failure: unknown) => {
-            if (seen.current !== undefined && !isSignedOut(failure)) return
-            setOwner(undefined)
-            setError(failure)
-          },
-        ),
-    [adopt],
+      refreshSessionOwner().then((session) => adopt(ownerOf(session)), fail),
+    [adopt, fail],
   )
   useEffect(() => {
     // Asked first, so the subscription cannot hand back an earlier answer.
     void check()
-    const unsubscribe = subscribeSessionOwner((next) => {
+    const unsubscribe = subscribeSessionOwner((next, failure) => {
       if (next) adopt(ownerOf(next))
+      else if (isSignedOut(failure)) fail(failure)
     })
     const returned = () => {
       if (document.visibilityState !== 'hidden') void check()
@@ -77,6 +77,7 @@ export function useSessionOwner() {
       window.removeEventListener('focus', returned)
       document.removeEventListener('visibilitychange', returned)
     }
-  }, [adopt, check])
-  return { owner, error, switched, retry: check }
+  }, [adopt, check, fail])
+  const tenantId = owner ? (JSON.parse(owner) as [string])[0] : undefined
+  return { owner, tenantId, error, switched, retry: check }
 }

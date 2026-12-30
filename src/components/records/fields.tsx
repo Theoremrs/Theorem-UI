@@ -129,6 +129,14 @@ export const KIND: Record<FieldKind, KindInfo> = {
     width: 200,
     edit: 'popover',
   },
+  // Written on the record's page (objects/object-page), never in a cell.
+  document: {
+    label: 'Page',
+    category: 'advanced',
+    glyph: <Icon.Article className="size-3.5" />,
+    width: 120,
+    edit: 'none',
+  },
   uuid: {
     label: 'ID',
     category: 'advanced',
@@ -644,6 +652,8 @@ export function FieldDisplay({
           ))}
         </span>
       )
+    case 'document':
+      return <span className="truncate text-ink-muted">Page</span>
     case 'uuid':
       return (
         <span className="truncate font-mono text-xs text-ink-muted">

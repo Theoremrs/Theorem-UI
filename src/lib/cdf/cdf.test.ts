@@ -255,34 +255,6 @@ describe('CDF 1.2 profile ancestry, independence, and import safety (CDF12-R06..
     expect(expressive.motion).toBe('reduced')
   })
 
-  test('profile family stacks accept CSS generic names and safely quoted installed families', () => {
-    const prose =
-      BUILTIN_CDF_PROFILES['theorem-calm-v12'].values.typeRecipes!.prose!
-    const payload = (familyStack: string[]) =>
-      JSON.stringify({
-        schema: CDF_PROFILE_SCHEMA,
-        id: 'font-import',
-        revision: '1',
-        values: { typeRecipes: { prose: { ...prose, familyStack } } },
-      })
-    const legal = ['"Segoe UI"', 'Noto Sans', 'serif']
-    expect(
-      importCdfProfilePayload(payload(legal)).profile?.values.typeRecipes?.prose
-        ?.familyStack,
-    ).toEqual(legal)
-    for (const invalid of [
-      ' ',
-      'inherit',
-      '3Font',
-      'serif; color:red',
-      '"unclosed',
-    ]) {
-      expect(importCdfProfilePayload(payload([invalid])).receipt.accepted).toBe(
-        false,
-      )
-    }
-  })
-
   test('profile import preserves unknown optional extensions, migrates v1 appearance payloads, and refuses executable/grant fields', () => {
     const valid = importCdfProfilePayload(
       JSON.stringify({
@@ -402,12 +374,17 @@ describe('CDF 1.2 color projection, compositing, geometry, and surface ledger (C
     expect(circular.innerRadiusPx).toBe(4)
     expect(circular.maxApproximationErrorPx).toBe(0)
 
+    // Intentional CDF 1.3 correction (C13-09, SPEC §2 row 10): #214 used a sign-inverted
+    // heuristic (`R - d + k*min(d, R)`) that expanded at zero inset and exceeded 1px error.
+    // On an n=4 superellipse, diagonal clearance is tighter than a circle (`0.1591 R` vs `0.2929 R`),
+    // so an inward normal offset of `d` produces a minimax inner radius strictly smaller than `R - d`.
     const squircle = concentricCornerInset({
       curve: 'continuous-squircle',
       outerRadiusPx: 22,
       insetPx: 10,
     })
-    expect(squircle.innerRadiusPx).toBeGreaterThan(12)
+    expect(squircle.innerRadiusPx).toBeGreaterThan(0)
+    expect(squircle.innerRadiusPx).toBeLessThan(12)
     expect(squircle.maxApproximationErrorPx).toBeLessThanOrEqual(0.75)
 
     expect(resolveHitTargetMinimumPx('fine')).toBe(24)

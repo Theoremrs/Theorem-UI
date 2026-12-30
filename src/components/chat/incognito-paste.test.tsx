@@ -81,7 +81,9 @@ async function chat() {
       </TheoremRuntimeProvider>
     </QueryClientProvider>,
   )
-  const editor = () => container.querySelector<HTMLElement>('.ProseMirror[aria-label="Message input"]')
+  const editor = () => container.querySelector<HTMLElement>(
+    '[data-composer-ready="true"] [data-block-id][contenteditable="true"]',
+  )
   await waitFor(() => aui.threadListItem().getState().remoteId === id && editor())
   const composer = () => aui.thread().composer().getState()
   return {

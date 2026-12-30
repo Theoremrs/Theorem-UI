@@ -304,7 +304,7 @@ export const dragsFiles = (transfer: DataTransfer | null) =>
 
 /**
  * Makes one note from each dropped Markdown file, in the order dropped, and
- * returns the notes made. `create` makes a note from Markdown (createNote).
+ * returns the notes made. `create` makes a note from Markdown (importNote).
  */
 export async function importMarkdownFiles<T>(
   files: readonly File[],

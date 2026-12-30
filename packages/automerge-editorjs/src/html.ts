@@ -6,6 +6,7 @@
 // Text and marks are the page's; HTML is only how Editor.js shows them. Offsets are UTF-16 code units,
 // the same units Automerge's JS text and `marksOf` use.
 
+import { safeHref } from './links.ts'
 import type { MarkSpan } from './page.ts'
 
 type MarkValue = string | true
@@ -41,13 +42,110 @@ const rank = (name: string) => {
   return at < 0 ? ORDER.length : at
 }
 
-const escapeText = (text: string) =>
-  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>')
+/**
+ * A space the editor must be told is there. A browser shows no space at the end of a line, at its start or after
+ * another space, and typing next to one removes it; a typed one is an `&nbsp;` for that reason. Markup that has
+ * a plain one there would lose it the moment the person typed beside it (`#tag ` redrawn as a link, then
+ * `beta`, was `#tagbeta`). `fromElement` reads the non-breaking space back as the space it is.
+ */
+const unseenSpace = (text: string, at: number): boolean =>
+  text[at] === ' ' &&
+  (at === 0 ||
+    at === text.length - 1 ||
+    text[at - 1] === ' ' ||
+    text[at - 1] === '\n' ||
+    text[at + 1] === ' ' ||
+    text[at + 1] === '\n')
+
+const LINE_TAGS = new Set(['LI', 'DIV', 'P', 'UL', 'OL', 'PRE', 'BLOCKQUOTE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6'])
+
+/**
+ * Turn a non-breaking space the browser typed into an ordinary one where nothing needs it. A browser types a
+ * space it would otherwise lose as `&nbsp;`, and after a bold or italic word keeps every later space of that run
+ * non-breaking: a line of them is one word the width cannot wrap, so it breaks inside a word. Only a space at an
+ * edge of a line or beside another space is one the browser would hide, so only that stays (`unseenSpace` draws
+ * the same ones). A line is the text, a `<br>`, or an item of a list. The text a person reads, and the page,
+ * are the same before and after (`fromElement` reads both as a space). Returns how many were turned.
+ *
+ * The caret keeps its place: an ordinary space is put in before the old one and the old one removed, so a caret
+ * after it stays after.
+ */
+export function settleSpaces(root: Element): number {
+  if (!(root.textContent ?? '').includes('\u00a0')) return 0
+  // The text as a browser lays it out: each character with its node, and a line break where a line ends.
+  const chars: Array<{ char: string; node: Text | null; offset: number }> = []
+  const lineBreak = () => {
+    if (chars.length > 0 && chars[chars.length - 1]!.node !== null) chars.push({ char: '\n', node: null, offset: 0 })
+  }
+  const walk = (node: Node) => {
+    if (node.nodeType === 3) {
+      const value = (node as Text).data
+      for (let offset = 0; offset < value.length; offset += 1) chars.push({ char: value[offset]!, node: node as Text, offset })
+      return
+    }
+    if (node.nodeType !== 1) return
+    const element = node as Element
+    if (element.tagName === 'BR') {
+      chars.push({ char: '\n', node: null, offset: 0 })
+      return
+    }
+    const line = LINE_TAGS.has(element.tagName)
+    if (line) lineBreak()
+    for (const child of element.childNodes) walk(child)
+    if (line) lineBreak()
+  }
+  for (const child of root.childNodes) walk(child)
+  const hides = (char: string | undefined) => char === undefined || char === '\n' || char === ' ' || char === '\u00a0'
+  const turn: Array<{ node: Text; offset: number }> = []
+  chars.forEach((entry, at) => {
+    if (entry.char !== '\u00a0' || entry.node === null) return
+    if (!hides(chars[at - 1]?.char) && !hides(chars[at + 1]?.char)) turn.push({ node: entry.node, offset: entry.offset })
+  })
+  // Later offsets first, so an earlier change never moves a later one (each is one character for one).
+  for (const { node, offset } of turn.reverse()) {
+    node.insertData(offset, ' ')
+    node.deleteData(offset + 1, 1)
+  }
+  return turn.length
+}
+
+/** Markup for `whole.slice(from, to)`: escaped, line breaks as `<br>`, and the spaces a browser would hide kept. */
+function escapeText(whole: string, from: number, to: number): string {
+  let html = ''
+  for (let at = from; at < to; at += 1) {
+    const char = whole[at] as string
+    html +=
+      char === '&'
+        ? '&amp;'
+        : char === '<'
+          ? '&lt;'
+          : char === '>'
+            ? '&gt;'
+            : char === '\n'
+              ? '<br>'
+              : unseenSpace(whole, at)
+                ? '&nbsp;'
+                : char
+  }
+  return html
+}
 const escapeAttr = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
+/**
+ * A link is drawn with an `href` only when `safeHref` allows its address. Otherwise it is an anchor with no
+ * `href`, so nothing can open it, and the address rides `data-blocked-href` (read back as the same mark, drawn
+ * after the text by the page's CSS and named in its title), so the text stays text and nothing is lost.
+ */
+function linkOpen(address: string): string {
+  const href = safeHref(address)
+  if (href !== null) return `<a href="${escapeAttr(address)}">`
+  const shown = escapeAttr(address)
+  return `<a data-blocked-href="${shown}" title="${shown}">`
+}
+
 function open(name: string, value: MarkValue): string {
-  if (name === 'link') return `<a href="${escapeAttr(String(value))}">`
+  if (name === 'link') return linkOpen(String(value))
   const tag = TAG_FOR[name]
   if (tag === 'code') return '<code class="inline-code">'
   if (tag !== undefined) return `<${tag}>`
@@ -78,7 +176,7 @@ export function toHtml(text: string, marks: readonly MarkSpan[]): string {
       .sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name))
     html +=
       active.map((mark) => open(mark.name, mark.value)).join('') +
-      escapeText(text.slice(start, end)) +
+      escapeText(text, start, end) +
       [...active].reverse().map((mark) => close(mark.name)).join('')
   }
   // A last line break needs one more <br> to show, and `fromElement` reads a trailing unmarked <br> as
@@ -92,27 +190,57 @@ export interface ParsedText {
   marks: MarkSpan[]
 }
 
+const isLine = (node: Node | null): boolean =>
+  node !== null && node.nodeType === 1 && ((node as Element).tagName === 'DIV' || (node as Element).tagName === 'P')
+
 /** Read a contenteditable back to text and marks. Unknown elements contribute their text and no mark. */
 export function fromElement(root: Node): ParsedText {
   let text = ''
   const runs: Array<{ name: string; value: MarkValue; start: number; end: number }> = []
+  // The lines a browser's Enter makes (a dictation, an autocorrect and an extension make the same): each
+  // `<div>` or `<p>` is a line, and so is whatever stands after one.
+  let sawLine = false
+  let afterLine = false
+  const startAfterLine = () => {
+    if (!afterLine) return
+    afterLine = false
+    text += '\n'
+  }
   const walk = (node: Node, active: Array<[string, MarkValue]>) => {
     if (node.nodeType === 3) {
-      text += (node.nodeValue ?? '').replace(/ /g, ' ')
+      const value = node.nodeValue ?? ''
+      if (value !== '') startAfterLine()
+      text += value.replace(/\u00a0/g, ' ')
       return
     }
     if (node.nodeType !== 1) return
     const element = node as Element
     if (element.tagName === 'BR') {
-      // Editor.js keeps a trailing <br> in an emptied paragraph; it is not a line the person wrote.
-      if (element.nextSibling !== null || element.parentNode !== root) text += '\n'
+      // Editor.js keeps a trailing <br> in an emptied paragraph, and a browser keeps one in a line it made
+      // (`<div><br></div>`): neither is a line the person wrote.
+      const placeholder = element.nextSibling === null && (element.parentNode === root || isLine(element.parentNode))
+      if (!placeholder) {
+        startAfterLine()
+        text += '\n'
+      }
       return
     }
+    if (isLine(element)) {
+      if (text.length > 0 || sawLine) text += '\n'
+      sawLine = true
+      afterLine = false
+      element.childNodes.forEach((child) => walk(child, active))
+      afterLine = true
+      return
+    }
+    if ((element.textContent ?? '') !== '') startAfterLine()
     let mark: [string, MarkValue] | undefined
     const byTag = MARK_FOR_TAG[element.tagName]
     if (byTag !== undefined) mark = [byTag, true]
     else if (element.tagName === 'A' && element.getAttribute('href') !== null) {
       mark = ['link', element.getAttribute('href') as string]
+    } else if (element.tagName === 'A' && element.getAttribute('data-blocked-href') !== null) {
+      mark = ['link', element.getAttribute('data-blocked-href') as string]
     } else if (element.getAttribute('data-mark') !== null) {
       const raw = element.getAttribute('data-value')
       let value: MarkValue = true
@@ -225,8 +353,8 @@ export function textEdit(from: string, to: string): { index: number; remove: num
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff
 
 /*
- * Lists and checklists. The page keeps a list's items as the lines of the block's text (the Loro
- * session's storage, `theorem-doc-session` `blocks.rs`), so a mark sits on the line it was made on, and a
+ * Lists and checklists. The page keeps a list's items as the lines of the block's text (`theorem-doc-session`
+ * `blocks.rs`), so a mark sits on the line it was made on, and a
  * checklist's per-line flags in its `checked` attribute. In the editor each line is one `<li>`.
  */
 

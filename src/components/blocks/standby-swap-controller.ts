@@ -97,6 +97,7 @@ export interface SwapControllerCallbacks<THandle> {
     receipt: VisibleActivationReceipt,
   ) => void
   onStandbyFailed?: (failure: StandbyFailure) => void
+  onSwapAborted?: (failure: StandbyFailure) => void
   onStatusChange?: (status: SwapStatusSnapshot) => void
 }
 
@@ -488,12 +489,6 @@ export class StandbySwapController<THandle> {
       }
     }
 
-    // Safe swap boundary: defer while user is dragging or composing text.
-    if (this.isUserInteracting) {
-      this.emitStatus()
-      return
-    }
-
     // Atomic ownership transfer:
     // Flip activeSlot FIRST so old owner's AuthorityGate immediately returns
     // false and new owner's AuthorityGate returns true in one synchronous turn.
@@ -535,13 +530,15 @@ export class StandbySwapController<THandle> {
     this.standbySlot = undefined
     this.failedReason = reason
     failed.dispose()
-    this.callbacks.onStandbyFailed?.({
+    const failure: StandbyFailure = {
       src: failed.src,
       generation: failed.generation,
       revision: failed.revision,
       reason,
       error,
-    })
+    }
+    this.callbacks.onStandbyFailed?.(failure)
+    this.callbacks.onSwapAborted?.(failure)
     this.emitStatus()
   }
 

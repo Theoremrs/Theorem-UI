@@ -14,6 +14,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { composerInput } from './composer-input.mjs'
 
 const ROOT = resolve(import.meta.dirname, '../..')
 const SPEC_DIR =
@@ -428,7 +429,7 @@ for (const trial of trials) {
   await page.goto(`${UI}/`, { waitUntil: 'domcontentloaded', timeout: 60_000 })
   await page.waitForTimeout(1000)
 
-  const composer = page.getByRole('textbox', { name: 'Message input', exact: true })
+  const composer = composerInput(page)
   await composer.waitFor({ state: 'visible', timeout: 30_000 })
 
   const attempts = []

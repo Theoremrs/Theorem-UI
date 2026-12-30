@@ -133,10 +133,10 @@ export function MemoryIndex({
 export async function mountWithRouter(
   node: () => ReactNode,
   initialPath = '/',
-) {
-  const client = new QueryClient({
+  client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  })
+  }),
+) {
   const root = createRootRoute({ component: () => <>{node()}</> })
   const indexRoute = createRoute({
     getParentRoute: () => root,

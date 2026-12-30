@@ -109,6 +109,14 @@ const button = (container: HTMLElement, name: string) =>
     (b) => b.textContent === name,
   ) as HTMLButtonElement
 
+async function approve(container: HTMLElement) {
+  const btn = await waitFor(() => {
+    const found = button(container, 'Approve')
+    return found.getAttribute('aria-disabled') !== 'true' ? found : undefined
+  })
+  await click(btn)
+}
+
 test('pending, it shows each field as from to, the reason, and says nothing is saved yet', async () => {
   const { container } = await part({ proposal: proposal() })
   const rows = [
@@ -220,7 +228,7 @@ test('approve sends the decision with the thread revision, CSRF and a fresh idem
     },
   }
   const { container } = await part({ proposal: proposal() })
-  await click(button(container, 'Approve'))
+  await approve(container)
   await waitFor(() => container.textContent.includes('Saved at revision 10'))
   const sent = calls.find((c) => c.method === 'POST')!
   expect(decodeURIComponent(sent.path)).toBe(
@@ -253,7 +261,7 @@ test('a revision that moved on is refused and says the record keeps its values',
       },
     }),
   }
-  await click(button(container, 'Approve'))
+  await approve(container)
   await waitFor(() =>
     container.textContent.includes(
       'Not applied: this commitment changed after it was proposed, so it keeps its current values.',
@@ -404,7 +412,7 @@ test('an approved task says which task was made and opens it in the work tracker
     },
   }
   const { container } = await part({ proposal: taskProposal() })
-  await click(button(container, 'Approve'))
+  await approve(container)
   await waitFor(() =>
     container.textContent.includes('Added T-4 to your work tracker'),
   )
@@ -529,7 +537,7 @@ test('an approved draft says where it was filed and that nothing was sent, and o
     },
   }
   const { container } = await part({ proposal: draftProposal() })
-  await click(button(container, 'Approve'))
+  await approve(container)
   await waitFor(() =>
     container.textContent.includes(
       'Saved the draft \u201cMaterials list for the workshop\u201d and filed it to Send Noor the materials list and Noor Rahman. Nothing was sent.',
@@ -613,7 +621,52 @@ test("an approval makes the record's CRM and Records copies stale, so they are r
     keys.map((key) => client.getQueryState(key)!.isInvalidated)
   expect(stale()).toEqual(keys.map(() => false))
 
-  await click(button(container, 'Approve'))
+  await approve(container)
   await waitFor(() => container.textContent.includes('Saved at revision 10'))
   expect(stale()).toEqual(keys.map(() => true))
+})
+
+test('spells out hidden and bidi characters in proposed fields, reason, and sources, and holds Approve until settled while Dismiss works at once', async () => {
+  const tricky = proposal({
+    fields: [
+      {
+        key: 'due',
+        label: 'Due\u200Bdate',
+        from: 'Mon\u00A0day',
+        to: 'Fri\u202Eday\nline 2',
+      },
+    ],
+    reason: 'Check\u202Ereason\nline 2',
+    sources: [
+      {
+        documentId: 'doc:1',
+        title: 'Note\u200Btitle',
+        revision: { position: 2 },
+        quote: 'Quoted\u202Etext',
+      },
+    ],
+  })
+  current = { proposal: tricky }
+  decision = {
+    status: 200,
+    body: { proposal: { ...tricky, status: 'dismissed' } },
+  }
+  const { container } = await part({ proposal: tricky })
+
+  expect(container.textContent).toContain('Due⟨U+200B⟩date')
+  expect(container.textContent).toContain('Mon⟨U+00A0⟩day')
+  expect(container.textContent).toContain('Fri⟨U+202E⟩day\nline 2')
+  expect(container.textContent).toContain('Check⟨U+202E⟩reason\nline 2')
+  expect(container.textContent).toContain('Quoted⟨U+202E⟩text')
+  expect(container.textContent).toContain('Note⟨U+200B⟩title')
+
+  // Approve is held before settle; clicking sends nothing.
+  const approveBtn = button(container, 'Approve')
+  expect(approveBtn.getAttribute('aria-disabled')).toBe('true')
+  await click(approveBtn)
+  expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0)
+
+  // Dismiss works immediately without waiting for settle.
+  await click(button(container, 'Dismiss'))
+  await waitFor(() => container.textContent.includes('Dismissed.'))
 })

@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { openProfilePart, runSsx10OnParts } from './ssx10-parts.mjs'
+import { composerInput } from '../e2e/composer-input.mjs'
 
 const ORIGIN = process.env.THEOREM_ACCEPTANCE_ORIGIN || 'http://localhost:3142'
 const STORAGE_STATE = process.env.THEOREM_ACCEPTANCE_STORAGE_STATE || ''
@@ -658,7 +659,7 @@ async function runScenario(request) {
       if ((await picker.getAttribute('aria-label')) !== 'Model: scripted') {
         throw new Error('Unexpected model for the profile probe')
       }
-      const input = page.getByRole('textbox', { name: 'Message input', exact: true })
+      const input = composerInput(page)
       await input.fill('Write a sentence about a bracket.')
       await input.press('Enter')
       await page.waitForSelector('[data-appearance-recipe="prose"]:visible')

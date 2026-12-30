@@ -1,0 +1,121 @@
+/* Tailwind resolves these namespaces before --spacing. Inline the references
+   so nested scopes and portalled controls resolve against their own profile.
+   Sizes, transforms, canvas coordinates and explicit lengths stay independent. */
+@theme inline {
+  --gap-0\.5: calc(var(--cdf-step) / 2);
+  --gap-1: var(--cdf-step);
+  --gap-1\.5: calc(var(--cdf-step) * 1.5);
+  --gap-2: var(--cdf-related);
+  --gap-2\.5: calc((3 * var(--cdf-related) + var(--cdf-group)) / 4);
+  --gap-3: calc((var(--cdf-related) + var(--cdf-group)) / 2);
+  --gap-3\.5: calc((var(--cdf-related) + 3 * var(--cdf-group)) / 4);
+  --gap-4: var(--cdf-group);
+  --gap-5: calc((3 * var(--cdf-group) + var(--cdf-section)) / 4);
+  --gap-6: calc((var(--cdf-group) + var(--cdf-section)) / 2);
+  --gap-7: calc((var(--cdf-group) + 3 * var(--cdf-section)) / 4);
+  --gap-7\.5: calc((var(--cdf-group) + 7 * var(--cdf-section)) / 8);
+  --gap-8: var(--cdf-section);
+  --padding-0\.5: calc(var(--cdf-step) / 2);
+  --padding-1: var(--cdf-step);
+  --padding-1\.5: calc(var(--cdf-step) * 1.5);
+  --padding-2: var(--cdf-related);
+  --padding-2\.5: calc((3 * var(--cdf-related) + var(--cdf-group)) / 4);
+  --padding-3: calc((var(--cdf-related) + var(--cdf-group)) / 2);
+  --padding-3\.5: calc((var(--cdf-related) + 3 * var(--cdf-group)) / 4);
+  --padding-4: var(--cdf-group);
+  --padding-5: calc((3 * var(--cdf-group) + var(--cdf-section)) / 4);
+  --padding-6: calc((var(--cdf-group) + var(--cdf-section)) / 2);
+  --padding-7: calc((var(--cdf-group) + 3 * var(--cdf-section)) / 4);
+  --padding-7\.5: calc((var(--cdf-group) + 7 * var(--cdf-section)) / 8);
+  --padding-8: var(--cdf-section);
+  --margin-0\.5: calc(var(--cdf-step) / 2);
+  --margin-1: var(--cdf-step);
+  --margin-1\.5: calc(var(--cdf-step) * 1.5);
+  --margin-2: var(--cdf-related);
+  --margin-2\.5: calc((3 * var(--cdf-related) + var(--cdf-group)) / 4);
+  --margin-3: calc((var(--cdf-related) + var(--cdf-group)) / 2);
+  --margin-3\.5: calc((var(--cdf-related) + 3 * var(--cdf-group)) / 4);
+  --margin-4: var(--cdf-group);
+  --margin-5: calc((3 * var(--cdf-group) + var(--cdf-section)) / 4);
+  --margin-6: calc((var(--cdf-group) + var(--cdf-section)) / 2);
+  --margin-7: calc((var(--cdf-group) + 3 * var(--cdf-section)) / 4);
+  --margin-7\.5: calc((var(--cdf-group) + 7 * var(--cdf-section)) / 8);
+  --margin-8: var(--cdf-section);
+  --space-0\.5: calc(var(--cdf-step) / 2);
+  --space-1: var(--cdf-step);
+  --space-1\.5: calc(var(--cdf-step) * 1.5);
+  --space-2: var(--cdf-related);
+  --space-2\.5: calc((3 * var(--cdf-related) + var(--cdf-group)) / 4);
+  --space-3: calc((var(--cdf-related) + var(--cdf-group)) / 2);
+  --space-3\.5: calc((var(--cdf-related) + 3 * var(--cdf-group)) / 4);
+  --space-4: var(--cdf-group);
+  --space-5: calc((3 * var(--cdf-group) + var(--cdf-section)) / 4);
+  --space-6: calc((var(--cdf-group) + var(--cdf-section)) / 2);
+  --space-7: calc((var(--cdf-group) + 3 * var(--cdf-section)) / 4);
+  --space-7\.5: calc((var(--cdf-group) + 7 * var(--cdf-section)) / 8);
+  --space-8: var(--cdf-section);
+}
+
+:is(:root, [data-cdf-scope], [data-cdf-two-pane]) {
+  --cdf-step: min(
+    var(--cdf-group) / 3,
+    clamp(3px, var(--cdf-unit, 4px) * var(--appearance-scale-ui, 1), 6px)
+  );
+  --cdf-group: clamp(
+    8px,
+    var(--cdf-group-gap, 16px) * var(--appearance-scale-ui, 1),
+    32px
+  );
+  --cdf-related: min(2 * var(--cdf-step), var(--cdf-group) * 0.666667);
+  --cdf-section: clamp(
+    var(--cdf-group),
+    var(--cdf-section-gap, 32px) * var(--appearance-scale-ui, 1),
+    64px
+  );
+  --appearance-gap-within: var(--cdf-step);
+  --appearance-gap-related: var(--cdf-related);
+  --appearance-gap-group: var(--cdf-group);
+  --appearance-page-padding: max(var(--cdf-group), var(--cdf-track-gap, 16px));
+  --appearance-navigation-min: max(
+    var(--appearance-control-min),
+    calc(1.25rem * var(--appearance-scale-ui, 1) + var(--cdf-related))
+  );
+}
+:is(:root, [data-cdf-scope])[data-density='touch'] {
+  --cdf-step: 6px;
+  --cdf-group: max(18px, var(--cdf-group-gap, 16px));
+  --cdf-section: max(2 * var(--cdf-group), var(--cdf-section-gap, 32px));
+}
+[data-appearance-spacing-role='settings-page'] {
+  gap: var(--cdf-section);
+  padding-block: var(--cdf-section);
+  padding-inline: min(5%, var(--cdf-section));
+}
+:where(
+  [data-slot='menu-item'],
+  [data-slot='menu-link-item'],
+  [data-slot='menu-checkbox-item'],
+  [data-slot='menu-radio-item'],
+  [data-appearance-part='navigation-row']
+) {
+  min-block-size: var(--appearance-navigation-min);
+}
+
+/* Splitview keeps the collapsed navigation mounted at zero width. Exclude
+   its descendants from focus and painting until the column reopens. */
+[data-appearance-part='shell-allocation'][data-navigation-hidden]
+  [data-panel-float] {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  :is(:root, [data-cdf-scope]):not([data-density='compact']) {
+    --appearance-navigation-min: max(44px, var(--appearance-control-min));
+  }
+  .notes-dock .dv-tab,
+  .notes-dock [data-tab] button,
+  [aria-label='Note tools'] :is(button, select) {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+}

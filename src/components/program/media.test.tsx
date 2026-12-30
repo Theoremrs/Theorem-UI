@@ -20,6 +20,7 @@ import {
   waitFor,
 } from '../../../test/blocks/render'
 import { SidebarProvider } from '@/components/coss/sidebar'
+import { programKeys } from '@/lib/program/api'
 import type { ProgramDefinition, ProgramNode } from '@/lib/program/contracts'
 import { outputsOfReceipt } from '@/lib/program/outputs'
 import { reattachProgramRun } from '@/lib/program/run'
@@ -29,7 +30,12 @@ import { ParameterWidgets } from './parameter-widgets'
 import { SchemaNodeView } from './program-node'
 import { RunOutputs } from './run-outputs'
 import { RunRail } from './run-rail'
-import { ApprovalSection, PermissionSection } from './standing-sections'
+import {
+  ApprovalSection,
+  PermissionSection,
+  buildRunExtras,
+  fingerprintRunOptions,
+} from './standing-sections'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -259,11 +265,16 @@ test('the canvas approves and runs with the same two calls as chat', async () =>
   })
   open(program('authorization_commit', 'external'))
   const { container } = await view(<ApprovalSection />)
-  await waitFor(() => buttonNamed(container, 'Approve and run'))
+  const approveBtn = await waitFor(() => {
+    const found = buttonNamed(container, 'Approve and run')
+    return found && found.getAttribute('aria-disabled') !== 'true'
+      ? found
+      : undefined
+  })
   expect(container.textContent).toContain('No price limit is known')
   expect(fake.at('POST', RUNS)).toEqual([])
 
-  await click(buttonNamed(container, 'Approve and run')!)
+  await click(approveBtn)
   await waitFor(() => fake!.at('POST', RUNS).length === 1)
   expect(fake.at('POST', APPROVALS)[0]!.body.proposal_id).toBe('proposal-1')
   expect(fake.at('POST', RUNS)[0]!.body).toMatchObject({
@@ -489,7 +500,14 @@ test('a canvas closed while approval is answered still starts that graph, and on
   })
   open(program('authorization_commit', 'external'))
   const { container } = await view(<ApprovalSection />)
-  await click(await waitFor(() => buttonNamed(container, 'Approve and run')))
+  await click(
+    await waitFor(() => {
+      const found = buttonNamed(container, 'Approve and run')
+      return found && found.getAttribute('aria-disabled') !== 'true'
+        ? found
+        : undefined
+    }),
+  )
   await waitFor(() => asked)
   await cleanup()
   // Another graph is opened before the approval comes back.
@@ -568,7 +586,12 @@ test('a grant is offered only to a program that runs within grants, and is named
     approval: { mode: 'preapproved_within_grants', grant_ids: [] },
   })
   const { container } = await view(<ApprovalSection />)
-  const allow = await waitFor(() => buttonNamed(container, offered))
+  const allow = await waitFor(() => {
+    const found = buttonNamed(container, offered)
+    return found && found.getAttribute('aria-disabled') !== 'true'
+      ? found
+      : undefined
+  })
   await act(async () => {
     allow.closest('form')!.requestSubmit()
   })
@@ -898,4 +921,402 @@ test('a result is called what the person titled it, else what its block is calle
     'Compose Mixed Artifact',
     'Courtyard poster',
   ])
+})
+
+test('ApprovalSection spells out hidden characters in what changed and disclosures, holds Approve until settled, and lets Decline work at once', async () => {
+  let dismissed = false
+  const trickyProposal = {
+    ...proposal,
+    what_changed: 'Run\u202ECourtyard\nwith extra step',
+    disclosures: [{ id: 'd1', text: 'Sends\u00A0data\u200Boutside' }],
+  }
+  fake = installMediaFake({
+    tools: {
+      agency_proposals: () => ({ proposals: [trickyProposal] }),
+      agency_dismiss: () => {
+        dismissed = true
+        return {}
+      },
+    },
+    routes: {
+      [`POST ${APPROVALS}`]: () => ({ approval_receipt_id: 'receipt-x' }),
+      [`POST ${RUNS}`]: () => ({ run_id: 'run-x' }),
+    },
+  })
+  open(program('authorization_commit', 'external'))
+  const { container } = await view(<ApprovalSection />)
+  await waitFor(() => buttonNamed(container, 'Approve and run'))
+  expect(container.textContent).toContain(
+    'Run⟨U+202E⟩Courtyard\nwith extra step',
+  )
+  expect(container.textContent).toContain('Sends⟨U+00A0⟩data⟨U+200B⟩outside')
+
+  // Approve and run is held during the 500 ms settle window.
+  const approveBtn = buttonNamed(container, 'Approve and run')!
+  expect(approveBtn.getAttribute('aria-disabled')).toBe('true')
+  expect(container.querySelector('dt')?.className).toContain('shrink-0')
+  await click(approveBtn)
+  expect(fake.at('POST', APPROVALS)).toEqual([])
+
+  // Decline works immediately without waiting for settle.
+  await click(buttonNamed(container, 'Decline')!)
+  await waitFor(() => dismissed)
+})
+
+test('GrantForm holds repeats until settled, blocks Space-before-settle and Enter in inputs during wait, and re-arms when expires_at_ms changes', async () => {
+  let currentProposal = {
+    ...proposal,
+    expires_at_ms: Date.now() + 60_000,
+    effects: [{ ...proposal.effects[0]!, maxCostMicroUsd: 40_000 }],
+  }
+  fake = installMediaFake({
+    tools: {
+      agency_proposals: () => ({ proposals: [currentProposal] }),
+    },
+    routes: {
+      'POST /api/environment/v1/program-grants': () => ({ grant_id: 'g-new' }),
+      'GET /api/environment/v1/program-grants': () => ({ grants: [] }),
+    },
+  })
+  open({
+    ...program('authorization_commit', 'external'),
+    approval: { mode: 'preapproved_within_grants', grant_ids: [] },
+  })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const { container } = await render(
+    <QueryClientProvider client={client}>
+      <SidebarProvider>
+        <ApprovalSection />
+      </SidebarProvider>
+    </QueryClientProvider>,
+  )
+  const grantBtn = await waitFor(() =>
+    buttonNamed(container, 'Allow repeats without asking'),
+  )
+  const form = grantBtn.closest('form')!
+  const numberInput = form.querySelector('input')!
+
+  // Blocked initially: clicking or pressing Enter in a number input does nothing.
+  expect(grantBtn.getAttribute('aria-disabled')).toBe('true')
+  await click(grantBtn)
+  let enterPrevented = false
+  await act(async () => {
+    const ev = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+    })
+    numberInput.dispatchEvent(ev)
+    enterPrevented = ev.defaultPrevented
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
+  expect(enterPrevented).toBe(true)
+  expect(fake.at('POST', '/api/environment/v1/program-grants')).toHaveLength(0)
+
+  // Space pressed down before settle and released after settle stays blocked.
+  await act(async () => {
+    grantBtn.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: ' ',
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  })
+  await waitFor(() => grantBtn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    // Browsers click on Space keyup only when the page didn't cancel it.
+    const clicks = grantBtn.dispatchEvent(
+      new KeyboardEvent('keyup', {
+        key: ' ',
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+    expect(clicks).toBe(false)
+  })
+  expect(fake.at('POST', '/api/environment/v1/program-grants')).toHaveLength(0)
+
+  // Changing expires_at_ms re-arms the settle wait.
+  currentProposal = { ...currentProposal, expires_at_ms: Date.now() + 120_000 }
+  await act(async () => {
+    await client.invalidateQueries({
+      queryKey: programKeys.approvals('content-1'),
+    })
+  })
+  await waitFor(() => grantBtn.getAttribute('aria-disabled') === 'true')
+  await waitFor(() => grantBtn.getAttribute('aria-disabled') !== 'true')
+
+  // Submitting after settle issues the grant once.
+  await act(async () => {
+    form.requestSubmit()
+  })
+  await waitFor(
+    () => fake!.at('POST', '/api/environment/v1/program-grants').length === 1,
+  )
+})
+
+test('ApprovalRow holds manual Approve and run when the open graph has unsaved edits, keeps Decline usable, and lets triggered Approve keep working', async () => {
+  let dismissed = false
+  const triggeredProposal = {
+    ...proposal,
+    id: 'prop-triggered',
+    trigger_refs: ['schedule:2026-12-28T06:00:00Z'],
+  }
+  const proposals = [proposal, triggeredProposal]
+  fake = installMediaFake({
+    tools: {
+      agency_proposals: () => ({ proposals }),
+      agency_dismiss: () => {
+        dismissed = true
+        return {}
+      },
+    },
+    routes: {
+      [`POST ${APPROVALS}`]: () => ({ approval_receipt_id: 'receipt-1' }),
+      [`POST ${RUNS}`]: () => ({ run_id: 'run-1' }),
+    },
+  })
+  open(program('authorization_commit', 'external'))
+  const { container } = await view(<ApprovalSection />)
+  await waitFor(() => buttonNamed(container, 'Approve and run'))
+  await waitFor(() => buttonNamed(container, 'Approve'))
+
+  // Make an unsaved edit to the open graph.
+  await act(async () => {
+    useProgramDoc.getState().setIdentity({ name: 'Edited unsaved name' })
+  })
+
+  // Manual "Approve and run" is held with a plain explanation, while Decline works.
+  const manualApprove = buttonNamed(container, 'Approve and run')!
+  expect(manualApprove.disabled).toBe(true)
+  expect(container.textContent).toContain(
+    'This graph has unsaved edits, so it no longer matches this request.',
+  )
+  await click(manualApprove)
+  expect(fake.at('POST', APPROVALS)).toHaveLength(0)
+  expect(fake.at('POST', RUNS)).toHaveLength(0)
+
+  // Decline on the manual row works immediately.
+  const manualRow = manualApprove.closest('li')!
+  await click(buttonNamed(manualRow, 'Decline')!)
+  await waitFor(() => dismissed)
+
+  // A triggered request that resumes on its own still approves after settle.
+  const triggeredApprove = buttonNamed(container, 'Approve')!
+  expect(triggeredApprove.disabled).toBe(false)
+  await waitFor(() => triggeredApprove.getAttribute('aria-disabled') !== 'true')
+  await click(triggeredApprove)
+  await waitFor(() => fake!.at('POST', APPROVALS).length === 1)
+  // Triggered approval resumes on the server and does not start a manual run.
+  expect(fake.at('POST', RUNS)).toHaveLength(0)
+
+  // Keep lint happy with proposals binding.
+  expect(proposals.length).toBe(2)
+})
+
+test('ApprovalRow lists unshown tweaks and pinned steps for manual runs without repeating EffectQuotes, re-arms settle on pin change, and treats empty trigger_refs as non-manual', async () => {
+  const emptyTriggersProposal = {
+    ...proposal,
+    id: 'prop-empty-triggers',
+    trigger_refs: [] as Array<string>,
+  }
+  const proposals = [proposal, emptyTriggersProposal]
+  fake = installMediaFake({
+    tools: {
+      agency_proposals: () => ({ proposals }),
+    },
+    routes: {
+      [`POST ${APPROVALS}`]: () => ({ approval_receipt_id: 'receipt-1' }),
+      [`POST ${RUNS}`]: () => ({ run_id: 'run-1' }),
+    },
+  })
+  const baseProg = program('authorization_commit', 'external')
+  const multiNodeProg = {
+    ...baseProg,
+    nodes: [
+      ...baseProg.nodes,
+      {
+        id: 'upstream',
+        block_id: 'theorem.text.note',
+        kind: 'rule',
+        expression_root: 'x',
+        muted: false,
+        bypassed: false,
+        contract: { ...contract(), name: 'Prepare\u202Ebrief' },
+        inputs: [],
+        outputs: [],
+      } as unknown as ProgramNode,
+    ],
+  }
+  open(multiNodeProg)
+  const longText = `Start\u200B\r\n${'A'.repeat(130)}\u202ETAIL_MARKER`
+  await act(async () => {
+    // prompt on `generate` is already shown by EffectQuotes; `count` on
+    // `generate` and `upstream` tweaks are NOT shown by EffectQuotes.
+    useProgramDoc.getState().setTweak('generate', {
+      prompt: 'At dusk',
+      count: 4,
+    })
+    useProgramDoc.getState().setTweak('upstream', {
+      note: longText,
+    })
+    useProgramDoc.getState().setPins({
+      upstream: {
+        value: {
+          storage: 'inline',
+          value: 'HUGE_PIN_PAYLOAD_DO_NOT_STRINGIFY',
+        },
+        value_hash: 'hash-1',
+        pinned_at_ms: 1000,
+      },
+    })
+  })
+
+  const { container } = await view(<ApprovalSection />)
+  await waitFor(() => buttonNamed(container, 'Approve and run'))
+
+  const manualBtn = buttonNamed(container, 'Approve and run')!
+  const manualRow = manualBtn.closest('li')!
+  const extrasList = manualRow.querySelector(
+    'ul[aria-label="Also used by this run"]',
+  )!
+  expect(extrasList).not.toBeNull()
+  const extrasText = extrasList.textContent
+  // Already-shown prompt is not repeated in the extra list.
+  expect(manualRow.textContent).toContain('Prompt: At dusk')
+  expect(extrasText).not.toContain('At dusk')
+  // Non-prompt tweak field and pinned step are shown with hidden chars spelled out.
+  expect(extrasText).toContain('c (generate) · count: 4')
+  expect(extrasText).toContain(
+    'Prepare⟨U+202E⟩brief (upstream) uses its pinned result',
+  )
+
+  // Long value is folded behind a keyboard-reachable toggle button with aria-expanded,
+  // and its folded preview renders through VisibleText (styled code marks).
+  expect(extrasText).toContain('Start⟨U+200B⟩')
+  expect(extrasText).not.toContain('AAAA')
+  expect(extrasText).not.toContain('TAIL_MARKER')
+  expect(
+    [...extrasList.querySelectorAll('span')].some(
+      (span) => span.textContent === '⟨U+200B⟩',
+    ),
+  ).toBe(true)
+  const toggle = extrasList.querySelector<HTMLButtonElement>(
+    'button[aria-expanded]',
+  )!
+  expect(toggle).not.toBeNull()
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  await click(toggle)
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  expect(extrasList.textContent).toContain('⟨U+202E⟩TAIL_MARKER')
+
+  // Empty trigger_refs row is NOT treated as manual: shows Approve, no run extras.
+  const nonManualBtn = buttonNamed(container, 'Approve')!
+  const nonManualRow = nonManualBtn.closest('li')!
+  expect(
+    nonManualRow.querySelector('ul[aria-label="Also used by this run"]'),
+  ).toBeNull()
+
+  // Changing a pin re-arms the settle wait on Approve and run.
+  await waitFor(() => manualBtn.getAttribute('aria-disabled') !== 'true')
+  await act(async () => {
+    useProgramDoc.getState().setPins({
+      upstream: {
+        value: { storage: 'inline', value: 'UPDATED_PIN' },
+        value_hash: 'hash-2',
+        pinned_at_ms: 2000,
+      },
+    })
+  })
+  expect(manualBtn.getAttribute('aria-disabled')).toBe('true')
+  await waitFor(() => manualBtn.getAttribute('aria-disabled') !== 'true')
+
+  // Approve and run is NOT blocked and sends the exact tweaks & pinned_nodes.
+  await click(manualBtn)
+  await waitFor(() => fake!.at('POST', RUNS).length === 1)
+  const sentOptions = fake.at('POST', RUNS)[0]!.body.options as Record<
+    string,
+    unknown
+  >
+  expect(sentOptions.tweaks).toEqual({
+    generate: { prompt: 'At dusk', count: 4 },
+    upstream: { note: longText },
+  })
+  expect(sentOptions.pinned_nodes).toEqual({
+    upstream: {
+      value: { storage: 'inline', value: 'UPDATED_PIN' },
+      value_hash: 'hash-2',
+      pinned_at_ms: 2000,
+    },
+  })
+
+  // Approving the empty trigger_refs row does not start a manual run.
+  await waitFor(() => nonManualBtn.getAttribute('aria-disabled') !== 'true')
+  await click(nonManualBtn)
+  await waitFor(() => fake!.at('POST', APPROVALS).length === 2)
+  expect(fake.at('POST', RUNS)).toHaveLength(1)
+
+  // Fingerprint never serializes pin.value, and buildRunExtras surfaces future option keys.
+  const fp = JSON.stringify(
+    fingerprintRunOptions({
+      pinned_nodes: {
+        upstream: {
+          value: { storage: 'inline', value: 'MEGABYTE_SECRET_MARKER' },
+          value_hash: 'hash-2',
+          pinned_at_ms: 2000,
+        },
+      },
+      tweaks: {},
+    }),
+  )
+  expect(fp).toContain('hash-2')
+  expect(fp).not.toContain('MEGABYTE_SECRET_MARKER')
+  const futureExtras = buildRunExtras(
+    { pinned_nodes: {}, tweaks: {}, future_flag: { target: 'external\u200B' } },
+    undefined,
+    new Set(),
+  )
+  expect(futureExtras).toEqual([
+    {
+      kind: 'value',
+      key: 'option\0future_flag\0target',
+      step: 'future_flag',
+      field: 'target',
+      value: 'external\u200B',
+    },
+  ])
+
+  // Empty tweak object gets a row, missing node.contract does not throw, and
+  // colon-containing ids/fields produce distinct keys using NUL separators.
+  const edgeProg = {
+    ...multiNodeProg,
+    nodes: [
+      { id: 'a:b', block_id: 'b', kind: 'rule' } as unknown as ProgramNode,
+    ],
+  }
+  const edgeExtras = buildRunExtras(
+    {
+      pinned_nodes: {},
+      tweaks: {
+        'a:b': { c: 1 },
+        a: { 'b:c': 2 },
+        emptyStep: {},
+      },
+    },
+    edgeProg,
+    new Set(),
+  )
+  expect(edgeExtras.map((item) => item.key)).toEqual([
+    'tweak\0a:b\0c',
+    'tweak\0a\0b:c',
+    'tweak\0emptyStep',
+  ])
+  expect(edgeExtras[2]).toEqual({
+    kind: 'empty',
+    key: 'tweak\0emptyStep',
+    step: 'emptyStep',
+  })
 })

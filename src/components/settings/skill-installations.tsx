@@ -33,6 +33,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { VisibleText } from '@/components/ui/visible-text'
 import { Icon } from '@/components/icons'
 import { describeError } from '@/lib/theorem/client'
 import { useMcpServers } from '@/lib/theorem/connections'
@@ -44,6 +45,7 @@ import {
   useSkillInstallations,
 } from '@/lib/theorem/skill-installations'
 import type { SkillInstallation } from '@/lib/theorem/skill-installations'
+import { visibleText } from '@/lib/theorem/visible-text'
 
 const STATUS = {
   ready: 'Ready',
@@ -76,8 +78,8 @@ export function SkillInstallations() {
       }
     >
       {notice && (
-        <p role="status" className="text-sm text-ink-muted">
-          {notice}
+        <p role="status" className="text-sm break-words text-ink-muted">
+          <VisibleText text={notice} />
         </p>
       )}
       {query.error ? (
@@ -110,14 +112,23 @@ export function SkillInstallations() {
             <div key={installation.installationId}>
               <SettingsRow
                 Mark={installation.kind === 'plugin' ? Icon.Plugin : Icon.Skill}
-                title={installation.name}
-                description={[
-                  installation.version,
-                  `${installation.skills.length} skills`,
-                  installation.source,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
+                title={<VisibleText text={installation.name} />}
+                description={
+                  <span className="break-words">
+                    {installation.version ? (
+                      <>
+                        <VisibleText text={installation.version} /> ·{' '}
+                      </>
+                    ) : null}
+                    {`${installation.skills.length} skills`}
+                    {installation.source ? (
+                      <>
+                        {' '}
+                        · <VisibleText text={installation.source} />
+                      </>
+                    ) : null}
+                  </span>
+                }
               >
                 <Badge
                   variant={
@@ -185,7 +196,9 @@ export function SkillInstallations() {
       >
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>Remove {removing?.name}?</AlertDialogTitle>
+            <AlertDialogTitle className="break-words">
+              Remove <VisibleText text={removing?.name ?? ''} />?
+            </AlertDialogTitle>
             <AlertDialogDescription>
               Remove this installation and its unchanged skills. Locally edited
               or shared skills and existing connections stay available.
@@ -237,14 +250,31 @@ export function InstallationDetails({
       <summary className="cursor-pointer py-1">
         Included skills and setup
       </summary>
+      <p className="mt-1 font-medium text-ink wrap-anywhere">
+        <VisibleText text={installation.name} />
+        {installation.version ? (
+          <>
+            {' '}
+            · <VisibleText text={installation.version} />
+          </>
+        ) : null}
+      </p>
       <ul className="mt-2 flex flex-col gap-1">
         {installation.skills.map((skill) => (
-          <li key={skill.id}>{skill.name}</li>
+          <li key={skill.id} className="wrap-anywhere">
+            <VisibleText text={skill.name} />
+          </li>
         ))}
         {requirements.map((item) => (
-          <li key={item.name}>
-            {item.name}: {item.status === 'ready' ? 'Connected' : 'Needs setup'}
-            {item.connectionId ? ` (${item.connectionId})` : ''}
+          <li key={item.name} className="wrap-anywhere">
+            <VisibleText text={item.name} />:{' '}
+            {item.status === 'ready' ? 'Connected' : 'Needs setup'}
+            {item.connectionId ? (
+              <>
+                {' '}
+                (<VisibleText text={item.connectionId} />)
+              </>
+            ) : null}
           </li>
         ))}
       </ul>
@@ -258,7 +288,7 @@ export function InstallationDetails({
           <ul className="mt-1 max-h-40 list-inside list-disc overflow-auto">
             {preserved.map((id) => (
               <li key={id} className="wrap-anywhere">
-                {id}
+                <VisibleText text={id} />
               </li>
             ))}
           </ul>
@@ -270,7 +300,7 @@ export function InstallationDetails({
           <ul className="mt-1 max-h-40 list-inside list-disc overflow-auto">
             {unsupported.map((item) => (
               <li key={item} className="wrap-anywhere">
-                {item}
+                <VisibleText text={item} />
               </li>
             ))}
           </ul>
@@ -361,8 +391,9 @@ function ImportForm({
     return (
       <>
         <DialogHeader>
-          <DialogTitle>
-            {updating ? 'Updated' : 'Imported'} {install.data.name}
+          <DialogTitle className="break-words">
+            {updating ? 'Updated' : 'Imported'}{' '}
+            <VisibleText text={install.data.name} />
           </DialogTitle>
           <DialogDescription>
             {STATUS[install.data.status]}. {install.data.skills.length} skills
@@ -389,8 +420,14 @@ function ImportForm({
       }}
     >
       <DialogHeader>
-        <DialogTitle>
-          {updating ? `Update ${updating.name}` : 'Import skills or a plugin'}
+        <DialogTitle className="break-words">
+          {updating ? (
+            <>
+              Update <VisibleText text={updating.name} />
+            </>
+          ) : (
+            'Import skills or a plugin'
+          )}
         </DialogTitle>
         <DialogDescription>
           Choose a SKILL.md file or a folder. Skill folders include supporting
@@ -440,16 +477,21 @@ function ImportForm({
         </p>
       )}
       {error && (
-        <p role="alert" className="text-sm text-error-ink">
-          {error}
+        <p role="alert" className="text-sm break-words text-error-ink">
+          <VisibleText text={error} />
         </p>
       )}
       {prepared && (
         <>
           <div className="flex flex-col gap-1">
-            <h3 className="text-sm font-medium">
-              {prepared.name}
-              {prepared.version ? ` · ${prepared.version}` : ''}
+            <h3 className="text-sm font-medium break-words">
+              <VisibleText text={prepared.name} />
+              {prepared.version ? (
+                <>
+                  {' '}
+                  · <VisibleText text={prepared.version} />
+                </>
+              ) : null}
             </h3>
             <p className="text-sm text-ink-muted">
               {prepared.kind === 'skill'
@@ -465,6 +507,11 @@ function ImportForm({
               onChange={(event) => setSource(event.target.value)}
               disabled={Boolean(updating) || install.isPending}
             />
+            {visibleText(source) !== source && (
+              <span className="text-xs break-words text-ink-muted">
+                <VisibleText text={source} />
+              </span>
+            )}
           </label>
           {prepared.requirements.length > 0 && (
             <ConnectionBindings
@@ -475,14 +522,17 @@ function ImportForm({
             />
           )}
           {prepared.notices.length > 0 && (
-            <details className="rounded-lg border border-separator p-3 text-xs text-ink-muted">
+            <details
+              open
+              className="rounded-lg border border-separator p-3 text-xs text-ink-muted"
+            >
               <summary className="cursor-pointer font-medium text-ink">
                 Not installed ({prepared.notices.length})
               </summary>
               <ul className="mt-2 max-h-40 list-inside list-disc overflow-auto">
                 {prepared.notices.map((item) => (
                   <li key={item} className="wrap-anywhere">
-                    {item}
+                    <VisibleText text={item} />
                   </li>
                 ))}
               </ul>
@@ -545,7 +595,9 @@ function ConnectionBindings({
       )}
       {names.map((name) => (
         <div key={name} className="flex flex-col gap-1 text-sm">
-          <span>{name}</span>
+          <span className="break-words">
+            <VisibleText text={name} />
+          </span>
           <Select
             value={Object.hasOwn(bindings, name) ? (bindings[name] ?? '') : ''}
             onValueChange={(value) => {
@@ -560,14 +612,14 @@ function ConnectionBindings({
             }}
             disabled={disabled}
           >
-            <SelectTrigger aria-label={`Connection for ${name}`}>
+            <SelectTrigger aria-label={`Connection for ${visibleText(name)}`}>
               <SelectValue />
             </SelectTrigger>
             <SelectPopup>
               <SelectItem value="">Set up later</SelectItem>
               {(servers.data ?? []).map((server) => (
                 <SelectItem key={server.id} value={server.id}>
-                  {server.label}
+                  <VisibleText text={server.label} />
                   {server.status !== 'connected'
                     ? ' — needs setup'
                     : !server.enabled
@@ -612,7 +664,9 @@ function SetupForm({
       }}
     >
       <DialogHeader>
-        <DialogTitle>Set up {installation.name}</DialogTitle>
+        <DialogTitle className="break-words">
+          Set up <VisibleText text={installation.name} />
+        </DialogTitle>
         <DialogDescription>
           Choose which existing connections this installation can use.
         </DialogDescription>

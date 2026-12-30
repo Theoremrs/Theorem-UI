@@ -65,7 +65,7 @@ export default function links() {
     const device = await t.browser.newContext({ storageState: await t.context.storageState(), viewport: { width: 1280, height: 900 } })
     const second = await device.newPage()
     await second.goto(`${UI}/notes/${encodeURIComponent(b.documentId)}`, { waitUntil: 'domcontentloaded' })
-    await second.locator('.note-page .ProseMirror').first().waitFor(READ)
+    await second.locator('.note-page .codex-editor').first().waitFor(READ)
     await second.getByRole('tab', { name: 'Backlinks' }).or(second.getByRole('button', { name: 'Backlinks' })).first().click()
     const row = second.locator('[data-list="backlinks"]').getByText(`Back A ${MARK}`).first()
     t.expect("B's Backlinks lists A on a second device", await yes(row.waitFor(READ)))
@@ -134,7 +134,7 @@ export default function links() {
     const a = await t.note(`Frag A ${MARK}`, `# Frag A ${MARK}\n\n[[Frag B ${MARK}#Setup]]\n`)
     await t.ui.openNote(a.documentId)
     await t.page.locator('a.note-link').first().click()
-    t.expect('[[B#Setup]] opens B at "Setup"', await yes(t.page.locator('.note-page .ProseMirror h2', { hasText: 'Setup' }).first().waitFor(READ)))
+    t.expect('[[B#Setup]] opens B at "Setup"', await yes(t.page.locator('.note-page .codex-editor h2.ce-header', { hasText: 'Setup' }).first().waitFor(READ)))
     await t.files.write(b.path, `# Frag B ${MARK}\n\n## Install\n\nsteps\n`)
     const link = await until(async () => {
       const rows = (await t.files.links(a.path)).json?.links ?? []
@@ -355,8 +355,8 @@ export default function links() {
   define('NP-BLOCK-05', 'Turn into Page moves three blocks into a new page and leaves a link, in one write', async (t) => {
     const n = await t.note(`Turn ${MARK}`, `# Turn ${MARK}\n\nAlpha block.\n\nBeta block.\n\nGamma block.\n\nStays here.\n`)
     await t.ui.openNote(n.documentId)
-    const first = t.ui.editor().locator('p', { hasText: 'Alpha block.' })
-    const third = t.ui.editor().locator('p', { hasText: 'Gamma block.' })
+    const first = t.ui.editor().locator('.ce-paragraph', { hasText: 'Alpha block.' })
+    const third = t.ui.editor().locator('.ce-paragraph', { hasText: 'Gamma block.' })
     const a = await first.boundingBox()
     const g = await third.boundingBox()
     await t.page.mouse.move(a.x + 2, a.y + 4)
@@ -399,7 +399,7 @@ export default function links() {
     for (const h of ['Tree A', 'Two', 'Three']) t.expect(`the tree has ${h}`, await yes(outline.getByText(h).first().waitFor(READ)))
     await outline.getByText('Three').first().click()
     await sleep(700)
-    t.expect('clicking jumps to the heading', await t.page.locator('.note-page .ProseMirror h3', { hasText: 'Three' }).isVisible())
+    t.expect('clicking jumps to the heading', await t.page.locator('.note-page .codex-editor h3.ce-header', { hasText: 'Three' }).isVisible())
     await t.ui.quickSwitch(b.title, `${MOD}+Enter`)
     await sleep(1500)
     t.expect('the pane follows focus to another note', await yes(outline.getByText('Other two').first().waitFor(READ)))
@@ -408,7 +408,7 @@ export default function links() {
   define('NP-BLOCK-08', 'a folded H2 is still folded after a reload in that pane', async (t) => {
     const n = await t.note(`Fold ${MARK}`, `# Fold ${MARK}\n\n## Folded section\n\nhidden words here\n\n## Next\n\nvisible\n`)
     await t.ui.openNote(n.documentId)
-    await t.page.locator('.note-page .ProseMirror h2', { hasText: 'Folded section' }).click()
+    await t.page.locator('.note-page .codex-editor h2.ce-header', { hasText: 'Folded section' }).click()
     await t.page.keyboard.press(`${MOD}+Alt+[`)
     await sleep(800)
     t.expect('the section folds', !(await t.page.getByText('hidden words here').isVisible()))

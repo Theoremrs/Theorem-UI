@@ -1,4 +1,4 @@
-// SOURCING: NotePanel (the Milkdown note at full size), ui/button, @tanstack/react-router (a new note opens at its route), the note library's mutations (Theorem Documents v2: create), the note's actions and notices (note-actions.tsx)
+// SOURCING: NotePanel (the note at full size), ui/button, @tanstack/react-router (a new note opens at its route), the note library's mutations (Theorem Documents v2: create), the note's actions and notices (note-actions.tsx)
 import { useNavigate } from '@tanstack/react-router'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'

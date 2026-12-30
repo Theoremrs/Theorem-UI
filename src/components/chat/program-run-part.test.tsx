@@ -167,7 +167,11 @@ test('approving sends the quoted graph once, names its record, and shows the ima
   const { container } = await view(card(part))
   const approve = await waitFor(() => {
     const button = buttonNamed(container, 'Approve and run')
-    return button && !button.disabled ? button : undefined
+    return button &&
+      !button.disabled &&
+      button.getAttribute('aria-disabled') !== 'true'
+      ? button
+      : undefined
   })
   // What it will send is shown before anything is sent.
   expect(container.textContent).toContain('openrouter.ai')
@@ -243,7 +247,11 @@ test('a chat closed before the start answers finds the original run', async () =
   await click(
     await waitFor(() => {
       const button = buttonNamed(first.container, 'Approve and run')
-      return button && !button.disabled ? button : undefined
+      return button &&
+        !button.disabled &&
+        button.getAttribute('aria-disabled') !== 'true'
+        ? button
+        : undefined
     }),
   )
   await waitFor(() => reached)
@@ -461,7 +469,11 @@ test('two clients approving one part at once make one run', async () => {
   const button = (root: ParentNode) =>
     waitFor(() => {
       const found = buttonNamed(root, 'Approve and run')
-      return found && !found.disabled ? found : undefined
+      return found &&
+        !found.disabled &&
+        found.getAttribute('aria-disabled') !== 'true'
+        ? found
+        : undefined
     })
   const buttons = [
     await button(first.container),
@@ -522,7 +534,10 @@ test('a card read back from a saved thread is the same card, under the same star
     id: string
   }) => ReactNode
   const { container } = await view(<Stored data={payload} id={partId} />)
-  await waitFor(() => !buttonNamed(container, 'Approve and run')!.disabled)
+  await waitFor(() => {
+    const btn = buttonNamed(container, 'Approve and run')
+    return btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true'
+  })
   expect(container.textContent).not.toContain('could not be read')
   await click(buttonNamed(container, 'Approve and run')!)
   await waitFor(() => fake!.at('POST', RUNS).length === 1)
@@ -627,4 +642,79 @@ test('a later saved graph run cannot replace the requested slot', async () => {
   await waitFor(() => container.textContent.includes('later version'))
   expect(buttonNamed(container, 'Use image in second')).toBeUndefined()
   expect(fake.at('POST', SLOT)).toEqual([])
+})
+
+test('program run approval shows long names without truncation, spells out hidden characters, and holds Approve and run until settled', async () => {
+  const hiddenProgram = {
+    ...program,
+    nodes: [
+      {
+        ...program.nodes[0]!,
+        parameters: { prompt: 'Render\u202Esecret\u200Bprompt' },
+      },
+      program.nodes[1]!,
+    ],
+  }
+  fake = installMediaFake({
+    tools: {
+      load: () => ({
+        node_id: 'graph-1',
+        content_id: 'content-1',
+        program: hiddenProgram,
+        layout: null,
+        latest_run: null,
+      }),
+      authorization: () => ({ authorization: null }),
+      run_result: () => finished,
+    },
+    routes: {
+      [`POST ${APPROVALS}`]: () => ({ approval_receipt_id: 'receipt-1' }),
+      [`POST ${RUNS}`]: () => ({ run_id: 'run-1' }),
+    },
+  })
+  const longName = `Courtyard\u202E${'study '.repeat(20)}end`
+  const { container } = await view(
+    card({
+      ...part,
+      name: longName,
+      effects: [
+        {
+          ...part.effects[0]!,
+          endpointHost: 'open\u200Brouter.ai',
+          modelId: 'model\u202Eid',
+          inputs: [
+            { role: 'image, extra', assetId: 'asset\u202E1' },
+            { role: 'mask', fromNode: 'node\u200B2' },
+          ],
+        },
+      ],
+    }),
+  )
+  await waitFor(() =>
+    container.textContent.includes('Render⟨U+202E⟩secret⟨U+200B⟩prompt'),
+  )
+  const nameNode = container.querySelector('p')!
+  expect(nameNode.className).not.toContain('truncate')
+  expect(nameNode.textContent).toContain('Courtyard⟨U+202E⟩')
+  expect(nameNode.textContent).toContain('end')
+  expect(container.textContent).toContain('open⟨U+200B⟩router.ai')
+  expect(container.textContent).toContain('model⟨U+202E⟩id')
+  // Non-prompt inputs render as separate items so ", " inside a role stays one item.
+  const sentItems = [
+    ...container.querySelectorAll('ul[aria-label="Inputs sent"] li'),
+  ].map((li) => li.textContent)
+  expect(sentItems).toEqual([
+    'image, extra from asset⟨U+202E⟩1',
+    'mask from node⟨U+200B⟩2',
+  ])
+
+  // Held during the 500 ms visible settle window right after the graph loads.
+  const approve = buttonNamed(container, 'Approve and run')!
+  expect(approve.getAttribute('aria-disabled')).toBe('true')
+  await click(approve)
+  expect(fake.at('POST', RUNS)).toEqual([])
+
+  await waitFor(() => approve.getAttribute('aria-disabled') !== 'true')
+  await click(approve)
+  await waitFor(() => fake!.at('POST', RUNS).length === 1)
 })

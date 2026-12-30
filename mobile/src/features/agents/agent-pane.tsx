@@ -3,10 +3,11 @@
 // A Claude Code or Codex conversation on a computer. It reads as chat; the
 // terminal behind it shows only for the person who turned on Show terminal.
 // Every state that stops the person from sending says why, in the composer.
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Pressable, StyleSheet } from 'react-native'
 import { router, Stack } from 'expo-router'
 import { describeError } from '@/lib/theorem'
+import { useActiveSettle } from '@/lib/use-active-settle'
 import { useShowTerminal } from '@/lib/preferences'
 import { radius, space } from '@/theme/tokens'
 import { Text } from '@/ui/text'
@@ -15,6 +16,7 @@ import { computers } from '../../../modules/theorem-session'
 import { ConversationSurface, EmptyConversation, type SurfaceNote } from '../chat/conversation-surface'
 import { computerById } from './computers'
 import { folderName } from './discovery'
+import { formatHostKeyPrompt, hostKeySettleKey, isActiveHostKeyResult, runTrustHostKey } from './host-key'
 import { HostKeyError } from './remote'
 import { useAgentConversation, type AgentTarget } from './runtime'
 import { agentName } from './shell'
@@ -23,7 +25,9 @@ export function AgentPane({ target, titled }: { target: AgentTarget; titled?: bo
   const { palette } = useTheme()
   const view = useAgentConversation(target)
   const showTerminal = useShowTerminal()
-  const [trusting, setTrusting] = useState(false)
+  const [trustingKey, setTrustingKey] = useState<string | null>(null)
+  const [trustError, setTrustError] = useState<{ key: string; error: unknown } | null>(null)
+  const activeHostKeyRef = useRef<string | null>(null)
   const name = agentName[target.agent]
   const computer = computerById(target.computerId)
   const computerName = computer?.name ?? 'the computer'
@@ -31,34 +35,68 @@ export function AgentPane({ target, titled }: { target: AgentTarget; titled?: bo
   const pane = view.liveness?.kind === 'live' ? view.liveness.pane : undefined
 
   const openTerminal = pane
-    ? () => router.push({ pathname: '/terminal', params: { computer: target.computerId, session: pane.session } })
+    ? () =>
+        router.push({ pathname: '/terminal', params: { computer: target.computerId, session: pane.session } })
     : undefined
 
   const notes: SurfaceNote[] = []
   const { error } = view
-  if (error instanceof HostKeyError) {
+  const hostKeyKey =
+    error instanceof HostKeyError ? hostKeySettleKey(error.challenge, error.computerId) : null
+  activeHostKeyRef.current = hostKeyKey
+  useEffect(() => {
+    setTrustError(null)
+  }, [hostKeyKey])
+  useEffect(
+    () => () => {
+      activeHostKeyRef.current = null
+    },
+    [],
+  )
+  const trusting = hostKeyKey !== null && trustingKey === hostKeyKey
+  const hostKeySettled = useActiveSettle(hostKeyKey)
+  if (error instanceof HostKeyError && hostKeyKey) {
     const { challenge } = error
     notes.push({
       tone: challenge.kind === 'changed' ? 'error' : 'attention',
-      text:
-        challenge.kind === 'changed'
-          ? `${challenge.host} now presents a different host key (${challenge.keyType} ${challenge.fingerprint}). Someone may be intercepting the connection. Trust it only if you changed the computer's key.`
-          : `${challenge.host} is not trusted on this device yet. Its key is ${challenge.keyType} ${challenge.fingerprint}. Trust it if this matches the computer's key.`,
+      text: formatHostKeyPrompt(challenge, 'connect'),
       action: {
         label: trusting ? 'Trusting…' : 'Trust',
-        onPress: async () => {
-          setTrusting(true)
-          try {
-            await computers()?.trustHostKey(error.computerId, challenge.fingerprint)
-            view.retry()
-          } finally {
-            setTrusting(false)
-          }
+        disabled: trusting || !hostKeySettled,
+        accessibilityHint: !hostKeySettled
+          ? 'Wait a moment to review the host key before trusting.'
+          : undefined,
+        onPress: () => {
+          if (trusting || !hostKeySettled) return
+          const startedKey = hostKeyKey
+          setTrustingKey(startedKey)
+          setTrustError(null)
+          void runTrustHostKey(
+            () => computers()?.trustHostKey(error.computerId, challenge.fingerprint),
+            () => {
+              if (isActiveHostKeyResult(startedKey, activeHostKeyRef.current)) view.retry()
+            },
+          ).then((result) => {
+            if (isActiveHostKeyResult(startedKey, activeHostKeyRef.current) && !result.ok) {
+              setTrustError({ key: startedKey, error: result.error })
+            }
+            setTrustingKey((current) => (current === startedKey ? null : current))
+          })
         },
       },
     })
+    if (trustError?.key === hostKeyKey) {
+      notes.push({
+        tone: 'error',
+        text: describeError(trustError.error),
+      })
+    }
   } else if (error) {
-    notes.push({ tone: 'error', text: describeError(error), action: { label: 'Try again', onPress: view.retry } })
+    notes.push({
+      tone: 'error',
+      text: describeError(error),
+      action: { label: 'Try again', onPress: view.retry },
+    })
   } else if (view.reading === 'loading') {
     notes.push({ tone: 'muted', text: `Reading the conversation on ${computerName}…` })
   } else if (view.reading === 'missing') {

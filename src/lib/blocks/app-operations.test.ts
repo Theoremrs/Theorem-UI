@@ -23,9 +23,10 @@ import {
 } from './app-operations'
 import type { AppOperationHost, AppReceipt, AppRequest } from './app-operations'
 import type { ObservableNotebook } from '@/lib/notebooks/forms'
+import { useReciprocalControl } from './reciprocal-control'
 import { actOnControl, listControls, registerControl } from './sandbox/controls'
-import { rpcOver, serve } from './sandbox/protocol'
-import type { SandboxMethods } from './sandbox/protocol'
+import { call, rpcOver, serve } from './sandbox/protocol'
+import type { FrameHandoffSnapshot, SandboxMethods } from './sandbox/protocol'
 
 const CLEAN: AppInspection = {
   built: true,
@@ -288,6 +289,7 @@ describe('answering a check', () => {
       'design',
       'library',
       'file',
+      'files',
     ])
     // The server refuses a declaration whose description is over 1024 bytes.
     expect(
@@ -528,6 +530,77 @@ describe('acting on a running App\'s controls', () => {
     const page = host({ running: { app: () => undefined, list: () => [{ documentId: 'doc-1', title: 'A' }, { documentId: 'doc-2', title: 'B' }] } })
     expect((await answerAppRequest(control({ action: 'list' }), page.host)).reason).toBe('Name the App by documentId: doc-1 (A), doc-2 (B).')
   })
+
+  test('app.control captures prior snapshot and records an attributed reciprocal control receipt that supports one-click undo (Spec §2.3)', async () => {
+    useReciprocalControl.getState().reset()
+    let wallMm = 180
+    const unregister = registerControl({
+      name: 'wallThicknessMm',
+      label: 'Wall thickness',
+      kind: 'number',
+      min: 80,
+      max: 400,
+      step: 10,
+      read: () => wallMm,
+      set: (val) => {
+        wallMm = val as number
+      },
+    })
+    const channel = new MessageChannel()
+    const app = rpcOver(channel.port2)
+    serve<SandboxMethods, 'controls.list'>(app, 'controls.list', () => listControls())
+    serve<SandboxMethods, 'controls.act'>(app, 'controls.act', (act) => actOnControl(act))
+    serve<SandboxMethods, 'frame.export_state'>(app, 'frame.export_state', () => ({
+      hasExporter: true,
+      stateGeneration: 1,
+      state: {
+        schema: 'thermal/1',
+        stateGeneration: 1,
+        payload: { wallMm },
+      },
+    }))
+    serve<SandboxMethods, 'frame.adopt_state'>(
+      app,
+      'frame.adopt_state',
+      ({ snapshot }: { snapshot: FrameHandoffSnapshot }) => {
+        wallMm = Number(snapshot.payload.wallMm)
+        return { adopted: true }
+      },
+    )
+    const rpc = rpcOver(channel.port1)
+    const page = host({
+      running: {
+        app: (id) => (id === 'doc-thermal' ? rpc : undefined),
+        list: () => [{ documentId: 'doc-thermal', title: 'Thermal Mass' }],
+      },
+    })
+    try {
+      const res = await answerAppRequest(
+        control({ action: 'set', name: 'wallThicknessMm', value: 260, documentId: 'doc-thermal' }),
+        page.host,
+      )
+      expect(res.outcome).toBe('applied')
+      expect(wallMm).toBe(260)
+
+      const receipt = useReciprocalControl.getState().receiptsByDocument['doc-thermal']
+      expect(receipt).toBeDefined()
+      expect(receipt!.actorKind).toBe('agent')
+      expect(receipt!.actorLabel).toBe('Theo')
+      expect(receipt!.priorControlValue).toBe(180)
+      expect(receipt!.priorSnapshot?.payload).toEqual({ wallMm: 180 })
+
+      // Undo restores prior snapshot via frame.adopt_state
+      await call<SandboxMethods, 'frame.adopt_state'>(rpc, 'frame.adopt_state', {
+        snapshot: receipt!.priorSnapshot!,
+      })
+      expect(wallMm).toBe(180)
+    } finally {
+      unregister()
+      useReciprocalControl.getState().reset()
+      channel.port1.close()
+      channel.port2.close()
+    }
+  })
 })
 
 describe('serving requests', () => {
@@ -639,6 +712,53 @@ describe('reading the declarations an App is checked against', () => {
       file: 'app-bridge.d.ts',
     })
     expect((bridge.result as { text: string }).text).toContain('artifacts: {')
+  })
+
+  test('several files are read at once, each as a read of it alone', async () => {
+    const files = ['index.d.ts', 'operations.d.ts']
+    const { outcome, result } = await ask({
+      library: '@theorem/runtime',
+      files: [...files, 'operations.d.ts', 'gone.d.ts'],
+    })
+    expect(outcome).toBe('applied')
+    const held = libraryDeclarations['@theorem/runtime']!
+    expect(result).toMatchObject({
+      library: '@theorem/runtime',
+      reads: files.map((file) => ({ file, text: held[file] })),
+      missing: ['gone.d.ts'],
+    })
+    // The digest is the library's, so a read of one file names the same one.
+    const alone = await ask({ library: '@theorem/runtime' })
+    expect((result as { digest: string }).digest).toBe(
+      (alone.result as { digest: string }).digest,
+    )
+    // One that found none of its files is refused as a single read is.
+    const none = await ask({
+      library: '@theorem/runtime',
+      files: ['gone.d.ts'],
+    })
+    expect(none.outcome).toBe('rejected')
+    expect(none.reason).toContain('has no file gone.d.ts')
+  })
+
+  test('a read of more than one answer holds names what it left out', async () => {
+    const [library, held] = Object.entries(libraryDeclarations).find(
+      ([, all]) =>
+        Object.values(all).reduce((sum, text) => sum + text.length, 0) >
+          96 * 1024 && Object.keys(all).length <= 32,
+    )!
+    const names = Object.keys(held)
+    const { result } = await ask({ library, files: names })
+    const { reads, omitted } = result as {
+      reads: Array<{ file: string; text: string }>
+      omitted: string[]
+    }
+    expect(omitted.length).toBeGreaterThan(0)
+    expect([...reads.map(({ file }) => file), ...omitted].sort()).toEqual(
+      [...names].sort(),
+    )
+    // Nothing is cut short: a file is whole or it is named.
+    for (const { file, text } of reads) expect(text).toBe(held[file]!)
   })
 
   test('a library or file that is not held is refused with what there is', async () => {

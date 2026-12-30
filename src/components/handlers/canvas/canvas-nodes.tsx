@@ -17,7 +17,7 @@ import { mimeOf } from '@/lib/handlers/registry'
 import type { FileViewProps } from '@/lib/handlers/types'
 import { cn } from '@/lib/utils'
 import { FileCard } from '../file-card'
-import { MarkdownEditor } from '../markdown/editor'
+import { StructuredBlocksEditor } from '../markdown/structured-blocks'
 import { canvasColor } from './canvas-flow'
 import type { CanvasFlowNode } from './canvas-flow'
 
@@ -104,19 +104,18 @@ function NodeFrame({
 const useZoom = () => useStore((s) => s.transform[2])
 
 function TextNodeView({ id, data, selected }: NodeProps<CanvasFlowNode>) {
-  const { file, edit } = useCanvasFile()
+  const { edit } = useCanvasFile()
   const live = useZoom() >= EDIT_ZOOM
   const text = typeof data.node.text === 'string' ? data.node.text : ''
   return (
     <NodeFrame node={data.node} selected={selected} className="overflow-hidden">
       {live ? (
-        <MarkdownEditor
-          file={file}
+        <StructuredBlocksEditor
           body={text}
           onBody={(next) =>
             edit([{ type: 'set', list: 'nodes', id, values: { text: next } }])
           }
-          className="theorem-note-card nodrag nowheel nopan min-h-0 flex-1 overflow-y-auto"
+          className="theorem-note-card nodrag nowheel nopan min-h-0 flex-1 overflow-y-auto p-3"
         />
       ) : (
         <NoteExcerpt

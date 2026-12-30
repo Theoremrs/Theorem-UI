@@ -42,9 +42,10 @@ export function approvalOutcome(
   approval: Pick<TheoremApproval, 'status' | 'approved'>,
 ): ApprovalOutcome {
   if (AWAITING_STATUSES.has(approval.status)) return 'awaiting'
-  if (approval.approved === true) return 'approved'
   if (approval.approved === false) return 'declined'
-  return approval.status === 'failed' ? 'failed' : 'unanswered'
+  // Before `approved`: an allowed action that was then refused did not succeed.
+  if (approval.status === 'failed') return 'failed'
+  return approval.approved === true ? 'approved' : 'unanswered'
 }
 
 /**

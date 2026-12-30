@@ -112,33 +112,37 @@ export function agentBlocksOf(read: BlockRead) {
 }
 
 /**
- * What the agent changed in a note: the blocks its spans mark, each with the
- * text it replaced, read from the revision before the agent's newest.
+ * What the agent changed in a note: the blocks its spans mark, each with the text it replaced, read from
+ * the revision before the agent's newest. A note no agent has written a revision of is known from its
+ * revision list alone: neither its text nor an earlier revision is read.
  */
 export async function fetchAgentEdits(documentId: string) {
-  const [now, revisions] = await Promise.all([
-    readDocument(documentId),
-    listRevisions(documentId),
-  ])
-  const marked = agentBlocksOf(now)
-  const ordered = [...revisions].sort((a, b) => b.revision - a.revision)
+  const ordered = [...(await listRevisions(documentId))].sort(
+    (a, b) => b.revision - a.revision,
+  )
   const newest = ordered.findIndex((entry) => entry.author.kind === 'agent')
-  const previous = newest < 0 ? undefined : ordered[newest + 1]
-  const before = previous
-    ? new Map(
-        (await readRevisionBlocks(documentId, previous.revision)).blocks.map(
-          (block) => [block.blockId, block.markdown] as const,
-        ),
-      )
-    : new Map<string, string>()
+  if (newest < 0) return { edits: [] as AgentBlockEdit[] }
+  const previous = ordered[newest + 1]
+  const [now, earlier] = await Promise.all([
+    readDocument(documentId),
+    previous
+      ? readRevisionBlocks(documentId, previous.revision)
+      : Promise.resolve(undefined),
+  ])
+  const before = new Map(
+    (earlier?.blocks ?? []).map(
+      (block) => [block.blockId, block.markdown] as const,
+    ),
+  )
   return {
-    order: now.blocks.map((block) => block.blockId),
-    edits: marked.map(([block, actorId]): AgentBlockEdit => ({
-      blockId: block.blockId,
-      actorId,
-      after: block.markdown,
-      before: before.get(block.blockId) ?? null,
-    })),
+    edits: agentBlocksOf(now).map(
+      ([block, actorId]): AgentBlockEdit => ({
+        blockId: block.blockId,
+        actorId,
+        after: block.markdown,
+        before: before.get(block.blockId) ?? null,
+      }),
+    ),
   }
 }
 

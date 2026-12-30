@@ -1,14 +1,9 @@
 // SOURCING: bun:test over the real property client, the note cache and Automerge merge (note-canonical), with installFakeTheorem answering the Files routes. NP-PROP-01, NP-PROP-02, NP-PROP-03
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { QueryClient } from '@tanstack/react-query'
 import { installFakeTheorem } from '@/stories/fake-theorem'
-import { encodeNote, mergeText } from '../note-canonical'
-import { noteKey } from '../notes'
-import type { Note } from '../notes'
 import {
   applyPropertyRename,
   controlText,
-  editProperty,
   fetchCatalog,
   inferType,
   planPropertyRename,
@@ -21,19 +16,6 @@ const page = (
 ).happyDOM
 beforeAll(() => page.setURL('http://localhost:3000/'))
 afterAll(() => page.setURL('about:blank'))
-
-const note = (markdown: string): Note => ({
-  documentId: 'doc-1',
-  title: 'Glaze',
-  markdown,
-  savedMarkdown: markdown,
-  revision: { position: 1 } as Note['revision'],
-  canonical: encodeNote(markdown),
-  documentKind: 'note',
-  editable: true,
-  origin: { kind: 'user_authored' } as Note['origin'],
-  retired: false,
-})
 
 test('NP-PROP-01: each stored value reads as its typed control and goes back as the YAML it came from', () => {
   expect(inferType('due', '2026-12-01')).toBe('date')
@@ -53,34 +35,6 @@ test('NP-PROP-01: each stored value reads as its typed control and goes back as 
   )
   expect(controlText('link', '[[Kiln]]')).toBe('Kiln')
   expect(controlText('list', ['a', 'b'])).toBe('a, b')
-})
-
-test('NP-PROP-02: a property edit rewrites only the head of the cached note, and merges with a body edit made elsewhere', () => {
-  const start = '---\ntitle: Glaze\ndue: 2026-12-01\n---\n\nalpha\n\nomega\n'
-  const client = new QueryClient()
-  client.setQueryData(noteKey('doc-1'), note(start))
-  expect(editProperty(client, 'doc-1', 'due', '2026-12-09')).toBe(true)
-  const edited = client.getQueryData<Note>(noteKey('doc-1'))!
-  expect(edited.markdown).toContain('due: 2026-12-09')
-  expect(edited.markdown.endsWith('\n\nalpha\n\nomega\n')).toBe(true)
-
-  // The save path: another device changed the body on the same base revision.
-  const merged = mergeText(
-    start,
-    start.replace('alpha', 'alpha remote'),
-    edited.markdown,
-  )
-  expect(merged).toContain('due: 2026-12-09')
-  expect(merged).toContain('alpha remote')
-})
-
-test('NP-PROP-02: a note that cannot be edited refuses the property edit', () => {
-  const client = new QueryClient()
-  client.setQueryData(noteKey('doc-1'), {
-    ...note('---\na: 1\n---\n'),
-    editable: false,
-  })
-  expect(editProperty(client, 'doc-1', 'a', 2)).toBe(false)
 })
 
 test('NP-PROP-03: the catalog lists counts, and a rename previews, applies and undoes by plan id', async () => {
