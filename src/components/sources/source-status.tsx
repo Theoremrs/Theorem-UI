@@ -34,4 +34,3 @@ export function SourceStatusTag({ status }: { status: SourceStatus }) {
   const { label, tone } = STATUS[status]
   return <Tag tone={tone}>{label}</Tag>
 }
-
