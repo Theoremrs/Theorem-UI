@@ -93,7 +93,7 @@ let storedPendingText: string | undefined
 let pendingTextOnSend: string | undefined
 let liveRunOnSend: string | undefined
 let threadOperations: string[] = []
-let wireSends: Array<{ csrf: string | null; key: string | null; revision: string | null; body: string }> = []
+let wireSends: Array<{ csrf: string | null; key: string | null; revision: string | null; body: string; path: string }> = []
 /** Sends whose reply is lost after Theorem received them. */
 let lostReplies = 0
 /** How the next sends are answered, in place of a run. */
@@ -289,11 +289,12 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
   }
   if (path.endsWith('/projects/project/uploads') && request.method === 'POST')
     return Response.json({ record: { uploadId: 'upload-1' } }, { status: 201 })
-  if (path.endsWith('/messages') && request.method === 'POST') {
+  if (/\/messages(?:\/[^/]+\/(?:edit|retry))?$/.test(path) && request.method === 'POST') {
     threadOperations.push('send')
     titleEvents.push(`send:${request.headers.get('If-Match')}`)
     const body = await request.text()
     wireSends.push({
+      path,
       csrf: request.headers.get('x-csrf-token'),
       key: request.headers.get('idempotency-key'),
       revision: request.headers.get('if-match'),
@@ -1224,6 +1225,97 @@ test('an Incognito turn writes no title and recovers none from its text', async 
   useIncognitoMode.getState().set(threadId, false)
   expect(text).toBe('New chat')
   expect(titleEvents.filter((event) => event.startsWith('title'))).toEqual([])
+  expect(threadOperations).not.toContain('read')
+})
+
+test.each([
+  ['Incognito', { incognito: true }],
+  ['a memory fork', { memoryForkId: 'fork-one' }],
+] as const)('%s sends and retries using only its own receipts', async (_, isolation) => {
+  const threadId = `isolated-${crypto.randomUUID()}`
+  titleThreads.set(threadId, { title: 'Saved chat', revision: 9, text: 'Ordinary words' })
+  const initial = options('Testing this in private')
+  const turn: ChatModelRunOptions = {
+    ...initial,
+    runConfig: { custom: { theoremTurnOptions: { ...isolation, uploadIds: ['ordinary-upload'] } } },
+  }
+  const sendPath = `/api/chat/v1/threads/${threadId}/messages`
+  await drain(runTurn(threadId, turn))
+  await drain(runTurn(threadId, turn))
+  const changed = options('A different private question')
+  const edited: ChatModelRunOptions = {
+    ...turn,
+    messages: changed.messages.map((message) => ({ ...message, id: 'edited-local-id' })),
+  }
+  await drain(runTurn(threadId, edited))
+
+  expect(threadOperations).not.toContain('read')
+  expect(wireSends.map(({ path }) => path)).toEqual([
+    sendPath,
+    '/api/chat/v1/messages/message-1/retry',
+    '/api/chat/v1/messages/message-1/edit',
+  ])
+  for (const send of wireSends) {
+    expect(send.csrf).toBeTruthy()
+    expect(JSON.parse(send.body)).toMatchObject(isolation)
+    expect(JSON.parse(send.body)).not.toHaveProperty('uploadIds')
+  }
+  expect(JSON.parse(wireSends[2]!.body)).toMatchObject({ text: 'A different private question' })
+  expect(pendingSendKey(threadId)).toBeUndefined()
+})
+
+test('an isolated edit invalidates later receipts and edits a changed prompt with the same local ID', async () => {
+  const threadId = `isolated-branch-${crypto.randomUUID()}`
+  const initial = options('First private prompt')
+  const runConfig = { custom: { theoremTurnOptions: { incognito: true } } }
+  const later = (text: string, id: string) => {
+    const turn = followUp(text)
+    return {
+      ...turn,
+      runConfig,
+      messages: turn.messages.map((message, index) =>
+        index === 0 ? initial.messages[0]! : index === 2 ? { ...message, id } : message,
+      ),
+    }
+  }
+  await drain(runTurn(threadId, { ...initial, runConfig }))
+  await drain(runTurn(threadId, later('First follow-up', 'follow-up-one')))
+  await drain(runTurn(threadId, { ...options('Edited first prompt'), runConfig }))
+  await drain(runTurn(threadId, later('New follow-up', 'follow-up-two')))
+
+  expect(wireSends.map(({ path }) => path.split('/').at(-1))).toEqual([
+    'messages', 'messages', 'edit', 'messages',
+  ])
+  expect(JSON.parse(wireSends[2]!.body).text).toBe('Edited first prompt')
+})
+
+test.each([
+  ['Incognito', { incognito: true }],
+  ['comparison', { memoryForkId: 'fork-one' }],
+] as const)('an ambiguous %s send never becomes an ordinary recovery request', async (_, isolation) => {
+  const threadId = `isolated-refusal-${crypto.randomUUID()}`
+  const initial = options('Private words')
+  let respond!: (response: Response) => void
+  answers = [new Promise((resolve) => { respond = resolve })]
+  const send = drain(runTurn(threadId, {
+    ...initial,
+    runConfig: { custom: { theoremTurnOptions: isolation } },
+  }))
+  try {
+    await waitFor(() => wireSends.length === 1)
+    expect(pendingSendKey(threadId)).toBeUndefined()
+  } finally {
+    respond(Response.json({ code: 'store_not_ready' }, { status: 503 }))
+    await expect(send).rejects.toThrow()
+  }
+  expect(threadOperations).toEqual(['send'])
+  expect(pendingSendKey(threadId)).toBeUndefined()
+
+  await drain(runTurn(threadId, options('Public words')))
+  expect(wireSends).toHaveLength(2)
+  const ordinary = JSON.parse(wireSends[1]!.body)
+  expect(ordinary.text).toBe('Public words')
+  expect(ordinary.incognito).toBeUndefined()
 })
 
 test('a concurrent custom rename wins over automatic naming', async () => {

@@ -42,6 +42,11 @@ const useRecoveredTitles = create<{ titles: Map<string, RecoveredTitle> }>(
   }),
 )
 
+/** The loaded title when a private reply must not reopen its saved chat. */
+export function cachedThreadTitle(threadId: string): string | undefined {
+  return useRecoveredTitles.getState().titles.get(threadId)?.title
+}
+
 export function recoveredTitle(thread: Theorem.Thread) {
   const recovered = useRecoveredTitles.getState().titles.get(thread.threadId)
   return recovered?.revision === thread.revision ? recovered.title : undefined

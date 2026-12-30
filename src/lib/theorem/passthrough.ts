@@ -16,6 +16,7 @@ export async function theoremJson<T>(
     body?: unknown
     headers?: Record<string, string>
     keepalive?: boolean
+    signal?: AbortSignal
     /** For a caller to whom which success it was matters. */
     onStatus?: (status: number) => void
   } = {},
@@ -30,6 +31,7 @@ export async function theoremJson<T>(
       ...init.headers,
     },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    signal: init.signal,
   }
   // The SDK joins a relative path onto its base URL as path segments, which
   // percent-encodes a query's `?` into the path; an absolute URL it sends as is.

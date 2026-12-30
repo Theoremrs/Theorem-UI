@@ -9,7 +9,7 @@ import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
 import { problem, stubTheorem } from '@/components/crm/memory-test-kit'
 import type { StubbedRequest } from '@/components/crm/memory-test-kit'
 import { toastManager } from '@/components/coss/toast'
-import { useIncognitoMode } from '@/lib/theorem/memory-session'
+import { useActiveMemoryFork, useIncognitoMode } from '@/lib/theorem/memory-session'
 import { TheoremRuntimeProvider } from '@/lib/theorem/runtime'
 import { Composer } from './composer'
 import { PASTED_TEXT_MIN_LINES } from './pasted-text'
@@ -35,6 +35,7 @@ afterEach(async () => {
   window.fetch = realFetch
   window.sessionStorage.clear()
   useIncognitoMode.setState({ byThread: {}, sessions: {}, live: {}, conflicts: {}, movedTo: {} })
+  useActiveMemoryFork.setState({ byThread: {}, nextNewThreadFork: null })
   said = []
 })
 
@@ -87,6 +88,7 @@ async function chat() {
   await waitFor(() => aui.threadListItem().getState().remoteId === id && editor())
   const composer = () => aui.thread().composer().getState()
   return {
+    id,
     container,
     seen,
     composer,
@@ -111,7 +113,7 @@ async function paste(target: Element, text: string) {
 
 const pressEnter = (target: Element) =>
   act(async () => {
-    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }))
     await Bun.sleep(80)
   })
 
@@ -137,6 +139,24 @@ test('in Incognito a long paste stays text in the message and nothing is uploade
   expect(uploads()).toHaveLength(0)
 })
 
+test('a comparison pastes long text into the message without attaching a file', async () => {
+  const { id, editor, composer, uploads, sends } = await chat()
+  await act(() => useActiveMemoryFork.getState().set(id, {
+    forkId: 'test-comparison',
+    label: 'Comparison',
+    isolationMode: 'strict',
+    excludedSummary: 'A source',
+    expiresAt: '2040-01-01T00:00:00Z',
+  }))
+  await paste(editor(), LONG)
+  expect(composer().attachments).toHaveLength(0)
+  await pressEnter(editor())
+  await waitFor(() => sends().length === 1)
+  expect(sends()[0]!.body).toMatchObject({ memoryForkId: 'test-comparison' })
+  expect(String(sends()[0]!.body!.text)).toContain(LONG)
+  expect(uploads()).toHaveLength(0)
+})
+
 test('switching Incognito off with a long paste unsent drops it, and no path sends or uploads it', async () => {
   const { editor, composer, seen, uploads, incognito, toggle } = await chat()
   await toggle()
@@ -159,7 +179,7 @@ test('a file made before Incognito was switched on is still shown as a file', as
   await toggle()
   expect(composer().attachments).toHaveLength(1)
   await waitFor(() => container.querySelector('[aria-label="Preview Pasted text.txt"]'))
-  expect(container.querySelector('[data-incognito-disclosure]')!.textContent).toContain('attach')
+  expect(container.querySelector('[data-incognito-disclosure]')!.textContent).toContain('Files cannot be uploaded here')
   expect(uploads()).toHaveLength(0)
 })
 

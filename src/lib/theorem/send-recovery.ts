@@ -54,6 +54,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 type TurnPayload = {
   role?: unknown
   incognito?: unknown
+  memoryForkId?: unknown
   clientSurface?: Record<string, unknown>
   clientOperations?: Array<{ name: string }>
 }
@@ -307,6 +308,7 @@ export function createSendRecovery(
     if (
       'role' in payload ||
       payload.incognito === true ||
+      (typeof payload.memoryForkId === 'string' && payload.memoryForkId.trim() !== '') ||
       shouldSuppressLocalPersistence(threadId)
     ) {
       return transport(request)

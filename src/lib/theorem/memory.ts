@@ -65,7 +65,7 @@ const CSRF_REFUSALS = new Set(['csrf_token_required', 'csrf_token_refused'])
  * trouble. Any other 403 is an answer: access was refused, and asking twice
  * would not make it granted.
  */
-const memoryMutate = <T>(run: (headers: MutationHeaders) => Promise<T>) =>
+export const memoryMutate = <T>(run: (headers: MutationHeaders) => Promise<T>) =>
   mutate(run, undefined, undefined, undefined, (error) => {
     const body = error instanceof TheoremError ? error.body : undefined
     return CSRF_REFUSALS.has(
@@ -1079,10 +1079,10 @@ export function closeIncognitoSession(
   options: { keepalive?: boolean; csrfToken?: string } = {},
 ): Promise<{ purged: boolean; postExitCatchupQueued: 0 }> {
   const path = `${MEMORY_API}/incognito/${encodeURIComponent(threadId)}`
-  if (options.keepalive) {
+  if (options.keepalive || options.csrfToken) {
     return memoryJson(path, {
       method: 'DELETE',
-      keepalive: true,
+      keepalive: options.keepalive,
       headers: options.csrfToken ? { 'X-CSRF-Token': options.csrfToken } : {},
     })
   }

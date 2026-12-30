@@ -75,7 +75,7 @@ import type { BlockRegistration } from '@/lib/pages/registry/registry'
 import { rememberCaret } from './composer-caret-memory'
 import { createComposerSelection } from './composer-selection'
 import { isLongPaste, pastedTextFile, takesPastedText } from './pasted-text'
-import { isPrivateChat } from '@/lib/theorem/memory-session'
+import { isIsolatedChat } from '@/lib/theorem/memory-session'
 
 /** The draft's registration: the roster as this build captured it. */
 const registration = (): BlockRegistration => capturedRegistration()
@@ -1009,9 +1009,9 @@ export function ComposerEngine({
     }
     event.preventDefault()
     event.stopPropagation()
-    // A private chat uploads nothing for a paste, which would outlive the
+    // An isolated chat uploads nothing for a paste, which would outlive the
     // session: it goes in the message, verbatim, as a code block.
-    if (isPrivateChat(aui.threadListItem.getState())) {
+    if (isIsolatedChat(aui.threadListItem.getState())) {
       pasteCode({ language: 'text', text })
       return
     }

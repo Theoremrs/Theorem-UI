@@ -69,6 +69,8 @@ import {
   pendingSendKey,
   pendingSendHasOwner,
   pendingSendResponseStyle,
+  sessionPageChanged,
+  subscribeOwnerChange,
   recoverPendingSend,
   takeRefusedText,
   TERMINAL_RUN_EVENTS,
@@ -76,6 +78,8 @@ import {
 } from './client'
 import type { Theorem } from './client'
 import { chatAttachments, turnUploads } from './chat-attachments'
+import { memoryMutate } from './memory'
+import { theoremJson } from './passthrough'
 import { isModelSetupFailure, RefusedSend } from './send-recovery'
 import { generationTurnOptions, requestedEffort, useGenerationOverrides } from './generation'
 import { saveThreadGeneration, takeThreadGeneration } from './thread-generation'
@@ -89,7 +93,7 @@ import { modelTurnOptions } from './models'
 import { bindRunInput } from './run-input-runtime'
 
 import { toHistoryMessages } from './message-history'
-import { isUntitledTitle, recoveredTitle, rememberTitle, threadTitle } from './thread-title'
+import { cachedThreadTitle, isUntitledTitle, recoveredTitle, rememberTitle, threadTitle } from './thread-title'
 
 import { Figures } from '@/components/face/figures'
 import { useKitRequests } from '@/lib/kit/operations'
@@ -105,8 +109,12 @@ import { useNarrateReplies } from '@/lib/speech/narrate'
 import { clientSurfaceTurnOptions } from './client-surface'
 import {
   isIncognitoTurn,
+  isIsolatedChat,
+  openSession,
+  activeForkFor,
   bindIncognitoExit,
   keepPrivate,
+  markIncognitoSessionLive,
   mayLeave,
   shareable,
   shouldSuppressLocalPersistence,
@@ -1226,7 +1234,12 @@ function useThreadAdapters() {
   const attachments = useMemo(
     () =>
       chatAttachments(async () => {
+        const { id, remoteId: existingId } = aui.threadListItem.getState()
+        if (isIsolatedChat({ id, remoteId: existingId }))
+          throw new Error('Files cannot be uploaded in an isolated chat.')
         const { remoteId } = await aui.threadListItem.initialize()
+        if (isIsolatedChat({ id, remoteId }))
+          throw new Error('Files cannot be uploaded in an isolated chat.')
         const { thread } = await theorem().chat.threads.get({
           threadId: remoteId,
         })
@@ -1237,9 +1250,93 @@ function useThreadAdapters() {
   return useMemo(() => ({ history, attachments }), [history, attachments])
 }
 
+interface IsolatedReceipts {
+  scope: string
+  messages: Map<number, { localId: string; messageId: string; digest: Uint8Array }>
+}
+
+const isolatedReceipts = new Map<string, IsolatedReceipts>()
+useIncognitoMode.subscribe((current, previous) => {
+  for (const [thread, session] of Object.entries(previous.sessions)) {
+    if (current.sessions[thread] !== session) isolatedReceipts.delete(thread)
+  }
+})
+useActiveMemoryFork.subscribe((current, previous) => {
+  for (const [thread, fork] of Object.entries(previous.byThread)) {
+    if (current.byThread[thread]?.forkId !== fork.forkId) isolatedReceipts.delete(thread)
+  }
+})
+subscribeOwnerChange(() => isolatedReceipts.clear())
+if (typeof window !== 'undefined')
+  window.addEventListener('pagehide', () => isolatedReceipts.clear())
+
+/** An isolated turn only addresses messages acknowledged by the same session. */
+async function* runIsolatedTurn(
+  threadId: string,
+  options: ChatModelRunOptions,
+  turn: { incognito: boolean; memoryForkId?: string; model?: unknown },
+  accepted?: () => void,
+): AsyncGenerator<ChatModelRunResult, void> {
+  const user = options.messages.at(-1)
+  if (user?.role !== 'user') throw new Error('A Theorem turn must end with a user message')
+  const { abortSignal } = options
+  const session = openSession(threadId)
+  const fork = useActiveMemoryFork.getState().byThread[threadId]?.forkId
+  const scope = turn.incognito ? `incognito:${session ?? 'request'}` : `fork:${turn.memoryForkId}`
+  const stillOpen = () => !sessionPageChanged() && session === openSession(threadId) &&
+    fork === useActiveMemoryFork.getState().byThread[threadId]?.forkId
+  const held = isolatedReceipts.get(threadId)
+  const receipts: IsolatedReceipts = held?.scope === scope
+    ? held
+    : { scope, messages: new Map() }
+  const slot = options.messages.length - 1
+  const known = receipts.messages.get(slot)
+  const text = user.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n')
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
+  const repeat = known?.localId === user.id && digest.every((byte, index) => byte === known.digest[index])
+  const path = known
+    ? `/api/chat/v1/messages/${encodeURIComponent(known.messageId)}/${repeat ? 'retry' : 'edit'}`
+    : `/api/chat/v1/threads/${encodeURIComponent(threadId)}/messages`
+  const response = await memoryMutate((headers) => {
+    abortSignal.throwIfAborted()
+    if (!stillOpen()) throw new Error('The isolated chat session ended before sending.')
+    if (turn.incognito && session !== undefined) markIncognitoSessionLive(threadId)
+    return theoremJson<{ record: { messageId: string }; run: { runId: string } }>(path, {
+      method: 'POST',
+      // This route's common admission accepts a revision header. Isolated
+      // turns never compare or write a durable chat revision.
+      headers: { ...headers, 'If-Match': '0' },
+      signal: abortSignal,
+      body: {
+        ...(known ? {} : { branchId: 'main' }),
+        ...(repeat ? {} : { text }),
+        ...(turn.incognito ? { incognito: true } : {}),
+        ...(turn.memoryForkId ? { memoryForkId: turn.memoryForkId } : {}),
+        ...(turn.model ? { model: turn.model } : {}),
+      },
+    })
+  })
+  if (abortSignal.aborted || !stillOpen()) return
+  const { runId } = response.run
+  // A turn here replaces the branch below it. A new follow-up has no receipt yet.
+  for (const index of receipts.messages.keys()) {
+    if (index > slot) receipts.messages.delete(index)
+  }
+  receipts.messages.set(slot, { localId: user.id, messageId: response.record.messageId, digest })
+  isolatedReceipts.set(threadId, receipts)
+  accepted?.()
+  noteLiveRun(threadId, runId)
+  try {
+    yield { metadata: { custom: { theoremRunId: runId, theoremCursor: 0 } } }
+    yield* tailRun(runId, abortSignal)
+  } finally {
+    noteLiveRun(threadId, undefined)
+  }
+}
+
 /**
- * Runs one assistant-ui turn on a durable thread through the SDK adapter.
- * Edits and regenerates align with the durable branch first.
+ * Runs one assistant-ui turn through the SDK adapter or the isolated session.
+ * Edits and regenerates of durable chats align with the saved branch first.
  */
 export async function* runTurn(
   threadId: string,
@@ -1248,21 +1345,27 @@ export async function* runTurn(
   accepted?: () => void,
 ): AsyncGenerator<ChatModelRunResult, void> {
   const signal = options.abortSignal
+  const custom = options.runConfig.custom ?? {}
+  const configured = custom.theoremTurnOptions
+  const turn = { ...turnOptions, ...(configured && typeof configured === 'object' ? configured : {}) } as {
+    model?: unknown; memoryForkId?: unknown
+  }
+  const incognito = isIncognitoTurn(threadId, turnOptions, configured)
+  const memoryForkId = typeof turn.memoryForkId === 'string' ? turn.memoryForkId : undefined
+  if (incognito || memoryForkId) {
+    yield* runIsolatedTurn(threadId, options, { incognito, memoryForkId, model: turn.model }, accepted)
+    return
+  }
   if (pendingSendKey(threadId)) {
     const history = await durableHistory(threadId, signal).catch(() => undefined)
     reportSavedSend(threadId, history)
     throw new Error('Use Retry saved send to finish the previous message.')
   }
   runFailures.delete(threadId)
-  const custom = options.runConfig.custom ?? {}
-  const configured = custom.theoremTurnOptions
-  // Incognito sessions must never write user prompt text as durable thread titles (SPEC §9.2, M09).
-  const isPrivate = isIncognitoTurn(threadId, turnOptions, configured)
   let titled: Promise<void> | undefined
   const admitted = () => {
     accepted?.()
-    if (!isPrivate)
-      titled = titleUntitledThread(threadId, shareable(options.messages, threadId)).catch(() => undefined)
+    titled = titleUntitledThread(threadId, shareable(options.messages, threadId)).catch(() => undefined)
   }
   const { messages, uploadIds } = await recoverAdmission(
     () => alignWithDurableBranch(threadId, options.messages, signal),
@@ -1398,8 +1501,12 @@ function useTheoremThreadRuntime() {
           const inSpaces =
             typeof window !== 'undefined' &&
             window.location.pathname.startsWith('/spaces')
+          const plannedIsolation = session !== undefined || activeForkFor(
+            useActiveMemoryFork.getState(), existingId ?? localId,
+          ) !== null
           const fromSpaces =
             inSpaces &&
+            !plannedIsolation &&
             !given &&
             options.runConfig.custom?.theoremRunInput !== true
           // The assistant reads the canvas as it is saved, so what the person just
@@ -1432,11 +1539,15 @@ function useTheoremThreadRuntime() {
             useAccessOverrides.getState().adopt(remoteId, localId)
           }
           // The overrides belong on the thread; what is not there yet goes with the turn below.
-          await saveThreadGeneration(remoteId)
-          await saveThreadAccess(remoteId)
-          await conversationStyleSettled(remoteId)
+          if (!plannedIsolation) {
+            await saveThreadGeneration(remoteId)
+            await saveThreadAccess(remoteId)
+            await conversationStyleSettled(remoteId)
+          }
           // Theorem adds nothing; an agent runtime names the exact session this turn goes to.
-          const acp = runtime === 'theorem' ? {} : await acpTurnOptions(remoteId, runtime, queryClient)
+          const acp = plannedIsolation || runtime === 'theorem'
+            ? {}
+            : await acpTurnOptions(remoteId, runtime, queryClient)
           const style = styleTurnOptions(remoteId)
           // The composer's model pick; read at each send, so switching mid-thread takes effect.
           const custom = options.runConfig.custom ?? {}
@@ -1689,11 +1800,11 @@ export function createThreadListAdapter(
     },
     // This callback runs concurrently with sends; only runTurn writes titles.
     async generateTitle(remoteId, messages) {
-      const snapshot = await client.chat.threads.get({ threadId: remoteId })
-      // Private words name nothing, here or in the sidebar.
-      const title = shouldSuppressLocalPersistence(remoteId)
-        ? isUntitledTitle(snapshot.thread.title) ? 'New chat' : snapshot.thread.title
-        : threadTitle(snapshot, shareable(messages, remoteId))
+      // An isolated reply neither changes the saved title nor reloads saved history.
+      const isolated = isIsolatedChat({ id: remoteId })
+      const title = isolated
+        ? cachedThreadTitle(remoteId) ?? 'New chat'
+        : threadTitle(await client.chat.threads.get({ threadId: remoteId }), shareable(messages, remoteId))
       return createAssistantStream((controller) => {
         controller.appendText(title)
       })
@@ -1747,10 +1858,11 @@ export function TheoremRuntimeProvider({
     const refresh = async () => {
       followSelection()
       const id = activeId
-      if (busy || !id || document.visibilityState !== 'visible') return
+      if (busy || !id || isIsolatedChat({ id }) || document.visibilityState !== 'visible') return
       const request = new AbortController()
       pending = request
-      const active = () => !request.signal.aborted && document.visibilityState === 'visible'
+      const active = () => !request.signal.aborted && !isIsolatedChat({ id }) &&
+        document.visibilityState === 'visible'
       busy = true
       try {
         await refreshConversation(
@@ -1774,10 +1886,17 @@ export function TheoremRuntimeProvider({
       else pending?.abort()
     }
     const stop = runtime.threads.mainItem.subscribe(followSelection)
+    const stopIsolatedRead = () => {
+      if (activeId && isIsolatedChat({ id: activeId })) pending?.abort()
+    }
+    const stopIncognito = useIncognitoMode.subscribe(stopIsolatedRead)
+    const stopFork = useActiveMemoryFork.subscribe(stopIsolatedRead)
     const timer = setInterval(() => void refresh(), 3000)
     document.addEventListener('visibilitychange', visibility)
     return () => {
       stop()
+      stopIncognito()
+      stopFork()
       clearInterval(timer)
       pending?.abort()
       document.removeEventListener('visibilitychange', visibility)

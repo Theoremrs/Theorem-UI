@@ -161,6 +161,11 @@ export function openSession(
 export const isPrivateChat = (chat: { id: string; remoteId?: string }) =>
   openSession(chat.id, chat.remoteId) !== undefined
 
+/** A private or comparison chat cannot upload attachments or fetch saved history. */
+export const isIsolatedChat = (chat: { id: string; remoteId?: string }) =>
+  isPrivateChat(chat) ||
+  activeForkFor(useActiveMemoryFork.getState(), chat.remoteId ?? chat.id) !== null
+
 /** A new chat's Incognito moves to its durable id before the chat's state has it. */
 export const isPrivateThread = (threadKey: string | undefined): boolean =>
   !!threadKey && openSession(threadKey) !== undefined
@@ -475,7 +480,7 @@ function watchIncognitoLifecycle(): void {
   subscribeOwnerChange(() => endAllIncognitoSessions(false))
 }
 
-function markIncognitoSessionLive(threadKey: string): void {
+export function markIncognitoSessionLive(threadKey: string): void {
   heldCsrfToken = cachedCsrfToken() ?? heldCsrfToken
   useIncognitoMode.setState(({ live }) => ({
     live: { ...live, [threadKey]: true },
