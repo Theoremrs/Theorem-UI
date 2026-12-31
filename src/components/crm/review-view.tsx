@@ -23,6 +23,7 @@ import { Button } from '@/components/ui/button'
 import { listReviews } from '@/lib/theorem/memory'
 import type {
   BeliefDecisionAction,
+  ReviewListResponse,
   ReviewQueueItem,
 } from '@/lib/theorem/memory'
 import { describeDecisionError } from './belief-model'
@@ -52,10 +53,33 @@ import { SkeletonLine } from './twenty/skeleton-line'
 /** The most questions read at once; the server ranks them. */
 export const REVIEW_LIMIT = 50
 
+export interface ReviewRow extends ReviewQueueItem {
+  /** Open belief nothing waits on yet: optional, with no consequence claims. */
+  readonly optional?: boolean
+}
+
+/** Keeps consequential/waiting `items` first and appends deduplicated `later` beliefs as optional. */
+export function mergeReviewQueue(response: ReviewListResponse): ReviewRow[] {
+  const seen = new Set<string>()
+  const rows: ReviewRow[] = []
+  for (const item of response.items) {
+    if (seen.has(item.issueKey)) continue
+    seen.add(item.issueKey)
+    rows.push(item)
+  }
+  for (const item of response.later ?? []) {
+    if (seen.has(item.issueKey)) continue
+    seen.add(item.issueKey)
+    rows.push({ ...item, optional: true })
+  }
+  return rows
+}
+
 export function useReviews() {
   return useQuery({
     queryKey: REVIEWS_KEY,
-    queryFn: async () => (await listReviews({ limit: REVIEW_LIMIT })).items,
+    queryFn: async () =>
+      mergeReviewQueue(await listReviews({ limit: REVIEW_LIMIT })),
     retry: false,
   })
 }
@@ -104,12 +128,12 @@ interface Answering {
   refused: string | undefined
   error: unknown
   /** What that refusal was about. */
-  about: ReviewQueueItem | undefined
+  about: ReviewRow | undefined
   onAsked: () => void
-  answer: (item: ReviewQueueItem, action: BeliefDecisionAction) => void
+  answer: (item: ReviewRow, action: BeliefDecisionAction) => void
   openBelief: (issueKey: string) => void
   /** Takes the person to the record's field, open for editing. */
-  correct: (item: ReviewQueueItem) => void
+  correct: (item: ReviewRow) => void
 }
 
 /** Yes on the row, every other answer in its menu. */
@@ -120,7 +144,7 @@ function Answers({
   answer,
   openBelief,
   correct,
-}: Answering & { item: ReviewQueueItem }) {
+}: Answering & { item: ReviewRow }) {
   const asked = item.request
   if (asked)
     return (
@@ -183,7 +207,7 @@ function Answers({
   )
 }
 
-function reviewColumns(acts: Answering): ListColumn<ReviewQueueItem>[] {
+function reviewColumns(acts: Answering): ListColumn<ReviewRow>[] {
   return [
     {
       key: 'question',
@@ -237,7 +261,8 @@ function reviewColumns(acts: Answering): ListColumn<ReviewQueueItem>[] {
       label: 'Based on',
       icon: Quote,
       width: 190,
-      text: (item) => `${item.evidenceSummary} ${item.whyNow}`,
+      text: (item) =>
+        [item.evidenceSummary, item.whyNow].filter(Boolean).join(' '),
       cell: (item) => (
         <span className="block break-words whitespace-normal text-ink-muted">
           {item.evidenceSummary}
@@ -250,17 +275,34 @@ function reviewColumns(acts: Answering): ListColumn<ReviewQueueItem>[] {
       label: 'Affects',
       icon: Network,
       width: 180,
-      sort: (item) => item.affectedDecisionsCount,
-      cell: (item) => (
-        <span className="block break-words whitespace-normal text-ink-muted">
-          <span className="tabular-nums">
-            {item.affectedDecisionsCount}{' '}
-            {item.affectedDecisionsCount === 1 ? 'decision' : 'decisions'}
+      sort: (item) =>
+        item.optional || item.affectedDecisionsCount === undefined
+          ? -1
+          : item.affectedDecisionsCount,
+      cell: (item) => {
+        if (
+          item.optional ||
+          (item.affectedDecisionsCount === undefined && !item.whyNow)
+        ) {
+          return (
+            <span className="block break-words whitespace-normal text-ink-muted">
+              Optional · Nothing waiting
+            </span>
+          )
+        }
+        const count = item.affectedDecisionsCount
+        return (
+          <span className="block break-words whitespace-normal text-ink-muted">
+            {count !== undefined && (
+              <span className="tabular-nums">
+                {count} {count === 1 ? 'decision' : 'decisions'}
+              </span>
+            )}
+            {count !== undefined && item.whyNow ? ' · ' : ''}
+            {item.whyNow}
           </span>
-          {' · '}
-          {item.whyNow}
-        </span>
-      ),
+        )
+      },
     },
     {
       key: 'answer',

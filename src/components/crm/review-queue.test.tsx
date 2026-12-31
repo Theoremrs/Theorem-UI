@@ -12,6 +12,8 @@ import {
   sampleAssessment,
   stubTheorem,
 } from './memory-test-kit'
+import { RecordsSection } from './crm-panel'
+import { ReviewView, mergeReviewQueue } from './review-view'
 import { useExplorations } from './exploration-store'
 import type { StubbedRequest } from './memory-test-kit'
 
@@ -453,4 +455,216 @@ test('a question the server could not answer is said in plain words and kept', a
   expect(container.textContent).not.toContain('extraction_failed')
   expect((byLabel(container, 'Discovery question') as HTMLInputElement).value)
     .toBe('How do I review?')
+})
+
+test('later-only review items appear as optional without claiming consequences, support Edit and Undo, and keep counts consistent', async () => {
+  const laterItem = {
+    issueKey: 'issue:pkg',
+    prompt: 'Do you usually use pnpm for installs?',
+    evidenceSummary: 'Seen in 1 session',
+    options: ['confirm', 'had_to_use', 'dislike', 'it_depends', 'edit', 'skip'],
+    currentAssessment: sampleAssessment({
+      issueKey: 'issue:pkg',
+      predicate: 'package_manager',
+      revision: 1,
+      displayValue: 'pnpm',
+      epistemicBadge: 'tentative',
+      crmFieldRef: undefined,
+    }),
+  }
+  let settled = false
+  const seen = stubTheorem(({ url, body }) => {
+    if (url.pathname === '/graphql')
+      return { data: { dataModel: { objectTypes: [] } } }
+    if (url.pathname === '/api/memory/v1/reviews')
+      return { items: [], later: settled ? [] : [laterItem] }
+    if (url.pathname.endsWith('/explain/issue%3Apkg'))
+      return {
+        ...laterItem.currentAssessment,
+        revision: settled ? 2 : 1,
+        displayValue: settled ? 'yarn' : 'pnpm',
+        epistemicBadge: settled ? 'you_confirmed' : 'tentative',
+      }
+    if (url.pathname.endsWith('/decide')) {
+      if (body?.action === 'revert') {
+        settled = false
+        return {
+          receipt: receipt({ issueKey: 'issue:pkg', category: 'corrected', summary: 'Undid edit.' }),
+          assessment: laterItem.currentAssessment,
+          staleDraftIds: [],
+        }
+      }
+      settled = true
+      return {
+        receipt: receipt({ issueKey: 'issue:pkg', category: 'corrected', summary: 'Updated to yarn.' }),
+        assessment: { ...laterItem.currentAssessment, revision: 2, displayValue: 'yarn' },
+        staleDraftIds: [],
+      }
+    }
+    return undefined
+  })
+
+  const { container } = await mountWithRouter(() => (
+    <MemoryIndex view="default:review">
+      <RecordsSection />
+      <ReviewView />
+    </MemoryIndex>
+  ))
+  await waitFor(() => container.textContent.includes('pnpm'))
+  await waitFor(() => container.querySelector('[aria-label="1 to review"]'))
+  expect(container.querySelector('[aria-label="1 to review"]')?.textContent).toBe('1')
+  expect(container.querySelector('[data-crm-region="view-bar"]')?.textContent).toContain('· 1')
+  expect(container.textContent).toContain('Optional')
+  expect(container.textContent).toContain('Nothing waiting')
+  expect(container.textContent).not.toContain('undefined')
+  expect(container.textContent).not.toContain('0 decisions')
+  expect(container.textContent).not.toContain('Why now:')
+
+  // Opening the belief in the side panel renders ReviewAnswer (Edit) without Why now or dependency claims.
+  await click(buttonNamed(container, laterItem.prompt)!)
+  await waitFor(() => buttonNamed(panel(container), 'Edit'))
+  expect(panel(container).textContent).toContain('Optional')
+  expect(panel(container).textContent).not.toContain('Why now:')
+  expect(panel(container).textContent).not.toContain('undefined')
+  expect(buttonNamed(panel(container), 'Correct')).toBeUndefined()
+
+  // Editing clears the item from both the table and panel, updates both visible counts, and offers Undo.
+  await click(buttonNamed(panel(container), 'Edit')!)
+  await enter(byLabel(panel(container), 'Edit belief value')!, 'yarn')
+  await click(buttonNamed(panel(container), 'Save edit')!)
+  await waitFor(() => container.textContent.includes('Nothing needs your answer'))
+  expect(decisions(seen)[0]!.body).toMatchObject({
+    action: 'edit',
+    newValue: 'yarn',
+    effectiveMode: 'correction',
+    expectedRevision: 1,
+  })
+  expect(container.querySelector('[aria-label$="to review"]')).toBeNull()
+  expect(container.querySelector('[data-crm-region="view-bar"]')?.textContent).toContain('· 0')
+  expect(buttonNamed(panel(container), 'Edit')).toBeUndefined()
+  await waitFor(() => buttonNamed(panel(container), 'Correct'))
+
+  // Undo reverts the edit and restores the optional question to Review, sidebar badge, and the panel.
+  await click(await waitFor(() => buttonNamed(document.body, 'Undo')))
+  await waitFor(() => container.textContent.includes(laterItem.prompt))
+  expect(container.querySelector('[aria-label="1 to review"]')?.textContent).toBe('1')
+  expect(container.querySelector('[data-crm-region="view-bar"]')?.textContent).toContain('· 1')
+  await waitFor(() => buttonNamed(panel(container), 'Edit'))
+  expect(decisions(seen)[1]!.body).toMatchObject({
+    action: 'revert',
+    revertsReceiptId: 'rcpt:1',
+    expectedRevision: 2,
+  })
+})
+
+test('mixed items and later preserve items priority, deduplicate shared issueKeys, handle missing whyNow, and support Skip', async () => {
+  const urgentNoWhy = {
+    ...item('issue:held', 'Confirm held-context preference?', 2),
+    affectedDecisionsCount: 2,
+    whyNow: undefined,
+  }
+  const urgent = {
+    ...item('issue:urgent', 'Confirm draft preference?', 3),
+    affectedDecisionsCount: 3,
+    whyNow: 'Draft waiting',
+  }
+  const duplicateInLater = {
+    issueKey: 'issue:urgent',
+    prompt: 'Duplicate later prompt should not appear',
+    evidenceSummary: 'Duplicate evidence',
+    options: ['confirm', 'skip'],
+    currentAssessment: urgent.currentAssessment,
+  }
+  const optionalLater = {
+    issueKey: 'issue:later',
+    prompt: 'Settle optional coding style?',
+    evidenceSummary: 'Seen once',
+    options: ['confirm', 'had_to_use', 'dislike', 'it_depends', 'edit', 'skip'],
+    currentAssessment: sampleAssessment({
+      issueKey: 'issue:later',
+      predicate: 'style:before_commit',
+      revision: 1,
+      displayValue: 'Run tests',
+      epistemicBadge: 'tentative',
+      crmFieldRef: undefined,
+    }),
+  }
+  let skippedLater = false
+  const seen = stubTheorem(({ url }) => {
+    if (url.pathname === '/graphql')
+      return { data: { dataModel: { objectTypes: [] } } }
+    if (url.pathname === '/api/memory/v1/reviews')
+      return {
+        items: [urgentNoWhy, urgent],
+        later: skippedLater ? [duplicateInLater] : [duplicateInLater, optionalLater],
+      }
+    if (url.pathname.endsWith('/decide')) {
+      skippedLater = true
+      return { receipt: receipt({ issueKey: 'issue:later', summary: 'Skipped.' }), staleDraftIds: [] }
+    }
+    return undefined
+  })
+
+  const { container } = await mountWithRouter(() => (
+    <MemoryIndex view="default:review">
+      <RecordsSection />
+      <ReviewView />
+    </MemoryIndex>
+  ))
+  await waitFor(() => container.textContent.includes(optionalLater.prompt))
+  await waitFor(() => container.querySelector('[aria-label="3 to review"]'))
+
+  // Deduplicated count is 3 across sidebar badge, view bar, and table rows, with items strictly before later.
+  expect(container.querySelector('[aria-label="3 to review"]')?.textContent).toBe('3')
+  expect(container.querySelector('[data-crm-region="view-bar"]')?.textContent).toContain('· 3')
+  const rows = [...container.querySelectorAll('tbody tr')]
+  expect(rows).toHaveLength(3)
+  expect(rows[0]!.textContent).toContain(urgentNoWhy.prompt)
+  expect(rows[0]!.textContent).toContain('2 decisions')
+  expect(rows[0]!.textContent).not.toContain('undefined')
+  expect(rows[1]!.textContent).toContain(urgent.prompt)
+  expect(rows[1]!.textContent).toContain('3 decisions')
+  expect(rows[1]!.textContent).toContain('Draft waiting')
+  expect(rows[2]!.textContent).toContain(optionalLater.prompt)
+  expect(rows[2]!.textContent).toContain('Optional')
+  expect(rows[2]!.textContent).not.toContain('decision')
+  expect(container.textContent).not.toContain(duplicateInLater.prompt)
+  expect(container.textContent).not.toContain('undefined')
+
+  // Opening an items entry without whyNow omits "Why now:" cleanly.
+  await click(buttonNamed(container, urgentNoWhy.prompt)!)
+  await waitFor(() => panel(container).textContent.includes(urgentNoWhy.prompt))
+  expect(panel(container).textContent).not.toContain('Why now:')
+  expect(panel(container).textContent).not.toContain('undefined')
+
+  // Skipping the optional later entry sends action 'skip' and decrements both visible counts to 2.
+  await click(container.querySelector(`[aria-label="Other answers to ${optionalLater.prompt}"]`)!)
+  await click(
+    await waitFor(() =>
+      [...document.querySelectorAll('[role="menuitem"]')].find((node) => node.textContent === 'Skip'),
+    ),
+  )
+  await waitFor(() => container.querySelector('[aria-label="2 to review"]')?.textContent === '2')
+  expect(container.querySelector('[data-crm-region="view-bar"]')?.textContent).toContain('· 2')
+  expect(decisions(seen)[0]!.body).toMatchObject({ action: 'skip', expectedRevision: 1 })
+  expect([...container.querySelectorAll('tbody tr')]).toHaveLength(2)
+})
+
+test('legacy review responses without a later field continue to render normally', async () => {
+  stubTheorem(({ url }) =>
+    url.pathname === '/api/memory/v1/reviews'
+      ? { items: [item('issue:legacy', 'Legacy review question?')] }
+      : undefined,
+  )
+  expect(
+    mergeReviewQueue({ items: [item('issue:legacy', 'Legacy review question?')] }).map(
+      (entry) => ({ issueKey: entry.issueKey, optional: Boolean(entry.optional) }),
+    ),
+  ).toEqual([{ issueKey: 'issue:legacy', optional: false }])
+  const { container } = await mountReview()
+  await waitFor(() => container.textContent.includes('Legacy review question?'))
+  expect(container.querySelector('[data-crm-region="view-bar"]')?.textContent).toContain('· 1')
+  expect(container.textContent).toContain('2 decisions')
+  expect(container.textContent).toContain('New project')
+  expect(container.textContent).not.toContain('Optional')
 })

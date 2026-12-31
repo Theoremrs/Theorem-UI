@@ -760,9 +760,9 @@ export interface ReviewQueueItem {
   issueKey: string
   prompt: string
   evidenceSummary: string
-  consequenceScore: number
-  affectedDecisionsCount: number
-  whyNow: string
+  consequenceScore?: number
+  affectedDecisionsCount?: number
+  whyNow?: string
   options: string[]
   currentAssessment: BeliefAssessmentView
   /** An agent asked for this and it waits for the person (contract, "Who may answer"). */
@@ -783,6 +783,8 @@ export interface ReviewListParams {
 
 export interface ReviewListResponse {
   items: ReviewQueueItem[]
+  /** Open beliefs nothing waits on yet: optional, with no consequence claims. */
+  later?: ReviewQueueItem[]
 }
 
 export interface DiscoveryQueryRequest {

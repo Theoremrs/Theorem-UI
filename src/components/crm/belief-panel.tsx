@@ -411,12 +411,22 @@ function Shown({ belief, day }: { belief: PanelBelief; day: string }) {
 
 function OpenQuestion({ item }: { item: PanelBelief['question'] }) {
   if (!item) return null
+  const meta = [
+    item.evidenceSummary,
+    item.optional
+      ? 'Optional · nothing waiting on this yet'
+      : item.whyNow
+        ? `Why now: ${item.whyNow}`
+        : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ')
   return (
     <div className="flex flex-col gap-2 border-t border-separator px-4 py-3">
       <p className="text-[13px] font-medium text-ink">{item.prompt}</p>
-      <p className="text-xs wrap-anywhere text-ink-muted">
-        {item.evidenceSummary} · Why now: {item.whyNow}
-      </p>
+      {meta && (
+        <p className="text-xs wrap-anywhere text-ink-muted">{meta}</p>
+      )}
       {item.request ? (
         <RequestQuestion key={item.currentAssessment.revision} item={item} />
       ) : (
