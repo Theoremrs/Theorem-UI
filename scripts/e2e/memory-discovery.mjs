@@ -276,25 +276,37 @@ await step('a draft goes out of date', async () => {
   )
   await shot('10b-change-belief')
 
-  await until('the approved draft to reference its deadline', async () => {
+  const receipt = await until('the approved draft to reference its deadline', async () => {
     const current = await deadline()
-    return current?.issueKey === due.issueKey && current.uses.some(
+    return current?.issueKey === due.issueKey && current.uses.find(
       (use) => use.targetKind === 'draft' && use.targetId === draftId && !use.stale,
     )
   })
-  await staleDraft(due.issueKey)
+  await staleDraft(due.issueKey, receipt)
 })
 
-async function staleDraft(issueKey) {
+async function staleDraft(issueKey, receipt) {
   await panel(issueKey)
   await button('Used in', true).click()
   await button(/^Mark as sent/).waitFor()
   await button('More', true).click()
   await page.getByRole('menuitem', { name: /Always wrong/ }).click()
   await page.getByRole('dialog').getByRole('button', { name: /Always wrong/ }).click()
+  // Wait for the write before navigating away. A panel heading can also
+  // mention the correction, so check the original receipt and its own tag.
+  await until('the same draft receipt to go stale', async () => {
+    const { body } = await read(`explain/${encodeURIComponent(issueKey)}`)
+    return body?.uses?.some(
+      (use) =>
+        use.useId === receipt.useId &&
+        use.targetId === receipt.targetId &&
+        use.revisionUsed === receipt.revisionUsed &&
+        use.stale,
+    )
+  })
   await panel(issueKey)
   await button('Used in', true).click()
-  await see('Out of date')
+  await page.getByText('Out of date', { exact: true }).first().waitFor()
   check(
     'an out-of-date draft is not offered as simply sent',
     (await page.getByRole('button', { name: /^Mark as sent/ }).count()) === 0,
