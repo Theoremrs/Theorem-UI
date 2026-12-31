@@ -21,6 +21,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { userInfo } from 'node:os'
 import { STANDIN, UI } from './config.mjs'
+import { composerInput } from './composer-input.mjs'
 import { SHOTS, check, finish, log, open } from './lib.mjs'
 import { records, reset } from './crm-records.mjs'
 import { turns } from './turns.mjs'
@@ -91,7 +92,7 @@ const forget = () => fetch(`${STANDIN}/__requests`, { method: 'DELETE' })
 async function say(message) {
   await forget()
   await go('/')
-  await page.getByRole('textbox').first().waitFor()
+  await composerInput(page).waitFor()
   await chat.send(message)
   return chat.ended()
 }
@@ -201,7 +202,8 @@ const edit = async (value) => {
 
 await step('correct it, and undo the correction', async () => {
   await edit('yarn')
-  const questions = (await read('reviews')).body.items
+  const reviews = (await read('reviews')).body ?? {}
+  const questions = [...(reviews.items ?? []), ...(reviews.later ?? [])]
   check(
     'answering in the panel clears the same question from Review',
     !questions.some((item) => item.issueKey === packageManager.issueKey),
@@ -314,7 +316,8 @@ await step('incognito on, reload, off', async () => {
   await shot('15-incognito')
   await forget()
   // An Incognito turn leaves no run to read back, so the reply on screen is it.
-  const box = page.getByRole('textbox').first()
+  const box = composerInput(page)
+  await box.click()
   await box.fill(`Incognito probe ${run}`)
   await box.press('Enter')
   await page.getByText('I have no saved record about that.').first().waitFor()
@@ -329,7 +332,7 @@ await step('incognito on, reload, off', async () => {
   )
   check('nothing typed in Incognito is kept by the browser', kept.length === 0, JSON.stringify(kept))
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await page.getByRole('textbox').first().waitFor()
+  await composerInput(page).waitFor()
   await page.waitForTimeout(3000)
   check('a reload keeps none of the Incognito words', (await page.getByText(`Incognito probe ${run}`).count()) === 0)
   await shot('16-incognito-reloaded')
@@ -348,7 +351,8 @@ await step('models off', async () => {
   await shot('17-models-off')
   await forget()
   await go('/')
-  const box = page.getByRole('textbox').first()
+  const box = composerInput(page)
+  await box.click()
   await box.fill(`Held while models are off ${run}`)
   await box.press('Enter')
   await page.getByRole('alert').first().waitFor()

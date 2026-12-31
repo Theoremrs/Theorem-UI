@@ -9,6 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { UI } from './config.mjs'
+import { composerInput } from './composer-input.mjs'
 import { SHOTS, check, finish, log, open } from './lib.mjs'
 import { sentBodies } from './sent-bodies.mjs'
 
@@ -35,7 +36,7 @@ function judge() {
 }
 
 const incognito = () => page.locator('[data-incognito]').first()
-const composer = () => page.getByRole('textbox').first()
+const composer = () => composerInput(page)
 const words = () => page.getByText(marker).filter({ visible: true })
 const regenerate = () => page.getByRole('button', { name: 'Regenerate' })
 
@@ -52,7 +53,7 @@ async function say(text) {
 async function elsewhere(url) {
   const other = await context.newPage()
   await other.goto(url, { waitUntil: 'domcontentloaded' })
-  await other.getByRole('textbox').first().waitFor()
+  await composerInput(other).waitFor()
   await other.waitForTimeout(3000)
   const seen = await other.getByText(marker).count()
   const id = decodeURIComponent(new URL(url).pathname.split("/").pop())
