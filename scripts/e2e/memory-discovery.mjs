@@ -247,10 +247,25 @@ await step('see it used in a chat turn', async () => {
 })
 
 await step('a draft goes out of date', async () => {
+  // Approve a date on the exact commitment the draft will use. A coding
+  // preference learned from a different source cannot invalidate this draft.
+  const move = await say(`Move the materials list ${commitment} to Friday.`)
+  check('the date proposal completes', move?.outcome === 'completed', move?.outcome)
+  await button('Approve', true).click()
+  const deadline = async () => {
+    const result = await read(`beliefs?subject=${encodeURIComponent(commitment)}`)
+    return result.body?.beliefs?.find(
+      (belief) => belief.predicate === 'due' && belief.value === 'Friday',
+    )
+  }
+  const due = await until('the approved Friday deadline', deadline)
   const turn = await say(`Draft a message for ${commitment} to ${noor}`)
   check('the drafting turn completes', turn?.outcome === 'completed', turn?.outcome)
   await button('Approve', true).click()
-  await page.getByRole('link', { name: 'Open the draft' }).first().waitFor()
+  const draftLink = page.getByRole('link', { name: 'Open the draft' }).first()
+  await draftLink.waitFor()
+  const draftId = new URL(await draftLink.getAttribute('href'), UI).searchParams.get('item')
+  if (!draftId) throw new Error('The saved draft has no document link')
   check('the approved draft is saved and can be opened', true)
   await shot('10-draft-approved')
   await button('Open belief', true).click()
@@ -261,24 +276,23 @@ await step('a draft goes out of date', async () => {
   )
   await shot('10b-change-belief')
 
-  // A draft rests on beliefs that concern its records. Nothing a person can do
-  // binds a belief to a record on this server, so this half may not be reached.
-  const belief = await beliefAbout('package_manager')
-  if (!belief.uses.some((use) => use.targetKind === 'draft')) {
-    log('BLOCKED stale draft: no belief rests under the draft, so none can go out of date')
-    return
-  }
-  await staleDraft()
+  await until('the approved draft to reference its deadline', async () => {
+    const current = await deadline()
+    return current?.issueKey === due.issueKey && current.uses.some(
+      (use) => use.targetKind === 'draft' && use.targetId === draftId && !use.stale,
+    )
+  })
+  await staleDraft(due.issueKey)
 })
 
-async function staleDraft() {
-  await panel(packageManager.issueKey)
+async function staleDraft(issueKey) {
+  await panel(issueKey)
   await button('Used in', true).click()
   await button(/^Mark as sent/).waitFor()
   await button('More', true).click()
   await page.getByRole('menuitem', { name: /Always wrong/ }).click()
   await page.getByRole('dialog').getByRole('button', { name: /Always wrong/ }).click()
-  await panel(packageManager.issueKey)
+  await panel(issueKey)
   await button('Used in', true).click()
   await see('Out of date')
   check(

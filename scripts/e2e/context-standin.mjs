@@ -118,6 +118,18 @@ const movedTo = (body) =>
     text(sinceAsked(body).asked?.content),
   )?.[1]
 
+/** Read the named records before proposing an edit. Neither tool applies it. */
+function recordProposal(ids, tool, proposal) {
+  const given = JSON.stringify({ record_ids: ids })
+  return {
+    name: 'codemode',
+    arguments: {
+      language: 'javascript',
+      code: `await tool('saved_records_look_up', ${given});\nawait tool('${tool}', ${JSON.stringify(proposal)});\n`,
+    },
+  }
+}
+
 /** The draft the person asked for, as the program a model would run. */
 function draftCall(body) {
   const [, about, to] =
@@ -125,28 +137,33 @@ function draftCall(body) {
       text(sinceAsked(body).asked?.content).trim(),
     ) ?? []
   if (!about || !offers(body, 'codemode')) return
-  const given = JSON.stringify({ record_ids: [about, to] })
-  const draft = JSON.stringify({
+  return recordProposal([about, to], 'saved_records_propose_message_draft', {
     record: about,
     to,
     subject: 'Materials list',
-    body: 'Here is the materials list we talked about.',
+    body: 'I will send the materials list on Friday.',
     reason: 'You asked for this message.',
   })
-  return {
-    name: 'codemode',
-    arguments: {
-      language: 'javascript',
-      code: `await tool('saved_records_look_up', ${given});\nawait tool('saved_records_propose_message_draft', ${draft});\n`,
-    },
-  }
 }
 
 /** The tool call to make for this request, when it needs one it has not made. */
 function callFor(body) {
   const { asked, after } = sinceAsked(body)
   const results = after.filter((message) => message.role === 'tool').map(parsed)
-  if (results.length === 0 && draftCall(body)) return draftCall(body)
+  if (results.length === 0 && offers(body, 'codemode')) {
+    const date = /^Move the materials list (commitment:\S+) to (\w+day)\.$/i.exec(
+      text(asked?.content).trim(),
+    )
+    if (date) {
+      return recordProposal([date[1]], PROPOSE, {
+        record: date[1],
+        fields: { due: date[2] },
+        reason: 'You asked to move the materials list deadline.',
+      })
+    }
+    const draft = draftCall(body)
+    if (draft) return draft
+  }
   if (
     text(asked?.content).includes('How do the two ideas work together?') &&
     results.length === 0 &&
@@ -415,7 +432,7 @@ function reply(body) {
     /^draft a message for /i.test(text(sinceAsked(body).asked?.content)) &&
     sinceAsked(body).after.some((message) => message.role === 'tool')
   )
-    return 'I wrote a draft. Nothing is saved until you approve it.'
+    return 'A draft needs your approval before it can be saved.'
   const found = lookedUp(body)
   const given = found.length
     ? found
