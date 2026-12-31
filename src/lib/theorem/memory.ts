@@ -631,6 +631,8 @@ export interface BeliefUse {
   /** The version of the document that was written, where it has versions. */
   targetRevision?: number
   stale: boolean
+  /** Whether this draft was already recorded as sent on the server. */
+  sent?: boolean
   summary: string
   /** Where a response was given, and by which run. */
   threadId?: string

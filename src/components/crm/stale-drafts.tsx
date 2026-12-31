@@ -74,6 +74,7 @@ export function DraftRow({
   label,
   named,
   stale,
+  sent,
   record,
   onSent,
   children,
@@ -85,13 +86,16 @@ export function DraftRow({
   named: string
   /** Built on a value that has since changed, as far as the page knows. */
   stale: boolean
+  /** Already recorded as sent on the server. */
+  sent?: boolean
   record?: DraftRecord
   /** Called once the server accepts marking this draft as sent. */
   onSent?: () => void
   children?: ReactNode
 }) {
   const queryClient = useQueryClient()
-  const recorded = useSentDrafts().has(draftId)
+  const sentDrafts = useSentDrafts()
+  const recorded = Boolean(sent) || sentDrafts.has(draftId)
   const online = useOnline()
   const send = useMutation({
     networkMode: 'always',

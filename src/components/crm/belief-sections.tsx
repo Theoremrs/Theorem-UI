@@ -186,8 +186,10 @@ export function UsesPanel({
   const sentDrafts = useSentDrafts()
   const shown = uses.slice(0, count)
   const { titles, gone } = useChats(shown)
-  const hasVisibleSentDraft = uses.some(
-    (use) => use.targetKind === 'draft' && sentDrafts.has(use.targetId),
+  const hasVisibleSentDraft = shown.some(
+    (use) =>
+      use.targetKind === 'draft' &&
+      (Boolean(use.sent) || sentDrafts.has(use.targetId)),
   )
   const showTransientSent = sentConfirmed && !hasVisibleSentDraft
   if (!uses.length) {
@@ -226,6 +228,7 @@ export function UsesPanel({
                 <DraftRow
                   draftId={use.targetId}
                   stale={use.stale}
+                  sent={use.sent}
                   record={record}
                   onSent={onDraftSent}
                   named={use.title ?? 'this draft'}

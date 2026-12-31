@@ -15,6 +15,7 @@ import {
   stubTheorem,
 } from './memory-test-kit'
 import { releaseAll } from './held-state'
+import { memoryPanel } from './memory-panel'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -697,6 +698,120 @@ test('Used in keeps authorized server draft rows without duplicating Marked as s
   await click(buttonNamed(container, 'I already sent it')!)
   await waitFor(() => container.textContent.includes('Dispatch refused by server'))
   expect(buttonNamed(container, 'I already sent it')).toBeDefined()
+})
+
+test('Used in honors durable server sent state on cold load alongside a stale draft without offering Mark as sent or duplicating Marked as sent', async () => {
+  let staleSent = false
+  let explainsAfterSent = 0
+  const durablySentUse = {
+    useId: 'use:sent-draft',
+    targetKind: 'draft' as const,
+    targetId: 'draft:sent-1',
+    title: 'Already sent draft',
+    usedAt: '2026-11-26T15:00:00Z',
+    revisionUsed: 7,
+    stale: false,
+    sent: true,
+    summary: 'Draft recorded as sent before reload.',
+  }
+  const staleUse = {
+    useId: 'use:stale-draft',
+    targetKind: 'draft' as const,
+    targetId: 'draft:stale-1',
+    title: 'Outdated draft',
+    usedAt: '2026-11-26T14:00:00Z',
+    revisionUsed: 1,
+    stale: true,
+    sent: false,
+    summary: 'Unsent draft built on an older value.',
+  }
+  const seen = stubTheorem(({ url, body }) => {
+    if (url.pathname.includes('/explain/')) {
+      if (staleSent) explainsAfterSent += 1
+      return sampleAssessment({
+        uses: staleSent ? [durablySentUse] : [durablySentUse, staleUse],
+      })
+    }
+    if (url.pathname.endsWith('/draft%3Astale-1/dispatch')) {
+      if (body?.acknowledgeStale !== true)
+        return problem(409, 'basis superseded', 'draft_basis_stale')
+      staleSent = true
+      return { status: 'marked_sent', basis: 'revoked' }
+    }
+    return undefined
+  })
+  const { container } = await open()
+  await waitFor(() => buttonNamed(container, 'Used in'))
+  await section(container, 'Used in')
+  await waitFor(() => container.textContent.includes('Already sent draft'))
+
+  // Cold load shows durable sent state with no Mark as sent button anywhere.
+  expect(container.querySelectorAll('a[href*="sent-1"]')).toHaveLength(1)
+  expect(container.querySelectorAll('[aria-label^="Mark as sent"]')).toHaveLength(0)
+  expect(container.querySelectorAll('[aria-label^="I already sent"]')).toHaveLength(1)
+  const initialStatuses = Array.from(container.querySelectorAll('[role="status"]'))
+  expect(initialStatuses.map((el) => el.textContent)).toEqual(['Marked as sent'])
+
+  // Marking the stale draft sent and retiring it on refetch does not add a second
+  // transient Marked as sent banner alongside the visible durably sent draft.
+  await click(buttonNamed(container, 'I already sent it')!)
+  await waitFor(() => explainsAfterSent >= 1)
+  await waitFor(() => !container.textContent.includes('Outdated draft'))
+  expect(seen.filter((r) => r.url.pathname.endsWith('/dispatch'))).toHaveLength(1)
+  expect(container.querySelectorAll('a[href*="sent-1"]')).toHaveLength(1)
+  expect(container.querySelectorAll('[aria-label^="Mark as sent"]')).toHaveLength(0)
+  expect(container.querySelectorAll('[aria-label^="I already sent"]')).toHaveLength(0)
+  const afterStatuses = Array.from(container.querySelectorAll('[role="status"]'))
+  expect(afterStatuses.map((el) => el.textContent)).toEqual(['Marked as sent'])
+})
+
+test('durable server sent state works outside /index routes and hides stale controls when sent is true', async () => {
+  const sentStaleUse = {
+    useId: 'use:sent-stale',
+    targetKind: 'draft' as const,
+    targetId: 'draft:sent-stale-1',
+    title: 'Sent stale draft',
+    usedAt: '2026-11-26T14:00:00Z',
+    revisionUsed: 1,
+    stale: true,
+    sent: true,
+    summary: 'Older draft already recorded as sent.',
+  }
+  const sentCurrentUse = {
+    useId: 'use:sent-current',
+    targetKind: 'draft' as const,
+    targetId: 'draft:sent-current-1',
+    title: 'Sent current draft',
+    usedAt: '2026-11-26T15:00:00Z',
+    revisionUsed: 7,
+    stale: false,
+    sent: true,
+    summary: 'Current draft already recorded as sent.',
+  }
+  stubTheorem(({ url }) =>
+    url.pathname.includes('/explain/')
+      ? sampleAssessment({ uses: [sentStaleUse, sentCurrentUse] })
+      : undefined,
+  )
+  const { container } = await mountWithRouter(
+    () => memoryPanel(`belief:${ISSUE}`, () => {}, () => {}),
+    '/',
+  )
+  await waitFor(() => buttonNamed(container, 'Used in'))
+  await section(container, 'Used in')
+  await waitFor(() => container.textContent.includes('Sent stale draft'))
+
+  expect(container.querySelectorAll('a[href*="sent-stale-1"]')).toHaveLength(1)
+  expect(container.querySelectorAll('a[href*="sent-current-1"]')).toHaveLength(1)
+  expect(container.querySelectorAll('[aria-label^="Mark as sent"]')).toHaveLength(0)
+  expect(container.querySelectorAll('[aria-label^="I already sent"]')).toHaveLength(0)
+  expect(container.textContent).not.toContain('Out of date')
+  expect(container.textContent).not.toContain('If the message is already out')
+  const statuses = Array.from(container.querySelectorAll('[role="status"]'))
+  expect(statuses.map((el) => el.textContent)).toEqual([
+    'Marked as sent',
+    'Marked as sent',
+  ])
 })
 
 test('a draft use says which version of the draft was written from the belief', async () => {
