@@ -12,8 +12,8 @@ import { SHOTS, check, finish, open } from './lib.mjs'
 const node = new URL(process.env.E2E_PAIRED_NODE ?? 'http://127.0.0.1:39624')
 const fixture = process.env.E2E_PAIRED_FIXTURE
 assert(fixture, 'E2E_PAIRED_FIXTURE must name the disposable node fixture')
-assert.equal(node.hostname, '127.0.0.1')
-assert.equal(node.protocol, 'http:')
+assert.equal(node.hostname, '127.0.0.1', 'E2E_PAIRED_NODE must target loopback 127.0.0.1')
+assert.equal(node.protocol, 'http:', 'E2E_PAIRED_NODE must use http:')
 const token = readFileSync(join(fixture, 'person.fixture'), 'utf8').trim()
 const api = '/api/memory/v1'
 const pairings = `${api}/sources/pairings`
@@ -31,11 +31,13 @@ async function native(path, { method = 'GET', body } = {}) {
 }
 
 async function waitForInitialRun(runId) {
-  assert(runId, 'the paired connect must return an initial run')
+  assert(typeof runId === 'string' && runId.length > 0, 'the paired connect must return an initial run')
   for (let attempt = 0; attempt < 90; attempt++) {
     const response = await native(`${api}/runs/${encodeURIComponent(runId)}/events`)
     assert.equal(response.status, 200, 'the local owner can inspect the initial run')
-    if ((await response.json()).completed) return
+    const payload = await response.json()
+    assert.equal(typeof payload?.completed, 'boolean', 'run events response must report a boolean completed flag')
+    if (payload.completed) return
     await delay(1_000)
   }
   assert.fail('the paired source did not complete its initial run')
@@ -94,6 +96,14 @@ const includes = (text, canary) => {
   return text.includes(canary)
 }
 
+function safeFailure(error) {
+  if (error instanceof assert.AssertionError && !error.generatedMessage) {
+    return error.message
+  }
+  const firstLine = String(error?.message ?? error).split('\n')[0]
+  return error?.name ? `${error.name}: ${firstLine}` : firstLine
+}
+
 let wal
 try {
   await button('Pair Sources').waitFor()
@@ -109,15 +119,18 @@ try {
   wal = openCursorWal(fixture)
   wal.assertOnlyInWal()
   const { code } = await issued.json()
+  assert(typeof code === 'string' && code.length > 0, 'issued Sources pairing response must include a non-empty code')
   await page.getByLabel('Local Sources node').fill(node.origin)
   await page.getByLabel('Sources pairing code').fill(code)
   await button('Pair Sources').click()
   await button('Disconnect browser').waitFor()
   const active = await native(pairings)
-  assert.equal(active.status, 200)
+  assert.equal(active.status, 200, 'the local owner can list active Sources pairings')
   const { pairings: connected } = await active.json()
-  assert.equal(connected.length, 1)
-  assert.equal(connected[0].origin, UI)
+  assert(Array.isArray(connected), 'active Sources pairings response must include a pairings array')
+  assert.equal(connected.length, 1, 'browser redemption must register exactly one active pairing')
+  assert(typeof connected[0]?.id === 'string' && connected[0].id.length > 0, 'active pairing must include a string id')
+  assert.equal(connected[0].origin, UI, 'active pairing origin must match the UI origin')
   check('browser redemption created one local owner lease', true)
 
   await page.getByRole('link', { name: 'Import context', exact: true }).click()
@@ -145,33 +158,49 @@ try {
     button('Connect source').click(),
   ])
   assert.equal(connectResponse.status(), 201, 'the browser can connect the paired Cursor source')
-  const { initialRunId } = await connectResponse.json()
+  const { connection: connectedSource, initialRunId } = await connectResponse.json()
+  assert.equal(
+    connectedSource?.adapter,
+    'cursor-desktop',
+    'paired connect response must return the cursor-desktop connection',
+  )
+  assert.equal(
+    connectedSource?.processingLocation,
+    'paired_device',
+    'paired connect response must report paired_device processingLocation',
+  )
   await button('See your sources').click()
   await page.getByRole('button', { name: /\bCursor\b/ }).first().waitFor()
   await waitForInitialRun(initialRunId)
   wal.assertOnlyInWal()
   const localList = await native(`${api}/sources`)
-  assert.equal(localList.status, 200)
+  assert.equal(localList.status, 200, 'the local owner can list local Sources')
   const { sources: local } = await localList.json()
-  assert.equal(local.length, 1)
-  assert.equal(local[0].adapter, 'cursor-desktop')
-  assert.equal(local[0].processingMode, 'paired_device')
-  assert.equal(local[0].counts.filed, 1, 'the initial run filed the WAL-only Cursor session')
+  assert(Array.isArray(local), 'local Sources response must include a sources array')
+  assert.equal(local.length, 1, 'paired local node must hold exactly one connected source')
+  assert(typeof local[0]?.id === 'string' && local[0].id.length > 0, 'local source must include a string id')
+  assert.equal(local[0].adapter, 'cursor-desktop', 'local source adapter must be cursor-desktop')
+  assert.equal(local[0].processingLocation, 'paired_device', 'local source processingLocation must be paired_device')
+  assert.equal(local[0].counts?.filed, 1, 'the initial run filed the WAL-only Cursor session')
   const hosted = await session.context.request.get(`${UI}${api}/sources`)
-  assert.equal(hosted.status(), 200)
-  assert.deepEqual((await hosted.json()).sources, [])
+  assert.equal(hosted.status(), 200, 'the hosted UI can list hosted Sources')
+  const hostedBody = await hosted.json()
+  assert(Array.isArray(hostedBody?.sources), 'hosted Sources response must include a sources array')
+  assert.equal(hostedBody.sources.length, 0, 'hosted node must hold zero sources after paired connect')
   check('the WAL session was filed on the paired node only while its writer remained open', true)
 
   await page.getByRole('button', { name: /^Actions for/ }).first().click()
   await page.getByRole('menuitem', { name: 'Pause', exact: true }).click()
   await page.getByText('Paused', { exact: true }).first().waitFor()
   const paused = await native(`${api}/sources`)
-  assert.equal(paused.status, 200)
-  assert.equal((await paused.json()).sources[0].status, 'paused')
+  assert.equal(paused.status, 200, 'the local owner can re-read local Sources after pause')
+  const { sources: pausedSources } = await paused.json()
+  assert(Array.isArray(pausedSources) && pausedSources.length === 1, 'paused local Sources response must hold one source')
+  assert.equal(pausedSources[0]?.status, 'paused', 'paused local source status must be paused')
   check('the browser control changed the local source', true)
 
   const revoked = await native(`${pairings}/${connected[0].id}`, { method: 'DELETE' })
-  assert.equal(revoked.status, 204)
+  assert.equal(revoked.status, 204, 'the local owner can revoke the active Sources pairing')
   await page.getByText('Local Sources are unavailable', { exact: false }).waitFor()
   await page.getByRole('button', { name: /\bCursor\b/ }).first().waitFor({ state: 'hidden' })
   await page.screenshot({ path: join(SHOTS, 'm14-paired-disconnected.png') })
@@ -190,7 +219,7 @@ try {
     row.origin === node.origin && row.method === 'POST' && /\/sources\/(preview|connect|[^/]+\/control)$/.test(row.path),
   )
   const lease = localWrites[0]?.headers['x-theorem-source-pairing']
-  assert(lease, 'the browser used scoped local authority')
+  assert(typeof lease === 'string' && lease.length > 0, 'the browser used scoped local authority')
   check('preview, connect and control used only scoped pairing authority',
     localWrites.length === 3 && localWrites.every(({ headers }) =>
       headers['x-theorem-source-pairing'] === lease && !headers.authorization && !headers.cookie,
@@ -246,7 +275,7 @@ try {
   )
 
 } catch (error) {
-  check('paired Sources browser journey', false, String(error).split('\n')[0])
+  check('paired Sources browser journey', false, safeFailure(error))
   await page.screenshot({ path: join(SHOTS, 'm14-paired-failure.png') }).catch(() => undefined)
 } finally {
   wal?.close()
