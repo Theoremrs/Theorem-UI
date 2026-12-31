@@ -708,3 +708,62 @@ test('the notice that one expired is gone once another is previewed', async () =
   await waitFor(() => again.container.textContent.includes('Noor Rahman'))
   expect(again.container.textContent).not.toContain('This comparison has expired')
 })
+
+test('complete fork comparison shows no incomplete coverage notice when reasons are absent or empty', async () => {
+  const first = await open(compare())
+  expect(first.container.textContent).not.toContain('Incomplete coverage')
+  expect(first.container.querySelector('[role="status"]')).toBeNull()
+  await cleanup()
+  window.fetch = realFetch
+  releaseAll()
+
+  const second = await open(compare({ incompleteCoverageReasons: [] }))
+  expect(second.container.textContent).not.toContain('Incomplete coverage')
+  expect(second.container.querySelector('[role="status"]')).toBeNull()
+})
+
+test('incomplete fork comparison shows an accessible notice for omitted mixed summaries without leaking internal IDs', async () => {
+  const { container } = await open(
+    compare({
+      incompleteCoverageReasons: [
+        'omitted mixed summary claim:m08-mixed-insep that cannot be rebuilt from allowed sources',
+      ],
+    }),
+  )
+  const notice = container.querySelector('[role="status"]')
+  expect(notice).not.toBeNull()
+  expect(notice!.textContent).toBe(
+    'Incomplete coverage: 1 mixed summary could not be separated and was left out.',
+  )
+  expect(container.textContent).not.toContain('claim:m08-mixed-insep')
+})
+
+test('incomplete fork comparison summarizes multiple and unrecognized reasons in plain language without leaking IDs or raw errors', async () => {
+  const { container } = await open(
+    compare({
+      incompleteCoverageReasons: [
+        'omitted mixed summary claim:mix-1 that cannot be rebuilt from allowed sources',
+        'omitted mixed summary claim:mix-2 that cannot be rebuilt from allowed sources',
+        'fork edit op:secret-op-9 no longer applies: revision conflict at node:42',
+        'untraceable_source:secret-token-abc raw internal detail',
+      ],
+    }),
+  )
+  const notice = container.querySelector('[role="status"]')
+  expect(notice).not.toBeNull()
+  expect(notice!.textContent).toBe(
+    'Incomplete coverage: 2 mixed summaries could not be separated and were left out; 1 earlier comparison edit no longer applied; 1 other item could not be included.',
+  )
+  for (const leaked of [
+    'claim:mix-1',
+    'claim:mix-2',
+    'op:secret-op-9',
+    'node:42',
+    'revision conflict',
+    'untraceable_source',
+    'secret-token-abc',
+    'raw internal detail',
+  ]) {
+    expect(container.textContent).not.toContain(leaked)
+  }
+})

@@ -57,6 +57,7 @@ import {
 } from '@/lib/theorem/memory-session'
 import { useOnline } from './use-online'
 import {
+  describeIncompleteCoverage,
   describeIsolationMode,
   describeScope,
   formatDay,
@@ -71,6 +72,7 @@ import { useCrmRecordSearch } from './record-search'
 import { forgetKeptFork, keepFork, useKeptFork } from './kept-forks'
 import { ListTable, PageHeader } from './table-frame'
 import type { ListColumn } from './table-frame'
+import { InlineBanner } from './twenty/inline-banner'
 import { Tag } from './twenty/tag'
 
 function AmbiguousMatches({
@@ -266,6 +268,9 @@ function ComparisonResults({
         ),
     },
   ]
+  const incompleteCoverage = describeIncompleteCoverage(
+    compare.incompleteCoverageReasons,
+  )
   return (
     <>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-separator px-3 py-1.5 text-xs">
@@ -291,6 +296,13 @@ function ComparisonResults({
           </Button>
         )}
       </div>
+      {incompleteCoverage && (
+        <div className="shrink-0 border-b border-separator px-3 py-2">
+          <InlineBanner icon={<AlertTriangle />} tone="attention">
+            {incompleteCoverage}
+          </InlineBanner>
+        </div>
+      )}
       <ListTable
         label="beliefs"
         groups={groups}

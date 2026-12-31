@@ -931,6 +931,8 @@ export interface MemoryForkCompareResponse {
   newlyAppeared: BeliefAssessmentView[]
   unresolved: BeliefAssessmentView[]
   stableCount: number
+  /** Reasons some mixed summaries or prior fork edits were omitted from this view. */
+  incompleteCoverageReasons?: string[]
   disclaimer: string
 }
 

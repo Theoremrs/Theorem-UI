@@ -257,6 +257,55 @@ export function describeIsolationMode(
   return { ...ISOLATION_META[mode], reasons: untraceableReasons }
 }
 
+const MIXED_SUMMARY_OMITTED = /^omitted mixed summary\b/i
+const FORK_EDIT_DROPPED = /^fork edit\b.*no longer applies/i
+
+const plural = (n: number, one: string, many: string) =>
+  `${n} ${n === 1 ? one : many}`
+
+/**
+ * Plain-language notice for SPEC §9.1 incomplete fork coverage.
+ * Never echoes raw server reason strings, which may carry internal IDs or error details.
+ */
+export function describeIncompleteCoverage(
+  reasons: readonly string[] | undefined,
+): string | undefined {
+  const items = (reasons ?? [])
+    .filter((reason): reason is string => typeof reason === 'string')
+    .map((reason) => reason.trim())
+    .filter(Boolean)
+  if (!items.length) return undefined
+
+  let mixedSummaries = 0
+  let droppedEdits = 0
+  let other = 0
+  for (const reason of items) {
+    if (MIXED_SUMMARY_OMITTED.test(reason)) mixedSummaries += 1
+    else if (FORK_EDIT_DROPPED.test(reason)) droppedEdits += 1
+    else other += 1
+  }
+
+  const parts: string[] = []
+  if (mixedSummaries > 0) {
+    parts.push(
+      `${plural(mixedSummaries, 'mixed summary', 'mixed summaries')} could not be separated and ${mixedSummaries === 1 ? 'was' : 'were'} left out`,
+    )
+  }
+  if (droppedEdits > 0) {
+    parts.push(
+      `${plural(droppedEdits, 'earlier comparison edit', 'earlier comparison edits')} no longer applied`,
+    )
+  }
+  if (other > 0) {
+    parts.push(
+      parts.length > 0
+        ? `${plural(other, 'other item', 'other items')} could not be included`
+        : `${plural(other, 'item', 'items')} could not be included in this view`,
+    )
+  }
+  return `Incomplete coverage: ${parts.join('; ')}.`
+}
+
 const VALID_CATEGORIES = new Set<ActivityCategory>([
   'learned',
   'challenged',
