@@ -45,17 +45,47 @@ const session = await open('/settings/connections')
 const { page } = session
 const button = (name) => page.getByRole('button', { name, exact: true }).first()
 const seen = []
-page.on('request', (request) => {
+let headerReadFailures = 0
+let collecting = true
+const onRequest = (request) => {
+  if (!collecting) return
   const url = new URL(request.url())
-  seen.push(request.allHeaders().then((headers) => ({
-    origin: url.origin,
-    path: url.pathname,
-    url: request.url(),
-    method: request.method(),
-    body: request.postData() ?? '',
-    headers,
-  })))
-})
+  seen.push(
+    request.allHeaders().then(
+      (headers) => ({
+        origin: url.origin,
+        path: url.pathname,
+        url: request.url(),
+        method: request.method(),
+        body: request.postData() ?? '',
+        headers,
+      }),
+      () => {
+        headerReadFailures += 1
+        return null
+      },
+    ),
+  )
+}
+page.on('request', onRequest)
+
+async function drainSeen({ stop = false } = {}) {
+  if (stop && collecting) {
+    collecting = false
+    page.off('request', onRequest)
+  }
+  let settled = 0
+  const recorded = []
+  while (settled < seen.length) {
+    const batch = seen.slice(settled)
+    settled = seen.length
+    const rows = await Promise.all(batch)
+    for (const row of rows) {
+      if (row) recorded.push(row)
+    }
+  }
+  return recorded
+}
 
 const includes = (text, canary) => {
   try {
@@ -72,6 +102,7 @@ try {
     const ordinary = await native(`${api}/sources/adapters`)
     check('the earlier node serves ordinary Sources', ordinary.status === 200)
     check('the earlier node cannot issue a Sources pairing', [404, 405].includes(issued.status))
+    await drainSeen({ stop: true })
     await finish(session)
   }
   assert.equal(issued.status, 200, 'the local owner can issue a Sources code')
@@ -95,7 +126,10 @@ try {
   const pairedChoice = page.getByRole('button', { name: /^Paired computer/ })
   await pairedChoice.click()
   await button('Back').click()
-  await page.getByRole('radio', { name: 'Cursor', exact: true }).check()
+  const cursorRadio = page.getByRole('radio', { name: 'Cursor', exact: true })
+  await page.locator('label', { has: cursorRadio }).click()
+  await page.getByRole('radio', { name: 'Cursor', exact: true, checked: true }).waitFor({ state: 'attached' })
+  assert.equal(await cursorRadio.isChecked(), true, 'selecting Cursor must check its radio input')
   await button('Next').click()
   await button('Next').click()
   wal.assertOnlyInWal()
@@ -141,7 +175,17 @@ try {
   await page.getByText('Local Sources are unavailable', { exact: false }).waitFor()
   await page.getByRole('button', { name: /\bCursor\b/ }).first().waitFor({ state: 'hidden' })
   await page.screenshot({ path: join(SHOTS, 'm14-paired-disconnected.png') })
-  const recorded = await Promise.all(seen)
+  const recorded = await drainSeen({ stop: true })
+  check(
+    'all browser request headers were collected for boundary inspection',
+    headerReadFailures === 0 && recorded.length > 0,
+    headerReadFailures ? `${headerReadFailures} header read(s) failed` : '',
+  )
+  assert.equal(
+    headerReadFailures,
+    0,
+    `failed to collect headers for ${headerReadFailures} browser request(s)`,
+  )
   const localWrites = recorded.filter((row) =>
     row.origin === node.origin && row.method === 'POST' && /\/sources\/(preview|connect|[^/]+\/control)$/.test(row.path),
   )
@@ -206,5 +250,6 @@ try {
   await page.screenshot({ path: join(SHOTS, 'm14-paired-failure.png') }).catch(() => undefined)
 } finally {
   wal?.close()
+  await drainSeen({ stop: true })
 }
 await finish(session)
