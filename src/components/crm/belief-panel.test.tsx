@@ -515,7 +515,7 @@ test('Used in lets a current draft be marked as sent, and says so when it has go
   expect(seen.filter((r) => r.url.pathname.endsWith('/dispatch'))).toHaveLength(1)
 })
 
-test('Used in keeps a stale draft visible as Marked as sent after refetch retires it from active uses', async () => {
+test('Used in shows only a transient Marked as sent status after refetch removes a stale draft, without resurrecting its link or details', async () => {
   let sent = false
   let explainsAfterSent = 0
   const staleUse = {
@@ -542,7 +542,7 @@ test('Used in keeps a stale draft visible as Marked as sent after refetch retire
       if (body?.acknowledgeStale !== true)
         return problem(409, 'basis superseded', 'draft_basis_stale')
       sent = true
-      return { status: 'marked_sent', basis: 'out_of_date' }
+      return { status: 'marked_sent', basis: 'revoked' }
     }
     return undefined
   })
@@ -553,28 +553,108 @@ test('Used in keeps a stale draft visible as Marked as sent after refetch retire
   expect(buttonNamed(container, 'Mark as sent')).toBeUndefined()
 
   await click(buttonNamed(container, 'I already sent it')!)
-  await waitFor(() => explainsAfterSent >= 1 && container.textContent.includes('Marked as sent'))
-  // Let the refetched empty `uses: []` response settle and verify the row stays marked sent.
-  await new Promise((resolve) => setTimeout(resolve, 25))
+  await waitFor(() => explainsAfterSent >= 1)
+  // Wait for the refetched empty `uses: []` response to remove the retired row.
+  await waitFor(() => !container.textContent.includes('Materials list'))
   expect(seen.filter((r) => r.url.pathname.endsWith('/dispatch'))).toHaveLength(1)
   expect(
     seen.find((r) => r.url.pathname.endsWith('/dispatch'))!.body,
   ).toMatchObject({ acknowledgeStale: true })
-  expect(container.textContent).toContain('Marked as sent')
-  expect(container.textContent).toContain('Open draft: Materials list')
+  const status = container.querySelector('[role="status"]')
+  expect(status?.textContent).toBe('Marked as sent')
+  // Server is authoritative for links and uses: nothing from the removed row is resurrected.
+  expect(container.querySelectorAll('a[href*="noor-1"]')).toHaveLength(0)
+  expect(container.textContent).not.toContain('Materials list')
+  expect(container.textContent).not.toContain('Unsent draft to Noor.')
+  expect(container.textContent).not.toContain('draft version 4')
   expect(container.textContent).not.toContain('Nothing has used this yet.')
   expect(buttonNamed(container, 'I already sent it')).toBeUndefined()
   expect(buttonNamed(container, 'Mark as sent')).toBeUndefined()
 
-  // A historical cutoff does not fabricate the present sent draft on a past day.
+  // A historical cutoff never shows the transient confirmation or resurrects the draft.
   await section(container, 'History')
   await enter(byLabel(container, 'As of')!, '2026-11-01')
   await waitFor(() => container.textContent.includes('no belief existed yet'))
   expect(container.textContent).toContain('Nothing has used this yet.')
   expect(container.textContent).not.toContain('Marked as sent')
+  expect(container.querySelectorAll('a[href*="noor-1"]')).toHaveLength(0)
+
+  // Returning to now after leaving the present view does not resurrect the removed row or transient notice.
+  await click(buttonNamed(container, 'Back to now')!)
+  await waitFor(() => container.querySelector('h2')?.textContent === 'Friday, Dec 4')
+  expect(container.textContent).toContain('Nothing has used this yet.')
+  expect(container.textContent).not.toContain('Marked as sent')
+  expect(container.querySelectorAll('a[href*="noor-1"]')).toHaveLength(0)
 })
 
-test('Used in does not duplicate a current draft still returned after marking sent, and never marks a failed dispatch as sent', async () => {
+test('Used in keeps authorized server rows alongside transient Marked as sent when a stale draft disappears, and clears confirmation on close or navigation', async () => {
+  let sent = false
+  const staleUse = {
+    useId: 'use:stale-draft',
+    targetKind: 'draft' as const,
+    targetId: 'draft:noor-1',
+    title: 'Withheld draft',
+    usedAt: '2026-11-26T15:00:00Z',
+    revisionUsed: 1,
+    stale: true,
+    summary: 'Secret draft summary.',
+  }
+  const authorizedReply = {
+    useId: 'use:reply-1',
+    targetKind: 'response' as const,
+    targetId: 'response:1',
+    threadId: 'thread-keep',
+    usedAt: '2026-11-27T15:00:00Z',
+    revisionUsed: 7,
+    stale: false,
+    summary: 'Authorized chat answer.',
+  }
+  stubTheorem(({ url }) => {
+    if (url.pathname.includes('/explain/'))
+      return sampleAssessment({ uses: sent ? [authorizedReply] : [staleUse, authorizedReply] })
+    if (url.pathname.endsWith('/threads/thread-keep'))
+      return { thread: { threadId: 'thread-keep', title: 'Planning chat' }, messages: [] }
+    if (url.pathname.endsWith('/dispatch')) {
+      sent = true
+      return { status: 'marked_sent', basis: 'revoked' }
+    }
+    return undefined
+  })
+  const first = await open()
+  await waitFor(() => buttonNamed(first.container, 'Used in'))
+  await section(first.container, 'Used in')
+  await waitFor(() => buttonNamed(first.container, 'I already sent it'))
+  await click(buttonNamed(first.container, 'I already sent it')!)
+  await waitFor(() => !first.container.textContent.includes('Withheld draft'))
+  expect(first.container.querySelector('[role="status"]')?.textContent).toBe('Marked as sent')
+  expect(first.container.textContent).toContain('Authorized chat answer.')
+  expect(first.container.querySelector('a[href="/c/thread-keep"]')).not.toBeNull()
+  expect(first.container.querySelectorAll('a[href*="noor-1"]')).toHaveLength(0)
+  expect(first.container.textContent).not.toContain('Secret draft summary.')
+
+  // Navigating away to another route clears the transient confirmation; returning shows only server state.
+  await first.router.navigate({ to: '/index', search: {} })
+  await waitFor(() => !first.container.querySelector('aside'))
+  await first.router.navigate({
+    to: '/index',
+    search: { item: `belief:${ISSUE}` },
+  })
+  await waitFor(() => first.container.textContent.includes('Authorized chat answer.'))
+  expect(first.container.textContent).not.toContain('Marked as sent')
+  expect(first.container.textContent).not.toContain('Withheld draft')
+
+  // Closing the panel also forgets held state cleanly.
+  await click(first.container.querySelector('[aria-label="Close preview"]')!)
+  await cleanup()
+  const reopened = await open()
+  await waitFor(() => buttonNamed(reopened.container, 'Used in'))
+  await section(reopened.container, 'Used in')
+  await waitFor(() => reopened.container.textContent.includes('Authorized chat answer.'))
+  expect(reopened.container.textContent).not.toContain('Marked as sent')
+  expect(reopened.container.textContent).not.toContain('Withheld draft')
+})
+
+test('Used in keeps authorized server draft rows without duplicating Marked as sent, and never marks a failed dispatch as sent', async () => {
   const currentUse = {
     useId: 'use:current-draft',
     targetKind: 'draft' as const,
@@ -612,6 +692,7 @@ test('Used in does not duplicate a current draft still returned after marking se
   await click(buttonNamed(container, 'Mark as sent')!)
   await waitFor(() => container.textContent.includes('Marked as sent'))
   expect(container.querySelectorAll('a[href*="current-1"]')).toHaveLength(1)
+  expect(container.querySelectorAll('[role="status"]')).toHaveLength(1)
 
   await click(buttonNamed(container, 'I already sent it')!)
   await waitFor(() => container.textContent.includes('Dispatch refused by server'))

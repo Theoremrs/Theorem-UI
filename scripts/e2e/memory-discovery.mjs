@@ -365,7 +365,8 @@ async function staleDraft(issueKey, receipt) {
   }
   check(
     'the person can say it was already sent',
-    (await page.getByRole('button', { name: /^(I already sent|Mark as sent)/ }).count()) === 0,
+    (await page.getByRole('button', { name: /^(I already sent|Mark as sent)/ }).count()) === 0 &&
+      (await page.locator('aside').getByRole('link', { name: /^Open draft/ }).count()) === 0,
     `dispatch=${dispatchStatus}/${dispatchBody.status}/${dispatchBody.basis}`,
   )
   await shot('12-already-sent')

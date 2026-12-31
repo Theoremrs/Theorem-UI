@@ -1,6 +1,7 @@
 // SOURCING: Twenty's record side panel as ./side-panel draws it for the Index: the value, its state and one sentence, label and value rows (the ported Twenty DetailsRow), then Why, History and Used in as sections that open in place (coss Collapsible); ./belief-menu; the ported InlineBanner and SkeletonLine; @tanstack/react-query over lib/theorem/memory
 import { useOnline } from './use-online'
 import { useQuery } from '@tanstack/react-query'
+import { useRouter } from '@tanstack/react-router'
 import {
   Box,
   ChevronRight,
@@ -10,6 +11,7 @@ import {
   Layers,
   User,
 } from 'lucide-react'
+import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import {
   Collapsible,
@@ -72,6 +74,8 @@ interface Open {
   sections: readonly string[]
   /** The history entry the panel was opened from. */
   receiptId?: string
+  /** Transient confirmation after marking a draft sent in this panel's present view; carries no link or use data. */
+  draftSent?: boolean
 }
 
 const CLOSED: Open = { day: '', reading: 'then', sections: [] }
@@ -507,10 +511,12 @@ function Sections({
       </Section>
       <Section {...section('Used in')}>
         <UsesPanel
-          issueKey={issueKey}
-          present={!asked.day}
           uses={shown?.uses ?? []}
           record={shown?.crmFieldRef ?? undefined}
+          sentConfirmed={!asked.day && Boolean(asked.draftSent)}
+          onDraftSent={
+            !asked.day ? () => onChange({ draftSent: true }) : undefined
+          }
         />
       </Section>
     </>
@@ -527,8 +533,27 @@ export function BeliefPanel({
   className?: string
 }) {
   const [asked, setAsked] = useHeld(beliefHeldKey(issueKey), CLOSED)
+  const router = useRouter()
+  useEffect(() => {
+    const atMount = router.state.location.href
+    return () => {
+      // Viewport reflow remounts the panel at the same URL; navigating away
+      // clears the transient sent confirmation so returning shows server state only.
+      queueMicrotask(() => {
+        if (router.state.location.href !== atMount) {
+          setAsked((current) =>
+            current.draftSent ? { ...current, draftSent: undefined } : current,
+          )
+        }
+      })
+    }
+  }, [issueKey, router, setAsked])
   const change = (next: Partial<Open>) =>
-    setAsked((current) => ({ ...current, ...next }))
+    setAsked((current) => ({
+      ...current,
+      ...next,
+      ...('day' in next ? { draftSent: undefined } : {}),
+    }))
   const { day } = asked
   const belief = usePanelBelief(issueKey, asked)
   const { now, question, cutoff, error } = belief

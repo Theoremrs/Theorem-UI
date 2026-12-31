@@ -19,7 +19,7 @@ import {
   describeSpeaker, describeMove, extractBeliefDates, formatDay } from './belief-model'
 import { EpistemicStatusBadge } from './belief-status'
 import { EvidenceSourceLink, SOURCE_LINK } from './evidence-source'
-import { DraftRow, useSentDraftUses } from './stale-drafts'
+import { DraftRow, useSentDrafts } from './stale-drafts'
 import type { DraftRecord } from './stale-drafts'
 import { Link } from '@tanstack/react-router'
 import { DetailsRow } from './twenty/details-row'
@@ -172,34 +172,32 @@ function useChats(uses: readonly BeliefUse[]) {
 export function UsesPanel({
   uses,
   record,
-  issueKey,
-  present = true,
+  sentConfirmed = false,
+  onDraftSent,
 }: {
   uses: readonly BeliefUse[]
   /** The record the belief is bound to, so a new draft starts from it. */
   record?: DraftRecord
-  /** The belief whose uses are shown, so a sent stale draft stays marked sent after refetch. */
-  issueKey?: string
-  /** Whether this is the present reading rather than a past as-of cutoff. */
-  present?: boolean
+  /** Transient confirmation when a draft marked sent here disappears on refetch; carries no link or details. */
+  sentConfirmed?: boolean
+  onDraftSent?: () => void
 }) {
   const [count, setCount] = useState(USES_PAGE)
-  const sentHere = useSentDraftUses(present ? issueKey : undefined)
-  const allUses = [
-    ...uses,
-    ...sentHere.filter(
-      (sent) =>
-        !uses.some(
-          (use) =>
-            use.useId === sent.useId ||
-            (use.targetKind === 'draft' && use.targetId === sent.targetId),
-        ),
-    ),
-  ]
-  const shown = allUses.slice(0, count)
+  const sentDrafts = useSentDrafts()
+  const shown = uses.slice(0, count)
   const { titles, gone } = useChats(shown)
-  if (!allUses.length) {
-    return <p className="text-xs text-ink-muted">Nothing has used this yet.</p>
+  const hasVisibleSentDraft = uses.some(
+    (use) => use.targetKind === 'draft' && sentDrafts.has(use.targetId),
+  )
+  const showTransientSent = sentConfirmed && !hasVisibleSentDraft
+  if (!uses.length) {
+    return showTransientSent ? (
+      <p role="status" className="text-xs text-ink-muted">
+        Marked as sent
+      </p>
+    ) : (
+      <p className="text-xs text-ink-muted">Nothing has used this yet.</p>
+    )
   }
   // What a link is called: the chat and the time, numbered where two read alike.
   const about = shown.map((use) =>
@@ -211,78 +209,85 @@ export function UsesPanel({
       : words,
   )
   return (
-    <ul className="flex flex-col gap-2 text-xs">
-      {shown.map((use, index) => (
-        <li
-          key={use.useId}
-          className="flex flex-col gap-1 border-b border-separator pb-2 last:border-b-0"
-        >
-          <div className="flex items-center justify-between gap-2">
-            {use.targetKind === 'draft' ? (
-              <DraftRow
-                draftId={use.targetId}
-                stale={use.stale}
-                record={record}
-                sentFrom={issueKey && present ? { issueKey, use } : undefined}
-                named={use.title ?? 'this draft'}
-                label={use.title ? `Open draft: ${use.title}` : 'Open draft'}
-              />
-            ) : (
-              <span className="font-medium text-ink">
-                {USE_WORDS[use.targetKind]}
-              </span>
-            )}
-            {use.stale && use.targetKind !== 'draft' && (
-              <Tag tone="ochre">Used an earlier version</Tag>
-            )}
-          </div>
-          {use.threadId && titles.has(use.threadId) && (
-            <p className="truncate text-ink">{titles.get(use.threadId)}</p>
-          )}
-          <p className="text-ink-muted">{use.summary}</p>
-          {use.threadId && gone.has(use.threadId) && (
-            <p className="text-ink-muted">This chat is no longer available.</p>
-          )}
-          {(use.threadId || use.runId) && (
-            <p className="flex gap-3">
-              {use.threadId && !gone.has(use.threadId) && (
-                <Link
-                  to="/c/$threadId"
-                  params={{ threadId: use.threadId }}
-                  aria-label={`Open the chat: ${named[index]}`}
-                  className={SOURCE_LINK}
-                >
-                  Open the chat
-                </Link>
-              )}
-              {use.runId && (
-                <Link
-                  to="/settings/observe/runs/$runId"
-                  params={{ runId: use.runId }}
-                  aria-label={`Open the run: ${named[index]}`}
-                  className={SOURCE_LINK}
-                >
-                  Open the run
-                </Link>
-              )}
-            </p>
-          )}
-          <span className="text-[11px] text-ink-faint tabular-nums">
-            Used {usedAt(use.usedAt)} · version {use.revisionUsed} of this
-            belief
-            {use.targetRevision !== undefined &&
-              ` · draft version ${use.targetRevision}`}
-          </span>
-        </li>
-      ))}
-      {allUses.length > shown.length && (
-        <li>
-          <Button size="xs" variant="outline" onClick={() => setCount(count + USES_PAGE)}>
-            Show {Math.min(USES_PAGE, allUses.length - shown.length)} more
-          </Button>
-        </li>
+    <div className="flex flex-col gap-2 text-xs">
+      {showTransientSent && (
+        <p role="status" className="text-ink-muted">
+          Marked as sent
+        </p>
       )}
-    </ul>
+      <ul className="flex flex-col gap-2">
+        {shown.map((use, index) => (
+          <li
+            key={use.useId}
+            className="flex flex-col gap-1 border-b border-separator pb-2 last:border-b-0"
+          >
+            <div className="flex items-center justify-between gap-2">
+              {use.targetKind === 'draft' ? (
+                <DraftRow
+                  draftId={use.targetId}
+                  stale={use.stale}
+                  record={record}
+                  onSent={onDraftSent}
+                  named={use.title ?? 'this draft'}
+                  label={use.title ? `Open draft: ${use.title}` : 'Open draft'}
+                />
+              ) : (
+                <span className="font-medium text-ink">
+                  {USE_WORDS[use.targetKind]}
+                </span>
+              )}
+              {use.stale && use.targetKind !== 'draft' && (
+                <Tag tone="ochre">Used an earlier version</Tag>
+              )}
+            </div>
+            {use.threadId && titles.has(use.threadId) && (
+              <p className="truncate text-ink">{titles.get(use.threadId)}</p>
+            )}
+            <p className="text-ink-muted">{use.summary}</p>
+            {use.threadId && gone.has(use.threadId) && (
+              <p className="text-ink-muted">This chat is no longer available.</p>
+            )}
+            {(use.threadId || use.runId) && (
+              <p className="flex gap-3">
+                {use.threadId && !gone.has(use.threadId) && (
+                  <Link
+                    to="/c/$threadId"
+                    params={{ threadId: use.threadId }}
+                    aria-label={`Open the chat: ${named[index]}`}
+                    className={SOURCE_LINK}
+                  >
+                    Open the chat
+                  </Link>
+                )}
+                {use.runId && (
+                  <Link
+                    to="/settings/observe/runs/$runId"
+                    params={{ runId: use.runId }}
+                    aria-label={`Open the run: ${named[index]}`}
+                    className={SOURCE_LINK}
+                  >
+                    Open the run
+                  </Link>
+                )}
+              </p>
+            )}
+            <span className="text-[11px] text-ink-faint tabular-nums">
+              Used {usedAt(use.usedAt)} · version {use.revisionUsed} of this
+              belief
+              {use.targetRevision !== undefined &&
+                ` · draft version ${use.targetRevision}`}
+            </span>
+          </li>
+        ))}
+        {uses.length > shown.length && (
+          <li>
+            <Button size="xs" variant="outline" onClick={() => setCount(count + USES_PAGE)}>
+              Show {Math.min(USES_PAGE, uses.length - shown.length)} more
+            </Button>
+          </li>
+        )}
+      </ul>
+    </div>
   )
 }
 
