@@ -515,6 +515,109 @@ test('Used in lets a current draft be marked as sent, and says so when it has go
   expect(seen.filter((r) => r.url.pathname.endsWith('/dispatch'))).toHaveLength(1)
 })
 
+test('Used in keeps a stale draft visible as Marked as sent after refetch retires it from active uses', async () => {
+  let sent = false
+  let explainsAfterSent = 0
+  const staleUse = {
+    useId: 'use:stale-draft',
+    targetKind: 'draft' as const,
+    targetId: 'draft:noor-1',
+    title: 'Materials list',
+    usedAt: '2026-11-26T15:00:00Z',
+    revisionUsed: 1,
+    targetRevision: 4,
+    stale: true,
+    summary: 'Unsent draft to Noor.',
+  }
+  const seen = stubTheorem(({ url, body }) => {
+    if (url.pathname.includes('/explain/')) {
+      if (sent) explainsAfterSent += 1
+      return sampleAssessment({ uses: sent ? [] : [staleUse] })
+    }
+    if (url.pathname === '/api/memory/v1/beliefs')
+      return { beliefs: [], activity: [], queryMeta: meta }
+    if (url.pathname.endsWith('/history'))
+      return { issueKey: ISSUE, episodes: [], receipts: [] }
+    if (url.pathname.endsWith('/dispatch')) {
+      if (body?.acknowledgeStale !== true)
+        return problem(409, 'basis superseded', 'draft_basis_stale')
+      sent = true
+      return { status: 'marked_sent', basis: 'out_of_date' }
+    }
+    return undefined
+  })
+  const { container } = await open()
+  await waitFor(() => buttonNamed(container, 'Used in'))
+  await section(container, 'Used in')
+  await waitFor(() => buttonNamed(container, 'I already sent it'))
+  expect(buttonNamed(container, 'Mark as sent')).toBeUndefined()
+
+  await click(buttonNamed(container, 'I already sent it')!)
+  await waitFor(() => explainsAfterSent >= 1 && container.textContent.includes('Marked as sent'))
+  // Let the refetched empty `uses: []` response settle and verify the row stays marked sent.
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  expect(seen.filter((r) => r.url.pathname.endsWith('/dispatch'))).toHaveLength(1)
+  expect(
+    seen.find((r) => r.url.pathname.endsWith('/dispatch'))!.body,
+  ).toMatchObject({ acknowledgeStale: true })
+  expect(container.textContent).toContain('Marked as sent')
+  expect(container.textContent).toContain('Open draft: Materials list')
+  expect(container.textContent).not.toContain('Nothing has used this yet.')
+  expect(buttonNamed(container, 'I already sent it')).toBeUndefined()
+  expect(buttonNamed(container, 'Mark as sent')).toBeUndefined()
+
+  // A historical cutoff does not fabricate the present sent draft on a past day.
+  await section(container, 'History')
+  await enter(byLabel(container, 'As of')!, '2026-11-01')
+  await waitFor(() => container.textContent.includes('no belief existed yet'))
+  expect(container.textContent).toContain('Nothing has used this yet.')
+  expect(container.textContent).not.toContain('Marked as sent')
+})
+
+test('Used in does not duplicate a current draft still returned after marking sent, and never marks a failed dispatch as sent', async () => {
+  const currentUse = {
+    useId: 'use:current-draft',
+    targetKind: 'draft' as const,
+    targetId: 'draft:current-1',
+    title: 'Current draft',
+    usedAt: '2026-11-26T15:00:00Z',
+    revisionUsed: 7,
+    stale: false,
+    summary: 'Current unsent draft.',
+  }
+  const failingUse = {
+    useId: 'use:failing-draft',
+    targetKind: 'draft' as const,
+    targetId: 'draft:fail-1',
+    title: 'Failing draft',
+    usedAt: '2026-11-26T15:00:00Z',
+    revisionUsed: 1,
+    stale: true,
+    summary: 'Stale draft whose dispatch fails.',
+  }
+  stubTheorem(({ url }) => {
+    if (url.pathname.includes('/explain/'))
+      return sampleAssessment({ uses: [currentUse, failingUse] })
+    if (url.pathname.endsWith('/draft%3Acurrent-1/dispatch'))
+      return { status: 'marked_sent', basis: 'current' }
+    if (url.pathname.endsWith('/draft%3Afail-1/dispatch'))
+      return problem(422, 'Dispatch refused by server', 'draft_unavailable')
+    return undefined
+  })
+  const { container } = await open()
+  await waitFor(() => buttonNamed(container, 'Used in'))
+  await section(container, 'Used in')
+  await waitFor(() => buttonNamed(container, 'Mark as sent'))
+
+  await click(buttonNamed(container, 'Mark as sent')!)
+  await waitFor(() => container.textContent.includes('Marked as sent'))
+  expect(container.querySelectorAll('a[href*="current-1"]')).toHaveLength(1)
+
+  await click(buttonNamed(container, 'I already sent it')!)
+  await waitFor(() => container.textContent.includes('Dispatch refused by server'))
+  expect(buttonNamed(container, 'I already sent it')).toBeDefined()
+})
+
 test('a draft use says which version of the draft was written from the belief', async () => {
   stubTheorem(({ url }) =>
     url.pathname.includes('/explain/')

@@ -312,10 +312,64 @@ async function staleDraft(issueKey, receipt) {
     (await page.getByRole('button', { name: /^Mark as sent/ }).count()) === 0,
   )
   await shot('11-stale-draft')
-  await button(/^I already sent/).click()
-  await see('Marked as sent')
-  check('the person can say it was already sent', true)
+  const dispatchPath = `/api/memory/v1/drafts/${encodeURIComponent(receipt.targetId)}/dispatch`
+  const [dispatchResponse] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        response.url().includes(dispatchPath),
+    ),
+    button(/^I already sent/).click(),
+  ])
+  const dispatchStatus = dispatchResponse.status()
+  const dispatchBody = await dispatchResponse.json().catch(() => null)
+  if (dispatchStatus !== 200 || dispatchBody?.status !== 'marked_sent') {
+    throw new Error(
+      `Stale draft dispatch returned HTTP ${dispatchStatus} status=${dispatchBody?.status ?? 'none'} basis=${dispatchBody?.basis ?? 'none'} code=${dispatchBody?.code ?? 'none'}`,
+    )
+  }
+  if (dispatchBody?.basis === 'current') {
+    throw new Error(
+      `Stale draft dispatch unexpectedly accepted basis=current (HTTP ${dispatchStatus} status=${dispatchBody.status})`,
+    )
+  }
+  if (dispatchBody?.basis !== 'revoked' && dispatchBody?.basis !== 'out_of_date') {
+    throw new Error(
+      `Stale draft dispatch returned unexpected basis=${dispatchBody?.basis ?? 'none'} (HTTP ${dispatchStatus} status=${dispatchBody.status})`,
+    )
+  }
+  await until('the stale draft to clear from active stale uses', async () => {
+    const { body } = await read(`explain/${encodeURIComponent(issueKey)}`)
+    return !body?.uses?.some(
+      (use) => use.useId === receipt.useId && use.stale,
+    )
+  })
+  try {
+    await see('Marked as sent')
+  } catch (error) {
+    const explained = await read(`explain/${encodeURIComponent(issueKey)}`).catch(() => null)
+    const usesSummary = (explained?.body?.uses ?? []).map((use) => ({
+      kind: use.targetKind,
+      stale: use.stale,
+      rev: use.revisionUsed,
+    }))
+    const panelText = (
+      await page.locator('aside').first().innerText().catch(() => '')
+    )
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 240)
+    throw new Error(
+      `${String(error).split('\n')[0]} | dispatch=${dispatchStatus}/${dispatchBody?.status}/${dispatchBody?.basis} explainUses=${JSON.stringify(usesSummary)} panel=${JSON.stringify(panelText)}`,
+    )
+  }
+  check(
+    'the person can say it was already sent',
+    (await page.getByRole('button', { name: /^(I already sent|Mark as sent)/ }).count()) === 0,
+    `dispatch=${dispatchStatus}/${dispatchBody.status}/${dispatchBody.basis}`,
+  )
   await shot('12-already-sent')
+  await see('Marked as sent')
 }
 
 await step('a comparison without a person', async () => {

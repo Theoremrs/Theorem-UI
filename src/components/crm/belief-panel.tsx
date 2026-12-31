@@ -507,6 +507,8 @@ function Sections({
       </Section>
       <Section {...section('Used in')}>
         <UsesPanel
+          issueKey={issueKey}
+          present={!asked.day}
           uses={shown?.uses ?? []}
           record={shown?.crmFieldRef ?? undefined}
         />

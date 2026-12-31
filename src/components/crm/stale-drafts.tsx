@@ -9,6 +9,7 @@ import { AlertTriangle } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { markDraftSent } from '@/lib/theorem/memory'
+import type { BeliefUse } from '@/lib/theorem/memory'
 import { useAskTheorem } from './ask-theorem'
 import { describeDispatchError, formatStaleDraftAlert } from './belief-model'
 import { DocumentLink } from './made-links'
@@ -31,6 +32,26 @@ function useSentDrafts(): ReadonlySet<string> {
 interface Dispatch {
   draftId: string
   acknowledgeStale: boolean
+  /** The belief use row this dispatch came from, kept visible after refetch retires a stale draft into history. */
+  sentFrom?: { issueKey: string; use: BeliefUse }
+}
+
+/** Draft uses recorded as sent from a belief's Used in list, so refetching `explain` keeps "Marked as sent" on screen. */
+export function useSentDraftUses(issueKey?: string): readonly BeliefUse[] {
+  const sent = useMutationState({
+    filters: { mutationKey: SENT_KEY, status: 'success' },
+    select: (mutation) => (mutation.state.variables as Dispatch).sentFrom,
+  })
+  if (!issueKey) return []
+  const seen = new Set<string>()
+  const kept: BeliefUse[] = []
+  for (const item of sent) {
+    if (!item || item.issueKey !== issueKey || seen.has(item.use.useId))
+      continue
+    seen.add(item.use.useId)
+    kept.push(item.use)
+  }
+  return kept
 }
 
 /** The refusals a person can answer by saying the message is already out. */
@@ -75,6 +96,7 @@ export function DraftRow({
   named,
   stale,
   record,
+  sentFrom,
   children,
 }: {
   draftId: string
@@ -85,6 +107,8 @@ export function DraftRow({
   /** Built on a value that has since changed, as far as the page knows. */
   stale: boolean
   record?: DraftRecord
+  /** The belief use row this draft came from, retained on screen if refetch retires it into history. */
+  sentFrom?: { issueKey: string; use: BeliefUse }
   children?: ReactNode
 }) {
   const queryClient = useQueryClient()
@@ -96,8 +120,12 @@ export function DraftRow({
     gcTime: Infinity,
     mutationFn: ({ acknowledgeStale }: Dispatch) =>
       markDraftSent(draftId, acknowledgeStale),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ['theorem', 'memory'] }),
+    onSuccess: () => {
+      // Do not delay settling the mutation behind refetch: once the server
+      // records the send, `explain` may retire a superseded stale draft before
+      // the query invalidation finishes.
+      void queryClient.invalidateQueries({ queryKey: ['theorem', 'memory'] })
+    },
   })
   const outOfDate = stale || isOutOfDate(send.error)
   return (
@@ -131,7 +159,11 @@ export function DraftRow({
               }
               aria-describedby={send.error ? `${draftId}:refused` : undefined}
               onClick={() =>
-                send.mutate({ draftId, acknowledgeStale: outOfDate })
+                send.mutate({
+                  draftId,
+                  acknowledgeStale: outOfDate,
+                  sentFrom,
+                })
               }
             >
               {outOfDate ? 'I already sent it' : 'Mark as sent'}

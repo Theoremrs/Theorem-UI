@@ -19,7 +19,7 @@ import {
   describeSpeaker, describeMove, extractBeliefDates, formatDay } from './belief-model'
 import { EpistemicStatusBadge } from './belief-status'
 import { EvidenceSourceLink, SOURCE_LINK } from './evidence-source'
-import { DraftRow } from './stale-drafts'
+import { DraftRow, useSentDraftUses } from './stale-drafts'
 import type { DraftRecord } from './stale-drafts'
 import { Link } from '@tanstack/react-router'
 import { DetailsRow } from './twenty/details-row'
@@ -172,15 +172,33 @@ function useChats(uses: readonly BeliefUse[]) {
 export function UsesPanel({
   uses,
   record,
+  issueKey,
+  present = true,
 }: {
   uses: readonly BeliefUse[]
   /** The record the belief is bound to, so a new draft starts from it. */
   record?: DraftRecord
+  /** The belief whose uses are shown, so a sent stale draft stays marked sent after refetch. */
+  issueKey?: string
+  /** Whether this is the present reading rather than a past as-of cutoff. */
+  present?: boolean
 }) {
   const [count, setCount] = useState(USES_PAGE)
-  const shown = uses.slice(0, count)
+  const sentHere = useSentDraftUses(present ? issueKey : undefined)
+  const allUses = [
+    ...uses,
+    ...sentHere.filter(
+      (sent) =>
+        !uses.some(
+          (use) =>
+            use.useId === sent.useId ||
+            (use.targetKind === 'draft' && use.targetId === sent.targetId),
+        ),
+    ),
+  ]
+  const shown = allUses.slice(0, count)
   const { titles, gone } = useChats(shown)
-  if (!uses.length) {
+  if (!allUses.length) {
     return <p className="text-xs text-ink-muted">Nothing has used this yet.</p>
   }
   // What a link is called: the chat and the time, numbered where two read alike.
@@ -205,6 +223,7 @@ export function UsesPanel({
                 draftId={use.targetId}
                 stale={use.stale}
                 record={record}
+                sentFrom={issueKey && present ? { issueKey, use } : undefined}
                 named={use.title ?? 'this draft'}
                 label={use.title ? `Open draft: ${use.title}` : 'Open draft'}
               />
@@ -256,10 +275,10 @@ export function UsesPanel({
           </span>
         </li>
       ))}
-      {uses.length > shown.length && (
+      {allUses.length > shown.length && (
         <li>
           <Button size="xs" variant="outline" onClick={() => setCount(count + USES_PAGE)}>
-            Show {Math.min(USES_PAGE, uses.length - shown.length)} more
+            Show {Math.min(USES_PAGE, allUses.length - shown.length)} more
           </Button>
         </li>
       )}
