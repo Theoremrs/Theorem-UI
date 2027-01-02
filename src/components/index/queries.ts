@@ -5,8 +5,15 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { isSignedOut } from '@/lib/theorem/client'
+import type { QueryClient } from '@tanstack/react-query'
+import { useEffect, useRef } from 'react'
+import { AccountChanged } from '@/components/connections/personal-context-api'
+import { useSessionOwner } from '@/components/connections/personal-context-owner'
+import { hasStatus, isSignedOut } from '@/lib/theorem/client'
+import type { MutationGuard } from '@/lib/theorem/client'
+import { asOwner, readFor } from './account'
 import * as api from './api'
+import { RulesNotServed } from './api'
 import type { ViewDraft } from './api'
 import { scopeKey } from './contract'
 import type {
@@ -33,6 +40,9 @@ const keys = {
   policy: [...INDEX, 'policy'] as const,
   library: [...INDEX, 'library'] as const,
   collections: [...INDEX, 'collections'] as const,
+  filingRules: [...INDEX, 'filing-rules'] as const,
+  filingRuleDocuments: (ruleId: string, owner: string) =>
+    [...INDEX, 'filing-rule-documents', owner, ruleId] as const,
   binding: (binding: Binding) => [...INDEX, 'binding', binding] as const,
   document: (documentId: string) => [...INDEX, 'document', documentId] as const,
   filings: (documentId: string) => [...INDEX, 'filings', documentId] as const,
@@ -44,13 +54,69 @@ const keys = {
 const MATERIAL = [...INDEX, 'material'] as const
 
 const retry = (failures: number, error: unknown) =>
-  !isSignedOut(error) && failures < 1
+  !isSignedOut(error) && !(error instanceof AccountChanged) && failures < 1
 
-export const useCollections = () =>
+/** `owner` keeps one account's answer from being shown to the next. */
+export const useCollections = (owner?: string) =>
   useQuery({
-    queryKey: keys.collections,
-    queryFn: api.listCollections,
+    queryKey: owner ? [...keys.collections, owner] : keys.collections,
+    queryFn: () =>
+      owner ? readFor(owner, api.listCollections) : api.listCollections(),
     staleTime: 30_000,
+    retry,
+  })
+
+export const filingRulesKey = keys.filingRules
+
+/** Drops what the rules screen or inspector read for an account that is no longer signed in. */
+export function forgetFilingRules(client: QueryClient, owner: string) {
+  for (const queryKey of [
+    [...keys.filingRules, owner],
+    [...keys.collections, owner],
+    [...INDEX, 'filing-rule-documents', owner],
+  ])
+    client.removeQueries({ queryKey })
+  client.removeQueries({ queryKey: keys.filingRules, exact: true })
+}
+
+/** Tracks the signed-in owner and forgets the earlier account's filing-rule cache on switch. */
+export function useFilingOwner() {
+  const client = useQueryClient()
+  const session = useSessionOwner()
+  const { owner } = session
+  const held = useRef<string>(undefined)
+  useEffect(() => {
+    if (held.current !== undefined && held.current !== owner)
+      forgetFilingRules(client, held.current)
+    held.current = owner
+  }, [client, owner])
+  return session
+}
+
+export const useFilingRules = (owner?: string, enabled = true) =>
+  useQuery({
+    queryKey: owner ? [...keys.filingRules, owner] : keys.filingRules,
+    queryFn: () =>
+      owner ? readFor(owner, api.listFilingRules) : api.listFilingRules(),
+    enabled,
+    staleTime: 10_000,
+    // A refusal, account switch, or absent route does not improve by asking again.
+    retry: (failures, error) =>
+      !(error instanceof AccountChanged) &&
+      !(error instanceof RulesNotServed) &&
+      !hasStatus(error, 401, 403, 404, 405, 501) &&
+      failures < 1,
+  })
+
+export const useFilingRuleDocuments = (
+  ruleId: string,
+  enabled: boolean,
+  owner: string,
+) =>
+  useQuery({
+    queryKey: keys.filingRuleDocuments(ruleId, owner),
+    queryFn: () => readFor(owner, () => api.filingRuleDocuments(ruleId)),
+    enabled: enabled && Boolean(owner),
     retry,
   })
 
@@ -296,9 +362,13 @@ function useInvalidateMaterial() {
       predicate: ({ queryKey }) =>
         queryKey[0] === INDEX[0] &&
         queryKey[1] === INDEX[1] &&
-        ['collections', 'binding', 'document', 'filings', 'record-filings'].includes(
-          String(queryKey[2]),
-        ),
+        [
+          'collections',
+          'binding',
+          'document',
+          'filings',
+          'record-filings',
+        ].includes(String(queryKey[2])),
     })
 }
 
@@ -334,7 +404,13 @@ export function useCorrectFiling() {
     mutationFn: (input: {
       receiptId: string
       destinationCollectionId: string
-    }) => api.correctFiling(input.receiptId, input.destinationCollectionId),
+      /** Present when the change may be sent only for this person. */
+      owner?: string
+    }) => {
+      const send = (guard?: MutationGuard) =>
+        api.correctFiling(input.receiptId, input.destinationCollectionId, guard)
+      return input.owner ? asOwner(input.owner, send) : send()
+    },
     onSuccess: () => invalidate(),
   })
 }

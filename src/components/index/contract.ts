@@ -89,6 +89,65 @@ export type Collection = {
   documentCount: number
 }
 
+/** One condition of a filing rule. All of a rule's conditions must match. */
+export type FilingRulePredicate =
+  | { kind: 'sender_entity'; entity: string; addresses: string[] }
+  | { kind: 'source'; source: string }
+  | { kind: 'path_prefix'; path_prefix: string }
+  | { kind: 'mime_class'; mime_class: string }
+  | { kind: 'subject_contains'; subject_contains: string }
+  | { kind: 'mailbox_id'; mailbox_id: string }
+
+export type FilingRule = {
+  id: string
+  version: number
+  state: 'pending-consent' | 'active' | 'paused'
+  predicates: FilingRulePredicate[]
+  destination: string
+  /** Absent when the destination folder no longer exists. */
+  destinationName: string | null
+  urgent: boolean
+  provenance: 'user' | 'imported'
+  proposedBy: {
+    kind: 'human' | 'agent' | 'external' | 'engine'
+    id?: string
+  } | null
+  reason: string | null
+  consentedAtMs: number | null
+  /** Counts only what the signed-in person filed; an older rule may have none. */
+  filedCount?: number | null
+  lastFiledAtMs?: number | null
+}
+
+export type FilingRuleList = {
+  rules: FilingRule[]
+  /** Why each of the person's rules that could not be read was left out. */
+  unreadable?: string[]
+}
+
+/** A document a rule filed. A server may leave out any of what follows the ids. */
+export type FilingRuleDocument = {
+  documentId: string
+  receiptId: string
+  destination?: string | null
+  filedAtMs?: number | null
+  status?: 'available' | 'no-longer-exists'
+  /** This and the two below are null for a document that no longer exists. */
+  title?: string | null
+  /** Where the document is filed now. */
+  folder?: { id: string; name: string | null } | null
+  /** The receipt a move of the document corrects. */
+  currentReceiptId?: string | null
+}
+
+/** What a person changes about a rule. An absent field is left as it is. */
+export type FilingRuleEdit = {
+  destination?: string
+  predicates?: FilingRulePredicate[]
+  urgent?: boolean
+  reason?: string
+}
+
 export type FilingTier = 'precedent' | 'learned' | 'escalated'
 
 export type FilingAttribution =

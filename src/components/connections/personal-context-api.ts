@@ -83,12 +83,17 @@ export type NoteEntry = {
   readOnly?: boolean
 }
 
-const unchecked = (error: unknown) =>
+export const unchecked = (error: unknown) =>
   new NotSent(
     statusOf(error) === 401
       ? 'You are signed out, so nothing was sent. Sign in again.'
       : 'Theorem could not check who is signed in, so nothing was sent. Try again.',
   )
+
+const noAnswerArrived = (error: unknown) =>
+  error instanceof TypeError ||
+  (error instanceof TheoremError && error.statusCode === undefined) ||
+  (error instanceof DOMException && error.name === 'AbortError')
 
 /**
  * One read for the person the screen was built for. The server answers whoever
@@ -118,7 +123,12 @@ export async function readFor<T>(
     )
   }
   const answer = await read().catch(async (error: unknown) => {
-    await confirm()
+    if (noAnswerArrived(error)) throw error
+    try {
+      await confirm()
+    } catch (checkError) {
+      if (checkError instanceof AccountChanged) throw checkError
+    }
     throw error
   })
   await confirm()
