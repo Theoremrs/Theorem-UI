@@ -576,3 +576,21 @@ test('a summary names the signed-in person as you, not by account key', async ()
     'Noor told you the date.',
   ])
 })
+
+test('a confirmed operation conflict does not poison a later independent attempt', async () => {
+  const request = { expectedGrantRevision: 1 }
+  nextResponse = { status: 409, body: { code: 'operation_id_conflict' } }
+  await syncSource('src:conflict', request).catch(() => undefined)
+  nextResponse = { status: 200, body: { runId: 'run:fresh' } }
+  await syncSource('src:conflict', request)
+  const ids = calls.map((call) => call.headers.get('Idempotency-Key'))
+  expect(ids[0]).toBeTruthy()
+  expect(ids[1]).not.toBe(ids[0])
+})
+
+test('belief values and offset-free non-UTC wall times are not rewritten as UTC', async () => {
+  const value = '2026-12-27T11:45:57[UTC]'
+  const wall = '2026-12-27T11:45:57[America/Detroit]'
+  nextResponse = { status: 200, body: { beliefs: [{ value, dates: { lastChangedAt: wall } }] } }
+  expect((await queryBeliefs()).beliefs[0]).toMatchObject({ value, dates: { lastChangedAt: wall } })
+})

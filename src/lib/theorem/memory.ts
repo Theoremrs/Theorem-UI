@@ -1,6 +1,6 @@
 // SOURCING: native wire contract in docs/plans/theorem-memory-and-discovery-1.0/api-contract.md, over lib/theorem/passthrough (theoremJson) and lib/theorem/client (mutate) with idempotent operationId / Idempotency-Key binding
 import { TheoremError } from '@theoremharness/sdk'
-import { mutate } from './client'
+import { mutate, subscribeOwnerChange } from './client'
 import type { MutationHeaders } from './client'
 import { theoremJson } from './passthrough'
 import { pairedSourceJson } from '@/lib/machine/source-pairing'
@@ -21,8 +21,12 @@ const CALENDAR_TIME =
 export const plainTime = (value: string): string =>
   value.replace(
     CALENDAR_TIME,
-    (_, day: string, time?: string, offset?: string) =>
-      time ? `${day}${time}${offset ? '' : 'Z'}` : day,
+    (original: string, day: string, time?: string, offset?: string) => {
+      if (!time) return day
+      if (offset) return day + time
+      // Without an offset, a named local time cannot safely be treated as UTC.
+      return original.endsWith('[UTC]') ? `${day}${time}Z` : original
+    },
   )
 
 /** The server's sentences name the signed-in person by their account key. */
@@ -33,6 +37,7 @@ export const plainSummary = (summary: string): string =>
 
 /** Every time and sentence in an answer, read once, where it comes in. */
 function plainAnswer(value: unknown, key?: string): unknown {
+  if (key === 'value') return value
   if (typeof value === 'string')
     return key === 'summary' ? plainSummary(value) : plainTime(value)
   if (Array.isArray(value)) return value.map((item) => plainAnswer(item))
@@ -82,6 +87,36 @@ export const memoryMutate = <T>(run: (headers: MutationHeaders) => Promise<T>) =
  * server may already have recorded, so it answers with the original receipt.
  */
 const pendingOperations = new Map<string, string>()
+let watchingOwner = false
+
+// A lost response can be retried with the original id. A confirmed key
+// collision needs a fresh id for the next attempt, never an automatic retry.
+async function pendingWrite<T>(
+  key: string | undefined,
+  operationId: string,
+  send: () => Promise<T>,
+): Promise<T> {
+  if (!key) return send()
+  if (!watchingOwner) {
+    subscribeOwnerChange(() => pendingOperations.clear())
+    watchingOwner = true
+  }
+  pendingOperations.set(key, operationId)
+  const forget = () => {
+    if (pendingOperations.get(key) === operationId) pendingOperations.delete(key)
+  }
+  try {
+    const response = await send()
+    forget()
+    return response
+  } catch (error) {
+    if (
+      error instanceof TheoremError && error.statusCode === 409 &&
+      (error.body as { code?: string } | undefined)?.code === 'operation_id_conflict'
+    ) forget()
+    throw error
+  }
+}
 
 /**
  * Sends an owner-authenticated mutating request binding `operationId` in both
@@ -97,17 +132,14 @@ async function postIdempotent<TReq extends { operationId?: string }, TRes>(
     : `${path}\n${JSON.stringify(request)}`
   const operationId =
     request.operationId ?? pendingOperations.get(digest!) ?? crypto.randomUUID()
-  if (digest) pendingOperations.set(digest, operationId)
-  const response = await memoryMutate((headers) =>
+  return pendingWrite(digest, operationId, () => memoryMutate((headers) =>
     memoryJson<TRes>(path, {
       method: 'POST',
       headers: { ...headers, 'Idempotency-Key': operationId },
       body: { ...request, operationId },
       onStatus,
     }),
-  )
-  if (digest) pendingOperations.delete(digest)
-  return response
+  ))
 }
 
 function postJson<TReq, TRes>(path: string): (request: TReq) => Promise<TRes> {
@@ -442,10 +474,9 @@ async function onNodeWrite<T>(
 ): Promise<T> {
   const key = `${node.id}\n${path}\n${JSON.stringify(request)}`
   const operationId = request.operationId ?? pendingOperations.get(key) ?? crypto.randomUUID()
-  pendingOperations.set(key, operationId)
-  const result = await onNode<T>(node, path, { ...request, operationId })
-  pendingOperations.delete(key)
-  return result
+  return pendingWrite(request.operationId ? undefined : key, operationId, () =>
+    onNode<T>(node, path, { ...request, operationId }),
+  )
 }
 
 const ADAPTERS = `${MEMORY_API}/sources/adapters`
