@@ -233,6 +233,19 @@ export function ComposerIncognitoButton() {
   const threadKey = useAuiState(
     (s) => s.threadListItem.remoteId ?? s.threadListItem.id,
   )
+  return useContext(QueryClientContext) ? (
+    <ServerIncognitoToggle threadKey={threadKey} />
+  ) : null
+}
+
+function ServerIncognitoToggle({ threadKey }: { threadKey: string }) {
+  const settings = useMemorySettings()
+  const active = useIncognitoMode((s) => s.byThread[threadKey] === true)
+  // A newer web client can reach an older node. Keep the exit available
+  // even if a later settings refresh fails during a private session.
+  if (!active && (!settings.isSuccess || typeof settings.data?.generativeModelsDisabled !== 'boolean')) {
+    return null
+  }
   return <IncognitoToggle threadKey={threadKey} />
 }
 

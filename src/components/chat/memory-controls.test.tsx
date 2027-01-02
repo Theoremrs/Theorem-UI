@@ -429,14 +429,45 @@ function Composer() {
 }
 
 test('E-15: the composer has one Incognito switch, and the disclosure stays in view', async () => {
-  const { container } = await render(<Composer />)
+  stubTheorem(() => ({ generativeModelsDisabled: false, pendingAnalyses: [] }))
+  const { container } = await render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Composer />
+    </QueryClientProvider>,
+  )
   const toggles = () =>
     [...container.querySelectorAll<HTMLElement>('[role="switch"]')].filter(
       (node) => node.closest('label')?.textContent.includes('Incognito'),
     )
+  await waitFor(() => toggles().length === 1)
   await click(toggles()[0]!.closest('label')!)
   await waitFor(() =>
     container.textContent.includes(INCOGNITO_BOUNDARY_DISCLOSURE),
   )
   expect(toggles()).toHaveLength(1)
+})
+
+test('the composer offers Incognito only after the server supports memory, and never hides an active session', async () => {
+  let supported = false
+  stubTheorem(() => supported
+    ? { generativeModelsDisabled: false, pendingAnalyses: [] }
+    : problem(404, 'Memory is unavailable'))
+  const client = new QueryClient()
+  const { container } = await render(
+    <QueryClientProvider client={client}>
+      <Composer />
+    </QueryClientProvider>,
+  )
+  const toggle = () => container.querySelector('[data-incognito]')
+  await waitFor(() => client.isFetching() === 0)
+  expect(Boolean(toggle())).toBe(false)
+  supported = true
+  await client.invalidateQueries()
+  await waitFor(() => toggle()?.getAttribute('data-incognito') === 'off')
+  await flip(container)
+  supported = false
+  await client.invalidateQueries()
+  expect(toggle()?.getAttribute('data-incognito')).toBe('on')
+  await flip(container)
+  await waitFor(() => toggle() === null)
 })

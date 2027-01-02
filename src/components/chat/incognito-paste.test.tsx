@@ -47,6 +47,7 @@ async function chat() {
   const id = `t-paste-${++threads}`
   const seen = stubTheorem(({ url, method }) => {
     const path = url.pathname
+    if (path === '/api/memory/v1/settings') return { generativeModelsDisabled: false, pendingAnalyses: [] }
     if (path.includes('/incognito/')) return { purged: true }
     if (path.endsWith('/messages') && method === 'POST')
       return Response.json({ record: { messageId: 'm1' }, run: { runId: 'run-1' } }, { status: 201 })
@@ -86,6 +87,7 @@ async function chat() {
     '[data-composer-ready="true"] [data-block-id][contenteditable="true"]',
   )
   await waitFor(() => aui.threadListItem().getState().remoteId === id && editor())
+  await waitFor(() => container.querySelector('[data-incognito]'))
   const composer = () => aui.thread().composer().getState()
   return {
     id,
