@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { TheoremError } from '@theoremharness/sdk'
 import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
 import { problem, stubTheorem } from '../crm/memory-test-kit'
+import { MEMORY_SETTINGS_KEY } from '@/lib/theorem/memory-settings'
 import { bootstrap } from '@/lib/theorem/client'
 import {
   clearIncognitoSession,
@@ -321,10 +322,13 @@ test('E-02: a different account signing in ends the sessions held for the earlie
   }) as typeof fetch
   await bootstrap(true)
   await startIncognitoTurn('thread-3')
+  useIncognitoMode.getState().set('unsent', true)
+  useIncognitoMode.setState({ conflicts: { forgotten: true } })
   principal = 'p2'
   await expect(bootstrap(true)).rejects.toThrow('Another account is signed in')
   await waitFor(() => closes(seen).length === 1)
-  expect(useIncognitoMode.getState().byThread['thread-3']).toBeUndefined()
+  expect(useIncognitoMode.getState().byThread).toEqual({})
+  expect(useIncognitoMode.getState().conflicts).toEqual({})
 })
 
 test('E-02: a refused turn on a thread that is still Incognito lets the person continue or end it', async () => {
@@ -449,9 +453,11 @@ test('E-15: the composer has one Incognito switch, and the disclosure stays in v
 
 test('the composer offers Incognito only after the server supports memory, and never hides an active session', async () => {
   let supported = false
-  stubTheorem(() => supported
-    ? { generativeModelsDisabled: false, pendingAnalyses: [] }
-    : problem(404, 'Memory is unavailable'))
+  stubTheorem(({ url }) =>
+    url.pathname === '/api/memory/v1/settings' && supported
+      ? { generativeModelsDisabled: false, pendingAnalyses: [] }
+      : problem(404, 'Memory is unavailable'),
+  )
   const client = new QueryClient()
   const { container } = await render(
     <QueryClientProvider client={client}>
@@ -459,7 +465,7 @@ test('the composer offers Incognito only after the server supports memory, and n
     </QueryClientProvider>,
   )
   const toggle = () => container.querySelector('[data-incognito]')
-  await waitFor(() => client.isFetching() === 0)
+  await waitFor(() => client.getQueryState(MEMORY_SETTINGS_KEY)?.status === 'error')
   expect(Boolean(toggle())).toBe(false)
   supported = true
   await client.invalidateQueries()
@@ -470,4 +476,26 @@ test('the composer offers Incognito only after the server supports memory, and n
   expect(toggle()?.getAttribute('data-incognito')).toBe('on')
   await flip(container)
   await waitFor(() => toggle() === null)
+})
+
+test('a live comparison must end before resuming a private session', async () => {
+  useIncognitoMode.setState({ conflicts: { current: true } })
+  useActiveMemoryFork.getState().set('current', fork('fork:current'))
+  const { container } = await render(<IncognitoConflictNotice threadKey="current" />)
+  const resume = Array.from(container.querySelectorAll('button')).find(
+    (button) => button.textContent === 'Continue Incognito',
+  )
+  expect(resume?.disabled).toBe(true)
+  expect(container.textContent).toContain('Leave')
+})
+
+test('assigning a server ID keeps the private session on the same thread', async () => {
+  const seen = stubTheorem(() => ({ purged: true, postExitCatchupQueued: 0 }))
+  await startIncognitoTurn('local-adopt')
+  const view = await render(<ThreadHeaderMemoryControls threadKey="local-adopt" />)
+  memoryTurnOptions('local-adopt', 'server-adopt')
+  await view.rerender(<ThreadHeaderMemoryControls threadKey="server-adopt" />)
+  expect(closes(seen)).toHaveLength(0)
+  expect(useIncognitoMode.getState().live).toEqual({ 'server-adopt': true })
+  expect(useIncognitoMode.getState().byThread['server-adopt']).toBe(true)
 })

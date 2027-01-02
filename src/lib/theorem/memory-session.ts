@@ -73,6 +73,7 @@ export const useIncognitoMode = create<IncognitoState>()((set) => ({
           sessions: omitKey(sessions, threadKey),
         }
       if (byThread[threadKey]) return {}
+      watchIsolationLifecycle()
       privateChats.add(threadKey)
       return {
         byThread: { ...byThread, [threadKey]: true },
@@ -80,12 +81,13 @@ export const useIncognitoMode = create<IncognitoState>()((set) => ({
       }
     }),
   adopt: (from, to) =>
-    set(({ byThread, sessions, movedTo }) => {
+    set(({ byThread, sessions, movedTo, live }) => {
       if (privateChats.has(from)) privateChats.add(to)
       return byThread[from]
         ? {
             byThread: { ...omitKey(byThread, from), [to]: true },
             sessions: { ...omitKey(sessions, from), [to]: sessions[from]! },
+            live: live[from] ? { ...omitKey(live, from), [to]: true } : live,
             movedTo: { ...movedTo, [from]: to },
           }
         : {}
@@ -536,6 +538,14 @@ function watchIsolationLifecycle(): void {
   window.addEventListener('pagehide', () => endAllIncognitoSessions(true))
   subscribeOwnerChange(() => {
     endAllIncognitoSessions(false)
+    // An unsent draft and an unresolved conflict have no live server
+    // session. They still belong to the previous account.
+    for (const key of Object.keys(useIncognitoMode.getState().byThread)) {
+      clearIncognitoSession(key)
+    }
+    useIncognitoMode.getState().clearAll()
+    privateChats.clear()
+    heldCsrfToken = undefined
     useActiveMemoryFork.setState({ byThread: {}, nextNewThreadFork: null, movedTo: {} })
   })
 }
@@ -561,6 +571,7 @@ export function noteIncognitoConflict(
       ? (error.body as { code?: unknown }).code
       : undefined
   if (code !== 'incognito_session_active') return false
+  watchIsolationLifecycle()
   useIncognitoMode.setState(({ conflicts }) => ({
     conflicts: { ...conflicts, [threadKey]: true },
   }))

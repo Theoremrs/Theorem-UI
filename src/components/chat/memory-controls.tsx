@@ -16,6 +16,7 @@ import {
   activeForkFor,
   endIncognito,
   isPrivateThread,
+  markIncognitoSessionLive,
   useActiveMemoryFork,
   useIncognitoMode,
 } from '@/lib/theorem/memory-session'
@@ -89,6 +90,7 @@ export function IncognitoToggle({ threadKey }: { threadKey: string }) {
 export function IncognitoConflictNotice({ threadKey }: { threadKey: string }) {
   const conflict = useIncognitoMode((s) => s.conflicts[threadKey] === true)
   const [endError, setEndError] = useState<unknown>(null)
+  const fork = useActiveMemoryFork((s) => activeForkFor(s, threadKey))
   if (!conflict) return null
   const resolve = () =>
     useIncognitoMode.setState(({ conflicts }) => {
@@ -101,13 +103,13 @@ export function IncognitoConflictNotice({ threadKey }: { threadKey: string }) {
       className="flex flex-wrap items-center gap-2 rounded-md border border-separator bg-raised px-2.5 py-1.5 text-xs text-ink"
     >
       <span>This conversation is still in Incognito.</span>
+      {fork && <span>Leave “{fork.label}” to continue Incognito.</span>}
       <button
+        disabled={Boolean(fork)}
         type="button"
         className="font-medium underline underline-offset-2"
         onClick={() => {
-          useIncognitoMode.setState(({ live }) => ({
-            live: { ...live, [threadKey]: true },
-          }))
+          markIncognitoSessionLive(threadKey)
           useIncognitoMode.getState().set(threadKey, true)
           resolve()
         }}
@@ -119,9 +121,7 @@ export function IncognitoConflictNotice({ threadKey }: { threadKey: string }) {
         className="font-medium underline underline-offset-2"
         onClick={() => {
           setEndError(null)
-          useIncognitoMode.setState(({ live }) => ({
-            live: { ...live, [threadKey]: true },
-          }))
+          markIncognitoSessionLive(threadKey)
           endIncognito(threadKey).then(resolve, setEndError)
         }}
       >
@@ -259,7 +259,9 @@ export function ThreadHeaderMemoryControls({
   const left = useRef(threadKey)
   useEffect(() => {
     if (left.current === threadKey) return
-    void endIncognito(left.current).catch(() => undefined)
+    if (useIncognitoMode.getState().movedTo[left.current] !== threadKey) {
+      void endIncognito(left.current).catch(() => undefined)
+    }
     left.current = threadKey
   }, [threadKey])
   // What is active is said once, beside the send control.
