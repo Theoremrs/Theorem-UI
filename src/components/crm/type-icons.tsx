@@ -27,6 +27,18 @@ const ICON: Record<BuiltIn, LucideIcon> = {
   constraint: ShieldAlert,
 }
 
+/** Each built-in type keeps a tone of its own, as its mark does in Twenty. */
+const TONE: Record<BuiltIn, string> = {
+  person: 'text-teal-ink',
+  organization: 'text-redwood-ink',
+  relationship: 'text-ochre-ink',
+  activity: 'text-ochre-ink',
+  commitment: 'text-teal-ink',
+  interaction: 'text-redwood-ink',
+  goal: 'text-error-ink',
+  constraint: 'text-ochre-ink',
+}
+
 /** A type's mark: its own for a built-in type, a general one for any other. */
 export function TypeIcon({
   type,
@@ -41,7 +53,11 @@ export function TypeIcon({
     <Mark
       aria-hidden
       strokeWidth={1.75}
-      className={cn('size-4 shrink-0', className)}
+      className={cn(
+        'size-4 shrink-0',
+        name ? TONE[name] : 'text-ink-muted',
+        className,
+      )}
     />
   )
 }

@@ -1,7 +1,6 @@
 // The import list's real response shape, served in-process; no hosted backend is running.
 import {
   QueryClient,
-  QueryClientProvider,
   focusManager,
 } from '@tanstack/react-query'
 import { TheoremError } from '@theoremharness/sdk'
@@ -15,6 +14,7 @@ import {
   test,
 } from 'bun:test'
 import { Route } from './import'
+import { mountWithRouter } from '@/components/crm/memory-test-kit'
 import { bootstrap } from '@/lib/theorem/client'
 import { importsQuery, isImportRefusal } from '@/lib/theorem/imports'
 import type {
@@ -26,7 +26,6 @@ import {
   buttonNamed,
   cleanup,
   click,
-  render,
   waitFor,
 } from '../../../test/blocks/render'
 
@@ -51,6 +50,8 @@ beforeAll(() => {
     const path = new URL(new Request(input, init).url).pathname
     if (path.endsWith('/bootstrap'))
       return Response.json({ csrfToken: 'csrf', tenantId: 't' })
+    if (path === '/api/memory/v1/settings')
+      return Response.json({ generativeModelsDisabled: false, pendingAnalyses: [] })
     if (path.endsWith('/projects')) {
       projectFetches += 1
       return projectsReply
@@ -112,11 +113,7 @@ async function open(
     [{ projectId: 'proj_1', title: 'Chats' }],
   )
   const Component = Route.options.component!
-  const { container } = await render(
-    <QueryClientProvider client={client}>
-      <Component />
-    </QueryClientProvider>,
-  )
+  const { container } = await mountWithRouter(() => <Component />, '/', client)
   await waitFor(() => container.textContent.includes(shows))
   return { client, container }
 }
@@ -387,11 +384,7 @@ test('a 401 followed by leaving and reopening the page during a 503 never brings
   await cleanup()
   importReply = () => Response.json({ detail: 'offline' }, { status: 503 })
   const Component = Route.options.component!
-  const reopened = await render(
-    <QueryClientProvider client={client}>
-      <Component />
-    </QueryClientProvider>,
-  )
+  const reopened = await mountWithRouter(() => <Component />, '/', client)
   expect(reopened.container.textContent).not.toContain('A ready note')
   await waitFor(() => reopened.container.textContent.includes('offline'))
   expect(reopened.container.textContent).not.toContain('A ready note')
@@ -431,11 +424,7 @@ test('sign out marks projects stale without fetching; returning as another accou
   })
   clients.push(client)
   const Component = Route.options.component!
-  const { container } = await render(
-    <QueryClientProvider client={client}>
-      <Component />
-    </QueryClientProvider>,
-  )
+  const { container } = await mountWithRouter(() => <Component />, '/', client)
   await waitFor(() => container.textContent.includes('Secret A'))
   expect(projectFetches).toBe(1)
 
@@ -490,11 +479,7 @@ test('header and subtitle drop recall promises on refusals, errors, and when no 
   clients.push(noProjectClient)
   projectsReply = () => new Response(null, { status: 503 })
   const Component = Route.options.component!
-  const emptyView = await render(
-    <QueryClientProvider client={noProjectClient}>
-      <Component />
-    </QueryClientProvider>,
-  )
+  const emptyView = await mountWithRouter(() => <Component />, '/', noProjectClient)
   await waitFor(() =>
     emptyView.container.textContent.includes('Theorem is unreachable'),
   )

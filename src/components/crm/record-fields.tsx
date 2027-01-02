@@ -1,11 +1,7 @@
 // SOURCING: the pieces the record preview and the record page share — Twenty's record side panel for the anatomy (an editable title over label and value rows); the schema register's inline editors (components/records/fields); coss ui Switch; the app's Dialog and Button; the composer's reference store (components/chat/composer-references) and the shell's open conversation (components/shell/shell-state) for "Ask Theorem"; lucide-react marks
-import { useNavigate } from '@tanstack/react-router'
-import { Pencil, Sparkles, Trash2 } from 'lucide-react'
+import { Pencil, Sparkles } from 'lucide-react'
 import { useRef, useState } from 'react'
-import type { ReactNode } from 'react'
 import {
-  useComposerReferences,
-  focusComposer,
 } from '@/components/chat/composer-references'
 import { Switch } from '@/components/coss/switch'
 import type { FieldSpec, ObjectType } from '@/components/records/contract'
@@ -17,7 +13,7 @@ import {
   isEmptyValue,
   recordTitle,
 } from '@/components/records/model'
-import { useShell } from '@/components/shell/shell-state'
+import type { BeliefAssessmentView } from '@/lib/theorem/memory'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -52,7 +48,15 @@ import {
 } from './model'
 import { editorRead, useFieldEdit, useUnsavedEdits } from './queries'
 import type { CrmWrites, EditorRead, FieldEdit } from './queries'
+import { useAskTheorem } from './ask-theorem'
 import { recordReference } from './reference'
+import { fieldMark } from './belief-model'
+import {
+  CorrectionQuestion,
+  WhyValue,
+  askAboutCorrection,
+  useCorrectionRequest,
+} from './field-belief'
 import { madeKind } from './made-links'
 import {
   RefusedDecisionLine,
@@ -351,6 +355,8 @@ function PropertyRow({
   writable,
   whole,
   onOpenRelated,
+  source,
+  onInspectField,
 }: {
   type: ObjectType
   record: CrmRecord
@@ -359,6 +365,9 @@ function PropertyRow({
   writable: boolean
   whole: boolean
   onOpenRelated: (type: ObjectType, id: string) => void
+  /** The belief behind this field's value, when it has one. */
+  source?: BeliefAssessmentView
+  onInspectField?: (issueKey: string) => void
 }) {
   const edit = useFieldEdit(record.id, field.key)
   // What the record was when this row's editor opened; null while it is shut.
@@ -374,13 +383,18 @@ function PropertyRow({
   const opens = canEdit && (style === 'inline' || style === 'popover')
   const commit = (next: unknown) => {
     setEditing(false)
-    void writes.saveFrom(
-      record,
-      field,
-      next,
-      opened ?? editorRead(record, field, edit),
-    )
+    const read = opened ?? editorRead(record, field, edit)
+    void writes.saveFrom(record, field, next, read).then((saved) => {
+      // Only a change that was saved, to a value something stands behind, is
+      // worth asking about.
+      if (saved && source && !isEmptyValue(next) && next !== read.shown)
+        askAboutCorrection(record.id, field.key, {
+          belief: source,
+          value: next,
+        })
+    })
   }
+  useCorrectionRequest(record.id, field.key, opens, () => setEditing(true))
   // A relation Theorem has a guess for shows the guess instead of "Empty".
   const suggested = useFieldSuggestions(record.id, field)
   const empty =
@@ -397,92 +411,115 @@ function PropertyRow({
     (kind === 'long_text' ||
       (kind === 'text' && !displayHint(type, field.key)?.display))
   return (
-    <div role="listitem" className="group/row flex min-h-8 items-start gap-2">
-      <div
-        className="flex h-8 w-[108px] shrink-0 items-center gap-1.5 text-xs text-ink-muted"
-        title={field.description}
-      >
-        <FieldTypeIcon kind={field.field_type.kind} />
-        <span className="truncate">{field.label}</span>
-      </div>
-      <div
-        ref={setAnchor}
-        className={cn(
-          'flex min-h-8 min-w-0 flex-1 gap-1.5 rounded-md px-1.5 text-sm text-ink',
-          written && !editing ? 'items-start' : 'items-center',
-          opens && !editing && 'cursor-text hover:bg-hover',
-          editing &&
-            style === 'inline' &&
-            'bg-background outline-2 outline-focus',
-        )}
-        onClick={opens && !editing ? () => setEditing(true) : undefined}
-      >
-        {editing && style === 'inline' ? (
-          <FieldEditor
+    <div role="listitem" className="group/row flex flex-col">
+      <div className="flex min-h-8 items-start gap-2">
+        <div
+          className="flex h-8 w-[108px] shrink-0 items-center gap-1.5 text-xs text-ink-muted"
+          title={field.description}
+        >
+          <FieldTypeIcon kind={field.field_type.kind} />
+          <span className="truncate">{field.label}</span>
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div
+            ref={setAnchor}
+            className={cn(
+              'flex min-h-8 min-w-0 flex-1 gap-1.5 rounded-md px-1.5 text-sm text-ink',
+              written && !editing ? 'items-start' : 'items-center',
+              opens && !editing && 'cursor-text hover:bg-hover',
+              editing &&
+                style === 'inline' &&
+                'bg-background outline-2 outline-focus',
+            )}
+            onClick={opens && !editing ? () => setEditing(true) : undefined}
+          >
+            {editing && style === 'inline' ? (
+              <FieldEditor
+                field={field}
+                hint={displayHint(type, field.key)}
+                value={value}
+                row={record}
+                onCommit={commit}
+                onDiscard={() => setEditing(false)}
+              />
+            ) : (
+              <>
+                <span className="flex min-w-0 flex-1 items-center overflow-hidden">
+                  {empty ? (
+                    <span className="text-ink-faint">
+                      {opens ? 'Empty' : 'Not set'}
+                    </span>
+                  ) : written ? (
+                    <span className="min-w-0 py-1.5 leading-5 break-words whitespace-pre-wrap">
+                      {value}
+                    </span>
+                  ) : (
+                    <CrmFieldValue
+                      type={type}
+                      record={record}
+                      field={field}
+                      value={value}
+                      suggestions
+                      onOpenRelated={onOpenRelated}
+                      onToggle={
+                        canEdit && changesInPlace(type, field)
+                          ? commit
+                          : undefined
+                      }
+                    />
+                  )}
+                </span>
+                <EditMark edit={edit} />
+                {source && onInspectField && !fieldMark(source) && (
+                  <WhyValue
+                    label={field.label}
+                    belief={source}
+                    onOpen={() => onInspectField(source.issueKey)}
+                  />
+                )}
+                {opens && (
+                  <button
+                    type="button"
+                    aria-label={`Edit ${field.label}`}
+                    data-edits={field.key}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      setEditing(true)
+                    }}
+                    className={cn(
+                      'flex size-5 shrink-0 items-center justify-center rounded-sm text-ink-faint opacity-0 group-hover/row:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus',
+                      written && 'mt-1.5',
+                    )}
+                  >
+                    <Pencil aria-hidden className="size-3" />
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+          {source && onInspectField && fieldMark(source) && (
+            <span className="px-1.5 pb-1">
+              <WhyValue
+                label={field.label}
+                belief={source}
+                onOpen={() => onInspectField(source.issueKey)}
+              />
+            </span>
+          )}
+        </div>
+        {editing && style === 'popover' && (
+          <CrmEditorPopover
+            type={type}
+            record={record}
             field={field}
-            hint={displayHint(type, field.key)}
             value={value}
-            row={record}
+            anchor={anchor}
             onCommit={commit}
             onDiscard={() => setEditing(false)}
           />
-        ) : (
-          <>
-            <span className="flex min-w-0 flex-1 items-center overflow-hidden">
-              {empty ? (
-                <span className="text-ink-faint">
-                  {opens ? 'Empty' : 'Not set'}
-                </span>
-              ) : written ? (
-                <span className="min-w-0 py-1.5 leading-5 break-words whitespace-pre-wrap">
-                  {value}
-                </span>
-              ) : (
-                <CrmFieldValue
-                  type={type}
-                  record={record}
-                  field={field}
-                  value={value}
-                  suggestions
-                  onOpenRelated={onOpenRelated}
-                  onToggle={
-                    canEdit && changesInPlace(type, field) ? commit : undefined
-                  }
-                />
-              )}
-            </span>
-            <EditMark edit={edit} />
-            {opens && (
-              <button
-                type="button"
-                aria-label={`Edit ${field.label}`}
-                data-edits={field.key}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  setEditing(true)
-                }}
-                className={cn(
-                  'flex size-5 shrink-0 items-center justify-center rounded-sm text-ink-faint opacity-0 group-hover/row:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus',
-                  written && 'mt-1.5',
-                )}
-              >
-                <Pencil aria-hidden className="size-3" />
-              </button>
-            )}
-          </>
         )}
       </div>
-      {editing && style === 'popover' && (
-        <CrmEditorPopover
-          type={type}
-          record={record}
-          field={field}
-          value={value}
-          anchor={anchor}
-          onCommit={commit}
-          onDiscard={() => setEditing(false)}
-        />
-      )}
+      <CorrectionQuestion recordId={record.id} fieldKey={field.key} />
     </div>
   )
 }
@@ -495,6 +532,8 @@ export function PropertyList({
   writable,
   whole = false,
   onOpenRelated,
+  sources,
+  onInspectField,
 }: {
   type: ObjectType
   record: CrmRecord
@@ -503,6 +542,9 @@ export function PropertyList({
   /** Show writing in full, on as many lines as it takes. */
   whole?: boolean
   onOpenRelated: (type: ObjectType, id: string) => void
+  /** The belief behind each field's value, by field key. */
+  sources?: ReadonlyMap<string, BeliefAssessmentView>
+  onInspectField?: (issueKey: string) => void
 }) {
   const identifier = identifierField(type)
   const fields = shownFields(type).filter(
@@ -520,6 +562,8 @@ export function PropertyList({
           writable={writable}
           whole={whole}
           onOpenRelated={onOpenRelated}
+          source={sources?.get(field.key)}
+          onInspectField={onInspectField}
         />
       ))}
     </div>
@@ -605,31 +649,20 @@ export function AskTheoremButton({
   record: CrmRecord
   size?: 'sm' | 'xs'
 }) {
-  const navigate = useNavigate()
-  // The conversation that was open, as the rail's chat destination opens it.
-  // Read from the shell's state, not through shell/modes, which draws the CRM.
-  const openChat = () => {
-    const threadId = useShell.getState().chatThreadId
-    return threadId
-      ? navigate({ to: '/c/$threadId', params: { threadId } })
-      : navigate({ to: '/' })
-  }
+  const ask = useAskTheorem()
   return (
     <Button
       variant="outline"
       size={size}
-      onClick={() => {
-        useComposerReferences
-          .getState()
-          .add(
-            recordReference(
-              type.name_singular,
-              record.id,
-              recordTitle(type, record),
-            ),
-          )
-        void openChat().then(() => requestAnimationFrame(() => focusComposer()))
-      }}
+      onClick={() =>
+        ask(
+          recordReference(
+            type.name_singular,
+            record.id,
+            recordTitle(type, record),
+          ),
+        )
+      }
     >
       <Sparkles aria-hidden />
       Ask Theorem
@@ -640,22 +673,21 @@ export function AskTheoremButton({
 // Delete
 
 /** Delete, after a confirmation, at the revision the person was looking at. */
-export function DeleteControl({
+export function DeleteDialog({
   type,
   record,
   writes,
-  writable,
+  open,
+  onOpenChange: setOpen,
   onDeleted,
-  children,
 }: {
   type: ObjectType
   record: CrmRecord
   writes: CrmWrites
-  writable: boolean
+  open: boolean
+  onOpenChange: (open: boolean) => void
   onDeleted: () => void
-  children?: ReactNode
 }) {
-  const [open, setOpen] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
   const title = recordTitle(type, record)
@@ -663,19 +695,6 @@ export function DeleteControl({
   const conflict = error instanceof RevisionConflictError
   return (
     <>
-      <Button
-        variant="ghost"
-        size="sm"
-        disabled={!writable}
-        className="text-error-ink hover:text-error-ink"
-        onClick={() => {
-          setError(null)
-          setOpen(true)
-        }}
-      >
-        <Trash2 aria-hidden />
-        {children ?? 'Delete'}
-      </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
@@ -735,15 +754,6 @@ export function DeleteControl({
 }
 
 // Header pieces
-
-/** "Saved revision 7": the revision an edit made now would name. */
-export function RevisionLine({ record }: { record: CrmRecord }) {
-  return (
-    <p className="text-xs text-ink-muted tabular-nums">
-      Saved revision {record.version}
-    </p>
-  )
-}
 
 /** A record's mark and editable name, as the preview and the page head it. */
 export function RecordHeading({

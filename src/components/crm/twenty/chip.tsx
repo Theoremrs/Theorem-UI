@@ -1,6 +1,6 @@
 // SOURCING: Twenty UI's Chip primitive (packages/twenty-ui/src/primitives/data-display/Chip, MIT), ported: its props (size, variant, shape, weight, colour, start and end elements, truncation), its box (20 px or 24 px high, 4 px gap and padding, 4 px radius, 8 px inline padding when outlined) and its hover and pressed steps, re-expressed with Tailwind classes over Theorem's tokens instead of Twenty's SCSS module and theme variables. Base UI's useRender is replaced by a plain span or button.
 //
-// Ported from twenty-ui at commit 26fa97ebc8a5773e842ba0d2f01e0b24bed6e7d0.
+// Ported from twenty-ui at commit f0215aa82385773aac1f1de9bf6d0565d2572192.
 // Copyright (c) 2023-present Twenty.com, PBC. MIT License; the full text is
 // in ./LICENSE-twenty.md.
 import type { MouseEvent, ReactNode } from 'react'

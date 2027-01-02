@@ -69,6 +69,8 @@ import {
   useRef,
   useState,
 } from 'react'
+import { CompactHeaderContext } from '@/components/crm/table-frame'
+import { useIsMobile } from '@/hooks/use-media-query'
 import type { CSSProperties, Ref } from 'react'
 
 import { ActivityView } from '@/components/activity/activity-view'
@@ -171,17 +173,15 @@ function NavigationDrawer({
           <Drawer.Popup
             // Following a link is a choice made, even one to where the person already is.
             onClick={(event) => {
-              if ((event.target as Element).closest('a[href]'))
-                onOpenChange(false)
+              if (choosesPlace(event.target as Element)) onOpenChange(false)
             }}
             data-appearance-part="drawer"
             data-surface-role="navigation"
             data-runtime-exclusion={open ? '' : undefined}
             {...dataAttributes}
-            style={mergeCdfPortalStyle(
-              scopeStyle,
-              { '--drawer-panel': `${panelWidth}px` } as CSSProperties,
-            )}
+            style={mergeCdfPortalStyle(scopeStyle, {
+              '--drawer-panel': `${panelWidth}px`,
+            } as CSSProperties)}
             className={`appearance-navigation-drawer flex h-full max-w-full overscroll-contain outline-none ${FLOATING_CARD_VARS} [--sheet-inset:3px]`}
           >
             <Drawer.Title className="sr-only">Navigation</Drawer.Title>
@@ -276,6 +276,13 @@ export const SidebarVisible = createContext(true)
  * well as the browser's own visibility, for environments that do not follow
  * a hidden ancestor.
  */
+/** A link, or the entry for where the person already is: both are a choice made. */
+export function choosesPlace(target: Element): boolean {
+  return Boolean(
+    target.closest('a[href], [aria-current]:not([aria-current="false"])'),
+  )
+}
+
 export function isShellControlVisible(element: HTMLElement): boolean {
   if (element.closest('[hidden], [inert]')) return false
   if (typeof element.checkVisibility === 'function')
@@ -595,6 +602,27 @@ function SheetSplit({
     if (overlay) onOpenSidebar()
     else useShell.getState().setPanelOpen(panelMode, true)
   }, [overlay, onOpenSidebar, panelMode])
+  // On a phone an Index view's title row carries the sidebar button, so there
+  // is one header row. Other views keep the shell's.
+  const phone = useIsMobile()
+  const [viewHeaders, setViewHeaders] = useState(0)
+  const claimHeader = useCallback(() => {
+    setViewHeaders((count) => count + 1)
+    return () => setViewHeaders((count) => count - 1)
+  }, [])
+  const viewHeader = useMemo(
+    () =>
+      phone && compactHeaderNeeded && shellMode === 'index'
+        ? { onOpenSidebar: handleCompactOpenSidebar, claim: claimHeader }
+        : null,
+    [
+      phone,
+      compactHeaderNeeded,
+      shellMode,
+      handleCompactOpenSidebar,
+      claimHeader,
+    ],
+  )
   const codeCompactHeader = useMemo<CodeCompactHeaderSlot | null>(
     () =>
       code && compactHeaderNeeded
@@ -629,31 +657,35 @@ function SheetSplit({
         data-appearance-part="shell-allocation"
         data-navigation-hidden={compactHeaderNeeded || undefined}
       >
-        {compactHeaderNeeded && !(code && codeHeaderClaimed) && (
-          <div
-            className={cn(
-              'appearance-compact-header',
-              onNetworkGround &&
-                'pointer-events-none absolute inset-x-0 top-0 z-20',
-            )}
-          >
-            {/* With room to dock it, the panel comes back docked; only a
+        {compactHeaderNeeded &&
+          !(code && codeHeaderClaimed) &&
+          !(viewHeader && viewHeaders > 0) && (
+            <div
+              className={cn(
+                'appearance-compact-header',
+                onNetworkGround &&
+                  'pointer-events-none absolute inset-x-0 top-0 z-20',
+              )}
+            >
+              {/* With room to dock it, the panel comes back docked; only a
                 sheet too narrow for it takes the drawer. */}
-            <ChatHeader
-              floating={onNetworkGround}
-              onOpenSidebar={handleCompactOpenSidebar}
-            />
-          </div>
-        )}
+              <ChatHeader
+                floating={onNetworkGround}
+                onOpenSidebar={handleCompactOpenSidebar}
+              />
+            </div>
+          )}
         <div className="min-h-0 flex-1">
           <SidebarVisible.Provider value={sidebarVisible}>
-            <SplitviewReact
-              className="sheet-split dockview-theme-theorem h-full w-full"
-              orientation={Orientation.HORIZONTAL}
-              proportionalLayout={false}
-              components={splitComponents}
-              onReady={onReady}
-            />
+            <CompactHeaderContext value={viewHeader}>
+              <SplitviewReact
+                className="sheet-split dockview-theme-theorem h-full w-full"
+                orientation={Orientation.HORIZONTAL}
+                proportionalLayout={false}
+                components={splitComponents}
+                onReady={onReady}
+              />
+            </CompactHeaderContext>
           </SidebarVisible.Provider>
         </div>
       </div>
@@ -832,10 +864,7 @@ function DesktopShell(route: DockRoute) {
             />
             {/* Dockview layers its panels with z-index; isolate keeps them under the Vault. */}
             <div inert={vault} className="isolate flex h-full flex-col">
-              <div
-                data-workspace-area=""
-                className="relative min-h-0 flex-1"
-              >
+              <div data-workspace-area="" className="relative min-h-0 flex-1">
                 {/* The field runs under the panel as well as the conversation,
                   while the conversation is the sheet's view. */}
                 <LifeSheet active={mode === 'chat' && !full}>

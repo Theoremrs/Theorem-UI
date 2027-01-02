@@ -664,6 +664,7 @@ const config = defineConfig({
           '/api/chat/v1/**': { handler: './src/server/api-proxy.ts' },
           '/api/environment/v1/**': { handler: './src/server/api-proxy.ts' },
           '/api/files/v1/**': { handler: './src/server/api-proxy.ts' },
+          '/api/memory/v1/**': { handler: './src/server/api-proxy.ts' },
           '/api/project-files/v1/**': { handler: './src/server/api-proxy.ts' },
           '/api/publish/v1/**': { handler: './src/server/publish-nitro.ts' },
           '/api/releases/v1/status': {

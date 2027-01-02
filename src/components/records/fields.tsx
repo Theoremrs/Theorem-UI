@@ -414,7 +414,7 @@ function LinkValue({ href, children }: { href: string; children: ReactNode }) {
       target={href.startsWith('http') ? '_blank' : undefined}
       rel="noopener noreferrer"
       onClick={(event) => event.stopPropagation()}
-      className="inline-flex h-5 max-w-full items-center truncate rounded border border-separator bg-raised px-1.5 text-xs text-ink hover:bg-hover"
+      className="inline-flex h-5 max-w-full items-center truncate rounded-full border border-control px-2 text-[13px] text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
     >
       {children}
     </a>

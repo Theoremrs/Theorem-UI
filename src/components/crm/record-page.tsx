@@ -1,50 +1,40 @@
 // SOURCING: Twenty's record page for the anatomy (a 300 px property column beside tabbed content); coss ui Tabs; the pieces shared with the preview (./record-fields); the change log Theorem keeps for every record (recordChanges) for the Timeline; the relation fields of the schema register for Related. Two tabs only: Theorem has no tasks, notes or files on a record to fill others with
-import { Link } from '@tanstack/react-router'
-import { ChevronLeft } from 'lucide-react'
-import { useState } from 'react'
+import { ChevronLeft, FolderInput } from 'lucide-react'
+import { use, useState } from 'react'
+import type { CSSProperties } from 'react'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/coss/tabs'
 import type { ObjectType } from '@/components/records/contract'
 import { Button } from '@/components/ui/button'
 import { RecordAccessError, RecordMissingError } from './api'
-import type { CrmRecord, RecordChange } from './api'
+import type { CrmRecord } from './api'
 import { RecordChip } from './cells'
 import { useCrmScope } from './context'
-import {
-  accessFor,
-  actorName,
-  changeLines,
-  relatedGroups,
-  revisionStep,
-} from './model'
+import { accessFor, builtInName, relatedGroups } from './model'
 import { DocumentsAbout } from './documents-about'
 import { OftenOpenedWith } from './often-opened-with'
-import { originText } from './proposal'
-import { useCrmNavigate } from './navigation'
-import { useCrmRecord, useCrmWrites, useRecordChanges } from './queries'
+import { useCrmNavigate, useMemoryNavigate } from './navigation'
+import { useCrmRecord, useCrmWrites } from './queries'
+import { useFieldBeliefs } from './field-beliefs'
+import { RecordTimeline } from './record-timeline'
+import { RecordMenu } from './record-menu'
+import { CompactHeaderContext, CompactSidebarButton } from './table-frame'
 import {
   AskTheoremButton,
-  DeleteControl,
   PrivateToggle,
   PropertyList,
   ReadOnlyNote,
   RecordHeading,
-  RevisionLine,
   SelfControl,
   UnsavedEdits,
   crmErrorText,
 } from './record-fields'
+import { recordTitle } from '@/components/records/model'
+import { useAskTheorem } from './ask-theorem'
+import { recordReference } from './reference'
 import { TypeIcon } from './type-icons'
 
 /** Spec width of the record page's property column. */
 export const PROPERTY_COLUMN = 300
-
-const WHEN = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  year: 'numeric',
-  hour: 'numeric',
-  minute: '2-digit',
-})
 
 /** One record in full: its properties, what changed, and what it is tied to. */
 export function RecordPage({
@@ -68,6 +58,7 @@ export function RecordPage({
   const state = (title: string, detail: string, retry = false) => (
     <section className="flex h-full min-w-0 flex-col bg-background">
       <header className="flex h-11 shrink-0 items-center border-b border-separator px-2">
+        <CompactSidebarButton />
         {back}
       </header>
       <div
@@ -129,6 +120,27 @@ function LoadedRecord({
   const { openType, openRecord } = useCrmNavigate()
   const writes = useCrmWrites(type)
   const [tab, setTab] = useState('timeline')
+  const { openBelief, openSources } = useMemoryNavigate()
+  const sources = useFieldBeliefs(record.id)
+  const compact = use(CompactHeaderContext)
+  const ask = useAskTheorem()
+  // Sources narrows by person; for any other record it would only repeat the sidebar.
+  const person = builtInName(type) === 'person'
+  const theirSources = () => openSources(`person:${record.id}`)
+  const folded = [
+    {
+      label: 'Ask Theorem',
+      run: () =>
+        ask(
+          recordReference(
+            type.name_singular,
+            record.id,
+            recordTitle(type, record),
+          ),
+        ),
+    },
+    ...(person ? [{ label: 'Their sources', run: theirSources }] : []),
+  ]
   return (
     <section
       aria-label={type.label_singular}
@@ -136,16 +148,24 @@ function LoadedRecord({
     >
       <header
         data-crm-region="page-header"
-        className="flex h-11 shrink-0 items-center gap-2 border-b border-separator ps-2 pe-3"
+        className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 border-b border-separator py-1 ps-2 pe-3"
       >
+        <CompactSidebarButton />
         <Button size="xs" variant="ghost" onClick={() => void openType(type)}>
           <ChevronLeft aria-hidden />
           <TypeIcon type={type} className="text-ink-muted" />
           {type.label_plural}
         </Button>
         <span className="flex-1" />
-        <AskTheoremButton type={type} record={record} />
-        <DeleteControl
+        {!compact && person && (
+          <Button size="xs" variant="ghost" onClick={theirSources}>
+            <FolderInput aria-hidden />
+            <span className="max-sm:sr-only">Their sources</span>
+          </Button>
+        )}
+        {!compact && <AskTheoremButton type={type} record={record} />}
+        <RecordMenu
+          also={compact ? folded : undefined}
           type={type}
           record={record}
           writes={writes}
@@ -154,12 +174,15 @@ function LoadedRecord({
         />
       </header>
 
-      <div className="flex min-h-0 flex-1">
+      {/* A narrow window has no room for two columns: one under the other. */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto md:flex-row md:overflow-hidden">
         {/* Properties: 300 px */}
         <div
           data-crm-region="property-column"
-          className="flex shrink-0 flex-col overflow-y-auto border-e border-separator"
-          style={{ width: PROPERTY_COLUMN }}
+          className="flex shrink-0 flex-col border-separator max-md:border-b md:w-(--property-column) md:overflow-y-auto md:border-e"
+          style={
+            { '--property-column': `${PROPERTY_COLUMN}px` } as CSSProperties
+          }
         >
           <div className="flex flex-col gap-1 px-4 pt-4 pb-3">
             <RecordHeading
@@ -169,7 +192,6 @@ function LoadedRecord({
               writable={writable}
               size="page"
             />
-            <RevisionLine record={record} />
             {!writable && <ReadOnlyNote type={type} />}
           </div>
           <UnsavedEdits
@@ -186,7 +208,14 @@ function LoadedRecord({
               writable={writable}
               whole
               onOpenRelated={(target, id) => void openRecord(target, id)}
+              sources={sources.byField}
+              onInspectField={openBelief}
             />
+            {sources.failed && (
+              <p role="alert" className="px-2 py-1 text-xs text-error-ink">
+                Where these values came from could not be read.
+              </p>
+            )}
           </div>
           <DocumentsAbout type={type} recordId={record.id} />
           <OftenOpenedWith type={type} recordId={record.id} />
@@ -205,7 +234,7 @@ function LoadedRecord({
         <Tabs
           value={tab}
           onValueChange={(next) => setTab(String(next))}
-          className="min-w-0 flex-1 gap-0"
+          className="min-w-0 gap-0 max-md:shrink-0 md:flex-1"
         >
           <div
             data-crm-region="view-bar"
@@ -217,7 +246,7 @@ function LoadedRecord({
             </TabsList>
           </div>
           <TabsPanel value="timeline" className="min-h-0 overflow-y-auto">
-            <Timeline type={type} record={record} />
+            <RecordTimeline type={type} record={record} />
           </TabsPanel>
           <TabsPanel value="related" className="min-h-0 overflow-y-auto">
             <Related type={type} record={record} />
@@ -225,102 +254,6 @@ function LoadedRecord({
         </Tabs>
       </div>
     </section>
-  )
-}
-
-// Timeline
-
-const VERB: Record<RecordChange['kind'], string> = {
-  created: 'added this',
-  updated: 'changed this',
-  deleted: 'deleted this',
-}
-
-function Timeline({ type, record }: { type: ObjectType; record: CrmRecord }) {
-  const { titleOf, life } = useCrmScope()
-  const changes = useRecordChanges(record.id)
-  if (changes.isPending)
-    return (
-      <p role="status" className="px-4 py-4 text-[13px] text-ink-muted">
-        Loading changes
-      </p>
-    )
-  if (changes.isError)
-    return (
-      <div
-        role="alert"
-        className="flex items-center gap-2 px-4 py-4 text-[13px] text-ink"
-      >
-        <span>
-          The changes could not be loaded. {crmErrorText(changes.error, type)}
-        </span>
-        <Button
-          size="xs"
-          variant="outline"
-          onClick={() => void changes.refetch()}
-        >
-          Try again
-        </Button>
-      </div>
-    )
-  const list = changes.data
-  if (!list.length)
-    return (
-      <p className="px-4 py-4 text-[13px] text-ink-muted">
-        No changes are recorded for this {type.label_singular.toLowerCase()}.
-      </p>
-    )
-  return (
-    <ol aria-label="Changes, newest first" className="flex flex-col px-4 py-3">
-      {list.map((change) => {
-        const lines =
-          change.kind === 'updated'
-            ? changeLines(change, type, titleOf, life?.actor)
-            : []
-        const step = revisionStep(change)
-        return (
-          <li
-            key={change.id}
-            className="relative flex gap-3 pb-4 ps-4 before:absolute before:top-1.5 before:left-0 before:size-1.5 before:rounded-full before:bg-ink-faint after:absolute after:top-4 after:bottom-0 after:left-[2.5px] after:w-px after:bg-separator last:after:hidden"
-          >
-            <div className="min-w-0 flex-1">
-              {lines.length ? (
-                lines.map((line) => (
-                  <p
-                    key={line.fieldKey}
-                    className="text-[13px] leading-5 text-ink"
-                  >
-                    {line.text}
-                  </p>
-                ))
-              ) : (
-                <p className="text-[13px] leading-5 text-ink">
-                  {actorName(change.actor, life?.actor)} {VERB[change.kind]}
-                </p>
-              )}
-              {change.origin && (
-                <p className="text-xs leading-5 text-ink-muted">
-                  {originText(change.origin)}{' '}
-                  <Link
-                    to="/c/$threadId"
-                    params={{ threadId: change.origin.threadId }}
-                    className="rounded-sm font-medium text-ink underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-focus"
-                  >
-                    See the conversation
-                  </Link>
-                </p>
-              )}
-              <p className="text-xs leading-5 text-ink-muted tabular-nums">
-                <time dateTime={new Date(change.atMs).toISOString()}>
-                  {WHEN.format(change.atMs)}
-                </time>
-                {step && ` · ${step}`}
-              </p>
-            </div>
-          </li>
-        )
-      })}
-    </ol>
   )
 }
 

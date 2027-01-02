@@ -1,3 +1,4 @@
+import { CompactHeaderContext } from './table-frame'
 // SOURCING: bun:test rendering the CRM's record views as the Index draws them (a type's table, a record's page, the records home, the record open beside a view, and the records part of the Index panel) with React into happy-dom, inside a router that knows the Index's place (./test-harness). window.fetch is the in-memory fixture (./fixture), which answers each record verb as the server does, as no Theorem is running
 import {
   afterAll,
@@ -616,21 +617,24 @@ test('keeping one field from Theorem saves only that, and can be undone', async 
 
 // The preview
 
-test('a row opens the preview: saved revision, private switch, and the ways on', async () => {
+test('a row opens the preview: no revision numbers, private switch, and the ways on', async () => {
   const { container, search } = await commitments()
   await click(cell(container, 'Commitment'))
   const preview = await waitFor(() => container.querySelector('aside'))
   expect(preview.getAttribute('aria-label')).toBe(
     'Commitment: Send Noor the materials list',
   )
-  expect(preview.textContent).toContain('Saved revision 9')
+  // Store counters mean nothing to a reader.
+  expect(preview.textContent).not.toContain('Saved revision')
   // The phone Index moves keyboard focus to the preview's close button.
   expect(
     preview.querySelector('[data-index-close]')?.getAttribute('aria-label'),
   ).toBe('Close preview')
   expect(preview.textContent).toContain('Private to me')
   expect(buttonNamed(preview, 'Ask Theorem')).toBeDefined()
-  expect(buttonNamed(preview, 'Delete')).toBeDefined()
+  // What is rare or destructive is in the record's menu.
+  expect(preview.querySelector('[aria-label^="More for"]')).not.toBeNull()
+  expect(buttonNamed(preview, 'Delete')).toBeUndefined()
   // "This is me" belongs to people only.
   expect(buttonNamed(preview, 'This is me')).toBeUndefined()
   await click(buttonNamed(preview, 'Open')!)
@@ -724,7 +728,6 @@ test('"Private to me" saves at the record\'s revision and marks the row', async 
     context_use: 'private',
     expected_revision: 9,
   })
-  await waitFor(() => preview.textContent.includes('Saved revision 10'))
   expect(preview.textContent).toContain(
     'Theorem does not read or use this record',
   )
@@ -801,7 +804,14 @@ test('deleting asks first, and names the revision it deletes', async () => {
   const { container } = await commitments()
   await click(cell(container, 'Commitment'))
   const preview = await waitFor(() => container.querySelector('aside'))
-  await click(buttonNamed(preview, 'Delete')!)
+  await click(preview.querySelector('[aria-label^="More for"]')!)
+  await click(
+    await waitFor(() =>
+      [...document.querySelectorAll('[role="menuitem"]')].find(
+        (item) => item.textContent === 'Delete…',
+      ),
+    ),
+  )
   const confirm = await waitFor(() =>
     buttonNamed(document.body, 'Delete commitment'),
   )
@@ -826,7 +836,7 @@ test('deleting asks first, and names the revision it deletes', async () => {
 
 test('a record page has its properties, its changes and what it is tied to', async () => {
   const { container } = await view(pageAt('commitment', 'commitment:materials'))
-  await waitFor(() => container.textContent.includes('Saved revision 9'))
+  await waitFor(() => container.querySelector('[role="tab"]'))
   const tabs = [...container.querySelectorAll('[role="tab"]')].map(
     (tab) => tab.textContent,
   )
@@ -834,16 +844,44 @@ test('a record page has its properties, its changes and what it is tied to', asy
   const timeline = await waitFor(() =>
     container.querySelector('ol[aria-label="Changes, newest first"]'),
   )
-  expect(timeline.textContent).toContain(
-    'You changed Due from Wednesday to Friday',
+  await waitFor(() =>
+    timeline.textContent.includes('You changed Due from Wednesday to Friday'),
   )
-  expect(timeline.textContent).toContain('revision 8 → 9')
+  expect(timeline.textContent).not.toContain('revision')
 
   await click(container.querySelectorAll('[role="tab"]')[1]!)
   const related = await waitFor(() =>
     container.querySelector('section[aria-label="People, Owed to"]'),
   )
   expect(related.textContent).toContain('Noor')
+})
+
+test('on a phone a record page has one menu in its header, holding what the buttons did', async () => {
+  const { container } = await mountAt(pageAt('person', 'person:noor'), () => (
+    <CompactHeaderContext
+      value={{ onOpenSidebar: () => undefined, claim: () => () => undefined }}
+    >
+      <IndexRecords />
+    </CompactHeaderContext>
+  ))
+  const header = await waitFor(() =>
+    container.querySelector('[data-crm-region="page-header"]'),
+  )
+  await waitFor(() => header.querySelector('[aria-label^="More for"]'))
+  expect(buttonNamed(header, 'Ask Theorem')).toBeUndefined()
+  expect(buttonNamed(header, 'Their sources')).toBeUndefined()
+  await click(header.querySelector('[aria-label^="More for"]')!)
+  const items = await waitFor(() => {
+    const found = [...document.querySelectorAll('[role="menuitem"]')]
+    return found.length ? found : undefined
+  })
+  expect(items.map((item) => item.textContent)).toEqual(
+    expect.arrayContaining(['Ask Theorem', 'Their sources']),
+  )
+  await click(items.find((item) => item.textContent === 'Ask Theorem')!)
+  expect(useComposerReferences.getState().references[0]).toMatchObject({
+    location: { resource: { objectId: 'person:noor' } },
+  })
 })
 
 test('a record page shows a note whole; the preview keeps it to its first line', async () => {
@@ -892,18 +930,29 @@ test('the panel lists the types in order, with counts, the current one marked, a
     (row) => row.textContent,
   )
   expect(rows[0]).toBe('Avery QuinnYou')
-  expect(rows.slice(1, 9).map((row) => row.replace(/\d+$/, ''))).toEqual([
+  // What waits for an answer and where Theorem reads from lead the records.
+  expect(rows.slice(1, 3).map((row) => row.replace(/\d+\+?$/, ''))).toEqual([
+    'Review',
+    'Sources',
+  ])
+  // Types with records lead; the empty ones wait behind More.
+  const names = () =>
+    [...container.querySelectorAll('nav button')]
+      .slice(3)
+      .map((row) => row.textContent.replace(/\d+$/, ''))
+  await waitFor(() => names().includes('More'))
+  expect(names()).toEqual([
     'People',
     'Organizations',
     'Relationships',
     'Activities',
     'Commitments',
     'Interactions',
-    'Goals',
     'Constraints',
+    'More',
   ])
-  // The Index panel itself carries "Data model"; this section ends with the types.
-  expect(rows).toHaveLength(9)
+  await click(buttonNamed(container.querySelector('nav')!, /^More/)!)
+  expect(names().at(-1)).toBe('Goals')
   await waitFor(() =>
     [...container.querySelectorAll('nav button')].some(
       (row) => row.textContent === 'People2',
@@ -921,4 +970,32 @@ test('with nobody marked as you, the panel says how to do it', async () => {
   await waitFor(() =>
     container.textContent.includes('in Settings, under Profile'),
   )
+})
+
+test('E-10: the first run offers the three starting choices and opens Sources on the one picked', async () => {
+  serve({ installed: false })
+  const { container, visited } = await view(homeAt())
+  const coding = await waitFor(() => buttonNamed(container, /Bring my coding history/))
+  expect(buttonNamed(container, /Bring my full history/)).toBeDefined()
+  expect(buttonNamed(container, /Start fresh/)).toBeDefined()
+  await click(coding)
+  await waitFor(() => visited.length > 0)
+  expect(decodeURIComponent(visited.at(-1)!)).toContain(
+    'view=default:sources:coding_history',
+  )
+})
+
+test('E-15: a person’s own sources are one button, and no other record repeats Sources', async () => {
+  const person = await view(pageAt('person', 'person:avery'))
+  await click(await waitFor(() => buttonNamed(person.container, 'Their sources')))
+  await waitFor(() => person.visited.length > 0)
+  expect(decodeURIComponent(person.visited.at(-1)!)).toEndWith(
+    'view=default:sources:person:person:avery',
+  )
+  await cleanup()
+
+  const organization = await view(pageAt('organization', 'org:kiln'))
+  await waitFor(() => organization.container.querySelector('[role="tab"]'))
+  expect(buttonNamed(organization.container, 'Their sources')).toBeUndefined()
+  expect(buttonNamed(organization.container, 'Sources')).toBeUndefined()
 })

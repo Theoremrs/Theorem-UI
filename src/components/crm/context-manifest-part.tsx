@@ -12,6 +12,7 @@ import type { ObjectType } from '@/components/records/contract'
 import { useDataModel } from '@/components/records/queries'
 import { cn } from '@/lib/utils'
 import {
+  keptBecause,
   decodeManifestPart,
   degradedWords,
   fieldNotes,
@@ -22,7 +23,11 @@ import {
   withheldWords,
 } from './manifest'
 import type { ContextManifest } from './manifest'
-import { recordPageViewId } from '@/components/index/programs'
+import {
+  recordPageViewId,
+  SOURCE_ITEM_PREFIX,
+  SOURCES_VIEW_ID,
+} from '@/components/index/programs'
 import { TypeIcon } from './type-icons'
 
 const article = (word: string) => (/^[aeiou]/i.test(word) ? 'An' : 'A')
@@ -223,6 +228,29 @@ export function ContextManifestView({
             </p>
           )}
 
+          {manifest.keptLocal.map((kept) => (
+            <p
+              key={`${kept.connectionId ?? 'unnamed'}:${kept.because ?? ''}`}
+              className="text-xs leading-5 text-ink-muted"
+            >
+              {kept.count === 1
+                ? `1 item is only used with a model on this computer, and ${keptBecause(kept.because)}, so it was not sent.`
+                : `${kept.count} items are only used with a model on this computer, and ${keptBecause(kept.because)}, so they were not sent.`}{' '}
+              <Link
+                to="/index"
+                search={{
+                  view: SOURCES_VIEW_ID,
+                  ...(kept.connectionId && {
+                    item: `${SOURCE_ITEM_PREFIX}${kept.connectionId}`,
+                  }),
+                }}
+                className={LINK}
+              >
+                {kept.connectionId ? 'Open the source' : 'Open Sources'}
+              </Link>
+            </p>
+          ))}
+
           {manifest.ambiguous.length > 0 && (
             <section
               aria-label="Names that match more than one record"
@@ -290,6 +318,28 @@ export function ContextManifestView({
             <p className="text-xs leading-5 text-ink-muted">
               Theorem was also told how your records are organised:{' '}
               {manifest.modelTypes.join(', ')}.
+            </p>
+          )}
+
+          {manifest.incognito && (
+            <p className="text-xs leading-5 text-ink">
+              Incognito session: personal context and durable memory writes were
+              disabled for this turn.
+            </p>
+          )}
+
+          {manifest.memoryForkId && (
+            <p className="text-xs leading-5 text-ink">
+              Isolated memory fork: {manifest.memoryForkId}
+              {manifest.policyEpoch !== undefined
+                ? ` · policy epoch ${manifest.policyEpoch}`
+                : ''}
+            </p>
+          )}
+
+          {manifest.pendingAnalyses.length > 0 && (
+            <p className="text-xs leading-5 text-ochre-ink">
+              Awaiting processor: {manifest.pendingAnalyses.join(' · ')}
             </p>
           )}
 

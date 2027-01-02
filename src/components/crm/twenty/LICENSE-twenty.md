@@ -1,8 +1,9 @@
 # Twenty UI (twenty-ui)
 
-`chip.tsx`, `avatar.tsx`, `tag.tsx` and `checkbox.tsx` in this folder are ports
-of primitives from Twenty's `packages/twenty-ui`, pinned at commit
-`26fa97ebc8a5773e842ba0d2f01e0b24bed6e7d0` of https://github.com/twentyhq/twenty.
+`chip.tsx`, `avatar.tsx`, `tag.tsx`, `checkbox.tsx`, `details-row.tsx`,
+`inline-banner.tsx` and `skeleton-line.tsx` in this folder are ports of
+components from Twenty's `packages/twenty-ui`, pinned at commit
+`f0215aa82385773aac1f1de9bf6d0565d2572192` of https://github.com/twentyhq/twenty.
 That package is licensed under the MIT license below. Only `twenty-ui` was
 used; nothing was taken from the AGPL-licensed parts of that repository.
 

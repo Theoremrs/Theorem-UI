@@ -22,11 +22,16 @@ import {
   CrmTableView,
   RecordsHome as RecordsHome_,
 } from '@/components/crm/index-views'
+import { useMemoryNavigate } from '@/components/crm/navigation'
+import { WithoutView } from '@/components/crm/without'
+import { ReviewView } from '@/components/crm/review-view'
+import { SourcesView } from '@/components/sources/sources-view'
 import { SuggestedLinks as SuggestedLinks_ } from '@/components/crm/suggested-links'
 import { NamedTypeIcon } from '@/components/crm/type-icons'
 import { DataModelView } from '@/components/records/data-model'
 import { WORK_COMPONENT_NAMES, workComponents } from '@/components/work/library'
 import { AtlasMap } from './atlas'
+import { Everything as Everything_ } from './everything'
 import { IndexPlaceContext, useLocalIndexPlace } from './navigation'
 import { dataModelViewId, recordPageViewId, recordsViewId } from './programs'
 import type {
@@ -236,6 +241,20 @@ export function useDebounced(value: string, delayMs: number) {
   return settled
 }
 
+/** A search counts once it has rested, not per keystroke. */
+function useRecordedSearch(record: IndexHost['record']) {
+  const [typed, setTyped] = useState('')
+  const rested = useDebounced(typed, 1200)
+  const last = useRef('')
+  useEffect(() => {
+    const q = rested.trim()
+    if (!q || q === last.current) return
+    last.current = q
+    record({ kind: 'search_run', detail: { q } })
+  }, [rested, record])
+  return setTyped
+}
+
 const SearchField = defineComponent({
   name: 'SearchField',
   description:
@@ -252,23 +271,33 @@ const SearchField = defineComponent({
     useEffect(() => {
       if (settled !== (field.value ?? '')) field.setValue(settled)
     }, [settled, field])
-    // A search counts once it has rested, not per keystroke.
-    const recorded = useDebounced(settled, 1200)
-    const last = useRef('')
-    useEffect(() => {
-      const q = recorded.trim()
-      if (!q || q === last.current) return
-      last.current = q
-      host.record({ kind: 'search_run', detail: { q } })
-    }, [recorded, host])
+    const record = useRecordedSearch(host.record)
+    useEffect(() => record(settled), [settled, record])
+    const memory = useMemoryNavigate()
+    const question = draft.trim()
     return (
-      <Input
-        type="search"
-        aria-label={props.placeholder}
-        placeholder={props.placeholder}
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-      />
+      <div className="flex flex-col items-start gap-1.5">
+        <Input
+          type="search"
+          aria-label={props.placeholder}
+          placeholder={props.placeholder}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        {/* The same field takes a question about the person themselves. */}
+        {host.scope.kind === 'home' && question && !host.preview && (
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => {
+              memory.ask(question)
+              setDraft('')
+            }}
+          >
+            Ask about your history
+          </Button>
+        )}
+      </div>
     )
   },
 })
@@ -898,6 +927,75 @@ const RecordsHome = defineComponent({
   },
 })
 
+const Everything = defineComponent({
+  name: 'Everything',
+  description:
+    'Every filed document and record, as one table to search and open. Takes no props.',
+  props: z.object({}),
+  component: function EverythingComponent() {
+    const host = useHost()
+    const recorded = useRecordedSearch(host.record)
+    return (
+      <div className={RECORD_FRAME}>
+        <Everything_
+          openId={host.selectedId}
+          onOpen={host.openItem}
+          onSearch={recorded}
+          collectionName={host.collectionName}
+        />
+      </div>
+    )
+  },
+})
+
+const Review = defineComponent({
+  name: 'Review',
+  description:
+    "What Theorem believes and wants the person to confirm, correct or drop, one row per question. Takes no props.",
+  props: z.object({}),
+  component: function ReviewComponent() {
+    return (
+      <InHostPlace>
+        <div className={RECORD_FRAME}>
+          <ReviewView />
+        </div>
+      </InHostPlace>
+    )
+  },
+})
+
+const Sources = defineComponent({
+  name: 'Sources',
+  description:
+    "The connected sources Theorem reads from, and adding one. request is empty, or a starting choice to add with.",
+  props: z.object({ request: z.string().optional() }),
+  component: function SourcesComponent({ props }) {
+    return (
+      <InHostPlace>
+        <div className={RECORD_FRAME}>
+          <SourcesView request={props.request} />
+        </div>
+      </InHostPlace>
+    )
+  },
+})
+
+const Without = defineComponent({
+  name: 'Without',
+  description:
+    'What would still hold without one thing: an isolated comparison. subject is "issue:<issueKey>", "person:<recordId>" or "source:<connectionId>".',
+  props: z.object({ subject: z.string() }),
+  component: function WithoutComponent({ props }) {
+    return (
+      <InHostPlace>
+        <div className={RECORD_FRAME}>
+          <WithoutView subject={props.subject} />
+        </div>
+      </InHostPlace>
+    )
+  },
+})
+
 const SuggestedLinks = defineComponent({
   name: 'SuggestedLinks',
   description:
@@ -1021,6 +1119,10 @@ function buildLibrary(withWork: boolean) {
       RecordTable,
       RecordPage,
       RecordsHome,
+      Everything,
+      Review,
+      Sources,
+      Without,
       SuggestedLinks,
       DataModel,
       ActionButton,
@@ -1033,6 +1135,7 @@ function buildLibrary(withWork: boolean) {
       {
         name: 'Material',
         components: [
+          'Everything',
           'ItemList',
           'Comparison',
           'IndexItems',
@@ -1049,6 +1152,9 @@ function buildLibrary(withWork: boolean) {
           'RecordTable',
           'RecordPage',
           'RecordsHome',
+          'Review',
+          'Sources',
+          'Without',
           'SuggestedLinks',
           'DataModel',
         ],
@@ -1109,7 +1215,7 @@ const PROMPT_RULES = [
   'Results: items and used_together bindings return {items, total}; collections returns {collections}; filing_history returns {receipts}; map returns {snapshot}.',
   'Keep views calm: one primary list or comparison, a search field when the material is long, at most one Callout.',
   'Never invent document ids; use the ids the request gives you.',
-  'RecordTable("<object>"), RecordPage("<object>", "<record id>"), RecordsHome(), SuggestedLinks() and DataModel() read Theorem\'s schema register themselves and take no Query; name objects by their name_singular.',
+  'RecordTable("<object>"), RecordPage("<object>", "<record id>"), RecordsHome(), SuggestedLinks(), Review(), Sources() and DataModel() read Theorem\'s schema register themselves and take no Query; name objects by their name_singular.',
 ]
 
 const WORK_RULE =

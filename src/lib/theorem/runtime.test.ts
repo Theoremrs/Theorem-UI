@@ -15,6 +15,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ConversationRecipientProvider, useConversationRecipient } from './conversation-recipient'
 import { organizationAgentsKey, reconcileChosenAgent, useChosenAgent } from './organization-agents'
 import { toastManager } from '@/components/coss/toast'
+import { keepPrivate, useActiveMemoryFork, useIncognitoMode } from './memory-session'
 import { TheoremError } from '@theoremharness/sdk'
 import type { ChatModelRunOptions, ChatModelRunResult } from '@assistant-ui/react'
 import { act, createElement, useEffect, useState } from 'react'
@@ -92,7 +93,7 @@ let storedPendingText: string | undefined
 let pendingTextOnSend: string | undefined
 let liveRunOnSend: string | undefined
 let threadOperations: string[] = []
-let wireSends: Array<{ csrf: string | null; key: string | null; revision: string | null; body: string }> = []
+let wireSends: Array<{ csrf: string | null; key: string | null; revision: string | null; body: string; path: string }> = []
 /** Sends whose reply is lost after Theorem received them. */
 let lostReplies = 0
 /** How the next sends are answered, in place of a run. */
@@ -105,6 +106,7 @@ let titleEvents: string[] = []
 let concurrentTitle: string | undefined
 let titleReads: string[] = []
 let foregroundCreateId: string | undefined
+let foregroundCreateBarrier: Promise<void> | undefined
 /** The event streams the next runs answer with; a run past them answers with `closedRun`. */
 let runEvents: string[] = []
 /** Optional custom responses for `/events` (for open streams, errors, or partial drops). */
@@ -288,11 +290,12 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
   }
   if (path.endsWith('/projects/project/uploads') && request.method === 'POST')
     return Response.json({ record: { uploadId: 'upload-1' } }, { status: 201 })
-  if (path.endsWith('/messages') && request.method === 'POST') {
+  if (/\/messages(?:\/[^/]+\/(?:edit|retry))?$/.test(path) && request.method === 'POST') {
     threadOperations.push('send')
     titleEvents.push(`send:${request.headers.get('If-Match')}`)
     const body = await request.text()
     wireSends.push({
+      path,
       csrf: request.headers.get('x-csrf-token'),
       key: request.headers.get('idempotency-key'),
       revision: request.headers.get('if-match'),
@@ -341,6 +344,7 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
   if (path.endsWith('/projects')) return Response.json({ items: [] })
   if (foregroundCreateId && path.endsWith('/threads') && request.method === 'POST') {
     threadOperations.push('create')
+    if (foregroundCreateBarrier) await foregroundCreateBarrier
     return Response.json({ record: { threadId: foregroundCreateId } }, { status: 201 })
   }
   if (path.endsWith('/threads')) return Response.json({ items: [...titleThreads.keys()].map((id) => titleSnapshot(id).thread) })
@@ -433,6 +437,8 @@ beforeEach(() => {
   concurrentTitle = undefined
   titleReads = []
   foregroundCreateId = undefined
+  foregroundCreateBarrier = undefined
+  useActiveMemoryFork.setState({ byThread: {}, nextNewThreadFork: null })
   runEvents = []
   runEventHandlers = []
   runSnapshotHandlers = []
@@ -763,6 +769,57 @@ test('a send refused in the open chat goes back in its composer', async () => {
 
   await waitFor(() => composer()?.textContent === 'Hello')
   expect(takeRefusedText(threadId)).toBeUndefined()
+})
+
+async function sendRefused(refusal: () => Promise<Response> | Response) {
+  const threadId = `thread-${crypto.randomUUID()}`
+  let aui: ReturnType<typeof useAui>
+  function ComposerBinding() {
+    aui = useAui()
+    const open = useAuiState((s) => s.threadListItem.remoteId)
+    const text = useAuiState((s) => s.composer.text)
+    return createElement('output', { 'data-open': open }, text)
+  }
+  const { container } = await render(
+    createElement(TheoremRuntimeProvider, {
+      projectId: 'project',
+      threadId,
+      onThreadIdChange: () => {},
+      children: createElement(ComposerBinding),
+    }),
+  )
+  const composer = () => container.querySelector('output')
+  await waitFor(() => composer()?.dataset.open === threadId)
+  answers = [refusal()]
+  await act(async () => aui.composer.setText('Keep these words'))
+  await act(async () => aui.composer.send())
+  await waitFor(() => sends.length === 1)
+  return {
+    composer,
+    type: (text: string) => act(async () => aui.composer.setText(text)),
+  }
+}
+
+const modelsOff = () =>
+  Response.json(
+    { code: 'generative_models_disabled', title: 'Generative models are off' },
+    { status: 409 },
+  )
+
+test('a turn refused because models are off keeps its words in the composer', async () => {
+  const { composer } = await sendRefused(modelsOff)
+  await waitFor(() => composer()?.textContent === 'Keep these words')
+})
+
+test('the refused words do not replace something newer', async () => {
+  let refuse = () => {}
+  const { composer, type } = await sendRefused(
+    () => new Promise<Response>((resolve) => (refuse = () => resolve(modelsOff()))),
+  )
+  await type('Newer words')
+  refuse()
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 100)))
+  expect(composer()?.textContent).toBe('Newer words')
 })
 
 test('a send refused after its chat was left waits for that chat', async () => {
@@ -1119,12 +1176,242 @@ test.each(['New Chat', ''])(
   },
 )
 
-test('durable automatic title is written before the revision-checked SDK send', async () => {
+test('the automatic title is written only after the server accepted the send', async () => {
   const threadId = `title-run-${crypto.randomUUID()}`
   titleThreads.set(threadId, { title: 'New Chat', revision: 1, text: '' })
   await drain(runTurn(threadId, options('Plan a small notes app')))
   expect(titleThreads.get(threadId)?.title).toBe('Plan a small notes app')
-  expect(titleEvents).toEqual(['title:1', 'send:2'])
+  expect(titleEvents).toEqual(['send:1', 'title:1'])
+})
+
+/** A send on a chat that already holds a turn, so it is a new message and not an edit. */
+const followUp = (text: string) => {
+  const turn = options(text)
+  const [mine] = turn.messages
+  return {
+    ...turn,
+    messages: [
+      { ...mine!, id: 'earlier' },
+      { ...mine!, id: 'reply', role: 'assistant' },
+      mine!,
+    ] as typeof turn.messages,
+  }
+}
+
+test('a refused send writes no title', async () => {
+  const threadId = `title-refused-${crypto.randomUUID()}`
+  titleThreads.set(threadId, { title: 'New Chat', revision: 1, text: 'Words typed in private' })
+  answers = [Response.json({ code: 'incognito_session_active', title: 'Still in Incognito' }, { status: 409 })]
+  await drain(runTurn(threadId, followUp('A normal question'))).catch(() => undefined)
+  expect(titleEvents).toEqual(['send:1'])
+  expect(titleThreads.get(threadId)?.title).toBe('New Chat')
+})
+
+test('a title comes from the normal turn just accepted, not from an earlier private one', async () => {
+  const threadId = `title-private-${crypto.randomUUID()}`
+  titleThreads.set(threadId, { title: 'New Chat', revision: 1, text: 'Words typed in private' })
+  await drain(runTurn(threadId, followUp('A normal question')))
+  expect(titleThreads.get(threadId)?.title).toBe('A normal question')
+})
+
+test('an Incognito turn writes no title and recovers none from its text', async () => {
+  const threadId = `title-incognito-${crypto.randomUUID()}`
+  titleThreads.set(threadId, { title: 'New Chat', revision: 1, text: '' })
+  useIncognitoMode.getState().set(threadId, true)
+  await drain(runTurn(threadId, options('Words typed in private')))
+  const stream = await createThreadListAdapter(() => 'project').generateTitle(
+    threadId,
+    options('Words typed in private').messages,
+  )
+  let text = ''
+  for await (const value of stream as unknown as AsyncIterable<{ type: string; textDelta?: string }>)
+    text += value.textDelta ?? ''
+  useIncognitoMode.getState().set(threadId, false)
+  expect(text).toBe('New chat')
+  expect(titleEvents.filter((event) => event.startsWith('title'))).toEqual([])
+  expect(threadOperations).not.toContain('read')
+})
+
+test.each([
+  ['Incognito', { incognito: true }],
+  ['a memory fork', { memoryForkId: 'fork-one' }],
+] as const)('%s sends and retries using only its own receipts', async (_, isolation) => {
+  const threadId = `isolated-${crypto.randomUUID()}`
+  titleThreads.set(threadId, { title: 'Saved chat', revision: 9, text: 'Ordinary words' })
+  const initial = options('Testing this in private')
+  const turn: ChatModelRunOptions = {
+    ...initial,
+    runConfig: { custom: { theoremTurnOptions: { ...isolation, uploadIds: ['ordinary-upload'] } } },
+  }
+  const sendPath = `/api/chat/v1/threads/${threadId}/messages`
+  await drain(runTurn(threadId, turn))
+  await drain(runTurn(threadId, turn))
+  const changed = options('A different private question')
+  const edited: ChatModelRunOptions = {
+    ...turn,
+    messages: changed.messages.map((message) => ({ ...message, id: 'edited-local-id' })),
+  }
+  await drain(runTurn(threadId, edited))
+
+  expect(threadOperations).not.toContain('read')
+  expect(wireSends.map(({ path }) => path)).toEqual([
+    sendPath,
+    '/api/chat/v1/messages/message-1/retry',
+    '/api/chat/v1/messages/message-1/edit',
+  ])
+  for (const send of wireSends) {
+    expect(send.csrf).toBeTruthy()
+    expect(JSON.parse(send.body)).toMatchObject(isolation)
+    expect(JSON.parse(send.body)).not.toHaveProperty('uploadIds')
+  }
+  expect(JSON.parse(wireSends[2]!.body)).toMatchObject({ text: 'A different private question' })
+  expect(pendingSendKey(threadId)).toBeUndefined()
+})
+
+test('an isolated edit invalidates later receipts and edits a changed prompt with the same local ID', async () => {
+  const threadId = `isolated-branch-${crypto.randomUUID()}`
+  const initial = options('First private prompt')
+  const runConfig = { custom: { theoremTurnOptions: { incognito: true } } }
+  const later = (text: string, id: string) => {
+    const turn = followUp(text)
+    return {
+      ...turn,
+      runConfig,
+      messages: turn.messages.map((message, index) =>
+        index === 0 ? initial.messages[0]! : index === 2 ? { ...message, id } : message,
+      ),
+    }
+  }
+  await drain(runTurn(threadId, { ...initial, runConfig }))
+  await drain(runTurn(threadId, later('First follow-up', 'follow-up-one')))
+  await drain(runTurn(threadId, { ...options('Edited first prompt'), runConfig }))
+  await drain(runTurn(threadId, later('New follow-up', 'follow-up-two')))
+
+  expect(wireSends.map(({ path }) => path.split('/').at(-1))).toEqual([
+    'messages', 'messages', 'edit', 'messages',
+  ])
+  expect(JSON.parse(wireSends[2]!.body).text).toBe('Edited first prompt')
+})
+
+test.each([
+  ['Incognito', { incognito: true }],
+  ['comparison', { memoryForkId: 'fork-one' }],
+] as const)('an ambiguous %s send never becomes an ordinary recovery request', async (_, isolation) => {
+  const threadId = `isolated-refusal-${crypto.randomUUID()}`
+  const initial = options('Private words')
+  let respond!: (response: Response) => void
+  answers = [new Promise((resolve) => { respond = resolve })]
+  const send = drain(runTurn(threadId, {
+    ...initial,
+    runConfig: { custom: { theoremTurnOptions: isolation } },
+  }))
+  try {
+    await waitFor(() => wireSends.length === 1)
+    expect(pendingSendKey(threadId)).toBeUndefined()
+  } finally {
+    respond(Response.json({ code: 'store_not_ready' }, { status: 503 }))
+    await expect(send).rejects.toThrow()
+  }
+  expect(threadOperations).toEqual(['send'])
+  expect(pendingSendKey(threadId)).toBeUndefined()
+
+  await drain(runTurn(threadId, options('Public words')))
+  expect(wireSends).toHaveLength(2)
+  const ordinary = JSON.parse(wireSends[1]!.body)
+  expect(ordinary.text).toBe('Public words')
+  expect(ordinary.incognito).toBeUndefined()
+})
+
+const comparison = (forkId: string, expiresAt = Date.now() + 60_000) => ({
+  forkId,
+  label: forkId,
+  isolationMode: 'strict' as const,
+  excludedSummary: '',
+  expiresAt: new Date(expiresAt).toISOString(),
+})
+
+test.each(['discard', 'switch', 'expire', 'leave and reopen', 'keep'] as const)(
+  'a pending new-chat comparison preserves isolation when it is changed or kept (%s)',
+  async (change) => {
+    const threadId = `comparison-create-${crypto.randomUUID()}`
+    foregroundCreateId = threadId
+    let finishCreate!: () => void
+    foregroundCreateBarrier = new Promise((resolve) => { finishCreate = resolve })
+    const fork = comparison('original', change === 'expire' ? Date.now() + 1500 : undefined)
+    useActiveMemoryFork.getState().setNextNewThreadFork(fork)
+    let aui!: ReturnType<typeof useAui>
+    function Probe() {
+      aui = useAui()
+      return null
+    }
+    await render(createElement(TheoremRuntimeProvider, {
+      projectId: 'project', threadId: undefined, onThreadIdChange: () => {},
+      refreshVisible: false, children: createElement(Probe),
+    }))
+    await act(async () => {
+      aui.composer.setText('Only for the original comparison')
+      aui.composer.send()
+    })
+    await waitFor(() => threadOperations.includes('create'))
+    const message = aui.thread.getState().messages.find((item) => item.role === 'user')!
+    expect(message).toBeDefined()
+    try {
+      await act(async () => {
+        const forks = useActiveMemoryFork.getState()
+        if (change === 'discard') forks.forget(fork.forkId)
+        if (change === 'switch') forks.setNextNewThreadFork(comparison('replacement'))
+        if (change === 'leave and reopen') {
+          forks.forget(fork.forkId)
+          forks.setNextNewThreadFork(fork)
+        }
+        if (change === 'expire') {
+          await Bun.sleep(Math.max(0, Date.parse(fork.expiresAt) - Date.now() + 10))
+        }
+        finishCreate()
+      })
+      await waitFor(() => aui.threadListItem.getState().remoteId === threadId)
+      await waitFor(() => !aui.thread.getState().isRunning)
+      if (change === 'keep') {
+        expect(wireSends.map(({ body }) => JSON.parse(body))).toEqual([
+          { branchId: 'main', text: 'Only for the original comparison', memoryForkId: 'original' },
+        ])
+        expect(pendingSendKey(threadId)).toBeUndefined()
+        return
+      }
+      expect(wireSends).toEqual([])
+      expect(pendingSendKey(threadId)).toBeUndefined()
+      expect(aui.thread.getState().messages.map((item) => item.id)).not.toContain(message.id)
+
+      const reused = { ...options('Only for the original comparison'), messages: [message] }
+      await drain(runTurn(threadId, reused)).catch(() => undefined)
+      expect(wireSends).toEqual([])
+      const stream = await createThreadListAdapter(() => 'project').generateTitle(threadId, [message])
+      let title = ''
+      for await (const value of stream as unknown as AsyncIterable<{ textDelta?: string }>)
+        title += value.textDelta ?? ''
+      expect(title).toBe('New chat')
+    } finally {
+      finishCreate()
+    }
+  },
+)
+
+test('attaching the same comparison again starts with no local retry receipts', async () => {
+  const threadId = `comparison-reopen-${crypto.randomUUID()}`
+  const fork = comparison('original')
+  const turn = {
+    ...options('A comparison question'),
+    runConfig: { custom: { theoremTurnOptions: { memoryForkId: fork.forkId } } },
+  }
+  const forks = useActiveMemoryFork.getState()
+  forks.set(threadId, fork)
+  await drain(runTurn(threadId, turn))
+  forks.set(threadId, fork)
+  await drain(runTurn(threadId, turn))
+  expect(wireSends.map(({ path }) => path)).toEqual([
+    `/api/chat/v1/threads/${threadId}/messages`,
+    `/api/chat/v1/threads/${threadId}/messages`,
+  ])
 })
 
 test('a concurrent custom rename wins over automatic naming', async () => {
@@ -1133,7 +1420,7 @@ test('a concurrent custom rename wins over automatic naming', async () => {
   concurrentTitle = 'My chosen title'
   await drain(runTurn(threadId, options('Plan a small notes app')))
   expect(titleThreads.get(threadId)?.title).toBe('My chosen title')
-  expect(titleEvents).toEqual(['title:1', 'send:2'])
+  expect(titleEvents).toEqual(['send:1', 'title:1'])
 })
 
 test('sidebar listing leaves unopened thread histories unread', async () => {
@@ -1960,6 +2247,41 @@ test('a model setup error is definitive even when reported as 503', async () => 
   await expect(drain(runTurn('missing-model-credential', options('Explain this')))).rejects.toThrow()
   expect(sends).toHaveLength(1)
   expect(eventRequests).toEqual([])
+})
+
+// The two tests below mark a message private in a chat whose transcript nothing
+// holds to its sessions, so only the gate itself stands between it and a write.
+test('the send gate refuses a private message still in the transcript after its session', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  let aui: ReturnType<typeof useAui>
+  function Probe() {
+    aui = useAui()
+    return createElement('output', { 'data-open': useAuiState((s) => s.threadListItem.remoteId) })
+  }
+  const { container } = await render(createElement(TheoremRuntimeProvider, {
+    projectId: 'project', threadId, onThreadIdChange: () => {}, children: createElement(Probe),
+  }))
+  await waitFor(() => container.querySelector('output')?.dataset.open === threadId)
+  await act(async () =>
+    aui.thread.append({ role: 'user', content: [{ type: 'text', text: 'made in private' }], startRun: false }),
+  )
+  const held = aui!.thread.getState().messages.at(-1)!.id
+  keepPrivate([held], 1_000_000)
+  await act(async () => aui.thread.startRun({ parentId: held }))
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+  expect(sends).toEqual([])
+})
+
+test('a private message never names a thread', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  titleThreads.set(threadId, { title: 'New chat', revision: 1, text: '' })
+  keepPrivate(['made-private'], 1_000_001)
+  const stream = await createThreadListAdapter(() => 'project').generateTitle(threadId, [
+    { id: 'made-private', role: 'user', content: [{ type: 'text', text: 'private words' }] },
+  ] as never)
+  let title = ''
+  for await (const chunk of stream) if (chunk.type === 'text-delta') title += chunk.textDelta
+  expect(title).toBe('New chat')
 })
 
 test('tailRun settles tool_approval on CHAT.APPROVAL.DECIDED during live SSE and snapshot reconciliation', async () => {

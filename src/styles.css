@@ -4175,6 +4175,32 @@
   letter-spacing: var(--sidebar-text-sm-tracking);
 }
 
+/* The dock's controls float over an Index view's header, which keeps clear of them. */
+[data-floating-controls] [data-crm-region='page-header'] {
+  padding-inline-end: 2.75rem;
+}
+
+/* A view's notices keep clear of them where nothing stands above. */
+[data-floating-controls] [data-slot='view-notices']:first-child {
+  padding-inline-end: 3.25rem;
+}
+
+/* A phone has no room to split the sheet, and the title row has its own menu. */
+@media (max-width: 767px) {
+  [data-floating-controls] [data-slot='canvas-panel-controls'] {
+    display: none;
+  }
+
+  [data-floating-controls] [data-crm-region='page-header'] {
+    padding-inline-end: 0.5rem;
+  }
+}
+
+/* A side panel has its own close control in that corner. */
+[data-floating-controls]:has(aside) [data-slot='canvas-panel-controls'] {
+  display: none;
+}
+
 /* A table's row and column tools are for a table being used: a toolbar on the app's popover surface while
    the pointer is over the table or the caret is in it. The block keeps a gap for it below the table, so it
    is never over a line of text (the line above stays clickable, and a table may be the first block). */

@@ -33,6 +33,10 @@ import {
   useComposerReferences,
 } from '@/components/chat/composer-references'
 import { ComposerPlus } from '@/components/chat/composer-plus'
+import {
+  ComposerIncognitoButton,
+  ComposerMemoryControls,
+} from '@/components/chat/memory-controls'
 import { ComposerToolTrigger } from '@/components/chat/composer-tools'
 import { useWritingView } from '@/components/chat/use-writing-view'
 import { isWritingViewChord } from '@/components/chat/writing-view'
@@ -88,6 +92,13 @@ const AttachmentRefusals: FC = () => {
   })
   return <ToastProvider position="top-center" />
 }
+
+/** Theorem's limits on one message's text, and on input to a reply being written. */
+const MESSAGE_BYTES = 256 * 1024
+const RUN_INPUT_BYTES = 64 * 1024
+
+const tooLongToSend = (text: string, running: boolean) =>
+  new TextEncoder().encode(text).length > (running ? RUN_INPUT_BYTES : MESSAGE_BYTES)
 
 export type ComposerLayout = 'conversation' | 'sidecar'
 
@@ -215,6 +226,17 @@ const ComposerBody: FC<{
                 runtimeReady.state === 'unavailable'
                   ? runtimeReady.reason
                   : 'Theorem is still checking what this host can run.',
+            })
+            return
+          }
+          // Theorem takes only so much in one message. It is said here, and the
+          // words stay; nothing turns them into a file to get them through.
+          if (tooLongToSend(aui.composer.getState().text, aui.thread().getState().isRunning)) {
+            event.preventDefault()
+            toastManager.add({
+              type: 'error',
+              title: 'Message kept in composer',
+              description: 'This is too long to send in one message. Send it in smaller parts.',
             })
             return
           }
@@ -439,6 +461,7 @@ export const ComposerContext: FC<{ review: ComposerReview | undefined }> = ({
   review,
 }) => (
   <>
+    <ComposerMemoryControls />
     <RunInputStatus />
     {review && <ComposerReviewTarget target={review} />}
     <ComposerReferences />
@@ -637,6 +660,7 @@ export const ComposerTools: FC = () => {
       <ComposerDragHandle />
       <ComposerAddAttachment />
       <ComposerPlus />
+      <ComposerIncognitoButton />
       {artifactTools}
     </>
   )

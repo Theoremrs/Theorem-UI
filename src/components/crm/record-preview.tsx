@@ -5,18 +5,19 @@ import type { ObjectType } from '@/components/records/contract'
 import { recordTitle } from '@/components/records/model'
 import { Button } from '@/components/ui/button'
 import type { CrmRecord } from './api'
+import { useFieldBeliefs } from './field-beliefs'
 import { DocumentsAbout } from './documents-about'
 import { OftenOpenedWith } from './often-opened-with'
-import { useCrmNavigate } from './navigation'
+import { useReturnFocus } from './focus-origin'
+import { useCrmNavigate, useMemoryNavigate } from './navigation'
+import { RecordMenu } from './record-menu'
 import type { CrmWrites } from './queries'
 import {
   AskTheoremButton,
-  DeleteControl,
   PrivateToggle,
   PropertyList,
   ReadOnlyNote,
   RecordHeading,
-  RevisionLine,
   SelfControl,
   UnsavedEdits,
 } from './record-fields'
@@ -47,7 +48,11 @@ export function RecordPreview({
   const { openRecord } = useCrmNavigate()
   const openRelated = onOpenRelated ?? openRecord
   const panel = useRef<HTMLElement>(null)
+  const { openBelief } = useMemoryNavigate()
+  const sources = useFieldBeliefs(record.id)
   const title = recordTitle(type, record)
+
+  useReturnFocus(`record:${record.id}`, panel)
 
   // Escape closes the preview, unless an editor inside it took the key.
   useEffect(() => {
@@ -87,6 +92,13 @@ export function RecordPreview({
           <ArrowUpRight aria-hidden />
           Open
         </Button>
+        <RecordMenu
+          type={type}
+          record={record}
+          writes={writes}
+          writable={writable}
+          onDeleted={onClose}
+        />
         <Button
           size="icon-xs"
           variant="ghost"
@@ -108,7 +120,6 @@ export function RecordPreview({
             writable={writable}
             size="preview"
           />
-          <RevisionLine record={record} />
           {!writable && <ReadOnlyNote type={type} />}
         </div>
 
@@ -126,7 +137,14 @@ export function RecordPreview({
             writes={writes}
             writable={writable}
             onOpenRelated={(target, id) => void openRelated(target, id)}
+            sources={sources.byField}
+            onInspectField={openBelief}
           />
+          {sources.failed && (
+            <p role="alert" className="px-2 py-1 text-xs text-error-ink">
+              Where these values came from could not be read.
+            </p>
+          )}
         </div>
 
         <DocumentsAbout type={type} recordId={record.id} />
@@ -145,14 +163,6 @@ export function RecordPreview({
 
       <footer className="flex h-12 shrink-0 items-center gap-2 border-t border-separator px-3">
         <AskTheoremButton type={type} record={record} />
-        <span className="flex-1" />
-        <DeleteControl
-          type={type}
-          record={record}
-          writes={writes}
-          writable={writable}
-          onDeleted={onClose}
-        />
       </footer>
     </aside>
   )

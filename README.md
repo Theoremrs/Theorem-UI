@@ -30,7 +30,15 @@ cp .env.example .env
 Fill in `.env`:
 
 - `THEOREM_API_URL`: the Theorem authority. The default is `http://127.0.0.1:8082`.
-- `THEOREM_API_TOKEN`: a bearer with `tenant:read`, `tenant:write` and `models:invoke` scopes.
+- `THEOREM_API_TOKEN`: used only without sign-in; a bearer with `tenant:read`, `tenant:write` and `models:invoke` scopes. Which token it is matters, below.
+
+**Which token.** Without sign-in, Theorem takes the web app for you only when this is your own token on the Theorem node running on your own computer. `theorem setup` keeps it in the macOS Keychain:
+
+```bash
+security find-generic-password -s theorem-claude-mod-node-person -a "$USER" -w
+```
+
+The node's other token, `theorem-claude-mod-node`, is your agents' token; do not use it here. With the agents' token, or any other, the app counts as an agent: you can still read and add to your memory, but Forget and the other answers that take something away only wait in Review, and you cannot answer them from this app. If `theorem doctor` says your own token is missing, run `theorem setup`; a node that was already running takes the new token after a restart. This keeps honest programs apart; it does not protect against a program running as you. With a hosted Theorem, use sign-in (below) instead: no static token there is you.
 
 The Explorer reads one project folder from the Theorem server, which binds it from `THEOREMWEB_PROJECT_ROOT` and `THEOREMWEB_PROJECT_ID`. Without them, the Explorer says no project folder is connected.
 

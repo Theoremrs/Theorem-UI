@@ -1,9 +1,9 @@
-// SOURCING: the thread list's search field (ThreadListSearch), ui/dialog over Base UI Dialog (new collection), Base UI Popover + Switch (what Theorem may change by itself), @tanstack/react-query hooks in ./queries for collections, views, search and policy
+// SOURCING: coss Input for the search, ui/dialog over Base UI Dialog (new collection), Base UI Popover + Switch (what Theorem may change by itself), @tanstack/react-query hooks in ./queries for collections, views, search and policy
+import { useMemoryNavigate } from '@/components/crm/navigation'
 import { Popover } from '@base-ui/react/popover'
 import { Switch } from '@base-ui/react/switch'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { ThreadListSearch } from '@/components/assistant-ui/elements/thread-list.aui'
 import { TooltipIconButton } from '@/components/assistant-ui/elements/tooltip-icon-button'
 import { Icon } from '@/components/icons'
 import { useChromeMenuGlass } from '@/components/shell/chrome-menu'
@@ -112,18 +112,35 @@ export function QuickSearch({ scope }: { scope: Scope }) {
     q ? { kind: 'items', query: { q, limit: 6 } } : undefined,
   )
   const navigate = useIndexNavigate()
+  const memory = useMemoryNavigate()
   const items = found.data?.kind === 'items' ? found.data.items : []
 
   return (
     <div className="flex flex-col gap-px">
-      <ThreadListSearch
+      <Input
+        type="search"
+        className="h-8"
         value={text}
-        onValueChange={setText}
+        onChange={(event) => setText(event.target.value)}
         aria-label="Search the Index"
-        placeholder="Search the Index"
+        data-focus-key="search-field"
+        placeholder="Search or ask"
       />
       {q && (
         <div className="flex flex-col pt-1">
+          <Row
+            onClick={() => {
+              // This row goes with the search; the field is what stays.
+              document
+                .querySelector<HTMLElement>('[data-focus-key="search-field"]')
+                ?.focus()
+              memory.ask(q)
+              // The question is in the panel now; the search does not repeat it.
+              setText('')
+            }}
+          >
+            Ask about your history
+          </Row>
           {items.map((item) => (
             <Row
               key={item.documentId}
@@ -283,7 +300,10 @@ function PolicyMenu() {
           sideOffset={4}
           className="z-50"
         >
-          <Popover.Popup ref={attachGlass} className={cn('w-72 p-3', glassClass)}>
+          <Popover.Popup
+            ref={attachGlass}
+            className={cn('w-72 p-3', glassClass)}
+          >
             <Popover.Title className="text-sm font-medium">
               What Theorem may change by itself
             </Popover.Title>
@@ -416,7 +436,8 @@ function WorkRows({ activeViewId }: { activeViewId: string | undefined }) {
       )}
       <Row
         active={
-          activeViewId === projects || parseWorkView(activeViewId)?.kind === 'project'
+          activeViewId === projects ||
+          parseWorkView(activeViewId)?.kind === 'project'
         }
         onClick={() => navigate.openView(projects, home)}
       >
@@ -442,12 +463,12 @@ export function IndexPanel() {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-12 shrink-0 items-center gap-1 ps-3.5 pe-1.5">
-        <span className="min-w-0 flex-1 text-sm font-medium">Index</span>
+      {/* The view names the place, so this row is search and what may change. */}
+      <div className="flex shrink-0 items-start gap-1 ps-2 pe-1.5 pt-2.5 pb-1">
+        <div className="min-w-0 flex-1">
+          <QuickSearch scope={scope} />
+        </div>
         <PolicyMenu />
-      </div>
-      <div className="shrink-0 px-2 pb-1">
-        <QuickSearch scope={scope} />
       </div>
       <nav
         aria-label="Index"

@@ -15,6 +15,9 @@
 // naming the planning call as support, and then says what became of the
 // proposal. It never says a change was saved: the person decides.
 //
+// Asked to "draft a message for <commitment id> to <person id>", it proposes
+// that draft through code mode, as the server's chat turns offer record tools.
+//
 // It keeps whole requests, so it is for synthetic data only. Nothing here
 // reaches a real provider and no real key is involved.
 import { createServer } from 'node:http'
@@ -115,10 +118,52 @@ const movedTo = (body) =>
     text(sinceAsked(body).asked?.content),
   )?.[1]
 
+/** Read the named records before proposing an edit. Neither tool applies it. */
+function recordProposal(ids, tool, proposal) {
+  const given = JSON.stringify({ record_ids: ids })
+  return {
+    name: 'codemode',
+    arguments: {
+      language: 'javascript',
+      code: `await tool('saved_records_look_up', ${given});\nawait tool('${tool}', ${JSON.stringify(proposal)});\n`,
+    },
+  }
+}
+
+/** The draft the person asked for, as the program a model would run. */
+function draftCall(body) {
+  const [, about, to] =
+    /draft a message for (\S+) to (\S+?)\.?$/i.exec(
+      text(sinceAsked(body).asked?.content).trim(),
+    ) ?? []
+  if (!about || !offers(body, 'codemode')) return
+  return recordProposal([about, to], 'saved_records_propose_message_draft', {
+    record: about,
+    to,
+    subject: 'Materials list',
+    body: 'I will send the materials list on Friday.',
+    reason: 'You asked for this message.',
+  })
+}
+
 /** The tool call to make for this request, when it needs one it has not made. */
 function callFor(body) {
   const { asked, after } = sinceAsked(body)
   const results = after.filter((message) => message.role === 'tool').map(parsed)
+  if (results.length === 0 && offers(body, 'codemode')) {
+    const date = /^Move the materials list (commitment:\S+) to (\w+day)\.$/i.exec(
+      text(asked?.content).trim(),
+    )
+    if (date) {
+      return recordProposal([date[1]], PROPOSE, {
+        record: date[1],
+        fields: { due: date[2] },
+        reason: 'You asked to move the materials list deadline.',
+      })
+    }
+    const draft = draftCall(body)
+    if (draft) return draft
+  }
   if (
     text(asked?.content).includes('How do the two ideas work together?') &&
     results.length === 0 &&
@@ -272,6 +317,50 @@ function lookedUp(body) {
   return records
 }
 
+// Theorem's request to list what imported lines say about the person
+// (theorem-extraction's PROPOSAL_SYSTEM).
+const EXTRACTION = 'You read lines a person brought into their workspace'
+
+/** What a line states, when it is one of the plain forms a scenario writes. */
+const STATED = [
+  { kind: 'preference', key: 'package_manager', said: /\bI (?:always )?use (\w+) for installs\b/i },
+  { kind: 'instruction', key: 'before_commit', said: /\b(run the tests before every commit)\b/i },
+  { kind: 'preference', key: 'editor', said: /\bI (?:might|may) switch to (\w+)\b/i, tentative: true },
+]
+
+/** The proposals a request's lines support, each quoting its own line. */
+function proposals(body) {
+  const found = []
+  for (const message of body?.messages ?? []) {
+    if (message.role !== 'user') continue
+    for (const line of text(message.content).split('\n')) {
+      const [, ref, said] = /^\[([^\]]+)\] User[^:]*: (.*)$/.exec(line) ?? []
+      for (const form of said ? STATED : []) {
+        const match = form.said.exec(said)
+        if (!match) continue
+        found.push({
+          kind: form.kind,
+          key: form.key,
+          value: match[1],
+          subject: 'user',
+          source_ref: ref,
+          quote: match[0],
+          explicit: true,
+          certainty: form.tentative ? 'tentative' : 'definite',
+          scope: 'standing',
+          temporal: 'current',
+        })
+      }
+    }
+  }
+  return found
+}
+
+const extracting = (body) =>
+  (body?.messages ?? []).some(
+    (message) => message.role === 'system' && text(message.content).includes(EXTRACTION),
+  )
+
 /** One sentence per admitted record, from its serialized content and nothing else. */
 function reply(body) {
   const question = text(sinceAsked(body).asked?.content)
@@ -339,6 +428,11 @@ function reply(body) {
   }
   const outcome = proposed(body)
   if (outcome) return outcome
+  if (
+    /^draft a message for /i.test(text(sinceAsked(body).asked?.content)) &&
+    sinceAsked(body).after.some((message) => message.role === 'tool')
+  )
+    return 'A draft needs your approval before it can be saved.'
   const found = lookedUp(body)
   const given = found.length
     ? found
@@ -473,7 +567,11 @@ createServer(async (req, res) => {
     type: 'function',
     function: { name: next.name, arguments: JSON.stringify(next.arguments) },
   }
-  const content = call ? null : reply(body)
+  const content = call
+    ? null
+    : extracting(body)
+      ? JSON.stringify({ proposals: proposals(body) })
+      : reply(body)
   const finish = call ? 'tool_calls' : 'stop'
   // About four characters to a token, so what fills a context reads as it would.
   const asked = Math.ceil(JSON.stringify(body.messages ?? []).length / 4)

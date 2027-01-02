@@ -35,5 +35,10 @@ export const stopRunInputs = (threadKey: string) =>
 export const dismissRunInput = (threadKey: string, id: string) =>
   queues.get(threadKey)?.dismiss(id)
 
+/** Takes every message of a private session that has ended off its queue. */
+export const dropPrivateRunInputs = () => {
+  for (const queue of queues.values()) queue.dropPrivate()
+}
+
 export const observeRunInput = (threadKey: string) =>
   queues.get(threadKey)?.observe()

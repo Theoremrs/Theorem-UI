@@ -92,6 +92,9 @@ export function takeRefusedText(threadId: string, agent?: string) {
 
 /** Only public event descriptions reach the UI; raw diagnostics stay server-side. */
 export function describeRunFailure(payload: Record<string, unknown>): string {
+  // Switching models off stops a turn already running.
+  if (payload.error_code === 'generative_models_disabled')
+    return 'Generative models were switched off, so this reply stopped here. Turn them on in Settings.'
   const message =
     typeof payload.message === 'string' && payload.message.trim()
       ? payload.message.trim()
@@ -139,6 +142,20 @@ export function subscribeSessionOwner(listener: SessionListener): () => void {
   sessionOwnerListeners.add(listener)
   if (authoritativeBootstrap) listener(sessionOwner(authoritativeBootstrap))
   return () => { sessionOwnerListeners.delete(listener) }
+}
+
+/**
+ * Tells when the signed-in owner stops being who it was: another account, or
+ * nobody. What one person had open is not the next one's.
+ */
+export function subscribeOwnerChange(listener: () => void): () => void {
+  let known: string | undefined
+  return subscribeSessionOwner((owner) => {
+    const key = owner ? `${owner.tenantId}:${owner.principalId}` : undefined
+    const changed = known !== undefined && key !== known
+    known = key
+    if (changed) listener()
+  })
 }
 
 export function isCurrentBootstrap(session: Theorem.Bootstrap): boolean {
@@ -389,6 +406,8 @@ export async function mutate<T>(
   guard?: MutationGuard,
   verifiedSession?: Theorem.Bootstrap,
   idempotencyKey?: string,
+  /** Which refusals are worth a fresh session and one more try. */
+  refreshable: (error: unknown) => boolean = (error) => hasStatus(error, 403),
 ): Promise<T> {
   const key = idempotencyKey ?? crypto.randomUUID()
   const checkCurrent = () => {
@@ -413,7 +432,7 @@ export async function mutate<T>(
   const session = verifiedSession ?? await bootstrap()
   const result = await dispatch(session).catch((error: unknown) => {
     // Only a refusal from the dispatch itself can trigger a retry.
-    if (!hasStatus(error, 403)) throw error
+    if (!refreshable(error)) throw error
     checkSession(session)
     return bootstrap(true).then(dispatch)
   })
@@ -571,7 +590,15 @@ export function describeError(
     const detail = explainStorageCapacity(body?.code, text(body?.detail))
     let message =
       detail ?? text(body?.title) ?? text(body?.message) ?? text(body?.error)
-    if (error instanceof RefusedSend) {
+    if (body?.code === 'incognito_session_active') {
+      message = 'This conversation is still in Incognito, so your message was not sent.'
+    } else if (body?.code === 'generative_models_disabled') {
+      message =
+        'Generative models are off, so your message was not sent. Turn them on in Settings.'
+    } else if (body?.code === 'incognito_fork_conflict') {
+      message =
+        'Incognito and a comparison can’t be used together. End one of them and send again.'
+    } else if (error instanceof RefusedSend) {
       // The title, as the detail talks in revision numbers.
       const reason = text(body?.title) ?? detail
       message = reason

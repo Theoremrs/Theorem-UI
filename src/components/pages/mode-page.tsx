@@ -7,6 +7,7 @@ import { useMediaQuery } from '@base-ui/react/unstable-use-media-query'
 import { Render } from '@puckeditor/core'
 import { useMemo, useState } from 'react'
 import { CrmScopeProvider, useCrmScopeValue } from '@/components/crm/context'
+import { UndoToasts } from '@/components/crm/undo-toasts'
 import { PhoneIndex } from '@/components/index/index-surface'
 import {
   IndexPlaceContext,
@@ -162,6 +163,7 @@ export function IndexMode() {
     <IndexPlaceContext.Provider value={place}>
       <CrmScopeProvider value={records}>
         {desktop ? <ModePage mode="index" /> : <PhoneIndex />}
+        <UndoToasts />
       </CrmScopeProvider>
     </IndexPlaceContext.Provider>
   )

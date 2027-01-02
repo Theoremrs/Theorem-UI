@@ -63,6 +63,8 @@ export type PendingRunInput = {
   stopped?: boolean
   /** Appended into a new chat; kept until that send is saved or durable. */
   handoff?: boolean
+  /** The Incognito session it was typed in: it leaves with it, and is never stored. */
+  session?: number
 }
 
 type RunInputSnapshot = {
@@ -77,6 +79,12 @@ type RunInputSnapshot = {
 
 export type RunInputHost = {
   recipient?: () => string | null
+  /** The Incognito session open now, the one the running reply belongs to, and whether it is closing. */
+  privacy?: {
+    session: () => number | undefined
+    runSession: () => number | undefined
+    ending: () => boolean
+  }
   snapshot: () => RunInputSnapshot
   refresh: () => Promise<{
     active: boolean
@@ -208,8 +216,18 @@ export function createRunInputQueue(host: RunInputHost) {
   const inFlight = new Set<string>()
   const matchesRecipient = (item: PendingRunInput) =>
     !host.recipient || (item.recipient ?? null) === host.recipient()
-  const recipientChanged =
-    'Choose the original recipient before retrying this message.'
+  /**
+   * A message goes out only in the session it was typed in: a private one in its
+   * private session, any other one outside it, and neither while one is closing.
+   */
+  const mayGo = (item: PendingRunInput) =>
+    !host.privacy ||
+    (!host.privacy.ending() && item.session === host.privacy.session())
+  /** Words for a running reply go only to a reply of the same session. */
+  const mayJoin = (item: PendingRunInput) =>
+    mayGo(item) &&
+    (item.session === undefined || item.session === host.privacy?.runSession())
+  const recipientChanged = 'Choose the original recipient before retrying this message.'
   const attemptId = host.attemptId ?? crypto.randomUUID()
   const activeId = () => {
     const threadId = host.snapshot().threadId
@@ -262,10 +280,10 @@ export function createRunInputQueue(host: RunInputHost) {
     const threadId = activeId()
     if (host.storage) {
       // A retried message stays here until send recovery or durable history has it.
-      const pending = next.filter((item) => item.handoff || !threadId)
-      const durable = threadId ? next.filter((item) => !item.handoff) : []
-      const ownedPending =
-        restoredFor === TEMPORARY || items.some((item) => item.handoff)
+      const storable = next.filter((item) => item.session === undefined)
+      const pending = storable.filter((item) => item.handoff || !threadId)
+      const durable = threadId ? storable.filter((item) => !item.handoff) : []
+      const ownedPending = restoredFor === TEMPORARY || items.some((item) => item.handoff)
       const waiting = pendingOf(host)
       if (pending.length)
         host.storage.setItem(
@@ -457,8 +475,7 @@ export function createRunInputQueue(host: RunInputHost) {
       if (snapshot.active) {
         if (snapshot.runId) {
           for (const item of items) {
-            if (item.state === 'waiting' && matchesRecipient(item))
-              void send(item, snapshot.runId)
+            if (item.state === 'waiting' && matchesRecipient(item) && mayJoin(item)) void send(item, snapshot.runId)
           }
         }
         return
@@ -479,11 +496,8 @@ export function createRunInputQueue(host: RunInputHost) {
         if (disposed) return
         reconcile(receipts)
       }
-      if (disposed || host.snapshot().isRunning || host.snapshot().isLoading)
-        return
-      const ready = items.filter(
-        (item) => item.state === 'next' || item.state === 'waiting',
-      )
+      if (disposed || host.snapshot().isRunning || host.snapshot().isLoading) return
+      const ready = items.filter((item) => (item.state === 'next' || item.state === 'waiting') && mayGo(item))
       const next = ready.filter(matchesRecipient)
       const held = new Set(
         ready.filter((item) => !matchesRecipient(item)).map((item) => item.id),
@@ -521,8 +535,7 @@ export function createRunInputQueue(host: RunInputHost) {
     const snapshot = host.snapshot()
     reconcile(snapshot.inputs, true)
     for (const item of items) {
-      if (item.state === 'waiting' && snapshot.runId && matchesRecipient(item))
-        void send(item, snapshot.runId)
+      if (item.state === 'waiting' && snapshot.runId && matchesRecipient(item) && mayJoin(item)) void send(item, snapshot.runId)
     }
     if (
       items.some(
@@ -575,6 +588,7 @@ export function createRunInputQueue(host: RunInputHost) {
         return true
       }
       const recipient = host.recipient?.()
+      const session = host.privacy?.session()
       publish([
         ...items,
         {
@@ -582,6 +596,7 @@ export function createRunInputQueue(host: RunInputHost) {
           text,
           state: 'waiting',
           ...(recipient !== undefined ? { recipient } : {}),
+          ...(session !== undefined ? { session } : {}),
         },
       ])
       observe()
@@ -589,7 +604,7 @@ export function createRunInputQueue(host: RunInputHost) {
     },
     retry(id: string) {
       const item = items.find((candidate) => candidate.id === id)
-      if (!item || item.state !== 'failed' || disposed) return
+      if (!item || item.state !== 'failed' || disposed || !mayGo(item)) return
       if (item.retryAsTurn) {
         if (!matchesRecipient(item)) {
           update(id, { error: recipientChanged })
@@ -620,6 +635,7 @@ export function createRunInputQueue(host: RunInputHost) {
         update(id, { state: 'next', error: undefined, stopped: false })
         observe()
       } else if (item.runId) {
+        // Its own run: a private one was sent to a run of its own session.
         void send(item, item.runId)
       }
     },
@@ -628,9 +644,15 @@ export function createRunInputQueue(host: RunInputHost) {
       if (disposed) return
       publish(items.filter((item) => item.id !== id))
     },
-    dispose() {
-      disposed = true
+    /** Its session ended: whatever was typed in it is gone, however far it had got. */
+    dropPrivate() {
+      if (disposed) return
+      const open = host.privacy?.session()
+      const ended = (item: PendingRunInput) =>
+        item.session !== undefined && item.session !== open
+      if (items.some(ended)) publish(items.filter((item) => !ended(item)))
     },
+    dispose() { disposed = true },
   }
 }
 

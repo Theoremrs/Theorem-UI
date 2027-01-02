@@ -52,6 +52,7 @@ import { ArtifactMessage } from '@/components/artifacts/artifact-message'
 import { ProgramRunPart } from '@/components/chat/program-run-part'
 import { LiveMixedArtifact } from '@/components/artifacts/live-mixed-artifact'
 import { DELEGATION_RENDERERS } from '@/components/chat/delegation-parts'
+import { BeliefChangePart } from '@/components/crm/belief-change-part'
 import { ContextManifestPart } from '@/components/crm/context-manifest-part'
 import { AcpPlanPart } from './acp-plan-part'
 import { SkillLoadPart } from '@/components/chat/skill-load-part'
@@ -1605,6 +1606,7 @@ const RENDERERS = (
     // A change the assistant proposes to a saved record: nothing is saved until the person approves.
     ['theorem-record_change_proposal', RecordChangeProposalPart],
     ['theorem-record_change_outcome', RecordChangeOutcomePart],
+    ['theorem-belief_change', BeliefChangePart],
     ['theorem-xanadu_participant', XanaduParticipantPart],
     ['theorem-xanadu_address', XanaduAddressPart],
     ['theorem-xanadu_contribution', XanaduContributionPart],

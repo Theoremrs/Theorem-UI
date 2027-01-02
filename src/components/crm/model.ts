@@ -322,19 +322,6 @@ export function changeLines(
   })
 }
 
-/**
- * "revision 6 → 9": the revision the change replaced and the one it saved,
- * both as the server reports them, never counted from one another. Nothing
- * when the change says neither.
- */
-export function revisionStep(change: RecordChange) {
-  const { previousRevision: before, revision: after } = change
-  if (before === null) return after === null ? undefined : `revision ${after}`
-  return after === null
-    ? `was revision ${before}`
-    : `revision ${before} → ${after}`
-}
-
 /** A record's title under its type, for labels and sentences. */
 export const titleOfRecord = (
   type: ObjectType,

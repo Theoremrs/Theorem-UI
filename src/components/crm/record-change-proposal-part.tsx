@@ -18,6 +18,7 @@ import { useDataModel } from '@/components/records/queries'
 import { RecordLink } from './context-manifest-part'
 import { DocumentLink, WorkItemLink } from './made-links'
 import { staleRecordEverywhere } from './queries'
+import { StaleDrafts } from './stale-drafts'
 import { decideProposal, problemCode, readProposal } from './proposal-api'
 import {
   decodeProposalPart,
@@ -207,6 +208,8 @@ export function RecordChangeProposalView({
           ))}
         </ul>
       )}
+
+      <StaleDrafts draftIds={proposal.staleDraftIds} />
 
       {proposal.reason && (
         <p className="text-xs leading-5 break-words whitespace-pre-wrap text-ink-muted">

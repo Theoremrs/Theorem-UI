@@ -1,6 +1,10 @@
 // SOURCING: the Index's place (components/index/navigation): the CRM lives in the Index, so a type's table is the Index view `default:records:<name>`, a record's page is `default:record:<name>/<id>`, and the record previewed beside a table is the Index's open item `record:<name>/<id>`; the table's filter and sort are the place's too, so Back and reload return to the same view. Opening a record is observed as the Index observes any item
 import { useSearch } from '@tanstack/react-router'
 import { useMemo } from 'react'
+import { useExplorations } from './exploration-store'
+import { hold, peek, release } from './held-state'
+import { subjectRef } from './without'
+import type { WithoutSubject } from './without'
 import {
   indexSearch,
   useIndexNavigate,
@@ -9,7 +13,13 @@ import {
 import type { IndexSearch, TableSearch } from '@/components/index/navigation'
 import { observer } from '@/components/index/observe'
 import {
+  ASK_ITEM_PREFIX,
+  BELIEF_ITEM_PREFIX,
   RECORDS_PREFIX,
+  REVIEW_VIEW_ID,
+  SOURCES_VIEW_ID,
+  SOURCE_ITEM_PREFIX,
+  withoutViewId,
   dataModelViewId,
   parseRecordPageViewId,
   recordPageViewId,
@@ -17,7 +27,11 @@ import {
 } from '@/components/index/programs'
 import type { Scope } from '@/components/index/contract'
 import type { ObjectType } from '@/components/records/contract'
-import { parseRecordItemId, recordItemId } from '@/components/records/model'
+import {
+  RECORD_ITEM_PREFIX,
+  parseRecordItemId,
+  recordItemId,
+} from '@/components/records/model'
 
 const HOME: Scope = { kind: 'home' }
 
@@ -95,6 +109,76 @@ export function useCrmNavigate() {
       setTable: (patch: TableSearch) => navigate.setTable(patch),
     }
   }, [navigate, scope, viewId])
+}
+
+/** The record preview a belief panel was opened over. */
+const PREVIEW_BEHIND = 'inspector:behind'
+
+/** Set where a comparison is opened from inside the app, so Back returns there. */
+export const withoutOriginKey = (heldKey: string) => `origin:${heldKey}`
+
+/** The preview a closing belief panel returns to, once. */
+export function takePreviewBehind() {
+  const behind = peek<string>(PREVIEW_BEHIND)
+  release(PREVIEW_BEHIND)
+  return behind
+}
+
+/**
+ * The Index's memory views and panels, opened from wherever the person is: a
+ * record field, a row, a card in chat.
+ */
+export function useMemoryNavigate() {
+  const { item } = useSearchHere()
+  const place = useMaybeIndexPlace()
+  const url = useIndexNavigate()
+  const navigate = place?.navigate ?? url
+  return useMemo(
+    () => ({
+      openBelief: (issueKey: string) => {
+        // A record previewed beside its table makes way, and comes back.
+        if (item?.startsWith(RECORD_ITEM_PREFIX)) hold(PREVIEW_BEHIND, item)
+        else release(PREVIEW_BEHIND)
+        navigate.openItem(`${BELIEF_ITEM_PREFIX}${issueKey}`)
+      },
+      openSource: (connectionId: string) =>
+        navigate.openItem(`${SOURCE_ITEM_PREFIX}${connectionId}`),
+      ask: (question: string) =>
+        navigate.openItem(
+          `${ASK_ITEM_PREFIX}${useExplorations.getState().start(question)}`,
+        ),
+      openReview: () =>
+        navigate.openView(REVIEW_VIEW_ID, HOME, { closeItem: true }),
+      openSources: (preset?: string) =>
+        navigate.openView(
+          preset ? `${SOURCES_VIEW_ID}:${preset}` : SOURCES_VIEW_ID,
+          HOME,
+          { closeItem: true },
+        ),
+      tryWithout: (subject: WithoutSubject) => {
+        const ref = subjectRef(subject)
+        hold(withoutOriginKey(`fork:${ref}`), true)
+        navigate.openView(withoutViewId(ref), HOME, { closeItem: true })
+      },
+      /** The subject of a comparison that was not opened from somewhere in the app. */
+      openSubject: ({ kind, id }: Pick<WithoutSubject, 'kind' | 'id'>) => {
+        if (kind === 'person')
+          navigate.openView(recordPageViewId('person', id), HOME, { closeItem: true })
+        else if (kind === 'source')
+          navigate.openView(SOURCES_VIEW_ID, HOME, { item: `${SOURCE_ITEM_PREFIX}${id}` })
+        else
+          navigate.openView(REVIEW_VIEW_ID, HOME, { item: `${BELIEF_ITEM_PREFIX}${id}` })
+      },
+      close: () => navigate.closeItem(),
+    }),
+    [navigate, item],
+  )
+}
+
+/** The id of the panel item with this prefix that is open beside the view. */
+export function useCrmPanelItem(prefix: string) {
+  const { item } = useSearchHere()
+  return item?.startsWith(prefix) ? item.slice(prefix.length) : undefined
 }
 
 /**

@@ -233,3 +233,43 @@ test('records Theorem asked for itself are shown as looked up, with what it aske
   const empty = await part(nothing)
   expect(empty.container.querySelector('button')).not.toBeNull()
 })
+
+test('it says how much was left out of a cloud chat, and links to each source', async () => {
+  const view = await part({
+    manifest: {
+      schema: 'theorem.life_context_manifest.v1',
+      leftOut: [
+        { reason: 'remote_model_not_allowed', because: 'chat_model_not_local', count: 3, connectionId: 'src:a' },
+        { reason: 'something_else', count: 9 },
+      ],
+    },
+  })
+  expect(view.container.textContent).toContain(
+    '3 items left out of this cloud chat',
+  )
+  await click(view.container.querySelector('button')!)
+  const link = await waitFor(() =>
+    view.container.querySelector('a[href*="source"]'),
+  )
+  expect(view.container.textContent).toContain(
+    '3 items are only used with a model on this computer, and the chat model runs elsewhere, so they were not sent.',
+  )
+  expect(decodeURIComponent(link.getAttribute('href')!)).toBe(
+    '/index?view=default:sources&item=source:src:a',
+  )
+})
+
+test.each([
+  ['worker_model_not_local', 'a helper model runs elsewhere'],
+  ['external_agent', 'an outside agent took part'],
+  ['composed_run', 'not every model that took part is on this computer'],
+])('it says which cause kept an item back: %s', async (because, words) => {
+  const view = await part({
+    manifest: {
+      schema: 'theorem.life_context_manifest.v1',
+      leftOut: [{ reason: 'remote_model_not_allowed', because, count: 1 }],
+    },
+  })
+  await click(view.container.querySelector('button')!)
+  await waitFor(() => view.container.textContent.includes(words))
+})

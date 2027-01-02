@@ -101,6 +101,10 @@ export type RecordProposal = {
   task: ProposedTask | undefined
   /** Set when approving also saves a message draft. */
   draft: ProposedDraft | undefined
+  /** Memory & Discovery 1.0 basis & stale-draft tracking (api-contract.md §1). */
+  basisAssessmentId: string | undefined
+  basisRevision: number | null
+  staleDraftIds: string[]
 }
 
 const STATUSES: ProposalStatus[] = [
@@ -226,6 +230,15 @@ export function decodeProposal(raw: unknown): RecordProposal | undefined {
     createdAtMs: Number(raw.createdAtMs) || 0,
     task: decodeProposedTask(raw.action),
     draft: decodeProposedDraft(raw.action),
+    basisAssessmentId: text(
+      either(raw, 'basisAssessmentId', 'basis_assessment_id'),
+    ),
+    basisRevision: whole(either(raw, 'basisRevision', 'basis_revision')),
+    staleDraftIds: Array.isArray(either(raw, 'staleDraftIds', 'stale_draft_ids'))
+      ? (either(raw, 'staleDraftIds', 'stale_draft_ids') as unknown[]).filter(
+          (v): v is string => typeof v === 'string' && v.length > 0,
+        )
+      : [],
   }
 }
 

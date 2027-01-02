@@ -1,9 +1,23 @@
 // SOURCING: Twenty's navigation drawer for the anatomy (one row per record type with its mark, plural label and count), drawn inside the Index panel (components/index/index-panel) with its rows' geometry and states; lucide-react marks
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { EyeOff, Plus, UserRound } from 'lucide-react'
+import {
+  ChevronRight,
+  ClipboardCheck,
+  EyeOff,
+  FolderInput,
+  Plus,
+  UserRound,
+} from 'lucide-react'
 import type { ReactNode } from 'react'
+import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
+import { cn } from '@/lib/utils'
 import { useIndexNavigate } from '@/components/index/navigation'
-import { RECORDS_HOME_VIEW_ID } from '@/components/index/programs'
+import {
+  RECORDS_HOME_VIEW_ID,
+  REVIEW_VIEW_ID,
+  SOURCES_VIEW_ID,
+} from '@/components/index/programs'
 import type { ObjectType } from '@/components/records/contract'
 import { recordTitle } from '@/components/records/model'
 import { Button } from '@/components/ui/button'
@@ -11,7 +25,8 @@ import type { LifeContext } from './api'
 import { YouBadge } from './cells'
 import { CrmNavigationBoundary, useCrmScope } from './context'
 import { accessFor, personType, typeByName } from './model'
-import { useCrmNavigate, useCrmPlace } from './navigation'
+import { useCrmNavigate, useCrmPlace, useMemoryNavigate } from './navigation'
+import { REVIEW_LIMIT, useReviews } from './review-view'
 import { useCrmRecord, useInstallLifeContextTypes } from './queries'
 import { TypeIcon } from './type-icons'
 
@@ -40,6 +55,81 @@ export function RecordsSection() {
       <Me />
       <Types />
     </CrmNavigationBoundary>
+  )
+}
+
+/** One of the two memory rows: current while its view is open. */
+function MemoryRow({
+  current,
+  label,
+  icon,
+  onOpen,
+  children,
+}: {
+  current: boolean
+  label: string
+  icon: ReactNode
+  onOpen: () => void
+  children?: ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      className={ROW}
+      data-active={current || undefined}
+      aria-current={current ? 'page' : undefined}
+      onClick={onOpen}
+    >
+      {icon}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {children}
+    </button>
+  )
+}
+
+function Waiting({ count }: { count: number }) {
+  if (!count) return null
+  return (
+    <span className={COUNT} aria-label={`${count} to review`}>
+      {count >= REVIEW_LIMIT ? `${REVIEW_LIMIT}+` : count}
+    </span>
+  )
+}
+
+/** What waits for an answer, and where Theorem reads from. */
+function MemoryRows() {
+  const view: string = useSearch({ strict: false }).view ?? ''
+  const { openReview, openSources } = useMemoryNavigate()
+  const reviews = useReviews()
+  return (
+    <>
+      <MemoryRow
+        current={view === REVIEW_VIEW_ID}
+        label="Review"
+        icon={
+          <ClipboardCheck
+            aria-hidden
+            strokeWidth={1.75}
+            className="size-4 shrink-0 text-ochre-ink"
+          />
+        }
+        onOpen={() => void openReview()}
+      >
+        <Waiting count={reviews.data?.length ?? 0} />
+      </MemoryRow>
+      <MemoryRow
+        current={view.startsWith(SOURCES_VIEW_ID)}
+        label="Sources"
+        icon={
+          <FolderInput
+            aria-hidden
+            strokeWidth={1.75}
+            className="size-4 shrink-0 text-teal-ink"
+          />
+        }
+        onOpen={() => void openSources()}
+      />
+    </>
   )
 }
 
@@ -124,6 +214,7 @@ function Types() {
     return (
       <>
         <Heading>Records</Heading>
+        <MemoryRows />
         <button
           type="button"
           className={ROW}
@@ -143,16 +234,14 @@ function Types() {
   return (
     <>
       <Heading>Records</Heading>
-      {types.map((type) => (
-        <TypeRow
-          key={type.object_type_id}
-          type={type}
-          active={current?.object_type_id === type.object_type_id}
-          count={countOf(type) ?? type.record_count}
-          denied={statusOf(type) === 'denied'}
-          onOpen={() => void openType(type)}
-        />
-      ))}
+      <MemoryRows />
+      <TypeRows
+        types={types}
+        current={current}
+        countOf={(type) => countOf(type) ?? type.record_count}
+        statusOf={statusOf}
+        onOpen={(type) => void openType(type)}
+      />
       {life?.started &&
         (life.missing.length > 0 || life.outdated.length > 0) && (
           <AddMissing missing={life.missing} outdated={life.outdated} />
@@ -216,6 +305,63 @@ export function AddMissing({
           It could not be added. Try again.
         </p>
       )}
+    </>
+  )
+}
+
+/** Whether the empty types are shown, as the person last left it. */
+const useShowEmpty = create(
+  persist(() => ({ shown: false }), { name: 'theorem.records.more' }),
+)
+
+/** Types with records first; the empty ones wait behind More. */
+function TypeRows({
+  types,
+  current,
+  countOf,
+  statusOf,
+  onOpen,
+}: {
+  types: readonly ObjectType[]
+  current: ObjectType | undefined
+  countOf: (type: ObjectType) => number | undefined
+  statusOf: (type: ObjectType) => string | undefined
+  onOpen: (type: ObjectType) => void
+}) {
+  const shown = useShowEmpty((state) => state.shown)
+  const isCurrent = (type: ObjectType) =>
+    current?.object_type_id === type.object_type_id
+  const empty = (type: ObjectType) => countOf(type) === 0 && !isCurrent(type)
+  const row = (type: ObjectType) => (
+    <TypeRow
+      key={type.object_type_id}
+      type={type}
+      active={isCurrent(type)}
+      count={countOf(type)}
+      denied={statusOf(type) === 'denied'}
+      onOpen={() => onOpen(type)}
+    />
+  )
+  const behind = types.filter(empty)
+  return (
+    <>
+      {types.filter((type) => !empty(type)).map(row)}
+      {behind.length > 0 && (
+        <button
+          type="button"
+          className={ROW}
+          aria-expanded={shown}
+          onClick={() => useShowEmpty.setState({ shown: !shown })}
+        >
+          <ChevronRight
+            aria-hidden
+            className={cn('size-4 shrink-0', shown && 'rotate-90')}
+          />
+          <span className="min-w-0 flex-1 truncate">More</span>
+          <span className={COUNT}>{behind.length}</span>
+        </button>
+      )}
+      {shown && behind.map(row)}
     </>
   )
 }

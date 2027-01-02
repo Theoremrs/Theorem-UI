@@ -1,13 +1,11 @@
-// SOURCING: Twenty's record table for the anatomy and the measurements Theorem's spec fixes (a 44 px page header, a 40 px view bar, a sticky 32 px header row with field-type icons, 36 px rows, a 32 px checkbox column, a 220 px pinned identifier column, an "Add new" row, a count footer, a 420 px record preview); the ported Twenty primitives (./twenty); coss ui Menu; the schema register's inline editors (components/records/fields); the WAI-ARIA grid pattern for the roles and the roving cell focus. TanStack Table v9 through the app's kit hook (components/data-table/table-hook, vendored from TanStack's kitchen-sink-shadcn-base example, with its ResizeHandle) owns the columns, their order, widths and pinning, sorting by several rules, the global filter that searches every shown field, hidden columns and the marked rows; @dnd-kit (./header-drag, after the example's sortable) drags a column header to a new place and the drop is the table's setColumnOrder;  the rows it returns are drawn here to Twenty's measurements. Behaviour restored from the generic record table it replaced (git a416d0b, components/records/record-table): the column menu and the "+" column (./column-menu), the Calculate row (./calculate-footer), CSV export by d3-dsv (./export-csv), shift-click range marking, column resizing, Tab and Backspace in the grid, and each view's arrangement kept in localStorage (components/records/view-state)
+// SOURCING: Twenty's record table for the anatomy and the measurements Theorem's spec fixes (a 44 px page header, a 40 px view bar, a sticky 32 px header row with field-type icons, 34 px rows, a 32 px checkbox column, a 220 px pinned identifier column, an "Add new" row, a count footer, a 420 px record preview); the ported Twenty primitives (./twenty); coss ui Menu; the schema register's inline editors (components/records/fields); the WAI-ARIA grid pattern for the roles and the roving cell focus. TanStack Table v9 through the app's kit hook (components/data-table/table-hook, vendored from TanStack's kitchen-sink-shadcn-base example, with its ResizeHandle) owns the columns, their order, widths and pinning, sorting by several rules, the global filter that searches every shown field, hidden columns and the marked rows; @dnd-kit (./header-drag, after the example's sortable) drags a column header to a new place and the drop is the table's setColumnOrder;  the rows it returns are drawn here to Twenty's measurements. Behaviour restored from the generic record table it replaced (git a416d0b, components/records/record-table): the column menu and the "+" column (./column-menu), the Calculate row (./calculate-footer), CSV export by d3-dsv (./export-csv), shift-click range marking, column resizing, Tab and Backspace in the grid, and each view's arrangement kept in localStorage (components/records/view-state)
 import {
   ArrowDown,
   ArrowUp,
-  ArrowUpDown,
   Download,
   Plus,
   RotateCcw,
   Search,
-  Settings2,
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -81,6 +79,7 @@ import {
   optionLabel,
 } from './cells'
 import { useCrmScope } from './context'
+import { PageHeader, ViewBar } from './table-frame'
 import { downloadCsv, recordsCsv } from './export-csv'
 import {
   CONTEXT_EXTENSION,
@@ -110,7 +109,7 @@ import type { Sort } from './table-sorts'
 import { Checkbox } from './twenty/checkbox'
 import { TypeIcon } from './type-icons'
 
-const ROW = 36
+const ROW = 34
 const HEADER = 32
 const CHECK = 32
 const IDENTIFIER = 220
@@ -193,6 +192,42 @@ function compare(a: unknown, b: unknown) {
     numeric: true,
     sensitivity: 'base',
   })
+}
+
+/** The ids with a value in any of these records. */
+const valuedIn = (
+  ids: readonly string[],
+  records: readonly { values: Record<string, unknown> }[],
+) =>
+  new Set(
+    ids.filter((id) =>
+      records.some((record) => !isEmptyValue(record.values[id])),
+    ),
+  )
+
+/** The first id stays first; then those with a value, then the rest. */
+function valuedBefore(ids: readonly string[], valued: ReadonlySet<string>) {
+  const has = (id: string, at: number) => at === 0 || valued.has(id)
+  return [...ids.filter(has), ...ids.filter((id, at) => !has(id, at))]
+}
+
+/**
+ * The default column order: fields with a value among the records first loaded,
+ * then the empty ones. Settled on the first load, so an edit moves no column.
+ */
+function useValuedFirst(
+  key: string,
+  ids: readonly string[],
+  records: readonly { values: Record<string, unknown> }[] | undefined,
+) {
+  const [first, setFirst] = useState<{ key: string; valued: Set<string> }>()
+  if (records?.length && first?.key !== key)
+    setFirst({ key, valued: valuedIn(ids, records) })
+  const valued = first?.key === key ? first.valued : undefined
+  return useMemo(
+    () => (valued ? valuedBefore(ids, valued) : [...ids]),
+    [ids, valued],
+  )
 }
 
 /**
@@ -306,12 +341,7 @@ export function CrmTable({
           columnHelper.accessor(
             (record) => {
               const value = sortValue(record, field, titleOf)
-              const empty =
-                value === null ||
-                value === undefined ||
-                value === '' ||
-                (Array.isArray(value) && value.length === 0)
-              return empty ? undefined : value
+              return isEmptyValue(value) ? undefined : value
             },
             {
               id: field.key,
@@ -343,10 +373,11 @@ export function CrmTable({
     () => [SELECT, ...fields.map((field) => field.key)],
     [fields],
   )
+  const arrangementKey = `${viewKey ?? place?.search.view ?? 'table'}:${type.name_singular}`
   const [arrangement, setArrangement, resetArrangement] = useRecordViewState(
-    `${viewKey ?? place?.search.view ?? 'table'}:${type.name_singular}`,
+    arrangementKey,
     () => ({
-      columnOrder: fieldIds,
+      columnOrder: [],
       columnSizing: {},
       columnVisibility: {},
       aggregates: {},
@@ -365,11 +396,20 @@ export function CrmTable({
         ...old,
         [key]: typeof updater === 'function' ? updater(old[key]) : updater,
       }))
-  // A field added since the arrangement was saved joins at the end.
+  const valuedFirst = useValuedFirst(
+    arrangementKey,
+    fieldIds,
+    // A view that picks its fields has already said their order.
+    picked === undefined ? page.data?.records : undefined,
+  )
+  // What the person arranged stands; anything else, a field added since
+  // included, follows in the table's own order.
   const columnOrder = useMemo(() => {
-    const kept = arrangement.columnOrder.filter((id) => fieldIds.includes(id))
-    return [...kept, ...fieldIds.filter((id) => !kept.includes(id))]
-  }, [arrangement.columnOrder, fieldIds])
+    const kept = arrangement.columnOrder.filter((id) =>
+      valuedFirst.includes(id),
+    )
+    return [...kept, ...valuedFirst.filter((id) => !kept.includes(id))]
+  }, [arrangement.columnOrder, valuedFirst])
   const hiddenKeys = fields
     .filter(
       (field) =>
@@ -846,38 +886,23 @@ export function CrmTable({
         aria-label={plural}
         className="flex h-full min-w-0 flex-1 flex-col bg-background"
       >
-        {/* Page header: 44 px */}
-        <header
-          data-crm-region="page-header"
-          className="flex h-11 shrink-0 items-center gap-2 border-b border-separator px-3"
-        >
-          <TypeIcon type={type} className="text-ink-muted" />
-          <h1 className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
-            {plural}
-          </h1>
+        <PageHeader icon={<TypeIcon type={type} />} title={plural}>
           {access.write && !denied && identifier && (
-            <Button size="sm" variant="outline" onClick={openDraft}>
+            <Button size="sm" onClick={openDraft}>
               <Plus aria-hidden />
               New record
             </Button>
           )}
-        </header>
+        </PageHeader>
 
         {denied ? (
           <Unavailable type={type} />
         ) : (
           <>
-            {/* View bar: 40 px */}
-            <div
-              data-crm-region="view-bar"
-              className="flex h-10 shrink-0 items-center gap-1 border-b border-separator px-3 text-[13px]"
+            <ViewBar
+              name={`All ${plural}`}
+              count={page.data ? NUMBER.format(total) : null}
             >
-              <span className="font-medium text-ink">All {plural}</span>
-              {page.data && (
-                <span className="text-ink-muted tabular-nums">
-                  · {NUMBER.format(total)}
-                </span>
-              )}
               {context.state !== 'available' && (
                 <span className="ms-2 truncate text-xs text-ink-muted">
                   {context.state === 'unreadable'
@@ -958,7 +983,6 @@ export function CrmTable({
                   variant="ghost"
                   onClick={() => setFiltering(true)}
                 >
-                  <Search aria-hidden />
                   Search
                 </Button>
               )}
@@ -966,7 +990,6 @@ export function CrmTable({
                 <PopoverTrigger
                   render={
                     <Button size="xs" variant="ghost">
-                      <ArrowUpDown aria-hidden />
                       {sorts.length
                         ? `Sort: ${labelOfKey(sorts[0]!.key)}${sorts.length > 1 ? ` +${sorts.length - 1}` : ''}`
                         : 'Sort'}
@@ -1080,7 +1103,6 @@ export function CrmTable({
                 <MenuTrigger
                   render={
                     <Button size="xs" variant="ghost">
-                      <Settings2 aria-hidden />
                       Options
                     </Button>
                   }
@@ -1155,7 +1177,7 @@ export function CrmTable({
                   )}
                 </MenuPopup>
               </Menu>
-            </div>
+            </ViewBar>
 
             {!access.write && (
               <div className="border-b border-separator px-3 py-1.5">
@@ -1196,7 +1218,7 @@ export function CrmTable({
                   <div
                     role="row"
                     aria-rowindex={1}
-                    className="flex border-b border-separator bg-raised"
+                    className="flex border-b border-separator bg-background"
                     style={{
                       height: HEADER,
                       width: `max(100%, ${gridWidth}px)`,
@@ -1204,7 +1226,7 @@ export function CrmTable({
                   >
                     <div
                       role="columnheader"
-                      className="sticky left-0 z-10 flex shrink-0 items-center justify-center bg-raised"
+                      className="sticky left-0 z-10 flex shrink-0 items-center justify-center bg-background"
                       style={{ width: CHECK }}
                     >
                       <Checkbox
@@ -1247,7 +1269,7 @@ export function CrmTable({
                                 : 'none'
                             }
                             className={cn(
-                              'group/header flex shrink-0 items-center border-s border-separator bg-raised data-dragging:shadow-md',
+                              'group/header flex shrink-0 items-center border-s border-separator bg-background text-ink-muted data-dragging:shadow-md',
                               col === 0 ? 'sticky z-10 border-s-0' : 'relative',
                             )}
                             style={{
@@ -1309,7 +1331,7 @@ export function CrmTable({
                     <div
                       role="columnheader"
                       aria-label="Fields"
-                      className="shrink-0 border-s border-separator bg-raised"
+                      className="shrink-0 border-s border-separator bg-background"
                       style={{ width: PLUS }}
                     >
                       <AddFieldMenu
@@ -1334,6 +1356,7 @@ export function CrmTable({
                     <div
                       key={record.id}
                       role="row"
+                      data-focus-key={`row:${record.id}`}
                       aria-rowindex={row + 2}
                       aria-selected={isSelected}
                       aria-current={isPreviewed ? 'true' : undefined}
@@ -1446,6 +1469,7 @@ export function CrmTable({
                                           : record
                                       }
                                       weight="medium"
+                                      variant="soft"
                                     />
                                   ) : (
                                     <CrmFieldValue

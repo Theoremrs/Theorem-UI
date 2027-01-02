@@ -20,6 +20,12 @@ type Draft = Pick<
 >
 const saved = new Map<string, Draft>()
 
+/** Drops the drafts set aside for every recipient of one conversation. */
+export function dropSetAsideDrafts(conversation: string) {
+  for (const key of [...saved.keys()])
+    if (key.startsWith(`[${JSON.stringify(conversation)},`)) saved.delete(key)
+}
+
 function canSwitchDraft({
   dictation,
   submission,

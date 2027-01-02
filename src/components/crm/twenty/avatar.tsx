@@ -1,6 +1,6 @@
 // SOURCING: Twenty UI's Avatar primitive (packages/twenty-ui/src/primitives/data-display/Avatar, MIT), ported: its sizes (12, 14, 16, 24, 32 and 40 px with 8, 10, 12, 13, 16 and 16 px letters), its shapes (square, rounded square, circle), the initial as the fallback, an icon in place of the initial, and a colour chosen from the name so a record keeps its colour. Twenty picks from its own P3 palette; here the tones are Theorem's container tokens. No image loading: the CRM has no pictures of records.
 //
-// Ported from twenty-ui at commit 26fa97ebc8a5773e842ba0d2f01e0b24bed6e7d0.
+// Ported from twenty-ui at commit f0215aa82385773aac1f1de9bf6d0565d2572192.
 // Copyright (c) 2023-present Twenty.com, PBC. MIT License; the full text is
 // in ./LICENSE-twenty.md.
 import type { ReactNode } from 'react'

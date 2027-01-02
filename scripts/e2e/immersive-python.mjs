@@ -148,6 +148,7 @@ check(
 
 const ui = await startUi(UI_PORT, {
   THEOREM_API_URL: API,
+  // A throwaway deployment token: Theorem counts it as an agent, not a person.
   THEOREM_API_TOKEN: TOKEN,
 })
 const browser = await chromium.launch({ executablePath: CHROME })

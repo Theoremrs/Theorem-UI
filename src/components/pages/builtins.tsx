@@ -46,6 +46,7 @@ import { observer } from '@/components/index/observe'
 import { dataModelViewId } from '@/components/index/programs'
 import { parseRecordItemId, recordItemId } from '@/components/records/model'
 import { OpenDocumentProvider } from '@/components/crm/context'
+import { isMemoryItem, memoryPanel } from '@/components/crm/memory-panel'
 import { CrmRecordInspector, CrmTableView } from '@/components/crm/index-views'
 import { useActiveProject } from '@/components/shell/projects'
 import { useShell } from '@/components/shell/shell-state'
@@ -87,7 +88,9 @@ const text = (value: unknown) => (typeof value === 'string' ? value : '')
 /** An item for a document or record, opened in `scope` when it was. */
 const indexItem = (id: string, scope?: IndexScope): Item => ({
   id,
-  kind: parseWorkItemId(id)
+  kind: isMemoryItem(id)
+    ? 'memory'
+    : parseWorkItemId(id)
     ? 'work'
     : parseRecordItemId(id)
       ? 'record'
@@ -244,6 +247,8 @@ function InspectorModule({ inputs, emit }: ModuleViewProps) {
   }
   if (!current)
     return <Empty>Nothing to show yet. Connect its Item, or send it one.</Empty>
+  const memory = memoryPanel(current.id, close, open, 'h-full')
+  if (memory) return <OpenDocumentProvider value={open}>{memory}</OpenDocumentProvider>
   const work = parseWorkItemId(current.id)
   if (work)
     return (

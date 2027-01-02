@@ -30,6 +30,15 @@
 // is called at all: scripts/e2e/context-standin.mjs sits in OpenRouter's place,
 // keeps each request and answers from the saved records in it.
 //
+// With E2E_MEMORY_STANDIN set, the UI reaches Theorem through
+// scripts/e2e/memory-standin.mjs, which passes every request on and can force
+// one to fail. It invents no other answer.
+//
+// With E2E_LOCAL_HOME set, for scripts/e2e/memory-discovery.mjs, the server runs
+// as a node on the person's own machine (`--local-node`) and may read session
+// folders. It is given that directory as HOME and THEOREM_HOME, so it finds only
+// what a scenario wrote there, never this machine's own histories.
+//
 // With E2E_IDE_HOST_BIN (a built theorem-ide-host) and E2E_HERDR_HC (a herdr-core binary) set,
 // for scripts/e2e/workbench.mjs, a real IDE host runs beside the server on E2E_IDE_HOST_PORT, with
 // Herdr terminals in a core session of its own (scripts/e2e/ide-host.mjs), and the server is bound
@@ -55,7 +64,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseEnv } from 'node:util'
 import {
@@ -65,6 +74,8 @@ import {
   DATA_DIR,
   IDENTITY,
   IDENTITY_MODE,
+  MEMORY_STANDIN,
+  MEMORY_STANDIN_PORT,
   NEON,
   NEON_ACCOUNTS,
   OTHER_ACCOUNT,
@@ -97,6 +108,7 @@ const STANDIN_MODELS = [
   'deepseek/deepseek-v4.1-flash-1017',
   'minimax/minimax-m3',
   'qwen/qwen3.8-flash',
+  'thinkingmachines/inkling',
   'z-ai/glm-5.3',
   'z-ai/glm-5.3-flash',
 ]
@@ -120,6 +132,15 @@ if (worker && !existsSync(join(root, '.output/server/wrangler.json'))) {
 const builtEntry = '.output/server/index.mjs'
 if (built && !existsSync(join(root, builtEntry))) {
   console.error('Run `bun run build` before starting the stack with --built.')
+  process.exit(1)
+}
+
+const localHome = process.env.E2E_LOCAL_HOME
+  ? resolve(process.env.E2E_LOCAL_HOME)
+  : undefined
+// userInfo, not homedir(): HOME may already have been pointed somewhere else.
+if (localHome && (localHome === userInfo().homedir || !existsSync(localHome))) {
+  console.error('E2E_LOCAL_HOME names a made-up home directory that exists.')
   process.exit(1)
 }
 
@@ -383,6 +404,22 @@ if (process.env.E2E_CONTEXT_STANDIN) {
     }),
   )
   serverEnv.OPENROUTER_API_KEY = secret.testProviderKey
+  // A model not listed above still reaches the stand-in and nothing else.
+  serverEnv.OPENROUTER_CHAT_URL = `${STANDIN}/api/v1/chat/completions`
+  // On the person's own machine, what a local-only source says may go to a
+  // model on that machine and nowhere else. The stand-in is that model, so an
+  // import is analysed and Theorem has something to ask about.
+  if (localHome) {
+    Object.assign(serverEnv, {
+      THEOREM_AGENT_HEADS: 'standin',
+      THEOREM_AGENT_HEAD_STANDIN_PROVIDER: 'openai',
+      THEOREM_AGENT_HEAD_STANDIN_MODEL: 'standin',
+      THEOREM_AGENT_HEAD_STANDIN_TRANSPORT: 'local',
+      THEOREM_AGENT_HEAD_STANDIN_CREDENTIAL_REF: 'none',
+      THEOREM_EXTRACTION_HEAD: 'standin',
+      THEOREM_LOCAL_OPENAI_URL: `${STANDIN}/v1/chat/completions`,
+    })
+  }
 }
 
 // The server does not start without a web search provider. One named in
@@ -406,12 +443,17 @@ if (ideHostEnabled) {
   ideHostEnv.THEOREM_ENVIRONMENT_HOSTS_FILE = HOSTS_FILE
 }
 
-start('server', server, [], {
+start('server', server, localHome ? ['--local-node'] : [], {
   ...ideHostEnv,
   RUSTYWEB_SEARCH_PROVIDERS: 'offline',
   RUSTYWEB_OFFLINE_SEARCH_MANIFEST: searchManifest,
   ...serverEnv,
   RUSTY_RED_PORT: String(API_PORT),
+  ...(localHome && {
+    HOME: localHome,
+    THEOREM_HOME: join(localHome, '.theorem'),
+    RUSTY_RED_HOST: '127.0.0.1',
+  }),
   RUSTY_RED_DATA_DIR: join(DATA_DIR, 'store'),
   RUSTY_RED_ALLOWED_ORIGINS: UI,
   RUSTY_RED_RECOVERY_TIMEOUT_SECS: '1800',
@@ -443,6 +485,15 @@ start('server', server, [], {
 await ready('server', `${API}/.well-known/oauth-authorization-server`)
 
 const { THEOREM_API_TOKEN: _deploymentToken, ...uiEnv } = process.env
+if (process.env.E2E_MEMORY_STANDIN) {
+  start('memory-standin', process.execPath, ['scripts/e2e/memory-standin.mjs'], {
+    ...process.env,
+    E2E_MEMORY_STANDIN_PORT: String(MEMORY_STANDIN_PORT),
+    E2E_MEMORY_UPSTREAM: API,
+  })
+  await ready('memory stand-in (forced failures)', `${MEMORY_STANDIN}/__standin/log`)
+}
+
 // A stack can serve the built UI instead of the dev server (`bun run build`,
 // then --built or E2E_UI_BUILT=1). Nothing is hot-reloaded, so nothing reloads under a
 // scenario, and a long run does not race whoever is editing the worktree.
@@ -471,6 +522,12 @@ start(
       NITRO_PORT: String(UI_PORT),
     }),
     THEOREM_API_URL: API,
+    ...(process.env.E2E_MEMORY_STANDIN && {
+      THEOREM_API_URL: MEMORY_STANDIN,
+      // Sign-in still goes to the real issuer.
+      THEOREM_OAUTH_ISSUER: API,
+      THEOREM_OAUTH_DISCOVERY: 'oidc',
+    }),
     THEOREM_OAUTH_CLIENT_ID: CLIENT_ID,
     THEOREM_SESSION_SECRET: secret.uiSessionSecret,
     // Another stack on another port would otherwise overwrite this sign-in.

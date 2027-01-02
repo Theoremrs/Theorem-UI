@@ -67,7 +67,36 @@ export type ContextManifest = {
    * what it asked for. Absent for the records the reply began with.
    */
   lookUp: { names: string[]; recordIds: string[]; types: string[] } | undefined
+  /** Memory & Discovery 1.0 extensions (api-contract.md §1). */
+  memoryForkId: string | undefined
+  incognito: boolean
+  policyEpoch: number | undefined
+  pendingAnalyses: string[]
+  /**
+   * What a source keeps from cloud models and so was not sent, counted by the
+   * source where the server names it.
+   */
+  keptLocal: {
+    count: number
+    /** What put the model off this computer. */
+    because: string | undefined
+    connectionId: string | undefined
+  }[]
 }
+
+/** The reason for content a source allows only a model on this computer. */
+const REMOTE_NOT_ALLOWED = 'remote_model_not_allowed'
+
+const KEPT_BECAUSE: Readonly<Record<string, string>> = {
+  chat_model_not_local: 'the chat model runs elsewhere',
+  worker_model_not_local: 'a helper model runs elsewhere',
+  external_agent: 'an outside agent took part',
+  composed_run: 'not every model that took part is on this computer',
+}
+
+/** Why something kept to this computer was not sent, as far as it was said. */
+export const keptBecause = (because: string | undefined): string =>
+  (because && KEPT_BECAUSE[because]) || 'this turn used a model elsewhere'
 
 function decodeWhy(raw: unknown): ManifestWhy {
   if (!isObject(raw)) return { kind: 'unknown' }
@@ -173,6 +202,25 @@ export function decodeManifestPart(data: unknown): ContextManifest | undefined {
           types: texts(part.lookUp.types),
         }
       : undefined,
+    memoryForkId: text(manifest.memoryForkId) ?? text(manifest.memory_fork_id),
+    incognito: manifest.incognito === true,
+    policyEpoch: count(manifest.policyEpoch) ?? count(manifest.policy_epoch),
+    pendingAnalyses: texts(
+      manifest.pendingAnalyses ?? manifest.pending_analyses,
+    ),
+    keptLocal: list(manifest.leftOut).flatMap((raw) => {
+      if (!isObject(raw) || raw.reason !== REMOTE_NOT_ALLOWED) return []
+      const items = count(raw.count)
+      return items
+        ? [
+            {
+              count: items,
+              because: text(raw.because),
+              connectionId: text(raw.connectionId),
+            },
+          ]
+        : []
+    }),
   }
 }
 
@@ -183,7 +231,11 @@ export const manifestSaysSomething = (manifest: ContextManifest) =>
   manifest.ambiguous.length > 0 ||
   manifest.degraded.length > 0 ||
   manifest.overBudget > 0 ||
-  manifest.lookUp !== undefined
+  manifest.lookUp !== undefined ||
+  manifest.incognito ||
+  manifest.memoryForkId !== undefined ||
+  manifest.pendingAnalyses.length > 0 ||
+  manifest.keptLocal.length > 0
 
 const plural = (n: number, one: string, many: string) =>
   `${n} ${n === 1 ? one : many}`
@@ -220,6 +272,9 @@ export function manifestSummary(manifest: ContextManifest) {
   if (held) parts.push(`${held} held back`)
   if (manifest.overBudget)
     parts.push(`${manifest.overBudget} left out for length`)
+  const local = manifest.keptLocal.reduce((sum, kept) => sum + kept.count, 0)
+  if (local)
+    parts.push(`${plural(local, 'item', 'items')} left out of this cloud chat`)
   return parts.join(' · ')
 }
 
