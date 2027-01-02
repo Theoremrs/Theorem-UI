@@ -62,7 +62,9 @@ import { SemanticOverlay } from './semantic-overlay'
 import { settle, typedSince } from './semantic-overlay/mirror'
 import type { InputMirror } from './semantic-overlay/mirror'
 import { WORKBENCH_LABEL } from './label'
+import { FolderTrustNotice } from './folder-trust-notice'
 import { WorkspaceLayoutStatus } from './layout-status'
+import type { FolderTrust } from '@/lib/workbench/trust/folder-trust'
 import type { LayoutStatus } from '@/lib/workbench/layout/status'
 
 /** What the surface lets an adapter's builder do to the mounted core besides answering effects. */
@@ -296,9 +298,9 @@ export function WorkbenchSurface({
             !disposed && mounted.reveal_terminal(workspace, session, backend),
           revealFile: (workspace, path, line, column) =>
             !disposed && mounted.reveal_file(workspace, path, line, column),
-          revealSideChat: (project, conversation, reopen) =>
+          revealSideChat: (targetProject, conversation, reopen) =>
             !disposed &&
-            mounted.reveal_side_chat(project, conversation, reopen),
+            mounted.reveal_side_chat(targetProject, conversation, reopen),
           act: (action, panel) =>
             disposed
               ? JSON.stringify({
@@ -617,6 +619,7 @@ export function Workbench({
     code: 'signed_out' | 'forbidden'
     reason: string
   }>()
+  const [folderTrust, setFolderTrust] = useState<FolderTrust>()
   const connect = useCallback(
     (dispatch: Dispatch, surface: SurfaceHost): Adapter => {
       let disposed = false
@@ -671,6 +674,7 @@ export function Workbench({
           })
         }
         announce()
+        if (!disposed) setFolderTrust(shared.folderTrust)
         const unsubscribe = environment.subscribe(announce)
         let stopped = false
         const stopLayoutStatus = shared.onLayoutStatus((status) => {
@@ -828,6 +832,9 @@ export function Workbench({
           },
           stop() {
             stopped = true
+            setFolderTrust((currentTrust) =>
+              currentTrust === shared.folderTrust ? undefined : currentTrust,
+            )
             stopLayoutStatus()
             stopActivity()
             window.removeEventListener('pagehide', saveTerminalViews)
@@ -907,6 +914,7 @@ export function Workbench({
         status={layoutStatus}
         recover={(type) => surfaceHost.current?.arrangement({ type })}
       />
+      <FolderTrustNotice trust={folderTrust} surface="workspace" tone="term" />
       <div className="min-h-0 flex-1">
         <WorkbenchSurface
           key={projectId}

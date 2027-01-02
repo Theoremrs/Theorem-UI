@@ -202,6 +202,166 @@ describe('the live channel', () => {
     await tick()
     expect(host.count('capabilities')).toBe(before + 1)
   })
+
+  test('skips capabilities reads after dispose and keeps the client default timeout and retries', async () => {
+    const host = stubHost([op('scm.status', { ready: true })])
+    const { environment } = testEnvironment(host)
+    await environment.settled()
+
+    await environment.refreshCapabilities()
+    const lastCall = host.calls.filter((c) => c.name === 'capabilities').at(-1)
+    expect(lastCall?.options).toBeUndefined()
+
+    const callsBeforeDispose = host.count('capabilities')
+    environment.dispose()
+    await environment.refreshCapabilities()
+    expect(host.count('capabilities')).toBe(callsBeforeDispose)
+  })
+
+  test('coalesces rapid workspace.capabilities bursts without starvation or pileup (R3-3c)', async () => {
+    const live = new FakeLive()
+    const host = stubHost([op('scm.status', { ready: false })])
+    const { environment } = testEnvironment(host, live)
+    await environment.settled()
+    environment.acquireLive()
+
+    let inFlight = 0
+    let maxInFlight = 0
+    let completed = 0
+    let applied = 0
+    let version = 1
+    environment.subscribe((event) => {
+      if (event.type === 'capabilities') applied += 1
+    })
+    host.on('capabilities', () => {
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      const current = ++version
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          inFlight -= 1
+          completed += 1
+          resolve({
+            schema: 'theorem-workspace-capabilities/1',
+            workspace_id: 'w1',
+            version: `1.2.${current}`,
+            epoch: `e${current}`,
+            cursor: String(current),
+            granted_by: 'test-host',
+            operations: [op('scm.status', { ready: true })],
+          })
+        }, 25)
+      })
+    })
+
+    for (let i = 0; i < 8; i += 1) {
+      live.emit('workspace.capabilities', {
+        workspace_id: 'w1',
+        version: String(i),
+      })
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    const appliedDuringBurst = applied
+    const completedDuringBurst = completed
+    await new Promise((resolve) => setTimeout(resolve, 80))
+
+    expect(maxInFlight).toBe(1)
+    expect(completedDuringBurst).toBeGreaterThan(0)
+    expect(appliedDuringBurst).toBe(completedDuringBurst)
+    expect(environment.availabilityFor('scm.status').status).toBe('available')
+  })
+
+  test('refreshCapabilities waits for a trailing read without dropping an in-flight SSE read (R3-3a)', async () => {
+    const live = new FakeLive()
+    const host = stubHost([op('scm.status', { ready: false })])
+    const { environment } = testEnvironment(host, live)
+    await environment.settled()
+    environment.acquireLive()
+
+    const pending: ((value: unknown) => void)[] = []
+    host.on(
+      'capabilities',
+      () =>
+        new Promise((resolve) => {
+          pending.push(resolve)
+        }),
+    )
+
+    live.emit('workspace.capabilities', { workspace_id: 'w1', version: '2' })
+    expect(pending).toHaveLength(1)
+    let refreshed = false
+    const waiting = environment.refreshCapabilities().then(() => {
+      refreshed = true
+    })
+    // Single-flight while read #1 runs.
+    expect(pending).toHaveLength(1)
+
+    // Read #1 returns ready: true — applied immediately, not dropped, and trailing read #2 starts.
+    pending[0]!({
+      schema: 'theorem-workspace-capabilities/1',
+      workspace_id: 'w1',
+      version: '1.2.4',
+      epoch: 'e2',
+      cursor: '1',
+      granted_by: 'test-host',
+      operations: [op('scm.status', { ready: true })],
+    })
+    await tick()
+    expect(environment.availabilityFor('scm.status').status).toBe('available')
+    expect(refreshed).toBe(false)
+    expect(pending).toHaveLength(2)
+
+    pending[1]!({
+      schema: 'theorem-workspace-capabilities/1',
+      workspace_id: 'w1',
+      version: '1.2.5',
+      epoch: 'e3',
+      cursor: '2',
+      granted_by: 'test-host',
+      operations: [op('scm.status', { ready: true })],
+    })
+    await waiting
+    expect(refreshed).toBe(true)
+  })
+
+  test('disposing during a trailing capabilities read resolves cleanly and skips the queued read', async () => {
+    const host = stubHost([op('scm.status', { ready: false })])
+    const { environment } = testEnvironment(host)
+    await environment.settled()
+
+    const pending: ((value: unknown) => void)[] = []
+    host.on(
+      'capabilities',
+      () =>
+        new Promise((resolve) => {
+          pending.push(resolve)
+        }),
+    )
+    const events: string[] = []
+    environment.subscribe((event) => {
+      if (event.type === 'capabilities') events.push(event.type)
+    })
+
+    const first = environment.refreshCapabilities()
+    const trailing = environment.refreshCapabilities()
+    expect(pending).toHaveLength(1)
+
+    environment.dispose()
+    await trailing
+    pending[0]!({
+      schema: 'theorem-workspace-capabilities/1',
+      workspace_id: 'w1',
+      version: '1.2.9',
+      epoch: 'e9',
+      cursor: '9',
+      granted_by: 'test-host',
+      operations: [op('scm.status', { ready: true })],
+    })
+    await first
+    expect(pending).toHaveLength(1)
+    expect(events).toEqual([])
+    expect(environment.availabilityFor('scm.status').status).toBe('unavailable')
+  })
 })
 
 describe('recovery', () => {

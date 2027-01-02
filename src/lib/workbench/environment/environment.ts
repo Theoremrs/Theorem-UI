@@ -13,8 +13,8 @@ import type {
   WorkspaceLiveState,
   WorkspaceResync,
 } from '@theoremharness/sdk'
-import { availabilityOf } from './result'
-import type { Availability, UnavailableCause } from './result'
+import { availabilityOf, restrictionOf } from './result'
+import type { Availability, Restriction, UnavailableCause } from './result'
 import { herdrIdentity } from '../terminal/protocol'
 import { openUntilReady, reason, recoveringSend } from './workspace-recovery'
 import type { Send } from './workspace-recovery'
@@ -102,6 +102,8 @@ export type EnvironmentEvent =
   /** The host had lost the workspace and it was opened again; documents re-seat from here. */
   | { type: 'reopened' }
   | { type: 'live'; state: WorkspaceLiveState }
+  /** A start was refused because a folder is not trusted. */
+  | ({ type: 'restricted' } & Restriction)
 
 /** The live stream came back after a gap: re-read whatever the listener shows. */
 export interface Reconnected {
@@ -145,12 +147,16 @@ export interface Environment<TClient extends HostClient = HostClient> {
   /** The environment's availability for one operation: unavailable when the host is, or when it lists the operation as not usable (or, if `advertised`, does not list it). */
   availabilityFor: (name: string, advertised?: boolean) => Availability
   headers: (requestId: string) => OperationHeaders
+  /** A request to a route no SDK client covers, over the same path as the SDK's: current CSRF token, and one reopen when the host lost the workspace. */
+  request: (path: string, init?: RequestInit) => Promise<Response>
   subscribe: (listener: (event: EnvironmentEvent) => void) => () => void
   /** One live stream per workspace, shared and reference-counted. */
   acquireLive: () => LiveLease
   /** Try again now: the open attempt that is waiting, or a fresh open. */
   retry: () => void
   reopen: () => Promise<void>
+  /** Re-read the host's advertised capabilities now (for example, after folder trust changes). */
+  refreshCapabilities: () => Promise<void>
   seat: (resourceId: string) => Promise<unknown>
   dispose: () => void
 }
@@ -170,7 +176,13 @@ export function createEnvironment<TClient extends HostClient>(
   options: EnvironmentOptions<TClient>,
 ): Environment<TClient> {
   const { workspaceId } = options
-  const send: Send = options.fetch ?? ((input, init) => fetch(input, init))
+  const wire: Send = options.fetch ?? ((input, init) => fetch(input, init))
+  // Any start can be refused for an untrusted folder, from whichever owner sent it.
+  const send: Send = async (input, init) => {
+    const response = await wire(input, init)
+    if (response.status === 409) void noteRestriction(response.clone())
+    return response
+  }
   const listeners = new Set<(event: EnvironmentEvent) => void>()
   let csrf = ''
   let capabilities: Theorem.WorkspaceCapabilities | undefined
@@ -181,7 +193,11 @@ export function createEnvironment<TClient extends HostClient>(
   }
   let lastError: unknown
   let reopening: Promise<void> | undefined
+  let capabilitiesActive: Promise<void> | undefined
+  let capabilitiesNext: Promise<void> | undefined
+  let resolveCapabilitiesNext: (() => void) | undefined
   let disposed = false
+  const isDisposed = () => disposed
   let liveState: WorkspaceLiveState = 'closed'
   let live: { channel: LiveLike; refs: number; stop: () => void } | undefined
   const reconnected = new Set<(event: Reconnected) => void>()
@@ -195,6 +211,14 @@ export function createEnvironment<TClient extends HostClient>(
         console.warn('An environment listener failed', error)
       }
     }
+  }
+
+  async function noteRestriction(response: Response) {
+    const restriction = restrictionOf(
+      response.status,
+      await response.json().catch(() => undefined),
+    )
+    if (restriction) emit({ type: 'restricted', ...restriction })
   }
 
   function setAvailability(next: Availability) {
@@ -217,9 +241,8 @@ export function createEnvironment<TClient extends HostClient>(
   }
   const tokenSend: Send = (input, init) => send(input, withCurrentToken(init))
   const direct = options.createClient(tokenSend as typeof fetch)
-  const client = options.createClient(
-    recoveringSend(tokenSend, { reopen, seat }) as typeof fetch,
-  )
+  const recovering = recoveringSend(tokenSend, { reopen, seat })
+  const client = options.createClient(recovering as typeof fetch)
 
   /** Bootstrap, then ask the host to open the workspace: idempotent, so also how it is reopened. */
   async function attach(fresh: boolean) {
@@ -231,14 +254,44 @@ export function createEnvironment<TClient extends HostClient>(
     })
   }
 
-  /** Not fatal: an older host may not answer, and then no operation is listed. */
-  async function readCapabilities() {
-    try {
-      capabilities = await direct.remoteWorkspaces.capabilities({ workspaceId })
-    } catch {
-      capabilities = undefined
+  /**
+   * Not fatal: an older host may not answer, and then no operation is listed.
+   * At most one read runs at a time, with at most one trailing read queued behind it so bursts
+   * neither starve nor pile up, and a caller waiting during an in-flight read resolves after the
+   * trailing read started after its call ends.
+   */
+  function readCapabilities(): Promise<void> {
+    if (isDisposed()) return Promise.resolve()
+    if (capabilitiesActive) {
+      if (!capabilitiesNext) {
+        capabilitiesNext = new Promise<void>((resolve) => {
+          resolveCapabilitiesNext = resolve
+        })
+      }
+      return capabilitiesNext
     }
-    emit({ type: 'capabilities' })
+    const run = (async () => {
+      try {
+        const next = await direct.remoteWorkspaces.capabilities({ workspaceId })
+        if (isDisposed()) return
+        capabilities = next
+      } catch {
+        if (isDisposed()) return
+        capabilities = undefined
+      }
+      emit({ type: 'capabilities' })
+    })().finally(() => {
+      capabilitiesActive = undefined
+      const resolveNext = resolveCapabilitiesNext
+      capabilitiesNext = undefined
+      resolveCapabilitiesNext = undefined
+      if (resolveNext) {
+        if (isDisposed()) resolveNext()
+        else void readCapabilities().then(resolveNext)
+      }
+    })
+    capabilitiesActive = run
+    return run
   }
 
   let settle: (value: Availability) => void
@@ -272,7 +325,7 @@ export function createEnvironment<TClient extends HostClient>(
   /** One reopening for every request that found the workspace closed. */
   function reopen(): Promise<void> {
     return (reopening ??= attach(true)
-      .then(readCapabilities)
+      .then(() => readCapabilities())
       .then(() => {
         setAvailability({ status: 'available' })
         emit({ type: 'reopened' })
@@ -463,6 +516,7 @@ export function createEnvironment<TClient extends HostClient>(
       'X-CSRF-Token': csrf,
       'Idempotency-Key': requestId,
     }),
+    request: (path, init) => recovering(path, init),
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
@@ -474,9 +528,14 @@ export function createEnvironment<TClient extends HostClient>(
       else opening.retryNow()
     },
     reopen,
+    refreshCapabilities: readCapabilities,
     seat,
     dispose() {
       disposed = true
+      const resolveNext = resolveCapabilitiesNext
+      capabilitiesNext = undefined
+      resolveCapabilitiesNext = undefined
+      resolveNext?.()
       live?.stop()
       live = undefined
       listeners.clear()

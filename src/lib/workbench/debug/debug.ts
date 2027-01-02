@@ -27,12 +27,23 @@ export interface DebugControllerDeps {
   workspaceId: string
   csrfToken: () => string | Promise<string>
   offers?: (operation: string) => Promise<boolean>
-  invoke?: <T>(path: string, body: Record<string, unknown>, requestId: string) => Promise<T>
+  invoke?: <T>(
+    path: string,
+    body: Record<string, unknown>,
+    requestId: string,
+  ) => Promise<T>
   /**
    * The host's session for this workspace's adapter (`debug:<adapter>`), when one was started
    * before this controller existed: a remounted panel passes the one it kept.
    */
   session?: string
+  /**
+   * Told of a failed request, so a refusal that names a folder can raise its question.
+   * Use only with transports that bypass `Environment`'s fetch wrapper (such as the default
+   * `theoremJson`); combining `environment.request` with `folderTrust.noteRefusal` would report
+   * the same refusal twice.
+   */
+  onRefusal?: (error: unknown) => void
 }
 
 export interface DebugController {
@@ -71,21 +82,44 @@ export interface DebugController {
     variablesReference: number,
     requestId?: string,
   ) => Promise<Completion<{ variables: DebugVariable[] }>>
-  stepOver: (threadId: number, requestId?: string) => Promise<Completion<Record<string, unknown>>>
-  stepIn: (threadId: number, requestId?: string) => Promise<Completion<Record<string, unknown>>>
-  stepOut: (threadId: number, requestId?: string) => Promise<Completion<Record<string, unknown>>>
-  continueThread: (threadId: number, requestId?: string) => Promise<Completion<Record<string, unknown>>>
-  pauseThread: (threadId: number, requestId?: string) => Promise<Completion<Record<string, unknown>>>
-  terminate: (requestId?: string) => Promise<Completion<Record<string, unknown>>>
+  stepOver: (
+    threadId: number,
+    requestId?: string,
+  ) => Promise<Completion<Record<string, unknown>>>
+  stepIn: (
+    threadId: number,
+    requestId?: string,
+  ) => Promise<Completion<Record<string, unknown>>>
+  stepOut: (
+    threadId: number,
+    requestId?: string,
+  ) => Promise<Completion<Record<string, unknown>>>
+  continueThread: (
+    threadId: number,
+    requestId?: string,
+  ) => Promise<Completion<Record<string, unknown>>>
+  pauseThread: (
+    threadId: number,
+    requestId?: string,
+  ) => Promise<Completion<Record<string, unknown>>>
+  terminate: (
+    requestId?: string,
+  ) => Promise<Completion<Record<string, unknown>>>
   /** The session `debug.start` was answered with, or was given; every `debug.request` carries it. */
   session: () => string | undefined
 }
 
-export function createDebugController(deps: DebugControllerDeps): DebugController {
+export function createDebugController(
+  deps: DebugControllerDeps,
+): DebugController {
   const offers = deps.offers ?? (async () => true)
   const invoke =
     deps.invoke ??
-    (async <T,>(path: string, body: Record<string, unknown>, requestId: string) =>
+    (async <T>(
+      path: string,
+      body: Record<string, unknown>,
+      requestId: string,
+    ) =>
       theoremJson<T>(path, {
         method: 'POST',
         body,
@@ -120,6 +154,7 @@ export function createDebugController(deps: DebugControllerDeps): DebugControlle
       )
       return accepted(answers, result)
     } catch (error) {
+      deps.onRefusal?.(error)
       return failure(answers, error, true)
     }
   }
@@ -135,6 +170,7 @@ export function createDebugController(deps: DebugControllerDeps): DebugControlle
         )
         return accepted(answers, result)
       } catch (error) {
+        deps.onRefusal?.(error)
         return failure(answers, error, true)
       }
     },
@@ -153,13 +189,16 @@ export function createDebugController(deps: DebugControllerDeps): DebugControlle
           { configuration },
           requestId,
         )
-        if (typeof result.session === 'string' && result.session) session = result.session
+        if (typeof result.session === 'string' && result.session)
+          session = result.session
         return accepted(answers, result)
       } catch (error) {
+        deps.onRefusal?.(error)
         return failure(answers, error, true)
       }
     },
-    request: (command, args, requestId) => sendRequest(command, args, requestId),
+    request: (command, args, requestId) =>
+      sendRequest(command, args, requestId),
     setBreakpoints: (sourcePath, breakpoints, requestId) =>
       sendRequest(
         'setBreakpoints',
@@ -179,21 +218,30 @@ export function createDebugController(deps: DebugControllerDeps): DebugControlle
         { threadId },
         requestId,
       ),
-    scopes: (frameId, requestId) => sendRequest('scopes', { frameId }, requestId),
+    scopes: (frameId, requestId) =>
+      sendRequest('scopes', { frameId }, requestId),
     variables: (variablesReference, requestId) =>
       sendRequest<{ variables: DebugVariable[] }>(
         'variables',
         { variablesReference },
         requestId,
       ),
-    stepOver: (threadId, requestId) => sendRequest('next', { threadId }, requestId),
-    stepIn: (threadId, requestId) => sendRequest('stepIn', { threadId }, requestId),
-    stepOut: (threadId, requestId) => sendRequest('stepOut', { threadId }, requestId),
+    stepOver: (threadId, requestId) =>
+      sendRequest('next', { threadId }, requestId),
+    stepIn: (threadId, requestId) =>
+      sendRequest('stepIn', { threadId }, requestId),
+    stepOut: (threadId, requestId) =>
+      sendRequest('stepOut', { threadId }, requestId),
     continueThread: (threadId, requestId) =>
       sendRequest('continue', { threadId }, requestId),
-    pauseThread: (threadId, requestId) => sendRequest('pause', { threadId }, requestId),
+    pauseThread: (threadId, requestId) =>
+      sendRequest('pause', { threadId }, requestId),
     async terminate(requestId) {
-      const ended = await sendRequest('disconnect', { terminateDebuggee: true }, requestId)
+      const ended = await sendRequest(
+        'disconnect',
+        { terminateDebuggee: true },
+        requestId,
+      )
       if (ended.outcome === 'accepted') session = undefined
       return ended
     },

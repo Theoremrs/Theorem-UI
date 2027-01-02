@@ -44,6 +44,8 @@ import type {
   PanelHostEvent,
   PanelHostHandle,
 } from '@/components/workbench/panel-surface'
+import { FolderTrustNotice } from '@/components/workbench/folder-trust-notice'
+import { useFolderTrustRevision } from '@/components/workbench/use-folder-trust-revision'
 import { Workbench } from '@/components/workbench/workbench'
 import { useWorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
 import type { ReviewContinuity } from '@/lib/workbench/workspace-runtime'
@@ -534,6 +536,7 @@ function EditorView({
       data-editor-historical={historicalTarget ? 'true' : 'false'}
       className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-sheet"
     >
+      <FolderTrustNotice trust={runtime.folderTrust} surface="editor" />
       <div
         hidden={Boolean(historicalTarget)}
         className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden"
@@ -590,6 +593,7 @@ function ReviewModule({
   const hasAddedRoute = useHasEventRoute('added')
   const hasEditFileRoute = useHasEventRoute('editFile')
   const hasInspectHistoricalRoute = useHasEventRoute('inspectHistorical')
+  const trustRevision = useFolderTrustRevision(runtime?.folderTrust)
   const { activateTab } = usePanelSlot()
 
   const chatRunsRaw = useChatRuns()
@@ -872,6 +876,7 @@ function ReviewModule({
       data-workspace-runtime={runtime.key}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-sheet"
     >
+      <FolderTrustNotice trust={runtime.folderTrust} surface="review" />
       <CodeReviewPanel
         key={runtime.key}
         workspaceId={workspaceId}
@@ -881,7 +886,7 @@ function ReviewModule({
         runTarget={effectiveRunTarget}
         source={reviewSource}
         onSourceChange={setReviewSource}
-        refreshSignal={refreshSignal}
+        refreshSignal={refreshSignal + trustRevision}
         onEditFile={handleEditFile}
         onInspectHistorical={handleInspectHistorical}
         onAttachToDraft={handleAttachToDraft}
@@ -1045,6 +1050,11 @@ function TerminalPanelModule({
       data-workspace-runtime={runtime.key}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-term"
     >
+      <FolderTrustNotice
+        trust={runtime.folderTrust}
+        surface="terminal"
+        tone="term"
+      />
       <PanelSurface
         kind="shell"
         runtime={runtime}
@@ -1114,6 +1124,7 @@ function DiagnosticsModule({
       data-workspace-runtime={runtime.key}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-sheet"
     >
+      <FolderTrustNotice trust={runtime.folderTrust} surface="diagnostics" />
       <PanelSurface
         kind="diagnostics"
         runtime={runtime}
