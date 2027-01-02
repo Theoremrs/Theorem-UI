@@ -50,6 +50,7 @@ use tui_markdown::{Options, StyleSheet};
 use wasm_bindgen::prelude::*;
 
 mod activity;
+mod approval;
 mod bar;
 mod blocks;
 mod cabinet;
@@ -469,8 +470,8 @@ impl Snapshot {
         spell(&mut self.project);
         self.references.iter_mut().for_each(spell);
         if let Some(approval) = &mut self.approval {
-            spell(&mut approval.tool);
-            spell(&mut approval.summary);
+            approval.tool = approval::label(&approval.tool);
+            approval.summary = approval::plain(&approval::without_wrap_points(&approval.summary));
         }
         self.outgoing.iter_mut().for_each(spell_sent);
         for message in &mut self.messages {
@@ -481,19 +482,38 @@ impl Snapshot {
                     Part::Tool {
                         name,
                         summary,
+                        status,
                         output,
+                        awaiting,
                         ..
                     } => {
-                        spell(name);
-                        spell(summary);
-                        if let Some(output) = output {
-                            spell_tokens(&mut output.lines);
-                            spell_diff(&mut output.diff);
+                        let waits = *awaiting || status == "approval";
+                        *awaiting = waits;
+                        if waits {
+                            *name = approval::label(name);
+                            *summary = approval::one_line(summary);
+                            if let Some(output) = output {
+                                output
+                                    .lines
+                                    .iter_mut()
+                                    .flatten()
+                                    .for_each(|t| t.t = approval::label(&t.t));
+                                output.diff.iter_mut().for_each(|d| {
+                                    d.t.iter_mut().for_each(|t| t.t = approval::label(&t.t))
+                                });
+                            }
+                        } else {
+                            spell(name);
+                            spell(summary);
+                            if let Some(output) = output {
+                                spell_tokens(&mut output.lines);
+                                spell_diff(&mut output.diff);
+                            }
                         }
                     }
                     Part::Program { lines, .. } => spell_tokens(lines),
                     Part::Input(sent) => spell_sent(sent),
-                    Part::Receipt { text, .. } => spell(text),
+                    Part::Receipt { text, .. } => *text = approval::summary_line(text),
                     Part::Code { lang, lines, diff } => {
                         spell(lang);
                         spell_tokens(lines);
@@ -524,10 +544,23 @@ struct Sent {
     reason: Option<String>,
 }
 
+/// The drawer keeps one card: another approval, or a change of what one asks, starts it over.
+const DRAWER_CARD: &str = "";
+
 #[derive(Deserialize)]
 struct Approval {
+    /// The run's id for it, so a second one that asks the same starts its card over.
+    #[serde(default)]
+    id: Option<String>,
     tool: String,
     summary: String,
+    /// The call's arguments as they came; the card reads them through `approval::asked`,
+    /// which spells out what a terminal would hide.
+    #[serde(default)]
+    args: Option<String>,
+    /// The request offers no way to allow it once, so `y` is not offered.
+    #[serde(default, rename = "denyOnly")]
+    deny_only: bool,
 }
 
 #[derive(Deserialize)]
@@ -579,6 +612,11 @@ enum Part {
         started_at_ms: Option<f64>,
         #[serde(default, rename = "endedAtMs")]
         ended_at_ms: Option<f64>,
+        /// Whether this call currently waits for approval (set by the workbench or from
+        /// `status == "approval"` in the drawer) so its displayed path, diff and lines use
+        /// the stricter approval escaping rule.
+        #[serde(skip)]
+        awaiting: bool,
     },
     /// The program the native agent writes and runs, streaming as it types.
     Program {
@@ -1211,6 +1249,14 @@ struct Session {
     /// Whether the panel draws the waiting approval in a region of its own, so the status
     /// row leaves it out.
     approval_elsewhere: bool,
+    /// The card the last frame drew with its answers: only then can it be allowed.
+    approval_shown: approval::Shown,
+    /// Whether `y` was pressed on a deny-only approval, so the card says why it did nothing.
+    approval_refused: bool,
+    /// The first row on show in the drawer's approval card, how far it can go, and a page.
+    approval_scroll: usize,
+    approval_max: usize,
+    approval_page: usize,
     /// Transcript lines, rebuilt when the snapshot, the width or the palette changes.
     lines: Vec<Line<'static>>,
     /// Leading spans outside the wrapping width, by logical line.
@@ -1276,6 +1322,11 @@ impl Session {
             notice: None,
             hint_in_footer: false,
             approval_elsewhere: false,
+            approval_shown: approval::Shown::default(),
+            approval_refused: false,
+            approval_scroll: 0,
+            approval_max: 0,
+            approval_page: 0,
             lines: Vec::new(),
             prefixes: BTreeMap::new(),
             rows: Vec::new(),
@@ -1309,6 +1360,22 @@ impl Session {
     /// Take a snapshot already read, as the workbench's conversation panel does.
     fn set_snapshot(&mut self, mut snapshot: Snapshot) {
         snapshot.spell_out();
+        let words = |s: &Snapshot| {
+            s.approval.as_ref().map(|a| {
+                (
+                    a.id.clone(),
+                    a.tool.clone(),
+                    a.summary.clone(),
+                    a.args.clone(),
+                    a.deny_only,
+                )
+            })
+        };
+        if words(&snapshot) != words(&self.snapshot) {
+            self.approval_scroll = 0;
+            self.approval_shown = approval::Shown::default();
+            self.approval_refused = false;
+        }
         self.snapshot = snapshot;
         self.built_for = None;
     }
@@ -1375,6 +1442,7 @@ impl Session {
                 id,
                 started_at_ms,
                 ended_at_ms,
+                ..
             } => {
                 out.open_call();
                 if let Some(open) = open {
@@ -1451,6 +1519,7 @@ impl Session {
             output: Some(output),
             open,
             id,
+            awaiting,
             ..
         } = part
         else {
@@ -1464,10 +1533,14 @@ impl Session {
         );
         let shown = self.is_open(&key, self.level != blocks::Activity::Summary);
         let (added, removed) = blocks::counts(&output.diff);
-        let path = open.as_ref().map_or(summary.as_str(), |o| o.path.as_str());
+        let path: std::borrow::Cow<'_, str> = match open {
+            Some(o) if *awaiting => std::borrow::Cow::Owned(approval::label(&o.path)),
+            Some(o) => std::borrow::Cow::Owned(escaped(&o.path)),
+            None => std::borrow::Cow::Borrowed(summary.as_str()),
+        };
         let (header, cols) = tool_row_extra(
             name,
-            path,
+            &path,
             status,
             open.is_some(),
             width,
@@ -2109,6 +2182,43 @@ impl Session {
         }
     }
 
+    /// The waiting approval as the drawer's card, wrapped for a pane `width` wide.
+    fn approval_card(&self, width: u16) -> Option<approval::Card> {
+        let waiting = self.snapshot.approval.as_ref()?;
+        let asked = waiting.args.as_deref().and_then(approval::asked);
+        Some(approval::Card::new(
+            &waiting.tool,
+            "",
+            &waiting.summary,
+            asked.as_deref(),
+            width,
+        ))
+    }
+
+    /// The card over the prompt, with the keys that answer it.
+    fn draw_approval(&mut self, buf: &mut Buffer, area: Rect, card: &approval::Card) {
+        let drawn = card.draw(buf, area, self.approval_scroll);
+        (self.approval_scroll, self.approval_max, self.approval_page) =
+            (drawn.scroll, drawn.max_scroll, drawn.page);
+        let deny_only = self.snapshot.approval.as_ref().is_some_and(|a| a.deny_only);
+        let keys = if deny_only && self.approval_refused {
+            "n deny \u{b7} cannot be allowed"
+        } else if deny_only {
+            "n deny \u{b7} deny only"
+        } else {
+            "y allow \u{b7} n deny"
+        };
+        let wide = usize::from(drawn.answers.width);
+        buf.set_stringn(
+            drawn.answers.x,
+            drawn.answers.y,
+            keys,
+            wide,
+            Style::new().fg(palette().approval),
+        );
+        drawn.more(buf, drawn.answers.x + keys.chars().count().min(wide) as u16);
+    }
+
     fn draw_status(&mut self, buf: &mut Buffer, area: Rect) {
         if self
             .notice
@@ -2131,10 +2241,22 @@ impl Session {
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
-                    format!("{} ", approval.tool),
+                    format!("{} needs approval ", approval.tool),
                     Style::new().fg(palette().bright),
                 ),
-                Span::styled(approval.summary.clone(), Style::new().fg(palette().muted)),
+                // This row would cut what is asked, so it names no way to allow it: the
+                // card does, in a pane large enough to hold one.
+                if approval.deny_only && self.approval_refused {
+                    Span::styled(
+                        "\u{b7} cannot be allowed",
+                        Style::new().fg(palette().approval),
+                    )
+                } else {
+                    Span::styled(
+                        "\u{b7} enlarge to read it",
+                        Style::new().fg(palette().muted),
+                    )
+                },
             ])
         } else if self.snapshot.running {
             Line::from(vec![
@@ -2157,7 +2279,7 @@ impl Session {
         };
         left.render(area, buf);
         let right = if approval.is_some() {
-            "y allow · n deny ".to_owned()
+            "n deny ".to_owned()
         } else if self.scroll_back > 0 {
             format!("↓ {} more · pgdn ", self.scroll_back)
         } else if self.snapshot.running && !self.hint_in_footer {
@@ -2395,7 +2517,29 @@ impl Session {
             KeyCode::Char(c @ ('y' | 'n'))
                 if self.snapshot.approval.is_some() && self.input.value().is_empty() =>
             {
-                Some(Action::Approve(c == 'y'))
+                let deny_only = self.snapshot.approval.as_ref().is_some_and(|a| a.deny_only);
+                if c == 'y' && deny_only {
+                    self.approval_refused = true;
+                    self.notify("this request cannot be allowed");
+                    None
+                } else {
+                    (c == 'n' || self.approval_shown.allows(DRAWER_CARD))
+                        .then_some(Action::Approve(c == 'y'))
+                }
+            }
+            KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown
+                if event.alt && self.approval_max > 0 =>
+            {
+                let by = match code {
+                    KeyCode::Up | KeyCode::Down => 1,
+                    _ => self.approval_page.max(1),
+                };
+                self.approval_scroll = if matches!(code, KeyCode::Up | KeyCode::PageUp) {
+                    self.approval_scroll.saturating_sub(by)
+                } else {
+                    (self.approval_scroll + by).min(self.approval_max)
+                };
+                None
             }
             KeyCode::Char(_) => {
                 self.edit(&event);
@@ -2596,7 +2740,7 @@ fn receipt_line(text: &str, outcome: &str) -> Line<'static> {
     let (glyph, word, style) = match outcome {
         "approved" => ("✓", "Allowed", Style::new().fg(p.success)),
         "declined" => ("✗", "Denied", Style::new().fg(p.error)),
-        "failed" => ("✗", "The answer failed", Style::new().fg(p.error)),
+        "failed" => ("✗", "Failed", Style::new().fg(p.error)),
         _ => ("·", "Not answered", Style::new().fg(p.muted)),
     };
     indented(Line::from(vec![
@@ -2634,19 +2778,16 @@ fn tool_row_extra(
         _ => ("◌", p.accent, p.bright),
     };
     let lead = format!("{INDENT}{glyph} ");
-    let extra_cols: usize = extra.iter().map(|span| span.content.chars().count()).sum();
-    let used = lead.chars().count() + name.chars().count() + 2;
+    let width_of = |t: &str| unicode_width::UnicodeWidthStr::width(t);
+    let extra_cols: usize = extra
+        .iter()
+        .map(|span| width_of(span.content.as_ref()))
+        .sum();
+    let used = width_of(&lead) + width_of(name) + 2;
     let room = (width as usize).saturating_sub(used + extra_cols);
-    let mut summary: String = summary.replace('\n', " ");
-    if summary.chars().count() > room {
-        summary = summary
-            .chars()
-            .take(room.saturating_sub(1))
-            .collect::<String>()
-            + "…";
-    }
+    let summary = blocks::fit(&summary.replace('\n', " "), room);
     let from = used;
-    let to = used + summary.chars().count();
+    let to = used + width_of(&summary);
     let fill = (width as usize).saturating_sub(to + extra_cols);
     let mut spans = vec![
         Span::styled(lead, Style::new().fg(color)),
@@ -2774,12 +2915,25 @@ impl App {
             .sessions
             .get(self.active)
             .is_some_and(|session| !session.snapshot.references.is_empty());
-        let [header, body, status, references, prompt] = Layout::vertical([
-            Constraint::Length(if self.bare { 0 } else { 2 }),
+        let header_rows = if self.bare { 0 } else { 2 };
+        let prompt_rows = if self.read_only { 0 } else { 3 };
+        let card = self
+            .sessions
+            .get(self.active)
+            .and_then(|session| session.approval_card(area.width));
+        let card_rows = card.as_ref().map_or(0, |card| {
+            let spare = area
+                .height
+                .saturating_sub(header_rows + 1 + u16::from(referenced) + prompt_rows);
+            approval::rows(card.height(), spare, area.height, area.width)
+        });
+        let [header, body, status, references, asking, prompt] = Layout::vertical([
+            Constraint::Length(header_rows),
             Constraint::Fill(1),
             Constraint::Length(1),
             Constraint::Length(u16::from(referenced)),
-            Constraint::Length(if self.read_only { 0 } else { 3 }),
+            Constraint::Length(card_rows),
+            Constraint::Length(prompt_rows),
         ])
         .areas(area);
 
@@ -2805,11 +2959,29 @@ impl App {
 
         self.cursor = None;
         self.prompt = prompt;
+        // A tab that is not on screen has no card to allow from.
+        for (at, session) in self.sessions.iter_mut().enumerate() {
+            if at != self.active {
+                session.approval_shown = approval::Shown::default();
+            }
+        }
         let Some(session) = self.sessions.get_mut(self.active) else {
             return;
         };
+        session.approval_elsewhere = card_rows > 0;
+        if card_rows == 0 {
+            session.approval_shown = approval::Shown::default();
+        } else {
+            session.approval_shown.draw(DRAWER_CARD);
+        }
+        if card_rows == 0 {
+            (session.approval_scroll, session.approval_max) = (0, 0);
+        }
         session.draw_body(frame.buffer_mut(), body);
         session.draw_status(frame.buffer_mut(), status);
+        if let Some(card) = card.as_ref().filter(|_| card_rows > 0) {
+            session.draw_approval(frame.buffer_mut(), asking, card);
+        }
         if referenced {
             session.draw_references(frame.buffer_mut(), references);
         }
@@ -4212,7 +4384,7 @@ mod tests {
         "                                                            |0:Reset/Reset/NONE";
     const GOLDEN_ACTIVITY: &str = " * reading src/panel.rs           enter sends · ctrl+c stop |0:Rgb(138, 168, 160)/Reset/NONE 3:Rgb(143, 152, 160)/Reset/NONE 23:Reset/Reset/NONE 34:Rgb(143, 152, 160)/Reset/NONE";
     const GOLDEN_WORKING: &str = " * working                        enter sends · ctrl+c stop |0:Rgb(138, 168, 160)/Reset/NONE 3:Rgb(143, 152, 160)/Reset/NONE 10:Reset/Reset/NONE 34:Rgb(143, 152, 160)/Reset/NONE";
-    const GOLDEN_APPROVAL: &str = " ? edit_file Write src/panel.rs            y allow · n deny |0:Rgb(214, 188, 138)/Reset/BOLD 3:Rgb(228, 234, 238)/Reset/NONE 13:Rgb(143, 152, 160)/Reset/NONE 31:Reset/Reset/NONE 43:Rgb(143, 152, 160)/Reset/NONE";
+    const GOLDEN_APPROVAL: &str = " ? edit_file needs approval · enlarge to read it     n deny |0:Rgb(214, 188, 138)/Reset/BOLD 3:Rgb(228, 234, 238)/Reset/NONE 28:Rgb(143, 152, 160)/Reset/NONE 48:Reset/Reset/NONE 53:Rgb(143, 152, 160)/Reset/NONE";
     const GOLDEN_BRANCH: &str = "                                    branch 2 of 3 · alt+[ ] |0:Reset/Reset/NONE 36:Rgb(143, 152, 160)/Reset/NONE";
     const GOLDEN_OUTPUT: &str = "                                         ctrl+o show output |0:Reset/Reset/NONE 41:Rgb(143, 152, 160)/Reset/NONE";
     const GOLDEN_SCROLLED: &str = "                                            ↓ 4 more · pgdn |0:Reset/Reset/NONE 44:Rgb(143, 152, 160)/Reset/NONE";
@@ -4246,6 +4418,563 @@ mod tests {
         let mut s = session("{}");
         s.notify("copied");
         assert_eq!(row(&mut s), GOLDEN_NOTICE);
+    }
+
+    #[test]
+    fn the_drawer_reads_a_program_in_its_card_and_the_status_row_offers_no_allow() {
+        let code = (1..=40)
+            .map(|n| format!("step_{n:02}()"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let state = serde_json::json!({
+            "approval": {"tool": "python.run", "summary": "Run a program",
+                         "args": serde_json::json!({ "code": code }).to_string()},
+        })
+        .to_string();
+        let mut app = App::new(false);
+        app.sessions
+            .push(Session::new("t".into(), "T".into(), false));
+        app.sessions[0].set_state(&state).unwrap();
+        let shown = |app: &mut App, width, height| {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+            let buf = terminal.backend().buffer().clone();
+            (0..height)
+                .map(|y| {
+                    (0..width)
+                        .map(|x| buf[(x, y)].symbol().to_owned())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let drawn = shown(&mut app, 70, 24);
+        for part in [
+            "python.run needs your approval",
+            "Run a program",
+            "step_01()",
+            "step_02()",
+        ] {
+            assert!(drawn.lines().any(|l| l.contains(part)), "{part}\n{drawn}");
+        }
+        assert!(drawn.contains("y allow \u{b7} n deny"), "{drawn}");
+        assert!(!drawn.contains("step_40()"), "{drawn}");
+        let alt = |app: &mut App, code| {
+            app.sessions[0].key(KeyEvent {
+                code,
+                ctrl: false,
+                alt: true,
+                shift: false,
+            })
+        };
+        for _ in 0..8 {
+            alt(&mut app, KeyCode::PageDown);
+        }
+        let end = shown(&mut app, 70, 24);
+        assert!(end.contains("step_40()"), "{end}");
+        assert!(end.contains("y allow \u{b7} n deny"), "{end}");
+        let plain = |app: &mut App, c| app.sessions[0].key(press_of(KeyCode::Char(c))).1;
+        // A card only just drawn takes no `y`.
+        let mut fresh = App::new(false);
+        fresh
+            .sessions
+            .push(Session::new("t".into(), "T".into(), false));
+        fresh.sessions[0].set_state(&state).unwrap();
+        assert!(plain(&mut fresh, 'y').is_none(), "not drawn");
+        let _ = shown(&mut fresh, 70, 24);
+        assert!(plain(&mut fresh, 'y').is_none(), "only just drawn");
+        approval::wait(approval::SETTLE_MS);
+        assert!(matches!(
+            plain(&mut fresh, 'y'),
+            Some(Action::Approve(true))
+        ));
+        // What is asked changes between frames: the new card starts over.
+        fresh.sessions[0]
+            .set_state(&state.replace("Run a program", "Run another program"))
+            .unwrap();
+        assert!(plain(&mut fresh, 'y').is_none(), "replaced");
+        let _ = shown(&mut fresh, 70, 24);
+        assert!(plain(&mut fresh, 'y').is_none(), "replaced, just drawn");
+        approval::wait(approval::SETTLE_MS);
+        assert!(matches!(
+            plain(&mut fresh, 'y'),
+            Some(Action::Approve(true))
+        ));
+        // So does another approval that asks exactly the same.
+        for id in ["ap-1", "ap-2"] {
+            let mut same: serde_json::Value = serde_json::from_str(&state).unwrap();
+            same["approval"]["id"] = id.into();
+            fresh.sessions[0].set_state(&same.to_string()).unwrap();
+            let _ = shown(&mut fresh, 70, 24);
+            assert!(plain(&mut fresh, 'y').is_none(), "{id}");
+            approval::wait(approval::SETTLE_MS);
+            assert!(plain(&mut fresh, 'y').is_some(), "{id}");
+        }
+        // A tab that went off screen has no card until it is drawn again.
+        fresh
+            .sessions
+            .push(Session::new("u".into(), "U".into(), false));
+        fresh.active = 1;
+        let _ = shown(&mut fresh, 70, 24);
+        fresh.active = 0;
+        assert!(plain(&mut fresh, 'y').is_none(), "back before a frame");
+
+        approval::wait(approval::SETTLE_MS);
+        assert!(matches!(plain(&mut app, 'y'), Some(Action::Approve(true))));
+
+        // Too short for a card: the status row says so, and only n answers.
+        let small = shown(&mut app, 70, 7);
+        assert!(small.contains("enlarge to read it"), "{small}");
+        assert!(!small.contains("allow"), "{small}");
+        assert!(plain(&mut app, 'y').is_none());
+        assert!(matches!(plain(&mut app, 'n'), Some(Action::Approve(false))));
+    }
+
+    fn press_of(code: KeyCode) -> KeyEvent {
+        KeyEvent {
+            code,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        }
+    }
+
+    fn drawer_frame(app: &mut App, width: u16, height: u16) -> String {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let buf = terminal.backend().buffer().clone();
+        (0..height)
+            .map(|y| {
+                (0..width)
+                    .map(|x| buf[(x, y)].symbol().to_owned())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn the_drawer_drops_wrap_points_only_in_the_summary() {
+        let long = "a".repeat(40);
+        let state = serde_json::json!({
+            "approval": {
+                "id": "ap-wrap",
+                "tool": format!("{long}\u{200b}t"),
+                "summary": format!("Open {long}\u{200b}bbbb x\u{200b}y"),
+                "args": serde_json::json!({ "command": format!("{long}\u{200b}arg") }).to_string(),
+            },
+        })
+        .to_string();
+        let mut app = App::new(false);
+        app.sessions
+            .push(Session::new("t".into(), "T".into(), false));
+        app.sessions[0].set_state(&state).unwrap();
+        let drawn = drawer_frame(&mut app, 90, 20);
+        assert!(
+            drawn.contains(&format!("Open {long}bbbb x\\u{{200b}}y")),
+            "{drawn}"
+        );
+        assert!(drawn.contains(&format!("{long}\\u{{200b}}t")), "{drawn}");
+        assert!(drawn.contains(&format!("{long}\\u{{200b}}arg")), "{drawn}");
+    }
+
+    #[test]
+    fn a_deny_only_approval_in_the_drawer_offers_no_allow_and_y_says_why() {
+        let state = serde_json::json!({
+            "approval": {
+                "id": "ap-deny",
+                "tool": "shell",
+                "summary": "Delete build artifacts",
+                "denyOnly": true,
+            },
+        })
+        .to_string();
+        let mut app = App::new(false);
+        app.sessions
+            .push(Session::new("t".into(), "T".into(), false));
+        app.sessions[0].set_state(&state).unwrap();
+        let drawn = drawer_frame(&mut app, 70, 20);
+        assert!(!drawn.contains("y allow"), "{drawn}");
+        assert!(drawn.contains("n deny \u{b7} deny only"), "{drawn}");
+        approval::wait(approval::SETTLE_MS);
+        let (_, action) = app.sessions[0].key(press_of(KeyCode::Char('y')));
+        assert!(action.is_none(), "deny-only must never allow");
+        assert!(app.sessions[0].input.value().is_empty(), "y not typed");
+        let after = drawer_frame(&mut app, 70, 20);
+        assert!(after.contains("cannot be allowed"), "{after}");
+        let (_, deny) = app.sessions[0].key(press_of(KeyCode::Char('n')));
+        assert!(matches!(deny, Some(Action::Approve(false))));
+    }
+
+    #[test]
+    fn a_failed_receipt_reads_failed() {
+        let text: String = receipt_line("Write notes.txt", "failed")
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert!(text.contains("✗ Failed: Write notes.txt"), "{text}");
+        assert!(!text.contains("answer failed"), "{text}");
+    }
+
+    #[test]
+    fn ordinary_text_keeps_braille_arabic_and_mongolian_while_drawer_approvals_spell_them_out() {
+        let chart = "chart \u{2800}\u{28ff}";
+        let arabic = "a\u{6dd}b";
+        let mongolian = "m\u{180b}n";
+        let sample = format!("{chart} {arabic} {mongolian}");
+        let state = serde_json::json!({
+            "messages": [
+                {
+                    "role": "assistant",
+                    "parts": [
+                        {"type": "text", "text": format!("msg {arabic} {mongolian}")},
+                        {
+                            "type": "tool",
+                            "name": "plot",
+                            "summary": "draw",
+                            "status": "complete",
+                            "output": {"lines": [[{"t": chart}]]}
+                        }
+                    ]
+                }
+            ],
+            "approval": {
+                "id": "ap-strict",
+                "tool": format!("run\u{2800}sh"),
+                "summary": format!("Ask {sample}"),
+                "args": serde_json::json!({ "command": format!("echo {sample}") }).to_string(),
+            },
+        })
+        .to_string();
+        let mut app = App::new(false);
+        let mut s = Session::new("t".into(), "T".into(), false);
+        s.expanded = true;
+        s.set_state(&state).unwrap();
+        app.sessions.push(s);
+
+        // Positive control: message and tool output keep U+2800, U+06DD and U+180B unchanged.
+        let drawn = drawer_frame(&mut app, 110, 24);
+        let transcript: String = drawn
+            .lines()
+            .filter(|line| !line.contains('\u{258E}'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let card: String = drawn
+            .lines()
+            .filter(|line| line.contains('\u{258E}'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(transcript.contains(chart), "{transcript}");
+        assert!(transcript.contains(arabic), "{transcript}");
+        assert!(transcript.contains(mongolian), "{transcript}");
+        assert!(!transcript.contains("\\u{2800}"), "{transcript}");
+        assert!(!transcript.contains("\\u{6dd}"), "{transcript}");
+        assert!(!transcript.contains("\\u{180b}"), "{transcript}");
+
+        // Strict approval rule: tool, summary and args spell them out once, leaving U+28FF intact.
+        let spelled = "chart \\u{2800}\u{28ff} a\\u{6dd}b m\\u{180b}n";
+        assert!(
+            card.contains("run\\u{2800}sh needs your approval"),
+            "{card}"
+        );
+        assert!(card.contains(&format!("Ask {spelled}")), "{card}");
+        assert!(card.contains(&format!("$ echo {spelled}")), "{card}");
+        assert!(!card.contains('\u{2800}'), "{card}");
+        assert!(!card.contains('\u{6dd}'), "{card}");
+        assert!(!card.contains('\u{180b}'), "{card}");
+        assert!(!card.contains("\\\\u{"), "never double-escaped:\n{card}");
+    }
+
+    #[test]
+    fn waiting_approval_row_and_receipt_in_drawer_use_approval_rule_while_normal_calls_do_not() {
+        let long = "a".repeat(40);
+        let state = serde_json::json!({
+            "messages": [
+                {
+                    "role": "assistant",
+                    "parts": [
+                        {
+                            "type": "tool",
+                            "name": "plot\u{2800}",
+                            "summary": "normal a\u{a0}b \u{2800}\u{28ff}",
+                            "status": "complete"
+                        },
+                        {
+                            "type": "receipt",
+                            "text": "Done \u{2800}a\u{a0}b /\u{200d}/",
+                            "outcome": "approved",
+                            "approval": "ap-0"
+                        },
+                        {
+                            "type": "tool",
+                            "name": "run\u{2800}\u{a0}sh",
+                            "summary": "rm \u{2800}/\u{200d}/ a\u{a0}b",
+                            "status": "approval"
+                        }
+                    ]
+                }
+            ],
+            "approval": {
+                "id": "ap-1",
+                "tool": "run\u{2800}\u{a0}sh",
+                "summary": format!("{long}\u{200b}\nkeep \u{1F468}\u{200D}\u{1F469}"),
+                "args": serde_json::json!({ "command": "rm /\u{200d}/" }).to_string(),
+            },
+        })
+        .to_string();
+        let mut app = App::new(false);
+        let mut s = Session::new("t".into(), "T".into(), false);
+        s.set_state(&state).unwrap();
+        app.sessions.push(s);
+
+        let drawn = drawer_frame(&mut app, 110, 24);
+        let transcript: String = drawn
+            .lines()
+            .filter(|line| !line.contains('\u{258E}'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let card: String = drawn
+            .lines()
+            .filter(|line| line.contains('\u{258E}'))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        // Non-waiting tool row keeps ordinary U+2800 and U+00A0 unchanged.
+        assert!(transcript.contains("plot\u{2800}"), "{transcript}");
+        assert!(
+            transcript.contains("normal a\u{a0}b \u{2800}\u{28ff}"),
+            "{transcript}"
+        );
+        // Answered receipt uses the approval rule.
+        assert!(
+            transcript.contains("Allowed: Done \\u{2800}a\\u{a0}b /\\u{200d}/"),
+            "{transcript}"
+        );
+        // Waiting approval scroll row spells out U+2800, U+00A0, and U+200D.
+        assert!(transcript.contains("run\\u{2800}\\u{a0}sh"), "{transcript}");
+        assert!(
+            transcript.contains("rm \\u{2800}/\\u{200d}/ a\\u{a0}b"),
+            "{transcript}"
+        );
+        // Card keeps U+200B before \n (R2) and spells out U+200D inside emoji and paths (R1).
+        assert!(card.contains(&format!("{long}\\u{{200b}}")), "{card}");
+        assert!(card.contains("keep \u{1F468} \\u{200d}\u{1F469}"), "{card}");
+        assert!(card.contains("$ rm /\\u{200d}/"), "{card}");
+    }
+
+    #[test]
+    fn waiting_diff_in_drawer_escapes_shown_path_and_body_without_altering_opened_path() {
+        let raw_path = "src/a\u{2800}\u{a0}\u{200d}\u{202e}\u{110cd}b.rs";
+        let spelled_path = "src/a\\u{2800}\\u{a0}\\u{200d}\\u{202e}\\u{110cd}b.rs";
+        let long = "a".repeat(40);
+        let state = serde_json::json!({
+            "messages": [
+                {
+                    "role": "assistant",
+                    "parts": [
+                        {
+                            "type": "tool",
+                            "id": "call-done-diff",
+                            "name": "edit_file",
+                            "summary": "done",
+                            "status": "complete",
+                            "open": { "path": "src/ok\u{2800}\u{202e}c.rs" },
+                            "output": {
+                                "diff": [{ "k": "add", "t": [{ "t": "let ok = \"\u{2800}\";" }] }]
+                            }
+                        },
+                        {
+                            "type": "tool",
+                            "id": "call-wait-diff",
+                            "name": "edit\u{2800}file",
+                            "summary": "waiting",
+                            "status": "approval",
+                            "open": { "path": raw_path, "start": 3 },
+                            "output": {
+                                "diff": [
+                                    { "k": "add", "t": [{ "t": "let x = \"a\u{2800}\u{a0}\u{200d}\u{202e}\u{110cd}b\";" }] }
+                                ]
+                            }
+                        },
+                        {
+                            "type": "tool",
+                            "id": "call-wait-lines",
+                            "name": "bash",
+                            "summary": "run",
+                            "status": "approval",
+                            "output": {
+                                "lines": [
+                                    [{ "t": "line \u{2800}\u{a0}\u{200d}\u{202e}\u{110cd}" }]
+                                ]
+                            }
+                        },
+                        {
+                            "type": "receipt",
+                            "text": format!("Run {long}\u{200b}end:\r\n\techo one\recho two\n"),
+                            "outcome": "approved",
+                            "approval": "ap-ml"
+                        }
+                    ]
+                }
+            ],
+            "approval": {
+                "id": "ap-diff",
+                "tool": "edit\u{2800}file",
+                "summary": "Edit file",
+            },
+        })
+        .to_string();
+        let mut app = App::new(false);
+        let mut s = Session::new("t".into(), "T".into(), false);
+        s.expanded = true;
+        s.set_state(&state).unwrap();
+        app.sessions.push(s);
+
+        let drawn = drawer_frame(&mut app, 130, 32);
+        let transcript: String = drawn
+            .lines()
+            .filter(|line| !line.contains('\u{258E}'))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        // Non-waiting diff keeps U+2800 in path/body while escaping U+202E via ordinary escaped.
+        assert!(
+            transcript.contains("src/ok\u{2800}\\u{202e}c.rs"),
+            "{transcript}"
+        );
+        assert!(
+            transcript.contains("let ok = \"\u{2800}\";"),
+            "{transcript}"
+        );
+
+        // Waiting diff spells out all 5 characters in shown path and diff body, and waiting output.lines too.
+        assert!(transcript.contains(spelled_path), "{transcript}");
+        assert!(
+            transcript.contains("let x = \"a\\u{2800}\\u{a0}\\u{200d}\\u{202e}\\u{110cd}b\";"),
+            "{transcript}"
+        );
+        assert!(
+            transcript.contains("line \\u{2800}\\u{a0}\\u{200d}\\u{202e}\\u{110cd}"),
+            "{transcript}"
+        );
+
+        // Opened path stays byte-for-byte original, and path_cols covers the drawn escaped path.
+        let diff_block = app.sessions[0]
+            .blocks
+            .iter()
+            .find(|b| b.key == "diff:call-wait-diff")
+            .expect("waiting diff block");
+        assert_eq!(
+            diff_block.open.as_ref().map(|o| o.path.as_str()),
+            Some(raw_path)
+        );
+        assert!(
+            diff_block.name.contains(spelled_path),
+            "{}",
+            diff_block.name
+        );
+        let (from, to) = diff_block.path_cols.expect("path_cols");
+        assert_eq!(usize::from(to - from), spelled_path.len());
+
+        // R3: multi-line drawer receipt drops wrap points, collapses CRLF/LF/tab, trims ends, keeps bare CR as \u{d}.
+        assert!(
+            transcript.contains(&format!("Allowed: Run {long}end: echo one\\u{{d}}echo two")),
+            "{transcript}"
+        );
+        assert!(!transcript.contains("\\u{a}"), "{transcript}");
+        assert!(!transcript.contains("\\u{9}"), "{transcript}");
+    }
+
+    #[test]
+    fn diff_row_path_cols_measures_display_width_for_wide_paths_and_emoji_names() {
+        let wait_raw = "src/日本語\u{2800}.rs";
+        let wait_spelled = "src/日本語\\u{2800}.rs";
+        let done_raw = "src/日本語.rs";
+        let state = serde_json::json!({
+            "messages": [
+                {
+                    "role": "assistant",
+                    "parts": [
+                        {
+                            "type": "tool",
+                            "id": "call-wide-done",
+                            "name": "edit\u{1f525}",
+                            "summary": "done",
+                            "status": "complete",
+                            "open": { "path": done_raw },
+                            "output": {
+                                "diff": [{ "k": "add", "t": [{ "t": "let a = 1;" }] }]
+                            }
+                        },
+                        {
+                            "type": "tool",
+                            "id": "call-wide-wait",
+                            "name": "edit\u{1f525}",
+                            "summary": "waiting",
+                            "status": "approval",
+                            "open": { "path": wait_raw, "start": 1 },
+                            "output": {
+                                "diff": [{ "k": "add", "t": [{ "t": "let b = 2;" }] }]
+                            }
+                        }
+                    ]
+                }
+            ],
+            "approval": {
+                "id": "ap-wide",
+                "tool": "edit\u{1f525}",
+                "summary": "Edit wide path",
+            },
+        })
+        .to_string();
+        let mut app = App::new(false);
+        let mut s = Session::new("t".into(), "T".into(), false);
+        s.set_state(&state).unwrap();
+        app.sessions.push(s);
+        let _ = drawer_frame(&mut app, 100, 24);
+
+        let session = &app.sessions[0];
+        let body = session.body;
+        // INDENT (2) + glyph (1) + space (1) + "edit🔥" (6 display cols) + "  " (2) = 12.
+        let expected_from = 12u16;
+        for (key, raw, drawn) in [
+            ("diff:call-wide-done", done_raw, done_raw),
+            ("diff:call-wide-wait", wait_raw, wait_spelled),
+        ] {
+            let block = session
+                .blocks
+                .iter()
+                .find(|b| b.key == key)
+                .expect("diff block");
+            let expected_width = unicode_width::UnicodeWidthStr::width(drawn) as u16;
+            let expected = (expected_from, expected_from + expected_width);
+            assert_eq!(block.path_cols, Some(expected), "{key}");
+            assert_eq!(block.open.as_ref().map(|o| o.path.as_str()), Some(raw));
+
+            // Clicking the last displayed column of the path hits the path and opens the file;
+            // one column past the end is outside the path.
+            let row = session.rows[block.line];
+            let y = body.y + (row - session.top) as u16;
+            let last_cell = Position::new(body.x + expected.1 - 1, y);
+            let past_cell = Position::new(body.x + expected.1, y);
+            assert_eq!(
+                session
+                    .block_at(last_cell)
+                    .map(|(b, on)| (b.key.as_str(), on)),
+                Some((key, true)),
+                "last col of {key}"
+            );
+            assert_eq!(
+                session
+                    .block_at(past_cell)
+                    .map(|(b, on)| (b.key.as_str(), on)),
+                Some((key, false)),
+                "past end of {key}"
+            );
+        }
     }
 
     #[test]

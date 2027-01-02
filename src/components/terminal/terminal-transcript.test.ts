@@ -329,6 +329,124 @@ test('a tool that names a file opens it, and the next turn shows what it carries
   expect(drawn.references).toEqual(['src/parser.rs:2-4'])
 })
 
+test('a waiting approval carries the arguments the drawer shows in its card', () => {
+  const argsText = JSON.stringify({ code: 'a()\nb()' })
+  const drawn = draw([
+    {
+      ...message('assistant', [
+        {
+          ...tool,
+          toolName: 'python.run',
+          args: JSON.parse(argsText),
+          argsText,
+          artifact: {
+            theoremApproval: {
+              approvalId: 'ap-1',
+              toolCallId: 'call-1',
+              toolName: 'python.run',
+              summary: 'Run a program',
+              status: 'pending',
+            },
+          },
+        },
+      ]),
+      metadata: { custom: { theoremRunId: 'run-1' } },
+    } as unknown as ThreadMessage,
+  ]) as Drawn & { approval: Part }
+  expect(drawn.approval).toEqual({
+    id: 'ap-1',
+    tool: 'python.run',
+    summary: 'Run a program',
+    args: argsText,
+  })
+})
+
+test('a request the terminal cannot allow says it can only be denied', () => {
+  const sent = (kinds?: string[]) => {
+    const asked = {
+      ...tool,
+      artifact: {
+        theoremApproval: {
+          approvalId: 'approval-3',
+          toolCallId: 'call-1',
+          toolName: 'search_code',
+          summary: 'Search the code',
+          status: 'pending',
+          ...(kinds !== undefined && {
+            options: kinds.map((kind) => ({
+              optionId: kind,
+              label: kind,
+              kind,
+            })),
+          }),
+        },
+      },
+    }
+    const { json, approval } = snapshotOf(
+      [
+        {
+          ...message('assistant', [asked]),
+          metadata: { custom: { theoremRunId: 'run-1' } },
+        } as unknown as ThreadMessage,
+      ],
+      true,
+      'theorem',
+      [],
+    )
+    expect(approval?.approvalId).toBe('approval-3')
+    return JSON.parse(json).approval
+  }
+  expect(sent(['reject_once'])).toHaveProperty('denyOnly', true)
+  expect(sent(['allow_always', 'reject_once'])).toHaveProperty('denyOnly', true)
+  expect(sent(['allow_once', 'reject_once'])).not.toHaveProperty('denyOnly')
+  expect(sent([])).not.toHaveProperty('denyOnly')
+  expect(sent()).not.toHaveProperty('denyOnly')
+})
+
+test('a waiting tool call preserves non-ASCII spaces in its summary while non-waiting calls collapse them', () => {
+  const args = { command: '  rm\u00A0a\r\n\t\nb\rc  ' }
+  const argsText = JSON.stringify(args)
+  const drawn = draw([
+    {
+      ...message('assistant', [
+        {
+          ...tool,
+          toolName: 'shell',
+          args,
+          argsText,
+          result: 'ok',
+        },
+        {
+          ...tool,
+          toolName: 'shell',
+          args,
+          argsText,
+          artifact: {
+            theoremApproval: {
+              approvalId: 'ap-ws',
+              toolCallId: 'call-ws',
+              toolName: 'shell',
+              summary: 'Run shell',
+              status: 'pending',
+            },
+          },
+        },
+      ]),
+      metadata: { custom: { theoremRunId: 'run-1' } },
+    } as unknown as ThreadMessage,
+  ])
+  expect(drawn.messages[0]?.parts[0]).toMatchObject({
+    type: 'tool',
+    status: 'complete',
+    summary: ' rm a b c ',
+  })
+  expect(drawn.messages[0]?.parts[1]).toMatchObject({
+    type: 'tool',
+    status: 'approval',
+    summary: 'rm\u00A0a b\rc',
+  })
+})
+
 test('an outside user_input carries origin and renders as a named plain notice, not the person prompt', () => {
   const origin = {
     from: '👩‍💻 田中太郎',

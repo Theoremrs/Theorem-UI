@@ -333,7 +333,7 @@ pub(crate) fn thought_inline(text: &str, lead: Span<'static>, width: usize) -> V
 }
 
 /// Text cut to `cols` columns, an ellipsis marking the cut.
-fn fit(text: &str, cols: usize) -> String {
+pub(crate) fn fit(text: &str, cols: usize) -> String {
     if text.width() <= cols {
         return text.to_owned();
     }
@@ -533,6 +533,7 @@ mod tests {
             id: None,
             started_at_ms: None,
             ended_at_ms: None,
+            awaiting: false,
         }
     }
 

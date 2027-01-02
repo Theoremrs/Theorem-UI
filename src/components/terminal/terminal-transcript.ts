@@ -12,7 +12,11 @@ import {
   toolOutput,
 } from './terminal-code'
 import type { CodePart, Open, Output, ProsePart, Token } from './terminal-code'
-import { approvalOutcome, readApproval } from '@/components/chat/theorem-parts'
+import {
+  approvalChoice,
+  approvalOutcome,
+  readApproval,
+} from '@/components/chat/theorem-parts'
 import { describeError } from '@/lib/theorem/client'
 import * as outsideOrigin from '@/lib/theorem/outside-origin'
 import { presentedViewSources } from '@/lib/generative/view-reference'
@@ -123,9 +127,18 @@ function viewPrograms(part: { data: unknown }) {
 }
 
 /** A tool call's one-line summary: its first string argument, else the raw args. */
-function toolSummary(args: Record<string, unknown>, argsText: string) {
+function toolSummary(
+  args: Record<string, unknown>,
+  argsText: string,
+  waiting = false,
+) {
   const first = Object.values(args).find((v) => typeof v === 'string')
-  return (typeof first === 'string' ? first : argsText).replace(/\s+/g, ' ')
+  const raw = typeof first === 'string' ? first : argsText
+  if (!waiting) return raw.replace(/\s+/g, ' ')
+  return raw
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t\n]+/g, ' ')
+    .replace(/^ | $/g, '')
 }
 
 const MAX_OUTSIDE_LINES = 40
@@ -205,7 +218,15 @@ export function snapshotOf(
   )
   const shown = new Set<string>()
   let approval: Approval | undefined
-  let pending: { tool: string; summary: string } | undefined
+  let pending:
+    | {
+        id: string
+        tool: string
+        summary: string
+        args?: string
+        denyOnly?: true
+      }
+    | undefined
   /** What the run says it is doing, from its latest progress part. */
   let activity: string | undefined
   const last = messages.at(-1)
@@ -317,13 +338,22 @@ export function snapshotOf(
           allow: kind('allow_once'),
           deny: kind('reject_once') ?? kind('reject_always'),
         }
-        pending = { tool: asked.toolName, summary: asked.summary }
+        pending = {
+          id: asked.approvalId,
+          tool: asked.toolName,
+          summary: asked.summary,
+          args: part.argsText,
+          // No choice allows it once, so the terminal must not offer to.
+          ...(approvalChoice(asked.options, true) === undefined && {
+            denyOnly: true,
+          }),
+        }
       }
       return [
         {
           type: 'tool',
           name: part.toolName,
-          summary: toolSummary(part.args, part.argsText),
+          summary: toolSummary(part.args, part.argsText, waiting),
           status: waiting
             ? 'approval'
             : part.result !== undefined
