@@ -116,13 +116,25 @@ try {
   await page.waitForURL(/[?&]patch=/, { timeout: 30_000 })
   // The canvas is ready when it is drawn and says how to start.
   await page.locator('[data-slot="patch-surface"] .react-flow__pane').waitFor({ timeout: 60_000 })
-  await page.getByText('Double-click and start typing').waitFor({ timeout: 60_000 })
+  await page.getByText(/Double-click to add a block/i).waitFor({ timeout: 60_000 })
   await settle(1500)
 
-  // One input, four pictures and some words.
-  await page.mouse.dblclick(520, 420)
+  // MG-P1-04: Canvas opens flat in Plan view by default; double-click empty canvas opens
+  // the capability creation palette instead of spawning a stray empty input node.
+  check(
+    'canvas opens in flat Plan view by default',
+    (await page.locator('[data-world="tilted"]').count()) === 0,
+  )
+  await page.mouse.dblclick(520, 220)
   await settle()
-  check('double-click makes an input', (await inputs().count()) === 1)
+  const palette = page.locator('[data-slot="patch-palette"]')
+  check(
+    'double-click opens creation palette without spawning a stray input',
+    (await palette.isVisible()) && (await inputs().count()) === 0,
+  )
+  await palette.locator('[role="option"]', { hasText: 'Add media or text' }).first().click()
+  await settle()
+  check('picking "Add media or text" creates an input', (await inputs().count()) === 1)
   // Stored files are kept by content, so each run brings pictures no run has brought.
   const shade = () => Math.floor(Math.random() * 256)
   const pictures = Array.from({ length: 4 }, () => [shade(), shade(), shade()]).map(([r, g, b], index) => ({
@@ -159,11 +171,18 @@ try {
   await inputs().first().getByRole('button', { name: 'Do something with this' }).click()
   await settle()
   await shot('live-03-node-list')
-  const firstView = await page.locator('[role="option"]').allTextContents()
-  check('the node list opens short', firstView.length > 0 && firstView.length <= 14, firstView)
-  await page.keyboard.type('change an image')
+  const firstView = await page.locator('[data-slot="patch-palette"] [role="option"]').allTextContents()
+  const hasImageOps =
+    firstView.some((text) => /Change an image/i.test(text)) &&
+    firstView.some((text) => /Compare/i.test(text))
+  check(
+    'the contextual creation palette opens with image operations',
+    firstView.length > 0 && hasImageOps,
+    firstView.slice(0, 12),
+  )
+  await page.locator('[data-slot="patch-palette"] input').first().fill('change an image')
   await settle()
-  await page.locator('[role="option"]').filter({ hasText: 'Change an image' }).first().click()
+  await page.locator('[data-slot="patch-palette"] [role="option"]').filter({ hasText: 'Change an image' }).first().click()
   await settle(1500)
   check('the step is on the canvas', (await steps().count()) === 1)
   const wires = await page.locator('.react-flow__edge:not([data-id^="made~"])').count()
@@ -200,25 +219,76 @@ try {
     await shot('live-05-after-run')
     check('running does not ask for a picture', !ASKS.test(after), after)
     check('Run says what happened', after !== stepText, after)
-    // With a description it has all it needs. Whether a picture comes back depends on
-    // the server having a model key; either way the step must end in plain words.
+    // With a description it has all it needs. Check /api/media/v1/models first so we
+    // assert the exact outcome strictly: configured models MUST approve inline and produce
+    // a real loaded image; unconfigured servers MUST explain the missing model key.
+    const defaultModelConfigured = await page.evaluate(async () => {
+      const response = await fetch('/api/media/v1/models')
+      if (!response.ok) return false
+      const body = await response.json()
+      const defaultId = body.defaultEditModelId ?? body.defaultGenerateModelId
+      const entry = (body.models ?? []).find((m) => m.modelId === defaultId)
+      return Boolean(entry?.configured)
+    })
     await steps().first().getByPlaceholder('What to change').fill('make it night time')
     await page.keyboard.press('Tab')
     await settle(800)
-    await steps().first().getByRole('button', { name: /^(Run|Another)$/ }).first().click()
-    // Running shows Stop; the run is over when Run (or Another) is offered again.
-    const over = await steps()
-      .first()
-      .getByRole('button', { name: /^(Run|Another|Update)$/ })
-      .first()
-      .waitFor({ timeout: 120_000 })
-      .then(() => true)
-      .catch(() => false)
-    await settle(2000)
-    const ended = await steps().first().innerText()
-    const made = await page.locator('[data-slot="result-node"] img').count()
-    await shot('live-05b-after-described-run')
-    check('with a description, Run ends in a picture or a plain reason', over && (made > 0 || (ended !== after && !ASKS.test(ended) && !/[A-Z_]{6,}|\bat \w+\.\w+:\d+|panicked|undefined/.test(ended))), { over, made, ended })
+    await steps().first().getByRole('button', { name: /^(Run|Another|Update)$/ }).first().click()
+
+    if (defaultModelConfigured) {
+      const approval = page.locator('[data-slot="node-program-approval"]')
+      const resultImg = page.locator('[data-slot="result-node"] img').first()
+      // Wait for inline approval quote (or auto-adopted result if already granted).
+      await Promise.race([
+        approval.waitFor({ timeout: 30_000 }).catch(() => {}),
+        resultImg.waitFor({ timeout: 30_000 }).catch(() => {}),
+      ])
+      const sawApproval = await approval.isVisible()
+      if (sawApproval) {
+        await approval.getByRole('button', { name: /Approve and run/i }).click()
+      }
+      const produced = await resultImg
+        .waitFor({ timeout: 120_000 })
+        .then(() => true)
+        .catch(() => false)
+      await settle(1000)
+      const ended = await steps().first().innerText()
+      const loadedCount = await page
+        .locator('[data-slot="result-node"] img')
+        .evaluateAll((imgs) => imgs.filter((img) => img.complete && img.naturalWidth > 0).length)
+      await shot('live-05b-after-described-run')
+      check(
+        'configured Run never leaks operation_not_running or external-approval refusal',
+        !ended.includes('operation_not_running') && !/approve it there/i.test(ended),
+        { ended },
+      )
+      check(
+        'configured Run approves inline on canvas and produces a loaded image',
+        produced && loadedCount > 0,
+        { sawApproval, produced, loadedCount, ended },
+      )
+    } else {
+      const over = await steps()
+        .first()
+        .getByRole('button', { name: /^(Run|Another|Update)$/ })
+        .first()
+        .waitFor({ timeout: 120_000 })
+        .then(() => true)
+        .catch(() => false)
+      await settle(1500)
+      const ended = await steps().first().innerText()
+      await shot('live-05b-after-described-run')
+      check(
+        'unconfigured Run never leaks operation_not_running or external-approval refusal',
+        !ended.includes('operation_not_running') && !/approve it there/i.test(ended),
+        { ended },
+      )
+      check(
+        'unconfigured server reports missing model key explicitly',
+        over && /No model key is set up/i.test(ended),
+        { over, ended },
+      )
+    }
   } else check('the step offers Run', false, stepText)
 
   // Saving is a thing a person does.

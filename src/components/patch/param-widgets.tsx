@@ -8,9 +8,11 @@ import type { ReactNode } from 'react'
 import { Switch } from '@/components/coss/switch'
 import { itemsOf } from '@/lib/patch/kinds'
 import type { ParamField } from '@/lib/patch/schema'
-import type { Item, JsonValue } from '@/lib/patch/types'
+import type { Item, JsonObject, JsonValue, OperatorSpec } from '@/lib/patch/types'
+import type { MediaModelCapability } from '@/lib/theorem/media-models'
 import { cn } from '@/lib/utils'
 import { ItemPreview } from './item-preview'
+import { MediaModelPicker } from './media-model-picker'
 import { useItemIntake } from './use-item-intake'
 
 const FIELD =
@@ -205,20 +207,114 @@ function JsonControl({
   )
 }
 
+function modelCapabilityForField(
+  spec: OperatorSpec | undefined,
+  fieldName: string,
+): MediaModelCapability | undefined {
+  if (
+    fieldName !== 'model' &&
+    fieldName !== 'modelId' &&
+    fieldName !== 'model_id'
+  ) {
+    return undefined
+  }
+  const hint = spec?.hints?.model_capability
+  if (
+    hint === 'image_edit' ||
+    hint === 'image_generate' ||
+    hint === 'text'
+  ) {
+    return hint
+  }
+  if (spec?.id === 'edit.image') return 'image_edit'
+  if (spec?.id === 'generate.image') return 'image_generate'
+  if (spec?.id === 'generate.text') return 'text'
+  return undefined
+}
+
+const OPTION_WORDS: Record<string, string> = {
+  match_original: 'Match original',
+  // The two ways several pictures are edited, in the words the picture editor uses.
+  combined: 'Combine together',
+  batch: 'Edit independently',
+}
+
+/** A stored option value in words. The value itself is what is kept; this is only what is shown. */
+export function optionLabel(option: JsonValue): string {
+  if (typeof option !== 'string') return JSON.stringify(option)
+  const known = OPTION_WORDS[option]
+  if (known) return known
+  if (/^[a-z][a-z0-9]*(_[a-z0-9]+)+$/.test(option)) {
+    const spaced = option.replaceAll('_', ' ')
+    return spaced.charAt(0).toUpperCase() + spaced.slice(1)
+  }
+  return option
+}
+
 /** The control for one parameter. */
 export function ParamControl({
   field,
   value,
   bare = false,
+  spec,
+  params,
+  connectedImageCount = 0,
   onChange,
+  onSetParam,
 }: {
   field: ParamField
   value: JsonValue | undefined
   /** A text field drawn without its label row: the label is its placeholder. */
   bare?: boolean
+  spec?: OperatorSpec
+  params?: JsonObject
+  connectedImageCount?: number
   onChange: (next: JsonValue) => void
+  onSetParam?: (name: string, value: JsonValue) => void
 }) {
   const id = useId()
+  const modelCapability = modelCapabilityForField(spec, field.name)
+  if (modelCapability) {
+    const currentAspectRatio =
+      typeof params?.aspect_ratio === 'string'
+        ? params.aspect_ratio
+        : typeof params?.aspectRatio === 'string'
+          ? params.aspectRatio
+          : undefined
+    const suggestedIds = (field.schema.examples ?? []).filter(
+      (example): example is string => typeof example === 'string',
+    )
+    return (
+      <span data-widget="media-model" className="flex min-w-0 flex-col gap-1">
+        <label
+          htmlFor={id}
+          className="truncate text-[11px] text-ink-muted"
+          title={field.description}
+        >
+          {field.label}
+        </label>
+        <MediaModelPicker
+          id={id}
+          label={field.label}
+          capability={modelCapability}
+          value={typeof value === 'string' ? value : undefined}
+          connectedImageCount={connectedImageCount}
+          currentAspectRatio={currentAspectRatio}
+          suggestedIds={suggestedIds}
+          onChange={(nextModelId, adjustment) => {
+            onChange(nextModelId)
+            if (adjustment?.aspectRatio && onSetParam) {
+              const ratioField =
+                spec?.params.properties && 'aspect_ratio' in spec.params.properties
+                  ? 'aspect_ratio'
+                  : 'aspectRatio'
+              onSetParam(ratioField, adjustment.aspectRatio)
+            }
+          }}
+        />
+      </span>
+    )
+  }
   const unlabelled = bare && field.widget.widget === 'text'
   const label = unlabelled ? null : (
     <label
@@ -266,7 +362,7 @@ export function ParamControl({
           {value === undefined && <option value="null">Choose…</option>}
           {widget.options.map((option) => (
             <option key={JSON.stringify(option)} value={JSON.stringify(option)}>
-              {typeof option === 'string' ? option : JSON.stringify(option)}
+              {optionLabel(option)}
             </option>
           ))}
         </select>

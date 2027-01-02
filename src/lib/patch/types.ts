@@ -4,6 +4,8 @@
 // the crate's serde output; optional fields are the ones serde skips when empty.
 // The golden shapes are pinned in types.test.ts against the crate's own tests.
 
+import type { EffectQuote, ProgramOutput } from '@/lib/program/media-contracts'
+
 export type JsonValue =
   | string
   | number
@@ -251,6 +253,13 @@ export type PatchRequest =
   | { action: 'run'; patch_id: string; target?: Target; force?: Force }
   | { action: 'run_status'; run_id: string; after_seq?: number }
   | { action: 'cancel'; run_id: string }
+  | {
+      action: 'adopt_program_run'
+      patch_id: string
+      node_id: string
+      program_run_id: string
+      program_node_id?: string
+    }
   | { action: 'publish'; patch_id: string }
   | { action: 'unpublish'; patch_id: string }
 
@@ -291,7 +300,19 @@ export type PatchResponse =
   | { result: 'catalog'; operators: Array<OperatorSpec>; total: number }
   | { result: 'operator'; spec: OperatorSpec }
   | { result: 'patches'; patches: Array<PatchSummary> }
-  | { result: 'patch'; view: PatchView }
+  | {
+      result: 'patch'
+      view: PatchView
+      /**
+       * What `adopt_program_run` did. `superseded`: a newer run's picture (`currentRunId`) is
+       * already on the block and stays. An engine that says nothing adopted the run.
+       */
+      adoption?: {
+        programRunId: string
+        outcome: 'adopted' | 'superseded'
+        currentRunId?: string
+      }
+    }
   | { result: 'deleted'; patch_id: string }
   | { result: 'run'; run: RunView }
   | { result: 'refused'; code: string; message: string }
@@ -303,8 +324,102 @@ export const REFUSAL = {
   invalidEdit: 'invalid_edit',
   unknownOperator: 'unknown_operator',
   unknownRun: 'unknown_run',
+  operationNotRunning: 'operation_not_running',
   notAllowed: 'not_allowed',
 } as const
+
+/** Custody-governed `program_run` envelope attached to a patch node's `NodeRun.detail`. */
+export type PendingProgramRun = {
+  kind: 'program_run'
+  partId: string | null
+  nodeId: string
+  programId: string
+  name: string
+  /**
+   * `failed` is ours: the run is over without a picture; kept to say why and offer a retry.
+   * `interrupted` is the host's: the run stopped but can be resumed, so it is kept under read.
+   */
+  state:
+    | 'awaiting_approval'
+    | 'started'
+    | 'running'
+    | 'parked'
+    | 'failed'
+    | 'interrupted'
+  proposalId: string | null
+  runId: string | null
+  outputs: Array<ProgramOutput>
+  effects: Array<EffectQuote>
+  granted?: boolean
+  /** The pictures a failed batch made were kept on the canvas: kept once, also after reopening. */
+  kept?: boolean
+  /** Downstream patch node originally targeted for execution, to continue after adoption. */
+  continuationTargetId?: string
+  /** The step of a multi-step run whose picture belongs on this block. */
+  programNodeId?: string
+}
+
+const PENDING_PROGRAM_STATES = new Set<PendingProgramRun['state']>([
+  'awaiting_approval',
+  'started',
+  'running',
+  'parked',
+  'failed',
+  'interrupted',
+])
+
+/** A run exists and is not over: started, running or parked. */
+export const isLiveProgramRun = (pending: PendingProgramRun | undefined) =>
+  pending?.state === 'started' ||
+  pending?.state === 'running' ||
+  pending?.state === 'parked'
+
+/** Parse a `program_run` detail object from a `NodeRun.detail` payload, or return undefined. */
+export function readPendingProgramRun(
+  detail: JsonValue | undefined,
+): PendingProgramRun | undefined {
+  if (!detail || typeof detail !== 'object' || Array.isArray(detail))
+    return undefined
+  const record = detail as Record<string, unknown>
+  if (record.kind !== 'program_run' && record.type !== 'program_run')
+    return undefined
+  const nodeId = typeof record.nodeId === 'string' ? record.nodeId : ''
+  const programId = typeof record.programId === 'string' ? record.programId : ''
+  const state =
+    typeof record.state === 'string' &&
+    PENDING_PROGRAM_STATES.has(record.state as PendingProgramRun['state'])
+      ? (record.state as PendingProgramRun['state'])
+      : undefined
+  if (!nodeId || !programId || !state) return undefined
+  return {
+    kind: 'program_run',
+    partId: typeof record.partId === 'string' ? record.partId : null,
+    nodeId,
+    programId,
+    name:
+      typeof record.name === 'string' && record.name
+        ? record.name
+        : 'Media run',
+    state,
+    proposalId:
+      typeof record.proposalId === 'string' ? record.proposalId : null,
+    runId: typeof record.runId === 'string' ? record.runId : null,
+    outputs: Array.isArray(record.outputs)
+      ? (record.outputs as Array<ProgramOutput>)
+      : [],
+    effects: Array.isArray(record.effects)
+      ? (record.effects as Array<EffectQuote>)
+      : [],
+    ...(typeof record.granted === 'boolean' ? { granted: record.granted } : {}),
+    ...(record.kept === true ? { kept: true } : {}),
+    ...(typeof record.continuationTargetId === 'string'
+      ? { continuationTargetId: record.continuationTargetId }
+      : {}),
+    ...(typeof record.programNodeId === 'string'
+      ? { programNodeId: record.programNodeId }
+      : {}),
+  }
+}
 
 /** The node has outputs downstream nodes can use (`NodeState::produced`). */
 export function produced(state: NodeState): boolean {

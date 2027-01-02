@@ -33,8 +33,11 @@ import {
   readMixedArtifact,
   threadArtifacts,
 } from '@/components/artifacts/artifact-model'
+import { toastManager } from '@/components/coss/toast'
 import { MediaImage } from '@/components/program/media-image'
 import { SlotRunCard } from '@/components/artifacts/slot-run-card'
+import { setPatchTransport } from '@/lib/patch/api'
+import { createLocalHost } from '@/lib/patch/local-host'
 import { ProgramRunPart } from './program-run-part'
 
 const page = (
@@ -717,4 +720,273 @@ test('program run approval shows long names without truncation, spells out hidde
   await waitFor(() => approve.getAttribute('aria-disabled') !== 'true')
   await click(approve)
   await waitFor(() => fake!.at('POST', RUNS).length === 1)
+})
+
+test('MG-P3-01: Open on canvas materializes an editable patch canvas from ProgramRunCard', async () => {
+  const localHost = createLocalHost({ delayMs: 0 })
+  const restorePatch = setPatchTransport(localHost.send)
+  fake = installMediaFake({
+    tools: {
+      load: load(),
+      run_result: () => finished,
+    },
+    routes: { [ASSET_ROUTE]: png },
+  })
+  try {
+    const { container } = await view(
+      <ProgramRunPart
+        type="data"
+        name="program_run"
+        status={{ type: 'complete' }}
+        data={{ ...part, state: 'started', runId: 'run-1' }}
+      />,
+    )
+    const openCanvasBtn = await waitFor(() =>
+      buttonNamed(container, 'Open on canvas'),
+    )
+    await click(openCanvasBtn)
+    await waitFor(() =>
+      localHost.requests.some((r) => r.action === 'create') ? true : undefined,
+    )
+    expect(localHost.requests.some((r) => r.action === 'create')).toBe(true)
+  } finally {
+    restorePatch()
+  }
+})
+
+test('Open on canvas resolves source-image node + references from saved program and adopts per program_node_id', async () => {
+  const localHost = createLocalHost({ delayMs: 0 })
+  const restorePatch = setPatchTransport(localHost.send)
+  const editProgram = {
+    name: 'Continue edit',
+    intent: 'Continue',
+    authority: 'authorization_commit',
+    nodes: [
+      {
+        id: 'source-image',
+        block_id: 'theorem.media.asset',
+        kind: 'source',
+        selector: { plane: 'tenant_graph', label: 'media', predicates: {} },
+        contract: { capabilities: [] },
+        parameters: { assetId: 'asset:sha256:outdoor' },
+      },
+      {
+        id: 'edit',
+        block_id: 'theorem.media.image_edit',
+        kind: 'stochastic',
+        affordance_id: 'theorem.media.image_edit',
+        contract: { capabilities: [] },
+        parameters: {
+          prompt: 'Continue',
+          model_id: 'google/gemini-2.5-flash-image',
+          aspect_ratio: '4:3',
+          referenceAssetIds: ['asset:sha256:guide1', 'asset:sha256:guide2'],
+        },
+      },
+    ],
+    edges: [
+      {
+        id: 'e-src-edit',
+        from_node: 'source-image',
+        from_port: 'asset',
+        to_node: 'edit',
+        to_port: 'asset',
+      },
+    ],
+  }
+  const editPart = {
+    ...part,
+    state: 'started',
+    runId: 'run-edit-1',
+    name: 'Continue edit',
+    effects: [
+      {
+        nodeId: 'edit',
+        operation: 'theorem.media.image_edit',
+        modelId: 'google/gemini-2.5-flash-image',
+        endpointHost: 'openrouter.ai',
+        outputCount: 1,
+        inputs: [
+          { role: 'source', fromNode: 'source-image' },
+          { role: 'reference', assetId: 'asset:sha256:guide1' },
+          { role: 'reference', assetId: 'asset:sha256:guide2' },
+        ],
+        maxCostMicroUsd: 40_000,
+        billable: true,
+      },
+    ],
+  }
+  fake = installMediaFake({
+    tools: {
+      load: () => ({
+        node_id: 'graph-1',
+        content_id: 'content-1',
+        program: editProgram,
+        layout: {},
+        latest_run: { run_id: 'run-edit-1', program_id: 'content-1', started_at_ms: 1 },
+      }),
+      run_result: () => ({
+        ...finished,
+        run_id: 'run-edit-1',
+        outputs: [
+          {
+            name: 'image',
+            nodeId: 'edit',
+            port: 'asset',
+            kind: 'media',
+            value: { assetId: ASSET, mediaType: 'image/png' },
+          },
+        ],
+      }),
+    },
+    routes: { [ASSET_ROUTE]: png },
+  })
+  try {
+    const { container } = await view(
+      <ProgramRunPart
+        type="data"
+        name="program_run"
+        status={{ type: 'complete' }}
+        data={editPart}
+      />,
+    )
+    const openCanvasBtn = await waitFor(() =>
+      buttonNamed(container, 'Open on canvas'),
+    )
+    await click(openCanvasBtn)
+    await waitFor(() =>
+      localHost.requests.some((r) => r.action === 'create') ? true : undefined,
+    )
+    const createReq = localHost.requests.find((r) => r.action === 'create')
+    expect(createReq?.action).toBe('create')
+    if (createReq?.action === 'create') {
+      const inputs = createReq.patch?.nodes.filter((n) => n.op === 'input') ?? []
+      expect(inputs).toHaveLength(3)
+      const genNode = createReq.patch?.nodes.find((n) => n.op === 'edit.image')
+      expect(genNode?.params?.mode).toBe('combined')
+      expect(genNode?.params?.aspect_ratio).toBe('4:3')
+    }
+  } finally {
+    restorePatch()
+  }
+})
+
+test('U10: Open on canvas tells the person what could not be placed, and where a finished picture failed to arrive', async () => {
+  const localHost = createLocalHost({ delayMs: 0 })
+  const restorePatch = setPatchTransport(async (request) =>
+    request.action === 'adopt_program_run'
+      ? { result: 'refused', code: 'not_found', message: 'No such run.' }
+      : localHost.send(request),
+  )
+  const added: Array<{ title?: unknown; description?: unknown }> = []
+  const realAdd = toastManager.add.bind(toastManager)
+  toastManager.add = ((options: { title?: unknown; description?: unknown }) => {
+    added.push(options)
+    return realAdd(options as never)
+  })
+  fake = installMediaFake({
+    tools: {
+      load: load(),
+      run_result: () => ({
+        ...finished,
+        run_id: 'run-1',
+        outputs: [{ ...finished.outputs[0], nodeId: 'edit' }],
+      }),
+    },
+    routes: { [ASSET_ROUTE]: png },
+  })
+  try {
+    const { container } = await view(
+      <ProgramRunPart
+        type="data"
+        name="program_run"
+        status={{ type: 'complete' }}
+        data={{
+          ...part,
+          state: 'started',
+          runId: 'run-1',
+          effects: [
+            {
+              nodeId: 'generate',
+              operation: 'theorem.media.image_edit',
+              modelId: 'google/gemini-2.5-flash-image',
+              endpointHost: 'openrouter.ai',
+              outputCount: 1,
+              inputs: [{ role: 'source', fromNode: 'source-image' }],
+              maxCostMicroUsd: 40_000,
+              billable: true,
+            },
+          ],
+        }}
+      />,
+    )
+    // Open it once the card knows the run finished, as a person would.
+    await waitFor(() => container.querySelector('[data-slot="program-run"]')?.textContent.includes('finished'))
+    await click(await waitFor(() => buttonNamed(container, 'Open on canvas')))
+    await waitFor(() => added.length >= 2 || undefined)
+    const said = JSON.stringify(added)
+    expect(said).toContain('Could not resolve original image')
+    expect(said).toContain('No such run.')
+  } finally {
+    toastManager.add = realAdd
+    restorePatch()
+  }
+})
+
+// X3: a run that failed before the engine admitted it sent nothing and spent nothing.
+const refusedBeforeAdmission = (admitted: boolean | undefined) => ({
+  run_id: 'run-failed',
+  program_id: 'content-1',
+  status: 'failed',
+  outputs: [],
+  effects: [],
+  ...(admitted === undefined ? {} : { admitted }),
+  settlement: { code: 'program_run_failed', message: 'program budget admission remained contended' },
+})
+
+const failedCard = (admitted: boolean | undefined) => {
+  let nextRun = 0
+  fake = installMediaFake({
+    tools: {
+      load: load({ run_id: 'run-failed', program_id: 'content-1', started_at_ms: 1 }),
+      authorization: () => ({ authorization: null }),
+      run_result: () => refusedBeforeAdmission(admitted),
+    },
+    routes: {
+      [`POST ${APPROVALS}`]: () => ({ approval_receipt_id: 'receipt-1' }),
+      [`POST ${RUNS}`]: () => ({ run_id: `run-retry-${++nextRun}` }),
+      [EVENTS]: () => settledStream([], { status: 'running' }),
+    },
+  })
+  return view(
+    card({ ...part, state: 'started', runId: 'run-failed' }),
+  )
+}
+const invocationsOf = () =>
+  fake!.at('POST', RUNS).map(
+    (call) => (call.body as { options: { invocation_id: string } }).options.invocation_id,
+  )
+
+test('X3: a run that failed before admission offers Try again, held until settled, and a double press makes one start under a fresh invocation id', async () => {
+  const { container } = await failedCard(false)
+  const retry = await waitFor(() => buttonNamed(container, 'Try again'))
+  expect(retry.getAttribute('aria-disabled')).toBe('true')
+  await click(retry)
+  expect(fake!.at('POST', RUNS)).toEqual([])
+  await waitFor(() => buttonNamed(container, 'Try again')!.getAttribute('aria-disabled') !== 'true')
+  const pressed = buttonNamed(container, 'Try again')!
+  await click(pressed)
+  await click(pressed)
+  await waitFor(() => fake!.at('POST', RUNS).length >= 1)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  expect(fake!.at('POST', RUNS)).toHaveLength(1)
+  const [invocation] = invocationsOf()
+  expect(invocation).not.toBe('chat:part-1')
+  expect(invocation).toContain('chat:part-1')
+})
+
+test.each([true, undefined])('X3: with admitted = %s there is no Try again, as before', async (admitted) => {
+  const { container } = await failedCard(admitted)
+  await waitFor(() => container.textContent.includes('admission'))
+  expect(buttonNamed(container, 'Try again')).toBeUndefined()
 })

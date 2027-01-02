@@ -542,13 +542,19 @@ export const issueGrant = (grant: {
   maximumFrequency: number
   maximumCostMicroUsd: number
   expiresAtMs: number
+  /** Theorem names a grant by this key: asking again with it, and the same expiry, is one grant. */
+  idempotencyKey?: string
 }) =>
-  postJson<{ grant_id: string }>(GRANTS_ROUTE, {
-    proposal_id: grant.proposalId,
-    maximum_frequency: grant.maximumFrequency,
-    maximum_cost_micro_usd: grant.maximumCostMicroUsd,
-    expires_at_ms: grant.expiresAtMs,
-  })
+  postJson<{ grant_id: string }>(
+    GRANTS_ROUTE,
+    {
+      proposal_id: grant.proposalId,
+      maximum_frequency: grant.maximumFrequency,
+      maximum_cost_micro_usd: grant.maximumCostMicroUsd,
+      expires_at_ms: grant.expiresAtMs,
+    },
+    grant.idempotencyKey,
+  )
 
 export const suspendGrant = (grantId: string, suspended: boolean) =>
   postJson<unknown>(`${GRANTS_ROUTE}/${encodeURIComponent(grantId)}/suspend`, {

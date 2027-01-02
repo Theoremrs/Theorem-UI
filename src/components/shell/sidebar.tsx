@@ -11,6 +11,7 @@ import { SessionsPanel } from '@/components/organize/sessions-panel'
 import { CodeStatusBar } from '@/components/code/code-status-bar'
 import { Button } from '@/components/ui/button'
 import { useScopedCdfProfile } from '@/components/ui/cdf-profile-scope'
+import { cn } from '@/lib/utils'
 import { FoldersSection } from '@/components/workspace/folders'
 import { Sidebar, SidebarProvider } from '@/components/coss/sidebar'
 import { hasOwnView, useShellMode } from './modes'
@@ -161,7 +162,13 @@ export function ContextPanel({
       data-appearance-recipe="ui.label"
       className="appearance-navigation on-sheet h-full min-h-0"
     >
-      <Sidebar collapsible="none" className="w-full bg-transparent">
+      <Sidebar
+        collapsible="none"
+        className={cn(
+          'w-full',
+          mode === 'spaces' ? 'bg-sidebar' : 'bg-transparent',
+        )}
+      >
         <div hidden={filesShown || !threads} className="min-h-0 flex-1">
           <OrganizedPanel />
         </div>

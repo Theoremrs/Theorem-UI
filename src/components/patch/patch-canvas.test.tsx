@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
 import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
 import { savePersistedViewport, useScopedCanvasViews } from '@/lib/canvas/scoped-views'
@@ -51,17 +52,26 @@ const SEED: Patch = {
   ],
 }
 
-async function mount() {
+async function mount(
+  before?: (store: PatchStore) => void,
+  wrap?: (send: ReturnType<typeof createLocalHost>['send']) => ReturnType<typeof createLocalHost>['send'],
+) {
   const host = createLocalHost({ delayMs: 0 })
   host.seed(SEED)
-  const store = createPatchStore({ send: host.send, pollMs: 0 })
+  const store = createPatchStore({
+    send: wrap ? wrap(host.send) : host.send,
+    pollMs: 0,
+  })
   stores.push(store)
   await store.getState().load('c1')
   await store.getState().loadCatalog()
+  before?.(store)
   const view = await render(
-    <div style={{ width: 1200, height: 700 }}>
-      <PatchCanvas store={store} />
-    </div>,
+    <QueryClientProvider client={new QueryClient()}>
+      <div style={{ width: 1200, height: 700 }}>
+        <PatchCanvas store={store} />
+      </div>
+    </QueryClientProvider>,
   )
   const nodeEl = (id: string) =>
     view.container.querySelector(
@@ -160,7 +170,7 @@ describe('patch canvas', () => {
     expect(generate.textContent).not.toContain('Needs')
     // A node whose operator is not available still draws, and says so plainly.
     expect(nodeEl('u')!.textContent).toContain(
-      'This transformer is not available here',
+      'This block is not available here',
     )
   })
 
@@ -187,16 +197,23 @@ describe('patch canvas', () => {
       [...body.querySelectorAll('.td-flags button')].map((flag) =>
         flag.getAttribute('aria-label'),
       ),
-    ).toEqual(['Skip this transformer', 'Settings'])
-    // The body is at least two lines tall, and every socket is centred on it.
+    ).toEqual(['Skip this block', 'Settings'])
+    // The body is at least two lines tall; output sockets centre on the body while
+    // input sockets sit below the 16px universal BODY_HANDLE anchor (MG-P1-02) so two
+    // handles never collide vertically.
     const tall = Number.parseFloat(body.style.minHeight)
     expect(tall).toBeGreaterThanOrEqual(64)
     const anchors = [
       ...template.querySelectorAll<HTMLElement>(':scope > div[data-family]'),
     ]
     expect(anchors.length).toBeGreaterThan(0)
-    for (const anchor of anchors)
-      expect(anchor.style.top).toStartWith(`calc(${tall / 2}px + `)
+    for (const anchor of anchors) {
+      if (anchor.className.includes('start-0')) {
+        expect(Number.parseFloat(anchor.style.top)).toBeGreaterThanOrEqual(38)
+      } else {
+        expect(anchor.style.top).toStartWith(`calc(${tall / 2}px + `)
+      }
+    }
     // The node is as wide as its text needs, not a fixed width.
     expect(template.className).not.toContain('w-64')
     // What a person put on the canvas keeps its name under its tile.
@@ -580,5 +597,257 @@ describe('patch canvas', () => {
     expect(
       store.getState().view!.patch.nodes.some((node) => node.id === 'e'),
     ).toBe(false)
+  })
+
+  test.each([
+    ['distant', 0.3],
+    ['overview', 0.5],
+  ])(
+    'a block waiting for approval says so in words when zoomed out to %s',
+    async (tier, zoom) => {
+      savePersistedViewport(
+        useScopedCanvasViews.getState().owner,
+        'patch:c1',
+        'patch-view:c1',
+        { x: 0, y: 0, zoom },
+      )
+      const { nodeEl } = await mount((store) =>
+        store.getState().setPendingProgram('g', {
+          kind: 'program_run',
+          partId: null,
+          nodeId: 'saved-1',
+          programId: 'content-1',
+          name: 'Generate',
+          state: 'awaiting_approval',
+          proposalId: 'prop-1',
+          runId: null,
+          outputs: [],
+          effects: [],
+        }),
+      )
+      const block = nodeEl('g')!
+      expect(block.getAttribute('data-zoom-tier')).toBe(tier)
+      const shown = [...block.querySelectorAll('*')].filter(
+        (el) =>
+          el.children.length === 0 &&
+          el.textContent.trim() === 'Awaiting approval' &&
+          !el.closest('.sr-only'),
+      )
+      expect(shown.length).toBeGreaterThan(0)
+      const label = block.querySelector<HTMLElement>('[data-slot="attention-label"]')!
+      expect(label.textContent).toBe('Awaiting approval')
+      // W6: drawn so it measures about 13 px on screen at this zoom, not 12 px shrunk to a few.
+      const drawn = Number.parseFloat(label.style.fontSize)
+      expect(drawn * zoom).toBeGreaterThanOrEqual(12)
+      // X6: the badge grows with its text (the stock badge is a fixed 16-22 px tall, which a
+      // second line runs out of) and keeps a solid ground behind every line.
+      const tokens = label.className.split(/\s+/)
+      expect(tokens).toContain('h-auto')
+      expect(tokens).toContain('sm:h-auto')
+      expect(tokens).toContain('overflow-visible')
+      expect(tokens).toContain('bg-raised')
+    },
+  )
+
+  test('a block with a started media run says Cancel, not Run, and a failed one offers Run again', async () => {
+    const pending = {
+      kind: 'program_run' as const,
+      partId: null,
+      nodeId: 'saved-1',
+      programId: 'content-1',
+      name: 'Generate',
+      state: 'running' as const,
+      proposalId: null,
+      runId: 'run-1',
+      outputs: [],
+      effects: [],
+    }
+    const { nodeEl, store } = await mount((held) =>
+      held.getState().setPendingProgram('g', pending),
+    )
+    const tile = nodeEl('g')!
+    expect(buttonsIn(tile.querySelector('.td-body'))).toContain('Cancel')
+    expect(buttonsIn(tile.querySelector('.td-body'))).not.toContain('Run')
+    await act(async () =>
+      store.getState().setPendingProgram('g', { ...pending, state: 'failed' }),
+    )
+    expect(buttonsIn(nodeEl('g')!.querySelector('.td-body'))).not.toContain(
+      'Cancel',
+    )
+  })
+
+  describe('U8: resizing the pane', () => {
+    const callbacks: Array<[ResizeObserverCallback, Array<Element>]> = []
+    const realObserver = globalThis.ResizeObserver
+    const realRect = Element.prototype.getBoundingClientRect
+    const sizes = ['offsetWidth', 'clientWidth', 'offsetHeight', 'clientHeight'] as const
+    beforeEach(() => {
+      // A pane with a size, so fitting the graph has somewhere to fit it.
+      for (const name of sizes)
+        Object.defineProperty(HTMLElement.prototype, name, {
+          configurable: true,
+          get: () => (name.endsWith('Width') ? 1200 : 700),
+        })
+      globalThis.ResizeObserver = class {
+        seen: Array<Element> = []
+        constructor(callback: ResizeObserverCallback) {
+          callbacks.push([callback, this.seen])
+        }
+        observe(target: Element) {
+          this.seen.push(target)
+        }
+        unobserve() {}
+        disconnect() {}
+      }
+      Element.prototype.getBoundingClientRect = () =>
+        ({ x: 0, y: 0, left: 0, top: 0, right: 1200, bottom: 700, width: 1200, height: 700, toJSON() {} })
+    })
+    afterEach(() => {
+      globalThis.ResizeObserver = realObserver
+      Element.prototype.getBoundingClientRect = realRect
+      for (const name of sizes) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name]
+      callbacks.length = 0
+    })
+    const resize = async (width: number) =>
+      act(async () => {
+        for (const [callback, targets] of callbacks)
+          callback(
+            targets.map(
+              (target) => ({ target, contentRect: { width } }) as ResizeObserverEntry,
+            ),
+            {} as ResizeObserver,
+          )
+      })
+    const viewportOf = () =>
+      useScopedCanvasViews.getState().views['patch-view:c1']?.viewport
+
+    test('a side panel narrowing the pane keeps the person\'s zoom and position', async () => {
+      const viewport = { x: 43, y: -28, zoom: 0.6 }
+      savePersistedViewport(useScopedCanvasViews.getState().owner, 'patch:c1', 'patch-view:c1', viewport)
+      await mount()
+      await resize(600)
+      await resize(1200)
+      expect(viewportOf()).toEqual(viewport)
+    })
+
+    test('when the pane changes and no block is in view any more, the whole graph is brought back', async () => {
+      const lost = { x: 9000, y: 9000, zoom: 1 }
+      savePersistedViewport(useScopedCanvasViews.getState().owner, 'patch:c1', 'patch-view:c1', lost)
+      await mount()
+      await resize(600)
+      await waitFor(() => {
+        const now = viewportOf()
+        return now && (now.x !== lost.x || now.y !== lost.y)
+      })
+    })
+  })
+
+  describe('U9: a refused combined edit', () => {
+    const TOO_MANY =
+      'This model takes at most 3 pictures including the original; 4 are connected.'
+    test('the refusal the host gives for a run is written on the block that was asked', async () => {
+      const { store, nodeEl } = await mount(undefined, (send) => async (request) =>
+        request.action === 'run'
+          ? { result: 'refused', code: 'invalid_input', message: TOO_MANY }
+          : send(request),
+      )
+      await act(async () => {
+        await store.getState().run('g')
+      })
+      const tile = await waitFor(() => nodeEl('g'))
+      await waitFor(() => tile.textContent.includes(TOO_MANY))
+      expect(tile.querySelector('[role="alert"]')?.textContent).toContain(TOO_MANY)
+    })
+
+    test('a run that settles failed with that message shows it on the block too', async () => {
+      const { store, nodeEl } = await mount(undefined, (send) => async (request) =>
+        request.action === 'run'
+          ? {
+              result: 'run',
+              run: {
+                run_id: 'r1',
+                patch_id: 'c1',
+                done: true,
+                last_seq: 1,
+                events: [
+                  {
+                    seq: 1,
+                    node_id: 'g',
+                    phase: 'failed',
+                    settled: {
+                      node_id: 'g',
+                      state: 'failed',
+                      message: TOO_MANY,
+                      elapsed_ms: 1,
+                    },
+                  },
+                ],
+              },
+            }
+          : send(request),
+      )
+      await act(async () => {
+        await store.getState().run('g')
+      })
+      const tile = await waitFor(() => nodeEl('g'))
+      await waitFor(() => tile.querySelector('[role="alert"]'))
+      expect(tile.querySelector('[role="alert"]')?.textContent).toContain(TOO_MANY)
+    })
+  })
+
+  describe('R1: Rerun on a current block', () => {
+    const awaiting = {
+      kind: 'program_run' as const,
+      partId: null,
+      nodeId: 'saved-1',
+      programId: 'content-1',
+      name: 'Generate',
+      state: 'awaiting_approval' as const,
+      proposalId: 'prop-1',
+      runId: null,
+      outputs: [],
+      effects: [],
+    }
+    const currentBlock = async (zoom?: number) => {
+      if (zoom)
+        savePersistedViewport(
+          useScopedCanvasViews.getState().owner,
+          'patch:c1',
+          'patch-view:c1',
+          { x: 0, y: 0, zoom },
+        )
+      const made = await mount()
+      const run = await made.store.getState().run('g')
+      await made.store.getState().runDone(run!)
+      await waitFor(
+        () => made.store.getState().view?.status.g?.freshness === 'current',
+      )
+      await act(async () =>
+        made.store.getState().setPendingProgram('g', awaiting),
+      )
+      return made
+    }
+
+    test('the approval card shows, with Approve and run, while the old picture stays', async () => {
+      const { nodeEl, store } = await currentBlock()
+      expect(store.getState().view?.status.g?.freshness).toBe('current')
+      const tile = nodeEl('g')!
+      const card = await waitFor(() =>
+        tile.querySelector('[data-slot="node-program-approval"]'),
+      )
+      expect(buttonsIn(card)).toContain('Approve and run')
+      expect(tile.querySelector('[data-mark="awaiting_approval"]')).not.toBeNull()
+      expect(
+        Object.values(store.getState().view?.status.g?.outputs ?? {}).flat(),
+      ).not.toHaveLength(0)
+    })
+
+    test('zoomed far out it still says Awaiting approval in words', async () => {
+      const { nodeEl } = await currentBlock(0.3)
+      const label = await waitFor(() =>
+        nodeEl('g')?.querySelector('[data-slot="attention-label"]'),
+      )
+      expect(label.textContent).toBe('Awaiting approval')
+    })
   })
 })

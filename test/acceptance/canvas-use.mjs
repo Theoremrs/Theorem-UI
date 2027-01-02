@@ -101,15 +101,38 @@ try {
   await page.waitForSelector('[data-slot="result-node"]', { timeout: 30_000 })
   await settle(2500)
 
-  // 1. Double-click empty canvas and type: the person's action is the input.
+  // 1. MG-P1-04: Canvas opens flat in Plan view by default (no 38° tilt), and
+  // double-clicking empty canvas opens the capability creation menu instead of
+  // spawning a stray empty input node. Selecting "Add media or text" creates an
+  // input node with focus ready for typing.
+  const isTilted = await page.locator('[data-world="tilted"]').count()
+  check('canvas opens in flat Plan view by default (not tilted)', isTilted === 0, {
+    tiltedCount: isTilted,
+  })
+
   const before = await inputs().count()
-  const blank = { x: 880, y: 380 }
+  // Wide-open empty pane area in flat Plan view (the old 880,380 landed on text2 in Plan).
+  const blank = { x: 1280, y: 520 }
   await page.mouse.dblclick(blank.x, blank.y)
+  await settle()
+  const palette = page.locator('[data-slot="patch-palette"]')
+  const paletteVisible = await palette.isVisible()
+  const optionCount = await palette.locator('[role="option"]').count()
+  check(
+    'double-click on empty canvas opens the creation menu without spawning a stray input',
+    paletteVisible && optionCount > 0 && (await inputs().count()) === before,
+    { paletteVisible, optionCount, inputsNow: await inputs().count(), before },
+  )
+  await palette.locator('[role="option"]', { hasText: 'Add media or text' }).first().click()
   await settle()
   const focusedIsDraft = await page.evaluate(
     () => document.activeElement?.getAttribute('aria-label') === 'Add to this input',
   )
-  check('double-click on empty canvas makes an input with the cursor in it', (await inputs().count()) === before + 1 && focusedIsDraft)
+  check(
+    'picking "Add media or text" creates an input with the cursor in it',
+    (await inputs().count()) === before + 1 && focusedIsDraft,
+    { inputsNow: await inputs().count(), before, focusedIsDraft },
+  )
   await page.keyboard.type('hello there')
   await page.keyboard.press('Escape')
   await settle()
@@ -133,12 +156,15 @@ try {
 
   await page.mouse.dblclick(blank.x, blank.y)
   await settle()
+  await palette.locator('[role="option"]', { hasText: 'Add media or text' }).first().click()
+  await settle()
   await page.keyboard.press('Backspace')
   await settle()
   check('Backspace in an empty input removes it', (await inputs().count()) === before)
 
-  // 3. A step: click its title, Backspace, undo.
-  await node('lonely').locator('span', { hasText: 'Second picture' }).click()
+  // 3. A step: click its name, Backspace, undo.
+  // NameUnder renders as a button.td-name (was historically a span).
+  await node('lonely').locator('.td-name', { hasText: 'Second picture' }).click()
   await settle()
   check('clicking a step selects it', (await page.locator('.react-flow__node.selected[data-id="lonely"]').count()) === 1)
   await page.keyboard.press('Backspace')
@@ -226,11 +252,13 @@ try {
   check('and brought back from its step', (await card('picture').count()) === 1)
 
   // 7. Drag one input onto another: they become one.
+  // Grab on the non-editable data preview inside `right` (in flat Plan view at <1x zoom,
+  // `grab.y + 8` lands inside the top `textarea.nodrag`).
   const inputsNow = await inputs().count()
-  const grab = await node('right').boundingBox()
+  const grab = await node('right').getByText('mood').boundingBox()
   const onto = await node('left').boundingBox()
   await drag(
-    { x: grab.x + grab.width - 14, y: grab.y + 8 },
+    { x: grab.x + grab.width / 2, y: grab.y + grab.height / 2 },
     { x: onto.x + onto.width / 2, y: onto.y + onto.height / 2 },
     20,
   )
@@ -243,10 +271,12 @@ try {
   )
 
   // 8. An input can be made wider.
+  // Grab the right-edge resize control above the vertically centered output socket
+  // (in flat Plan view, `height / 2` hits the output wire handle directly).
   const wide = await node('left').boundingBox()
   await drag(
-    { x: wide.x + wide.width - 1, y: wide.y + wide.height / 2 },
-    { x: wide.x + wide.width + 160, y: wide.y + wide.height / 2 },
+    { x: wide.x + wide.width - 1, y: wide.y + 24 },
+    { x: wide.x + wide.width + 160, y: wide.y + 24 },
   )
   const wider = await node('left').boundingBox()
   check('an input can be dragged wider', wider.width > wide.width + 100, {
@@ -255,7 +285,7 @@ try {
   })
   await shot('use-end')
 } catch (failure) {
-  check('the script ran to the end', false, String(failure).slice(0, 600))
+  check('the script ran to the end', false, String(failure).slice(0, 1500))
   await shot('use-failed').catch(() => {})
 } finally {
   await browser.close()

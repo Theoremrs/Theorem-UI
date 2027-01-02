@@ -28,7 +28,14 @@ export function PatchSurface({
   send?: PatchTransport
 }) {
   // One store per mounted canvas; Spaces mounts a new surface for each canvas id.
-  const store = useMemo(() => createPatchStore(send ? { send } : {}), [send])
+  const store = useMemo(
+    () =>
+      createPatchStore({
+        ...(send ? { send } : {}),
+        autoEvalPure: true,
+      }),
+    [send],
+  )
   const loading = useStore(store, (state) => state.loading)
   const loaded = useStore(store, (state) => state.view !== undefined)
   const error = useStore(store, (state) => state.error)
@@ -42,6 +49,8 @@ export function PatchSurface({
     // the sidebar's header adds nodes to it.
     const closed = announceCanvas(store, {
       openNodeList: () => canvas.current?.openNodeList(),
+      focusNode: (nodeId) => canvas.current?.focusNode(nodeId),
+      openInspector: (nodeId) => canvas.current?.openInspector(nodeId),
     })
     return () => {
       closed()
@@ -51,7 +60,7 @@ export function PatchSurface({
   return (
     <div
       data-slot="patch-surface"
-      className="patch-network relative h-full w-full"
+      className="patch-network relative h-full w-full overflow-hidden"
     >
       {loaded ? (
         <PatchCanvas store={store} handle={canvas} />

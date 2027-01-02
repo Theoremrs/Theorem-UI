@@ -579,6 +579,7 @@ export function useWorldGestures<TNode extends FlowNode>({
           panOnDrag: true,
           zoomOnScroll: true,
           zoomOnPinch: true,
+          zoomOnDoubleClick: false,
           nodesDraggable: true,
           nodesConnectable: true,
         },

@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
+import { toastManager } from '@/components/coss/toast'
 import { EffectQuotes } from '@/components/program/effect-quotes'
 import { RunOutputs } from '@/components/program/run-outputs'
 import {
@@ -18,6 +19,7 @@ import {
   RunSettlement,
 } from '@/components/program/run-settlement'
 import { Button } from '@/components/ui/button'
+import { materializeProgramRunOnCanvas } from '@/lib/patch/from-program-run'
 import { useAllowSettle } from '@/components/ui/use-allow-settle'
 import { VisibleText } from '@/components/ui/visible-text'
 import {
@@ -116,34 +118,43 @@ export function ProgramRunCard({
   const events = useRunEvents(runId, live && !stopped)
 
   const changed = saved.data && saved.data.content_id !== part.programId
+  // The canvas's own path: spend an authorization that exists, else approve. Another client can
+  // approve first; its approval then serves, and the invocation id makes the starts one run.
+  const startRun = async (invocationId: string) => {
+    const program = saved.data!.program
+    const authorization =
+      (await programAuthorization(program)) ??
+      (await authorizationFrom(part.proposalId!).catch(async (error) => {
+        const held = await programAuthorization(program)
+        if (!held) throw error
+        return held
+      }))
+    // Carries on when the card is gone: Theorem records the run on the graph itself.
+    const id = await startDetachedRun(
+      program,
+      authorization,
+      {
+        invocation_id: invocationId,
+        pinned_nodes: saved.data!.layout?.pins ?? {},
+        tweaks: {},
+      },
+      part.nodeId,
+    )
+    setStarted(id)
+    return id
+  }
   const approve = useMutation({
-    mutationFn: async () => {
-      const program = saved.data!.program
-      // The canvas's own path: spend an authorization that exists, else approve. Another
-      // client can approve first; its approval then serves, and the shared invocation id
-      // below makes the two starts one run.
-      const authorization =
-        (await programAuthorization(program)) ??
-        (await authorizationFrom(part.proposalId!).catch(async (error) => {
-          const held = await programAuthorization(program)
-          if (!held) throw error
-          return held
-        }))
-      // Carries on when the card is gone: Theorem records the run on the graph itself.
-      const id = await startDetachedRun(
-        program,
-        authorization,
-        {
-          // One card starts one run, however often it is pressed or reloaded.
-          invocation_id: `chat:${part.partId}`,
-          pinned_nodes: saved.data!.layout?.pins ?? {},
-          tweaks: {},
-        },
-        part.nodeId,
-      )
-      setStarted(id)
-      return id
-    },
+    // One card starts one run, however often it is pressed or reloaded.
+    mutationFn: () => startRun(`chat:${part.partId}`),
+    onSettled: () =>
+      client.invalidateQueries({ queryKey: programKeys.load(part.nodeId) }),
+  })
+  // A run that failed before the engine admitted it sent nothing and spent nothing: asking again
+  // is a new run (a fresh invocation id, one per failed run so a double press is one start) on
+  // the same, unspent approval.
+  const retry = useMutation({
+    mutationFn: (failedRunId: string) =>
+      startRun(`chat:${part.partId}:retry-of:${failedRunId}`),
     onSettled: () =>
       client.invalidateQueries({ queryKey: programKeys.load(part.nodeId) }),
   })
@@ -151,6 +162,36 @@ export function ProgramRunCard({
     mutationFn: cancelRun,
     onSettled: (_answer, _error, id) =>
       client.invalidateQueries({ queryKey: programKeys.result(id) }),
+  })
+  const openOnCanvas = useMutation({
+    mutationFn: async () => {
+      const program =
+        saved.data?.program ??
+        (await loadProgram(part.nodeId)
+          .then((loaded) => loaded.program)
+          .catch(() => undefined))
+      return materializeProgramRunOnCanvas({
+        part,
+        program,
+        runResult: result.data,
+      })
+    },
+    onSuccess: ({ patchId, warnings, failed }) => {
+      // The canvas opens either way; what could not be placed is said, not dropped.
+      if (warnings.length > 0)
+        toastManager.add({
+          type: 'warning',
+          title: 'The canvas is not exactly the chat run',
+          description: warnings.join(' '),
+        })
+      if (failed.length > 0)
+        toastManager.add({
+          type: 'error',
+          title: 'A finished picture did not reach the canvas',
+          description: failed.join(' '),
+        })
+      void navigate({ to: '/spaces', search: { patch: patchId } })
+    },
   })
   const origin = {
     runId,
@@ -173,6 +214,16 @@ export function ProgramRunCard({
       : null,
   ])
   const { allowButtonProps } = useAllowSettle(approveReady, settleFingerprint)
+  const retryable =
+    failed &&
+    result.data?.admitted === false &&
+    Boolean(saved.data) &&
+    Boolean(part.proposalId) &&
+    !changed
+  const { allowButtonProps: retryButtonProps } = useAllowSettle(
+    retryable,
+    JSON.stringify([settleFingerprint, result.data?.run_id ?? null]),
+  )
   return (
     <div
       data-slot="program-run"
@@ -279,6 +330,28 @@ export function ProgramRunCard({
             `The run ended ${status}.`}
         </Failure>
       )}
+      {retryable && result.data && (
+        <>
+          <p role="status">
+            It failed before anything was sent, so nothing was spent.
+          </p>
+          <Button
+            size="xs"
+            className="self-start"
+            {...retryButtonProps(
+              () => retry.mutate(result.data.run_id),
+              retry.isPending,
+            )}
+          >
+            {retry.isPending ? 'Starting' : 'Try again'}
+          </Button>
+          {retry.error && (
+            <Failure>
+              <VisibleText text={describeError(retry.error)} />
+            </Failure>
+          )}
+        </>
+      )}
       {cancel.variables === runId && (
         <CancelNotice answer={cancel.data} status={status} />
       )}
@@ -329,17 +402,29 @@ export function ProgramRunCard({
       )}
       {approve.error && <Failure>{describeError(approve.error)}</Failure>}
       {cancel.error && <Failure>{describeError(cancel.error)}</Failure>}
+      {openOnCanvas.error && (
+        <Failure>{describeError(openOnCanvas.error)}</Failure>
+      )}
 
-      <Button
-        size="xs"
-        variant="ghost"
-        className="self-start"
-        onClick={() =>
-          void navigate({ to: '/spaces', search: { mediaGraph: part.nodeId } })
-        }
-      >
-        Open graph
-      </Button>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={openOnCanvas.isPending}
+          onClick={() => openOnCanvas.mutate()}
+        >
+          {openOnCanvas.isPending ? 'Opening canvas…' : 'Open on canvas'}
+        </Button>
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() =>
+            void navigate({ to: '/spaces', search: { mediaGraph: part.nodeId } })
+          }
+        >
+          Open graph
+        </Button>
+      </div>
     </div>
   )
 }

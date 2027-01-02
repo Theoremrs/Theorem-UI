@@ -98,4 +98,26 @@ describe('schema to widget', () => {
     expect(paramFields(undefined)).toEqual([])
     expect(humanize('maxEdgeLength')).toBe('Max edge length')
   })
+
+  test('hides internal image_order, excluded_images, and x-internal parameters', () => {
+    const spec = {
+      id: 'edit.image',
+      title: 'Change an image',
+      version: '1',
+      inputs: [],
+      outputs: [],
+      effect: 'generates',
+      params: {
+        type: 'object',
+        properties: {
+          prompt: { type: 'string', format: 'multiline', title: 'What to change' },
+          image_order: { type: 'array', items: { type: 'string' } },
+          excluded_images: { type: 'array', items: { type: 'string' } },
+          secret_flag: { type: 'string', 'x-internal': true },
+          mode: { type: 'string', enum: ['combined', 'batch'], default: 'combined' },
+        },
+      },
+    } satisfies OperatorSpec
+    expect(paramFields(spec).map((f) => f.name)).toEqual(['prompt', 'mode'])
+  })
 })

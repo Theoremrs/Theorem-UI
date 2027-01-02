@@ -4,6 +4,8 @@
 // Three things are drawn: inputs, transformers, and what transformers made (a tile beside each transformer,
 // lib/patch/result). Wiring is never refused; every gesture becomes PatchEdits, one
 // undo step each. The look is a TouchDesigner network's (network.css).
+import { useFloatingComposerInset } from '@/components/shell/composer-float'
+import { fitPadding, revealCenterY, revealZoom } from '@/lib/patch/fit'
 import { useReactFlow } from '@xyflow/react'
 import type {
   FinalConnectionState,
@@ -73,6 +75,7 @@ import {
 import type { Box } from '@/lib/patch/result'
 import { heldField } from '@/lib/patch/role'
 import { PatchStoreContext, usePatch } from '@/lib/patch/store'
+import { anyBlockVisible } from '@/lib/patch/zoom'
 import type { PatchStore } from '@/lib/patch/store'
 import type {
   Item,
@@ -84,6 +87,7 @@ import type {
   Wire,
 } from '@/lib/patch/types'
 import { useStore } from 'zustand'
+import { BlockInspector } from './block-inspector'
 import { CanvasActionsContext, askFocus, askOpen } from './canvas-actions'
 import type { CanvasActions } from './canvas-actions'
 import { keyAction } from './keyboard'
@@ -92,9 +96,12 @@ import { Palette } from './palette'
 import { PatchEdge } from './patch-edge'
 import type { PatchFlowEdge } from './patch-edge'
 import { PatchNode } from './patch-node'
+import { ProgramRunFollowers } from './program-run-follower'
+import { hasRunGoing } from './run-control'
 import type { PatchFlowNode } from './patch-node'
 import { ResultNode } from './result-node'
 import type { ResultFlowNode } from './result-node'
+import { SelectionToolbar } from './selection-toolbar'
 import { itemForText } from './use-item-intake'
 import './network.css'
 import { CanvasGround, WorldViewContext } from './ground-grid'
@@ -122,7 +129,7 @@ const STEP_WIDTH = 256
 const NODE_HEIGHT = 96
 const AFTER_GAP = 128
 const CARD_SIZE = { w: 256, h: 160 }
-const FIT = { padding: 0.2, maxZoom: 1 }
+const FIT_ZOOM = { maxZoom: 1 }
 const COMBINE_TARGET = 'patch-combine-target'
 
 /** Copies of nodes and the wires between them, with fresh ids, moved by `offset`. */
@@ -194,10 +201,14 @@ type Overlay = {
 
 /** What a canvas can be asked to do from outside it. */
 export type PatchCanvasHandle = {
-  /** Open the node list in the middle of the canvas. */
+  /** Open the block creation palette in the middle of the canvas. */
   openNodeList: () => void
   /** Switch between the canvas and the same things as a plain list. */
   toggleOutline: () => void
+  /** Focus and select a specific block on the canvas. */
+  focusNode: (nodeId: string) => void
+  /** Open the fixed-screen-size inspector for a specific block. */
+  openInspector: (nodeId: string) => void
 }
 
 function Canvas({
@@ -253,6 +264,7 @@ function Canvas({
   const [selectedEdges, setSelectedEdges] = useState<Set<string>>(new Set())
   const [palette, setPalette] = useState<PaletteState>()
   const [combineTarget, setCombineTarget] = useState<string>()
+  const [inspectorOpen, setInspectorOpen] = useState(false)
   const connected = useRef(false)
   const pointer = useRef<Point>({ x: 120, y: 120 })
 
@@ -309,6 +321,7 @@ function Canvas({
       if (
         patch &&
         !isInput &&
+        node.op !== 'compare' &&
         doesWork(spec, patch, node.id) &&
         resultItems(status?.[node.id]) &&
         !resultPutAway(node)
@@ -373,6 +386,12 @@ function Canvas({
   // A canvas nobody has looked at yet opens with everything in sight. It waits until
   // every node has been measured, so the fit is to the real picture and not to a guess.
   const viewportOwner = useScopedCanvasViews((state) => state.owner)
+  // The floating message box stands over the foot of the pane: fit and reveal keep clear of it.
+  const composerInset = useFloatingComposerInset(0)
+  // `bottomPx` is already the distance from the foot of the window to the box's top edge.
+  const reserveBottom = composerInset.visible
+    ? Math.round(composerInset.bottomPx)
+    : 0
   const opening = useRef<{ id: string; pending: boolean }>(undefined)
   const allMeasured =
     nodes.length > 0 && nodes.every((node) => node.measured?.width)
@@ -388,8 +407,30 @@ function Canvas({
       }
     if (!opening.current.pending || !allMeasured) return
     opening.current.pending = false
-    void flow.fitView(FIT)
-  }, [patchId, hasNodes, allMeasured, flow, viewportOwner])
+    void flow.fitView({ ...FIT_ZOOM, padding: fitPadding(reserveBottom) })
+  }, [patchId, hasNodes, allMeasured, flow, viewportOwner, reserveBottom])
+
+  // A pane that resizes (a side panel opening, a breakpoint) keeps the person's zoom and
+  // position. Only when no block is in view any more is the whole graph brought back.
+  useEffect(() => {
+    const host = wrapper.current
+    if (!host || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      const drawn = flow.getNodes()
+      const pane = host.getBoundingClientRect()
+      if (drawn.length === 0 || !pane.width || !pane.height) return
+      const blocks = drawn.map((node) => ({
+        x: node.position.x,
+        y: node.position.y,
+        width: node.measured?.width ?? node.width ?? 0,
+        height: node.measured?.height ?? node.height ?? 0,
+      }))
+      if (!anyBlockVisible(blocks, flow.getViewport(), pane))
+        void flow.fitView({ padding: fitPadding(reserveBottom), duration: 0 })
+    })
+    observer.observe(host)
+    return () => observer.disconnect()
+  }, [flow, reserveBottom])
 
   const edges = useMemo<Array<PatchFlowEdge>>(() => {
     const cards = new Set(
@@ -849,8 +890,46 @@ function Canvas({
         if (!viewId) return
         views.setOutlineMode(viewId, !views.views[viewId]?.outlineMode)
       },
+      focusNode: (nodeId: string) => {
+        setOverlay((previous) => {
+          const next: Record<string, Overlay> = {}
+          for (const [id, known] of Object.entries(previous))
+            next[id] = known.selected ? { ...known, selected: false } : known
+          next[nodeId] = { ...next[nodeId], selected: true }
+          return next
+        })
+        const target = flow.getNode(nodeId)
+        if (target) {
+          const zoom = revealZoom(
+            flow.getZoom(),
+            target.measured?.height ?? NODE_HEIGHT,
+            wrapper.current?.getBoundingClientRect().height ?? 0,
+            reserveBottom,
+          )
+          void flow.setCenter(
+            target.position.x + (target.measured?.width ?? STEP_WIDTH) / 2,
+            // Centred in the room above the message box, so a tall block's foot is not under it.
+            revealCenterY(
+              target.position.y + (target.measured?.height ?? NODE_HEIGHT) / 2,
+              reserveBottom,
+              zoom,
+            ),
+            { zoom, duration: 220 },
+          )
+        }
+      },
+      openInspector: (nodeId: string) => {
+        setOverlay((previous) => {
+          const next: Record<string, Overlay> = {}
+          for (const [id, known] of Object.entries(previous))
+            next[id] = known.selected ? { ...known, selected: false } : known
+          next[nodeId] = { ...next[nodeId], selected: true }
+          return next
+        })
+        setInspectorOpen(true)
+      },
     }),
-    [flow, placeList, toFlow, viewId],
+    [flow, placeList, reserveBottom, toFlow, viewId],
   )
 
   const addFilesAt = useCallback(
@@ -972,7 +1051,8 @@ function Canvas({
             .filter((wire) => wire.from.node === nodeId)
             .map((wire) => wire.to.node),
         )
-        for (const next of fed) void state.run(next)
+        for (const next of fed)
+          if (!hasRunGoing(state, next)) void state.run(next)
       },
     }),
     [addHeld, edit, nodes, placeList, specFor, store, toFlow],
@@ -1052,7 +1132,7 @@ function Canvas({
             )
             // An input does nothing itself: send it on to what it feeds.
             if (node && heldOf(node)) actions.runAfter(nodeId)
-            else void state.run(nodeId)
+            else if (!hasRunGoing(state, nodeId)) void state.run(nodeId)
           }
           return
         }
@@ -1107,6 +1187,22 @@ function Canvas({
           event.preventDefault()
           openPaletteAt(pointer.current.x, pointer.current.y)
           return
+        case 'bypass': {
+          if (chosen.nodes.length === 0) return
+          event.preventDefault()
+          const picked = current.nodes.filter((node) =>
+            chosen.nodes.includes(node.id),
+          )
+          const allOff = picked.every((node) => node.disabled === true)
+          edit(
+            picked.map((node): PatchEdit => ({
+              edit: 'set_disabled',
+              node_id: node.id,
+              disabled: !allOff,
+            })),
+          )
+          return
+        }
       }
     },
     [
@@ -1223,20 +1319,14 @@ function Canvas({
           onBeforeDelete={async () => false}
           onSelectionChange={onSelectionChange}
           onDoubleClick={(event: MouseEvent<HTMLDivElement>) => {
-            // Double-click empty canvas and start typing: the person's action is the input.
+            // Double-click empty canvas (including tilted 3D ground past .react-flow__pane)
+            // opens the capability creation palette at that point.
+            const target = event.target as HTMLElement
             if (
-              (event.target as HTMLElement).classList.contains(
-                'react-flow__pane',
-              )
+              target.classList.contains('react-flow__pane') ||
+              target.classList.contains('react-flow')
             )
-              addHeld(
-                [],
-                toFlow({
-                  x: event.clientX,
-                  y: event.clientY,
-                }),
-                { focus: true },
-              )
+              openPaletteAt(event.clientX, event.clientY)
           }}
           onPaneClick={() => setPalette(undefined)}
           onDragOver={(event) => {
@@ -1255,7 +1345,7 @@ function Canvas({
           showFloatingOutlineToggle={false}
           wrapperRef={wrapper}
           fitView={false}
-          fitViewOptions={FIT}
+          fitViewOptions={{ ...FIT_ZOOM, padding: fitPadding(reserveBottom) }}
           afterFlow={
             <>
               {palette && (
@@ -1268,22 +1358,117 @@ function Canvas({
                   onClose={() => setPalette(undefined)}
                 />
               )}
-              {combinable.length > 1 && (
-                <div className="absolute top-3 left-1/2 z-30 -translate-x-1/2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const current = store.getState().view?.patch
-                      const combined =
-                        current && combineInputs(current, combinable, heldOf)
-                      if (combined) edit(combined.edits)
-                    }}
-                    className="rounded-md border border-separator bg-raised/95 px-2.5 py-1 text-xs font-medium text-ink shadow-md hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
-                  >
-                    Combine into one
-                  </button>
-                </div>
-              )}
+              {(() => {
+                const chosen = selection()
+                const selectedNodeIds = [
+                  ...new Set([...chosen.nodes, ...chosen.results]),
+                ]
+                if (selectedNodeIds.length === 0) return null
+                const singleId =
+                  selectedNodeIds.length === 1 ? selectedNodeIds[0] : undefined
+                return (
+                  <>
+                    <SelectionToolbar
+                      selectedIds={selectedNodeIds}
+                      inspectorOpen={inspectorOpen && Boolean(singleId)}
+                      onToggleInspector={() => setInspectorOpen((prev) => !prev)}
+                      onDuplicate={() => {
+                        const current = store.getState().view?.patch
+                        if (!current) return
+                        const picked = current.nodes.filter((node) =>
+                          selectedNodeIds.includes(node.id),
+                        )
+                        const inner = current.wires.filter(
+                          (wire) =>
+                            selectedNodeIds.includes(wire.from.node) &&
+                            selectedNodeIds.includes(wire.to.node),
+                        )
+                        edit(
+                          copyNodes(
+                            current,
+                            { nodes: picked, wires: inner },
+                            { x: 40, y: 40 },
+                          ),
+                        )
+                      }}
+                      onBranchOutput={() => {
+                        if (!singleId) return
+                        const out = resultItems(status?.[singleId])
+                        const items = out ? Object.values(out).flat() : []
+                        if (items.length > 0) actions.keep(singleId, items)
+                      }}
+                      onCombineOrCompare={() => {
+                        const current = store.getState().view?.patch
+                        if (!current) return
+                        if (combinable.length > 1) {
+                          const combined = combineInputs(
+                            current,
+                            combinable,
+                            heldOf,
+                          )
+                          if (combined) return edit(combined.edits)
+                        }
+                        if (selectedNodeIds.length >= 2) {
+                          const takenNodes = new Set(
+                            current.nodes.map((n) => n.id),
+                          )
+                          const takenWires = new Set(
+                            current.wires.map((w) => w.id),
+                          )
+                          const cmpId = freshId('n', (c) => takenNodes.has(c))
+                          const anchors = current.nodes.filter((n) =>
+                            selectedNodeIds.includes(n.id),
+                          )
+                          const maxX = Math.max(
+                            ...anchors.map((n, i) => positionOf(n, i).x),
+                          )
+                          const avgY =
+                            anchors.reduce(
+                              (sum, n, i) => sum + positionOf(n, i).y,
+                              0,
+                            ) / anchors.length
+                          const wireEdits: Array<PatchEdit> = anchors.map(
+                            (n, idx) => {
+                              const wId = freshId('w', (c) => takenWires.has(c))
+                              takenWires.add(wId)
+                              return {
+                                edit: 'connect',
+                                wire: {
+                                  id: wId,
+                                  from: { node: n.id },
+                                  to: { node: cmpId, port: 'items' },
+                                  order: idx,
+                                },
+                              }
+                            },
+                          )
+                          edit([
+                            {
+                              edit: 'add_node',
+                              node: {
+                                id: cmpId,
+                                op: 'compare',
+                                params: { selected: 0, view: 'slider' },
+                                ui: {
+                                  x: Math.round(maxX + 340),
+                                  y: Math.round(avgY),
+                                },
+                              },
+                            },
+                            ...wireEdits,
+                          ])
+                        }
+                      }}
+                    />
+                    {inspectorOpen && singleId && (
+                      <BlockInspector
+                        nodeId={singleId}
+                        onClose={() => setInspectorOpen(false)}
+                      />
+                    )}
+                  </>
+                )
+              })()}
               {error && (
                 <div
                   role="status"
@@ -1302,8 +1487,8 @@ function Canvas({
               {patch.nodes.length === 0 && !palette && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                   <p className="max-w-xs rounded-md bg-raised/80 px-3 py-2 text-center text-sm text-ink-muted">
-                    Double-click and start typing, or drop or paste anything.
-                    Then drag from it to do something with it.
+                    Double-click to add a block, or drop or paste media. Then
+                    drag a wire from any block to continue.
                   </p>
                 </div>
               )}
@@ -1335,6 +1520,7 @@ export function PatchCanvas({
   )
   return (
     <PatchStoreContext.Provider value={store}>
+      <ProgramRunFollowers />
       <SharedCanvasProvider>
         <Canvas store={store} title={title ?? viewTitle} handle={handle} />
       </SharedCanvasProvider>

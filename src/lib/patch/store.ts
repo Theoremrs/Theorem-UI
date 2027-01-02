@@ -11,18 +11,33 @@ import { createStore } from 'zustand/vanilla'
 import type { StoreApi } from 'zustand/vanilla'
 import { answerOf, bindPatchTransport, PatchRefused, sendPatch } from './api'
 import type { OpenPatchTransport, PatchAuthority, PatchTransport } from './api'
+import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 import { applyEdits, diffEdits, invertEdits } from './edit'
+import {
+  MAX_HISTORY_PER_NODE,
+  readRunMemory,
+  writeRunMemory,
+} from './run-memory'
+import type { RunMemoryOwner } from './run-memory'
 import type {
   Force,
+  Item,
   NodeRun,
   NodeStatus,
   OperatorSpec,
+  Outputs,
   Patch,
   PatchEdit,
   PatchView,
+  PendingProgramRun,
   RunView,
 } from './types'
-import { produced, REFUSAL } from './types'
+import {
+  isLiveProgramRun,
+  produced,
+  readPendingProgramRun,
+  REFUSAL,
+} from './types'
 
 type Action = { forward: Array<PatchEdit>; backward: Array<PatchEdit> }
 
@@ -32,6 +47,14 @@ export type RunTrack = {
   nodeId: string
   lastSeq: number
   done: boolean
+}
+
+export type OutputHistoryEntry = {
+  id: string
+  createdAt: number
+  modelId?: string
+  summary?: string
+  items: Array<Item>
 }
 
 export type PatchState = {
@@ -47,6 +70,28 @@ export type PatchState = {
   running: Record<string, string>
   /** Each node's latest settled result from a run in this session. */
   lastRun: Record<string, NodeRun>
+  /** Custody-governed media program runs pending approval, active, or parked per patch node. */
+  pendingPrograms: Record<string, PendingProgramRun>
+  /** Why a finished run's picture could not be filed on its block, by node. */
+  adoptErrors: Record<string, string>
+  /**
+   * Whether the failure in `adoptErrors` may pass: the host or the network failed (true), as
+   * against the host refusing this adoption outright (false, so asking again changes nothing).
+   */
+  adoptRetryable: Record<string, boolean>
+  /** Why a run a grant already covered could not be started, by node. */
+  startErrors: Record<string, string>
+  /** Which opening of a canvas this is: what began under an earlier one is not this canvas's. */
+  epoch: number
+  /**
+   * Starts under way, by node: Approve and run, Grant & start, or an auto-start, from its press
+   * until it settles. A block with one has a run going, though no run exists yet to show.
+   */
+  starting: Record<string, number>
+  /** The runs whose made pictures were kept on the canvas (`node:run`): kept once, not again. */
+  keptRuns: Record<string, true>
+  /** Up to 8 recent output snapshots per node across runs/model switches. */
+  outputHistory: Record<string, Array<OutputHistoryEntry>>
   undoStack: Array<Action>
   redoStack: Array<Action>
   error?: string
@@ -61,6 +106,37 @@ export type PatchState = {
   /** Run one node and what it needs. Returns the run id. */
   run: (nodeId: string, force?: Force) => Promise<string | undefined>
   cancel: (nodeId: string) => Promise<void>
+  /** Record, update, or clear a custody-governed pending program run for a node. */
+  setPendingProgram: (
+    nodeId: string,
+    pending: PendingProgramRun | undefined,
+  ) => void
+  /** Say why a granted request could not start by itself (or clear it). */
+  setStartError: (nodeId: string, message: string | undefined) => void
+  /**
+   * Claim the pictures a run made, once. True the first time, false for any press after, from
+   * whichever card it comes: the caller adds them to the canvas only when it is true.
+   */
+  claimKept: (nodeId: string, runId: string) => boolean
+  /** A start (approve, grant, auto-start) begins or ends for this block. Counted, so they nest. */
+  beginStart: (nodeId: string) => number
+  /** Ends the start `beginStart` gave this token for. Counts once, and not at all after a canvas switch. */
+  endStart: (token: number) => void
+  isStarting: (nodeId: string) => boolean
+  /**
+   * Give up a pending run that finished without a picture: forget it and say so.
+   * Nothing is left to collect.
+   */
+  abandonProgramRun: (nodeId: string, message: string) => void
+  /**
+   * Adopt a finished `program_run` back into the patch node's output cache and continue
+   * downstream. Asking again for a run already being adopted returns that same promise.
+   */
+  adoptProgramRun: (
+    nodeId: string,
+    programRunId: string,
+    programNodeId?: string,
+  ) => Promise<PatchView | undefined>
   /** Resolves when every edit has been answered. */
   settled: () => Promise<void>
   /** Wait for admitted edits and reject if any were refused. */
@@ -87,7 +163,40 @@ export type PatchStoreOptions = {
   send?: PatchTransport
   /** Milliseconds between run polls. */
   pollMs?: number
+  /** Automatically re-evaluate cheap deterministic (`effect: 'pure'`) downstream blocks after edits. */
+  autoEvalPure?: boolean
 }
+
+function outputItemsFrom(outputs: Outputs | undefined): Array<Item> {
+  if (!outputs) return []
+  const first = Object.values(outputs).find((bundle) => bundle.length > 0)
+  return first ? structuredClone(first) : []
+}
+
+function appendHistory(
+  history: Record<string, Array<OutputHistoryEntry>>,
+  nodeId: string,
+  items: Array<Item>,
+  modelId?: string,
+): Record<string, Array<OutputHistoryEntry>> {
+  if (items.length === 0) return history
+  const existing = history[nodeId] ?? []
+  const sig = JSON.stringify(items)
+  if (existing[0] && JSON.stringify(existing[0].items) === sig) return history
+  const entry: OutputHistoryEntry = {
+    id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    createdAt: Date.now(),
+    ...(modelId ? { modelId } : {}),
+    items,
+  }
+  return {
+    ...history,
+    [nodeId]: [entry, ...existing].slice(0, MAX_HISTORY_PER_NODE),
+  }
+}
+
+const without = <T>(record: Record<string, T>, key: string) =>
+  Object.fromEntries(Object.entries(record).filter(([id]) => id !== key))
 
 const describe = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
@@ -150,6 +259,14 @@ function affectedNodes(before: Patch, after: Patch): Set<string> {
   }
   return affected
 }
+
+/**
+ * An edit makes a pending request out of date only while nobody has approved it.
+ * Once a run started, it is paid for: its picture is collected whatever happened to
+ * the block since, and shown as out of date.
+ */
+const outOfDateRequest = (pending: PendingProgramRun) =>
+  pending.state === 'awaiting_approval' && !pending.runId
 
 function optimisticView(base: PatchView, patch: Patch): PatchView {
   const status = { ...base.status }
@@ -216,9 +333,12 @@ function transientPollFailure(error: unknown): boolean {
 export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
   const send = options.send ?? sendPatch
   const pollMs = options.pollMs ?? 400
+  const autoEvalPure = options.autoEvalPure === true
   let inflight = false
   let disposed = false
   let generation = 0
+  let startTokens = 0
+  const liveStarts = new Map<number, string>()
   let canvasTransport: OpenPatchTransport = (request) => send(request)
   let authority: PatchAuthority | undefined
   let saveError: string | undefined
@@ -236,6 +356,14 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
   const current = (opened: number) => !disposed && opened === generation
   const idleWaiters: Array<() => void> = []
   let runOrder = 0
+  // Whose pending runs and pictures are written to local storage, once read back.
+  let memoryOwner: RunMemoryOwner | undefined
+  let remembering = false
+  let stopWatchingOwner: (() => void) | undefined
+  const adoptions = new Map<string, Promise<PatchView | undefined>>()
+  // Blocks whose forced run failed while their picture was current: the failure is kept
+  // for as long as the block stays as it was (its status key), then goes with the edit.
+  const failedOnCurrent = new Map<string, string | undefined>()
   const runInputs = new Map<string, { view: PatchView; order: number }>()
   const latestSettlement = new Map<string, number>()
   const streamed = new Map<
@@ -269,6 +397,8 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       const affected = previous
         ? affectedNodes(previous.patch, view.patch)
         : new Set<string>()
+      const pendingPrograms = { ...get().pendingPrograms }
+      let pendingChanged = false
       for (const [nodeId, run] of Object.entries(lastRun)) {
         const status = view.status[nodeId]
         if (!status || affected.has(nodeId)) delete lastRun[nodeId]
@@ -277,8 +407,25 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           (status.freshness !== 'current' || !matchesOutput(status, run))
         )
           delete lastRun[nodeId]
-        else if (!produced(run.state) && status.freshness === 'current')
+        else if (
+          !produced(run.state) &&
+          status.freshness === 'current' &&
+          !(
+            failedOnCurrent.has(nodeId) &&
+            failedOnCurrent.get(nodeId) === status.key
+          )
+        )
           delete lastRun[nodeId]
+      }
+      for (const nodeId of Object.keys(pendingPrograms)) {
+        const status = view.status[nodeId]
+        if (
+          !status ||
+          (affected.has(nodeId) && outOfDateRequest(pendingPrograms[nodeId]!))
+        ) {
+          delete pendingPrograms[nodeId]
+          pendingChanged = true
+        }
       }
       for (const [nodeId, result] of streamed) {
         const status = view.status[nodeId]
@@ -290,7 +437,12 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           result.status = status
         else streamed.delete(nodeId)
       }
-      set({ confirmed: view, view: redraw(view, get().pending), lastRun })
+      set({
+        confirmed: view,
+        view: redraw(view, get().pending),
+        lastRun,
+        ...(pendingChanged ? { pendingPrograms } : {}),
+      })
     }
 
     function wakeIdle() {
@@ -385,9 +537,40 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           )
         }
         const view = answerOf(answer, 'patch').view
+        const priorPatch = confirmed.patch
         set({ pending: get().pending.slice(1) })
         adopt(view, 'write')
         if (saveError) recheckUndoAfterFailure(view)
+        if (autoEvalPure && get().pending.length === 0) {
+          const changed = affectedNodes(priorPatch, view.patch)
+          for (const nodeId of changed) {
+            const node = view.patch.nodes.find((n) => n.id === nodeId)
+            const spec = node ? get().specFor(node.op) : undefined
+            if (
+              !node ||
+              node.disabled ||
+              !spec ||
+              spec.effect !== 'pure' ||
+              spec.hints?.runnable === false ||
+              spec.inputs.length === 0
+            )
+              continue
+            const status = view.status[nodeId]
+            if (status?.freshness === 'current') continue
+            // Only auto-evaluate pure blocks when no paid upstream is required to run.
+            const hasPaidUpstream = view.patch.wires.some((wire) => {
+              if (wire.to.node !== nodeId) return false
+              const up = view.patch.nodes.find((n) => n.id === wire.from.node)
+              const upSpec = up ? get().specFor(up.op) : undefined
+              return (
+                upSpec !== undefined &&
+                upSpec.effect !== 'pure' &&
+                view.status[up!.id]?.freshness !== 'current'
+              )
+            })
+            if (!hasPaidUpstream) void get().run(nodeId, 'none')
+          }
+        }
       } catch (error) {
         // Remaining history steps were computed from the optimistic history chain.
         const rest = get()
@@ -430,6 +613,9 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       const revisionMatches = state.confirmed?.revision === input.view.revision
       const running = { ...state.running }
       const lastRun = { ...state.lastRun }
+      const pendingPrograms = { ...state.pendingPrograms }
+      let outputHistory = state.outputHistory
+      let pendingChanged = false
       let view = state.view
       let confirmed = state.confirmed
       for (const event of run.events) {
@@ -456,6 +642,34 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           continue
         latestSettlement.set(settled.node_id, input.order)
         lastRun[settled.node_id] = settled
+        const held = confirmed?.status[settled.node_id]
+        if (!produced(settled.state) && held?.freshness === 'current')
+          failedOnCurrent.set(settled.node_id, held.key)
+        const pendingProgram = readPendingProgramRun(settled.detail)
+        if (pendingProgram) {
+          // A started run is not replaced by a new request: it is still paid for.
+          // Nor one that is being started: the answer of a Run pressed before the press of Approve
+          // may come back granted, and would start a second, different, paid run.
+          if (
+            (isLiveProgramRun(pendingPrograms[settled.node_id]) ||
+              get().starting[settled.node_id]) &&
+            pendingProgram.state === 'awaiting_approval'
+          )
+            continue
+          pendingPrograms[settled.node_id] = {
+            ...pendingProgram,
+            ...(track.nodeId !== settled.node_id
+              ? { continuationTargetId: track.nodeId }
+              : {}),
+          }
+          pendingChanged = true
+        } else if (
+          produced(settled.state) &&
+          pendingPrograms[settled.node_id]
+        ) {
+          delete pendingPrograms[settled.node_id]
+          pendingChanged = true
+        }
         if (produced(settled.state)) {
           const status = {
             freshness: 'current' as const,
@@ -470,6 +684,20 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
             prior:
               earlier && earlier.status === previous ? earlier.prior : previous,
           })
+          const items = outputItemsFrom(settled.outputs)
+          if (items.length > 0 && settled.state === 'done') {
+            const node = view?.patch.nodes.find((n) => n.id === settled.node_id)
+            const modelId =
+              typeof node?.params?.model === 'string'
+                ? node.params.model
+                : undefined
+            outputHistory = appendHistory(
+              outputHistory,
+              settled.node_id,
+              items,
+              modelId,
+            )
+          }
           if (view)
             view = {
               ...view,
@@ -489,6 +717,8 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       set({
         running,
         lastRun,
+        outputHistory,
+        ...(pendingChanged ? { pendingPrograms } : {}),
         view,
         confirmed,
         runs: {
@@ -559,16 +789,28 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         }
         confirmed = { ...confirmed, status }
       }
+      const isOperationNotRunning = error.code === REFUSAL.operationNotRunning
       set({
         runs,
         running,
         lastRun,
         confirmed,
         ...(confirmed ? { view: redraw(confirmed, state.pending) } : {}),
-        error: error.message,
+        ...(isOperationNotRunning ? {} : { error: error.message }),
       })
       await refresh(opened, true)
-      if (current(opened)) settleRun(runId)
+      if (!current(opened)) return
+      const after = get()
+      const reconciledCurrent =
+        after.view?.status[track.nodeId]?.freshness === 'current' ||
+        Boolean(after.pendingPrograms[track.nodeId])
+      if (isOperationNotRunning && !reconciledCurrent) {
+        set({
+          error:
+            'The canvas run stopped before reporting back. Run the block again to refresh.',
+        })
+      }
+      settleRun(runId)
     }
 
     async function poll(runId: string, opened: number, retriedCursor?: number) {
@@ -599,7 +841,11 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         }
       } catch (error) {
         if (!current(opened) || get().runs[runId]?.done !== false) return
-        if (error instanceof PatchRefused && error.code === REFUSAL.unknownRun)
+        if (
+          error instanceof PatchRefused &&
+          (error.code === REFUSAL.unknownRun ||
+            error.code === REFUSAL.operationNotRunning)
+        )
           return loseRun(runId, opened, error)
         if (transientPollFailure(error) && retriedCursor !== track.lastSeq)
           return schedule(track.lastSeq)
@@ -608,7 +854,13 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         const running = Object.fromEntries(
           Object.entries(get().running).filter(([, owner]) => owner !== runId),
         )
-        set({ runs, running, error: describe(error) })
+        set({ runs, running })
+        await refresh(opened, true)
+        if (!current(opened)) return
+        const settled =
+          get().view?.status[track.nodeId]?.freshness === 'current' ||
+          Boolean(get().pendingPrograms[track.nodeId])
+        if (!settled) set({ error: describe(error) })
         return settleRun(runId)
       }
       schedule(retriedCursor)
@@ -642,11 +894,20 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       const checkItems = itemsPreimage(view.patch, batch)
       if (checkItems) itemChecks.set(batch, checkItems)
       const affected = affectedNodes(view.patch, next)
+      const nextPendingPrograms = Object.fromEntries(
+        Object.entries(get().pendingPrograms).filter(
+          ([id, entry]) =>
+            !affected.has(id) ||
+            (!outOfDateRequest(entry) &&
+              next.nodes.some((node) => node.id === id)),
+        ),
+      )
       set((state) => ({
         view: optimisticView(view, next),
         lastRun: Object.fromEntries(
           Object.entries(state.lastRun).filter(([id]) => !affected.has(id)),
         ),
+        pendingPrograms: nextPendingPrograms,
         pending: [...state.pending, batch],
         ...(record && !saveError
           ? {
@@ -658,12 +919,144 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       void pump()
     }
 
+    /**
+     * Read back what this owner's canvas remembers (pending runs, picture history) and start
+     * writing it. The owner may only be known after the canvas opened, so wait for it; what
+     * this session already holds wins over what was remembered.
+     */
+    function hydrateRunMemory(opened: number, patchId: string): boolean {
+      const owner = useScopedCanvasViews.getState().owner ?? undefined
+      const view = get().view
+      if (!owner || !view || !current(opened) || get().patchId !== patchId)
+        return false
+      memoryOwner = owner
+      const remembered = readRunMemory(
+        owner,
+        patchId,
+        new Set(view.patch.nodes.map((node) => node.id)),
+      )
+      const held = get()
+      const history = { ...remembered.history }
+      for (const [nodeId, entries] of Object.entries(held.outputHistory)) {
+        const known = new Set(entries.map((entry) => entry.id))
+        history[nodeId] = [
+          ...entries,
+          ...(history[nodeId] ?? []).filter((entry) => !known.has(entry.id)),
+        ].slice(0, MAX_HISTORY_PER_NODE)
+      }
+      remembering = true
+      set({
+        pendingPrograms: { ...remembered.pending, ...held.pendingPrograms },
+        outputHistory: history,
+      })
+      return true
+    }
+
+    function watchOwnerForMemory(opened: number, patchId: string) {
+      stopWatchingOwner?.()
+      stopWatchingOwner = undefined
+      if (hydrateRunMemory(opened, patchId)) return
+      const stop = useScopedCanvasViews.subscribe((state) => {
+        if (!state.owner) return
+        if (hydrateRunMemory(opened, patchId)) {
+          stop()
+          stopWatchingOwner = undefined
+        }
+      })
+      stopWatchingOwner = stop
+    }
+
+    async function adoptRun(
+      nodeId: string,
+      programRunId: string,
+      programNodeId: string | undefined,
+    ): Promise<PatchView | undefined> {
+      const opened = generation
+      const { patchId } = get()
+      if (!patchId || disposed || get().loading) return undefined
+      const continuationTargetId =
+        get().pendingPrograms[nodeId]?.continuationTargetId
+      try {
+        await get().waitForSave()
+        if (!current(opened)) return undefined
+        const answer = answerOf(
+          await canvasTransport({
+            action: 'adopt_program_run',
+            patch_id: patchId,
+            node_id: nodeId,
+            program_run_id: programRunId,
+            ...(programNodeId ? { program_node_id: programNodeId } : {}),
+          }),
+          'patch',
+        )
+        const view = answer.view
+        // A newer run's picture is on the block already (another tab): this one is done, it
+        // changes nothing, and the chain it was part of is not carried on from it.
+        const superseded = answer.adoption?.outcome === 'superseded'
+        if (!current(opened)) return undefined
+        const nextPending = { ...get().pendingPrograms }
+        delete nextPending[nodeId]
+        const nextLastRun = { ...get().lastRun }
+        delete nextLastRun[nodeId]
+        const adoptedItems = outputItemsFrom(view.status[nodeId]?.outputs)
+        const node = view.patch.nodes.find((n) => n.id === nodeId)
+        const modelId =
+          typeof node?.params?.model === 'string'
+            ? node.params.model
+            : undefined
+        const outputHistory = superseded
+          ? get().outputHistory
+          : appendHistory(get().outputHistory, nodeId, adoptedItems, modelId)
+        set({
+          pendingPrograms: nextPending,
+          lastRun: nextLastRun,
+          outputHistory,
+          adoptErrors: without(get().adoptErrors, nodeId),
+          adoptRetryable: without(get().adoptRetryable, nodeId),
+          error: undefined,
+        })
+        adopt(view, 'write')
+        if (
+          !superseded &&
+          // Only a picture that matches the block as it is now moves the chain on.
+          view.status[nodeId]?.freshness === 'current' &&
+          continuationTargetId &&
+          continuationTargetId !== nodeId &&
+          view.patch.nodes.some(
+            (candidate) => candidate.id === continuationTargetId,
+          )
+        ) {
+          void get().run(continuationTargetId, 'none')
+        }
+        return view
+      } catch (error) {
+        if (current(opened))
+          set({
+            error: describe(error),
+            adoptErrors: { ...get().adoptErrors, [nodeId]: describe(error) },
+            adoptRetryable: {
+              ...get().adoptRetryable,
+              [nodeId]: !(error instanceof PatchRefused),
+            },
+          })
+        return undefined
+      }
+    }
+
     return {
       pending: [],
       catalog: [],
       runs: {},
       running: {},
       lastRun: {},
+      pendingPrograms: {},
+      adoptErrors: {},
+      adoptRetryable: {},
+      startErrors: {},
+      keptRuns: {},
+      starting: {},
+      epoch: 0,
+      outputHistory: {},
       undoStack: [],
       redoStack: [],
       loading: false,
@@ -682,6 +1075,10 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
             if (!current(opened))
               throw new Error('The canvas opening was replaced.')
             authority = undefined
+            liveStarts.clear()
+            remembering = false
+            stopWatchingOwner?.()
+            stopWatchingOwner = undefined
             canvasTransport = (request) => send(request)
             set({
               patchId,
@@ -690,6 +1087,14 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
               undoStack: [],
               redoStack: [],
               lastRun: {},
+              pendingPrograms: {},
+              adoptErrors: {},
+              adoptRetryable: {},
+              startErrors: {},
+              keptRuns: {},
+              starting: {},
+              epoch: generation,
+              outputHistory: {},
             })
             return connect(opened)
           })
@@ -716,6 +1121,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           authority = connection.authority
           saveError = undefined
           adopt(view, 'readback')
+          watchOwnerForMemory(opened, patchId)
           const notice = closeNotices.findIndex(
             (item) =>
               item.authority === connection.authority &&
@@ -807,6 +1213,10 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         const { patchId } = get()
         if (!patchId || disposed || get().loading || !get().confirmed)
           return undefined
+        // A block with a started run is waiting on it: running again would pay twice.
+        if (isLiveProgramRun(get().pendingPrograms[nodeId])) return undefined
+        // Nor while an approval, a grant or an auto-start is under way: its run does not exist yet.
+        if (get().starting[nodeId]) return undefined
         // A run computes what the host holds, so it waits for edits to land first.
         try {
           await get().waitForSave()
@@ -853,9 +1263,116 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           }
           return run.run_id
         } catch (error) {
-          if (current(opened)) set({ error: describe(error) })
+          if (!current(opened)) return undefined
+          // A run the host refuses (too many pictures for the model, say) says why on
+          // the block it was asked for, not only in the notice at the foot of the canvas.
+          if (error instanceof PatchRefused) {
+            const held = get().confirmed?.status[nodeId]
+            if (held?.freshness === 'current')
+              failedOnCurrent.set(nodeId, held.key)
+            set((state) => ({
+              lastRun: {
+                ...state.lastRun,
+                [nodeId]: {
+                  node_id: nodeId,
+                  state: 'failed',
+                  message: error.message,
+                  elapsed_ms: 0,
+                },
+              },
+            }))
+          }
+          set({ error: describe(error) })
           return undefined
         }
+      },
+
+      setPendingProgram(nodeId, pending) {
+        const next = { ...get().pendingPrograms }
+        if (pending) next[nodeId] = pending
+        else delete next[nodeId]
+        const stale = get().lastRun[nodeId]
+        set({
+          pendingPrograms: next,
+          ...(pending
+            ? // A start that worked is on the block: the reason an earlier one failed goes.
+              pending.runId
+              ? { startErrors: without(get().startErrors, nodeId) }
+              : {}
+            : {
+                adoptErrors: without(get().adoptErrors, nodeId),
+                adoptRetryable: without(get().adoptRetryable, nodeId),
+                startErrors: without(get().startErrors, nodeId),
+                // What it said ("Approve this image run") goes with the request.
+                ...(stale && readPendingProgramRun(stale.detail)
+                  ? { lastRun: without(get().lastRun, nodeId) }
+                  : {}),
+              }),
+        })
+      },
+
+      setStartError(nodeId, message) {
+        set({
+          startErrors: message
+            ? { ...get().startErrors, [nodeId]: message }
+            : without(get().startErrors, nodeId),
+        })
+      },
+
+      beginStart(nodeId) {
+        const token = ++startTokens
+        liveStarts.set(token, nodeId)
+        set({
+          starting: {
+            ...get().starting,
+            [nodeId]: (get().starting[nodeId] ?? 0) + 1,
+          },
+        })
+        return token
+      },
+
+      endStart(token) {
+        const nodeId = liveStarts.get(token)
+        // Already ended, or begun on a canvas that has been left since: not this canvas's start.
+        if (nodeId === undefined) return
+        liveStarts.delete(token)
+        const left = (get().starting[nodeId] ?? 0) - 1
+        set({
+          starting:
+            left > 0
+              ? { ...get().starting, [nodeId]: left }
+              : without(get().starting, nodeId),
+        })
+      },
+
+      isStarting: (nodeId) => (get().starting[nodeId] ?? 0) > 0,
+
+      claimKept(nodeId, runId) {
+        const key = `${nodeId}:${runId}`
+        const pending = get().pendingPrograms[nodeId]
+        // What was kept is written on the entry, so it holds after the tab is closed too.
+        if (get().keptRuns[key] || (pending?.runId === runId && pending.kept))
+          return false
+        set({ keptRuns: { ...get().keptRuns, [key]: true } })
+        if (pending?.runId === runId)
+          get().setPendingProgram(nodeId, { ...pending, kept: true })
+        return true
+      },
+
+      abandonProgramRun(nodeId, message) {
+        get().setPendingProgram(nodeId, undefined)
+        set({ error: message })
+      },
+
+      adoptProgramRun(nodeId, programRunId, programNodeId) {
+        const key = JSON.stringify([nodeId, programRunId, programNodeId ?? ''])
+        const held = adoptions.get(key)
+        if (held) return held
+        const adoption = adoptRun(nodeId, programRunId, programNodeId).finally(
+          () => adoptions.delete(key),
+        )
+        adoptions.set(key, adoption)
+        return adoption
       },
 
       async cancel(nodeId) {
@@ -982,6 +1499,9 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           })
         }
         openingConnection = undefined
+        remembering = false
+        stopWatchingOwner?.()
+        stopWatchingOwner = undefined
         disposed = true
         generation += 1
         for (const timer of timers) clearTimeout(timer)
@@ -989,10 +1509,29 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         for (const runId of runWaiters.keys()) settleRun(runId)
         runInputs.clear()
         latestSettlement.clear()
+        failedOnCurrent.clear()
         streamed.clear()
         set({ runs: {}, running: {} })
       },
     }
+  })
+  store.subscribe((state, before) => {
+    if (
+      !remembering ||
+      !memoryOwner ||
+      !state.patchId ||
+      !state.view ||
+      (state.pendingPrograms === before.pendingPrograms &&
+        state.outputHistory === before.outputHistory &&
+        state.view.patch.nodes === before.view?.patch.nodes)
+    )
+      return
+    writeRunMemory(
+      memoryOwner,
+      state.patchId,
+      { pending: state.pendingPrograms, history: state.outputHistory },
+      new Set(state.view.patch.nodes.map((node) => node.id)),
+    )
   })
   return store
 }

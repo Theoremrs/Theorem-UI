@@ -27,6 +27,7 @@ import {
 } from '@/components/coss/select'
 import { Switch } from '@/components/coss/switch'
 import { Icon } from '@/components/icons'
+import { MediaModelPicker } from '@/components/patch/media-model-picker'
 import { Button } from '@/components/ui/button'
 import type { ProgramNode } from '@/lib/program/contracts'
 import {
@@ -608,12 +609,18 @@ export function MediaAssetsControl({
 
 export function WidgetRow({
   nodeId,
+  blockId,
+  connectedImageCount = 0,
+  currentAspectRatio,
   parameter,
   value,
   compact = true,
   onPort = false,
 }: {
   nodeId: string
+  blockId?: string
+  connectedImageCount?: number
+  currentAspectRatio?: string
   parameter: Parameter
   value: unknown
   compact?: boolean
@@ -654,6 +661,51 @@ export function WidgetRow({
       <Icon.Link className="size-3" />
     </Button>
   ) : null
+
+  const isMediaModelParam =
+    (parameter.name === 'model' ||
+      parameter.name === 'model_id' ||
+      parameter.name === 'modelId') &&
+    (blockId === 'theorem.media.image_generate' ||
+      blockId === 'theorem.media.image_edit')
+
+  if (isMediaModelParam) {
+    const capability =
+      blockId === 'theorem.media.image_edit' ? 'image_edit' : 'image_generate'
+    return (
+      <li
+        className={
+          compact
+            ? 'flex flex-col gap-1 px-3 py-1.5 font-sans text-xs'
+            : 'flex flex-col gap-1 font-sans text-xs'
+        }
+      >
+        <span className="flex items-center justify-between gap-1">
+          <span
+            className="font-sans text-xs font-medium text-ink-muted"
+            title={title}
+          >
+            {title}
+          </span>
+          {portToggle}
+        </span>
+        <MediaModelPicker
+          label={title}
+          capability={capability}
+          value={typeof shown === 'string' ? shown : undefined}
+          connectedImageCount={connectedImageCount}
+          currentAspectRatio={currentAspectRatio}
+          suggestedIds={parameter.control === 'combo' ? parameter.options : undefined}
+          onChange={(nextModelId, adjustment) => {
+            commit(nextModelId)
+            if (adjustment?.aspectRatio) {
+              setParameter(nodeId, 'aspect_ratio', adjustment.aspectRatio)
+            }
+          }}
+        />
+      </li>
+    )
+  }
 
   if (parameter.control === 'image_upload') {
     const assetId = typeof shown === 'string' ? shown.trim() : ''
@@ -808,6 +860,27 @@ export function ParameterWidgets({
     [connected, edges, node],
   )
 
+  const connectedImageCount = useMemo(() => {
+    const incomingImageEdges = (edges ?? []).filter(
+      (edge) =>
+        edge.to_node === node.id &&
+        (edge.to_port === 'image' ||
+          edge.to_port === 'source_image' ||
+          edge.to_port === 'references' ||
+          edge.to_port === 'reference_images'),
+    ).length
+    const refParam = node.parameters?.reference_asset_ids
+    const refParamCount = Array.isArray(refParam) ? refParam.length : 0
+    return incomingImageEdges + refParamCount
+  }, [edges, node.id, node.parameters])
+
+  const currentAspectRatio =
+    typeof node.parameters?.aspect_ratio === 'string'
+      ? node.parameters.aspect_ratio
+      : typeof node.parameters?.aspectRatio === 'string'
+        ? node.parameters.aspectRatio
+        : undefined
+
   const excludeSet = useMemo(() => new Set(exclude ?? []), [exclude])
   const rows = declaredParameters(node).filter(
     (parameter) =>
@@ -828,6 +901,9 @@ export function ParameterWidgets({
         <WidgetRow
           key={parameter.name}
           nodeId={node.id}
+          blockId={node.block_id}
+          connectedImageCount={connectedImageCount}
+          currentAspectRatio={currentAspectRatio}
           parameter={parameter}
           value={node.parameters?.[parameter.name]}
           compact={compact}
