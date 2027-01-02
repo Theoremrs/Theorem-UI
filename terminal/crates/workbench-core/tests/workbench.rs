@@ -710,12 +710,26 @@ fn the_picker_is_a_tab_in_tools_that_the_chosen_tool_replaces() {
     });
     assert_eq!(m.dock().find_panel(&picker[0].as_str().into()), tools);
 
-    // Row 0 is Changes.
+    let at = layout_rows(&m)
+        .iter()
+        .position(|t| t == "Changes")
+        .expect("row");
+    select_row(&mut m, at);
     let fx = key(&mut m, Key::Enter, Mods::NONE);
     assert!(fx.is_empty());
     assert!(!m.picker().is_open());
     assert!(kinds(&m, "picker").is_empty());
     assert_eq!(kinds(&m, "changes").len(), 1);
+
+    // Row 0 is New terminal: it takes the picker's place the same way.
+    let (mut m, _) = new_model();
+    action(&mut m, "picker.open");
+    assert_eq!(layout_rows(&m)[0], "New terminal");
+    let fx = key(&mut m, Key::Enter, Mods::NONE);
+    assert!(fx.is_empty());
+    assert!(!m.picker().is_open());
+    assert!(kinds(&m, "picker").is_empty());
+    assert_eq!(kinds(&m, "shell").len(), 1);
 }
 
 // ---- R05, R07: Focus and Open change only the dock --------------------
@@ -2009,7 +2023,7 @@ fn hovering_a_picker_row_selects_it_and_clicking_chooses_it_with_no_effects() {
     let (mut m, _) = new_model();
     action(&mut m, "picker.open");
     assert_eq!(m.picker().selected(), 0);
-    let (x, y) = picker_row_rect(&m, 3);
+    let (x, y) = picker_row_rect(&m, 1);
     let fx = send(
         &mut m,
         Msg::Pointer(Pointer {
@@ -2021,11 +2035,12 @@ fn hovering_a_picker_row_selects_it_and_clicking_chooses_it_with_no_effects() {
         }),
     );
     assert!(fx.is_empty());
-    assert_eq!(m.picker().selected(), 3);
+    assert_eq!(m.picker().selected(), 1);
     assert!(m.picker().is_open(), "hover chooses nothing");
 
-    // Click Changes (row 0): the picker closes and the tool opens.
-    let (x, y) = picker_row_rect(&m, 0);
+    // Click Changes (row 3): the picker closes and the tool opens.
+    assert_eq!(layout_rows(&m)[3], "Changes");
+    let (x, y) = picker_row_rect(&m, 3);
     let fx = click(&mut m, x, y);
     assert!(fx.is_empty());
     assert!(!m.picker().is_open());
@@ -5547,33 +5562,50 @@ fn an_account_load_with_a_saved_layout_ends_with_the_keyboard_on_a_live_panel() 
 
 #[test]
 fn the_chord_printed_on_a_row_chooses_that_row_while_the_picker_holds_the_keys() {
-    // The row, chosen by Enter.
-    let (mut by_enter, _) = new_model();
-    action(&mut by_enter, "picker.open");
-    let titles = layout_rows(&by_enter);
-    let at = titles.iter().position(|t| t == "New page").expect("row");
-    select_row(&mut by_enter, at);
-    let enter_fx = key(&mut by_enter, Key::Enter, Mods::NONE);
+    // A main row, and a row under More tools: each chosen by Enter on the row,
+    // then by its chord from the main page.
+    for (row, under_more, letter, kind) in [
+        ("Side chat", false, 'l', "side-chat"),
+        ("New page", true, 'n', "page"),
+    ] {
+        let (mut by_enter, _) = new_model();
+        action(&mut by_enter, "picker.open");
+        if under_more {
+            let at = layout_rows(&by_enter)
+                .iter()
+                .position(|t| t == "More tools")
+                .expect("row");
+            select_row(&mut by_enter, at);
+            key(&mut by_enter, Key::Enter, Mods::NONE);
+        }
+        let at = layout_rows(&by_enter)
+            .iter()
+            .position(|t| t == row)
+            .expect("row");
+        select_row(&mut by_enter, at);
+        let enter_fx = key(&mut by_enter, Key::Enter, Mods::NONE);
 
-    // Its chord, with the picker holding the keys.
-    let (mut by_chord, _) = new_model();
-    action(&mut by_chord, "picker.open");
-    assert!(by_chord.picker().holds_keys());
-    let chord = KeyInput::new(Key::Char('n'), Mods::CTRL | Mods::ALT);
-    assert!(by_chord.takes_chord(&chord));
-    let chord_fx = key(&mut by_chord, Key::Char('n'), Mods::CTRL | Mods::ALT);
+        // Its chord, with the picker holding the keys.
+        let (mut by_chord, _) = new_model();
+        action(&mut by_chord, "picker.open");
+        assert!(by_chord.picker().holds_keys());
+        let chord = KeyInput::new(Key::Char(letter), Mods::CTRL | Mods::ALT);
+        assert!(by_chord.takes_chord(&chord), "{row}");
+        let chord_fx = key(&mut by_chord, Key::Char(letter), Mods::CTRL | Mods::ALT);
 
-    assert_eq!(format!("{chord_fx:?}"), format!("{enter_fx:?}"));
-    assert!(!by_chord.picker().holds_keys());
-    assert_eq!(
-        by_chord.document()["dock"]["groups"],
-        by_enter.document()["dock"]["groups"],
-        "the same panel opened in the same place"
-    );
-    assert_eq!(
-        kinds(&by_chord, "page").len() + kinds(&by_chord, "picker").len(),
-        kinds(&by_enter, "page").len() + kinds(&by_enter, "picker").len()
-    );
+        assert_eq!(format!("{chord_fx:?}"), format!("{enter_fx:?}"), "{row}");
+        assert!(!by_chord.picker().holds_keys(), "{row}");
+        assert_eq!(
+            by_chord.document()["dock"]["groups"],
+            by_enter.document()["dock"]["groups"],
+            "{row}: the same panel opened in the same place"
+        );
+        assert_eq!(
+            kinds(&by_chord, kind).len() + kinds(&by_chord, "picker").len(),
+            kinds(&by_enter, kind).len() + kinds(&by_enter, "picker").len(),
+            "{row}"
+        );
+    }
 
     // A row under More tools, by its chord, from the main page.
     let (mut m, _) = new_model();
@@ -6387,42 +6419,41 @@ fn the_picker_row_and_the_catalog_say_focus_for_the_single_view_tools_and_open_f
         "search.open",
         "history.open",
         "files.focus",
+        "ide.open",
         "theo.focus",
     ] {
         assert_eq!(intent(id), ActionIntent::Focus, "{id}");
     }
-    for id in ["shell.choose", "page.new", "side-chat.choose"] {
+    for id in ["shell.new", "shell.choose", "page.new", "side-chat.choose"] {
         assert_eq!(intent(id), ActionIntent::Open, "{id}");
     }
     // What the picker says choosing the row does is what it does.
     use theorem_workbench_core::registry::Chooses;
     let rows = m.registry().picker_rows(&caps, m.pinned());
+    let more = m.registry().more_tools(&caps, m.pinned());
     let chooses = |id: &str| {
         rows.iter()
+            .chain(&more)
             .find(|r| r.action.as_str() == id)
             .map(|r| r.chooses.clone())
     };
-    assert_eq!(chooses("changes.open"), Some(Chooses::Focuses));
-    assert_eq!(chooses("files.focus"), Some(Chooses::Focuses));
+    assert!(matches!(chooses("shell.new"), Some(Chooses::Starts { .. })));
     assert!(matches!(
         chooses("shell.choose"),
         Some(Chooses::Starts { .. })
     ));
     assert!(matches!(chooses("page.new"), Some(Chooses::Creates { .. })));
-    let more = m.registry().more_tools(&caps, m.pinned());
     for id in [
+        "ide.open",
         "cabinet.open",
+        "changes.open",
+        "files.focus",
         "diagnostics.open",
         "run-output.open",
         "search.open",
         "history.open",
     ] {
-        let row = more.iter().find(|r| r.action.as_str() == id);
-        assert_eq!(
-            row.map(|r| r.chooses.clone()),
-            Some(Chooses::Focuses),
-            "{id}"
-        );
+        assert_eq!(chooses(id), Some(Chooses::Focuses), "{id}");
     }
 }
 

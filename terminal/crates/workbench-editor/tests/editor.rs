@@ -5912,9 +5912,9 @@ fn an_editor_beside_two_terminals_keeps_the_panes_and_adds_no_composer_title_or_
 
     let cfg = *m.dock().config();
     assert_eq!(
-        (cfg.gutter_rows, cfg.pane_controls),
-        (0, true),
-        "the rail-and-panes chrome: no heading row, pane controls on"
+        (cfg.gutter_cols, cfg.gutter_rows, cfg.pane_controls),
+        (1, 1, true),
+        "the rail-and-panes chrome: one cell of rule between panes, pane controls on"
     );
     let tree = semantics(&m);
     tree.validate().expect("the semantic tree is valid");
