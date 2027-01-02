@@ -1102,6 +1102,13 @@ impl Model {
         if let Some(effects) = self.tab_node_action(&id) {
             return effects;
         }
+        // The rows of the queued messages are made as they are shown, so the
+        // registry does not list them. Retrying one sends the person's words
+        // and removing one drops them.
+        if !actor.is_human() && id.as_str().starts_with(crate::builtin::ACTION_THEO_QUEUE) {
+            self.notify(Notice::Refused(Refusal::HumanOnly { action: id, actor }));
+            return vec![];
+        }
         // A delegation row of the conversation: the panel that shows it opens
         // the changes panel, for a person's Enter and an agent's action alike.
         // So do the conversation view's own actions on its blocks and activity level.
@@ -3136,13 +3143,63 @@ impl Model {
             }
             (Verdict::CacheOnly, Some(id)) => {
                 self.counters.cached += 1;
-                self.call(&id, Mode::Silent, |p, cx| {
+                let cleanup = self.close_orphaned_side_chat(&completion);
+                let _ = self.call(&id, Mode::Silent, |p, cx| {
                     p.update(PanelMsg::Cached(completion), cx)
-                })
+                });
+                cleanup
             }
-            (Verdict::Drop(stale), _) => self.drop_stale(stale),
-            (_, None) => self.drop_stale(Stale::NotBound),
+            (Verdict::Drop(stale), _) => {
+                let cleanup = if matches!(stale, Stale::UnknownEffect | Stale::ResourceChanged) {
+                    vec![]
+                } else {
+                    self.close_orphaned_side_chat(&completion)
+                };
+                let _ = self.drop_stale(stale);
+                cleanup
+            }
+            (_, None) => {
+                let cleanup = self.close_orphaned_side_chat(&completion);
+                let _ = self.drop_stale(Stale::NotBound);
+                cleanup
+            }
         }
+    }
+
+    /// A side-chat open that could not be applied to its panel (the panel
+    /// rebound to another conversation or closed while the open was in flight)
+    /// still opened a side chat on the host. Close it so nothing orphaned
+    /// stays open. Unknown completions (for example from a prior account) are
+    /// ignored by the caller.
+    fn close_orphaned_side_chat(&mut self, completion: &Completion) -> Vec<Effect> {
+        if !matches!(completion.outcome, Outcome::Accepted) {
+            return vec![];
+        }
+        let Some(CompletionPayload::ConversationSideOpened(opened)) = &completion.payload else {
+            return vec![];
+        };
+        if opened.conversation_id.is_empty() {
+            return vec![];
+        }
+        let ResourceRef::Conversation { project, .. } = &completion.resource else {
+            return vec![];
+        };
+        let resource = ResourceRef::Conversation {
+            project: project.clone(),
+            thread: opened.conversation_id.clone(),
+        };
+        if self
+            .panels
+            .values()
+            .any(|entry| entry.binding().resource == resource)
+        {
+            return vec![];
+        }
+        vec![Effect::new(
+            self.ids.mint(),
+            resource,
+            crate::EffectBody::ConversationSideClose,
+        )]
     }
 
     fn drop_stale(&mut self, stale: Stale) -> Vec<Effect> {

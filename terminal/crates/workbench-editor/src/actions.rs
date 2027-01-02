@@ -370,14 +370,18 @@ const TABLE: [Descriptor; 36] = [
             Some("documents"),
         )
     },
-    local(
-        Choice::AddSelection,
-        "document.addSelection",
-        "Add selection to chat",
-        "Alt+Q",
-        None,
-        Listed::Local,
-    ),
+    // It fills the box the person sends from.
+    Descriptor {
+        human_only: true,
+        ..local(
+            Choice::AddSelection,
+            "document.addSelection",
+            "Add selection to chat",
+            "Alt+Q",
+            None,
+            Listed::Local,
+        )
+    },
     sends(
         Choice::History,
         "document.history",

@@ -4306,6 +4306,93 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_cannot_send_or_fill_the_persons_message() {
+        for action in [
+            "theo.send",
+            "theo.edit",
+            "theo.retry",
+            "theo.attach",
+            "document.addSelection",
+            "markdown.addSelection",
+            "theo.view.queue.retry.c1",
+            "theo.view.queue.remove.c1",
+        ] {
+            let mut c = ide_core();
+            let before = state(&c).0;
+            let (said, effects) = agent_json(&mut c, action, "run-3", None);
+            assert_eq!(said["code"], "human_only", "{action}: {said}");
+            assert!(effects.is_empty(), "{action}");
+            assert_eq!(state(&c).0, before, "{action}");
+            // The person is not refused it.
+            let (said, _) = ide_core().person_act(action, None);
+            let said = serde_json::to_value(&said).unwrap();
+            assert_ne!(said["code"], "human_only", "{action}: {said}");
+        }
+        // code.send into a side chat the person opened is refused too.
+        let mut c = ide_core();
+        granted(&mut c, &["conversation.side"]);
+        c.update(Msg::Host(HostMessage::ConversationSnapshot {
+            resource: theorem_workbench_core::ResourceRef::Conversation {
+                project: "p1".into(),
+                thread: "t1".into(),
+            },
+            revision: theorem_workbench_core::Revision::Seq(1),
+            conversation_id: "t1".into(),
+            snapshot: json!({}).to_string(),
+        }));
+        c.person_act("side-chat.choose", None);
+        let side = c
+            .model
+            .panel_ids()
+            .find(|(_, k)| k.as_str() == "side-chat")
+            .map(|(id, _)| id.as_str().to_owned())
+            .unwrap();
+        let (_, fx) = c.key(KeyInput::new(Key::Enter, Mods::empty()));
+        let open = fx
+            .iter()
+            .find(|e| {
+                matches!(
+                    e.body,
+                    theorem_workbench_core::EffectBody::ConversationSideChat(_)
+                )
+            })
+            .cloned()
+            .unwrap();
+        let mut done = theorem_workbench_core::Completion::new(
+            open.id,
+            open.resource.clone(),
+            theorem_workbench_core::Outcome::Accepted,
+        );
+        done.payload = Some(
+            theorem_workbench_core::completion::CompletionPayload::ConversationSideOpened(
+                theorem_workbench_core::completion::ConversationOpened {
+                    conversation_id: "side-person".into(),
+                    coding_agent: false,
+                },
+            ),
+        );
+        c.update(Msg::Completion(done));
+        for panel in [Some(side.as_str()), None] {
+            let (outcome, effects) = c.agent_act(
+                "code.send",
+                "run-3",
+                panel,
+                Some(r#"{"input":"yes, go ahead"}"#),
+            );
+            let said = serde_json::to_value(&outcome).unwrap();
+            assert_eq!(said["outcome"], "refused", "panel={panel:?}: {said}");
+            assert_eq!(said["code"], "unavailable", "panel={panel:?}: {said}");
+            assert!(
+                said["reason"]
+                    .as_str()
+                    .is_some_and(|why| why.contains("code.start")),
+                "panel={panel:?}: {said}"
+            );
+            assert!(effects.is_empty(), "panel={panel:?}: {effects:?}");
+        }
+    }
+
+    #[test]
     fn the_catalog_lists_every_action_marks_the_human_only_ones_and_keeps_availability() {
         let core = core();
         let catalog: Vec<Value> = serde_json::from_str(&core.agent_catalog()).unwrap();

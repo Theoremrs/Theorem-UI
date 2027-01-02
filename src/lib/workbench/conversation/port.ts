@@ -15,10 +15,64 @@ import type {
   SideChat,
 } from './conversation'
 
+export type AgentSideChatStorage = Pick<
+  Storage,
+  'getItem' | 'setItem' | 'removeItem'
+> & {
+  readonly length?: number
+  key?: (index: number) => string | null
+}
+
+/** Per-account storage prefix for side chats opened by an agent in this browser. */
+export const AGENT_SIDE_CHATS_KEY_PREFIX = 'theorem.workbench.agentSideChats.1:'
+/** Maximum number of agent-opened side chat ids kept per account (newest first). */
+export const MAX_AGENT_SIDE_CHATS = 200
+
+const agentSideChatsKey = (account: string) =>
+  `${AGENT_SIDE_CHATS_KEY_PREFIX}${account}`
+
+const defaultBrowserStorage = (): AgentSideChatStorage | undefined => {
+  try {
+    return typeof globalThis.localStorage !== 'undefined'
+      ? globalThis.localStorage
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Drops the stored list of agent-opened side chats for one account (or all accounts when omitted). */
+export function clearAgentSideChats(
+  account?: string,
+  storage: AgentSideChatStorage | undefined = defaultBrowserStorage(),
+): void {
+  if (!storage) return
+  try {
+    if (account !== undefined) {
+      if (account) storage.removeItem(agentSideChatsKey(account))
+      return
+    }
+    if (typeof storage.length === 'number' && typeof storage.key === 'function') {
+      const keys: string[] = []
+      for (let i = 0; i < storage.length; i += 1) {
+        const k = storage.key(i)
+        if (k && k.startsWith(AGENT_SIDE_CHATS_KEY_PREFIX)) keys.push(k)
+      }
+      for (const k of keys) storage.removeItem(k)
+    }
+  } catch {
+    // Storage disabled or unavailable.
+  }
+}
+
 export interface ConversationPortOptions {
   conversation: Conversation
   /** The project the conversation belongs to: the wire names a conversation by project and thread. */
   project: string
+  /** Signed-in account id used to scope persisted agent-opened side chat marks in this browser. */
+  account?: string
+  /** Browser storage for per-account agent-opened side chat marks. Defaults to `localStorage`. */
+  storage?: AgentSideChatStorage
   /** Watches the side chats an agent run acted on; the page's one watch unless a test gives its own. */
   sessions?: SessionWatch
 }
@@ -62,6 +116,8 @@ const attachment = ({ id, name, contentType }: AttachmentRef) => ({
 export function createConversationPort({
   conversation,
   project,
+  account,
+  storage = defaultBrowserStorage(),
   sessions = sessionWatch,
 }: ConversationPortOptions): OwnerPort<Of<'conversation'>> & {
   /** The side chats open now: a side chat's id is the one `conversationSideOpened` gave. */
@@ -76,18 +132,108 @@ export function createConversationPort({
   canPickModel: boolean
   /** Adds pasted or dropped files to the draft, the way the file chooser's are added. */
   addFiles: Conversation['addFiles']
+  /** Drops this account's browser-stored agent side-chat marks on sign-out. */
+  clearStoredMarks: () => void
 } {
   /** Side chats by the id announced when they opened; that id never changes, whatever the thread behind it is called. */
   const sides = new Map<string, { chat: SideChat; stop: () => void }>()
+  /**
+   * Side chats opened by `code.start` whose first agent message has not yet
+   * been accepted. Kept in memory only: written to per-account browser storage
+   * once that first message is accepted, and forgotten if closed first.
+   */
+  const pendingCodeStarts = new Set<string>()
   const mainId = () => conversation.snapshot().conversationId
   const listeners = new Set<(message: HostMessage) => void>()
+  /** Fallback in-memory list when no account or storage is available or writable. */
+  let memoryAgentChats: string[] = []
+  let storageWritable = true
+  const storageKey = account ? agentSideChatsKey(account) : undefined
+
+  const readAgentChats = (): string[] => {
+    if (!storageKey || !storage || !storageWritable) return memoryAgentChats
+    try {
+      const raw = storage.getItem(storageKey)
+      if (!raw) return []
+      const parsed: unknown = JSON.parse(raw)
+      if (!Array.isArray(parsed)) return []
+      const seen = new Set<string>()
+      const valid: string[] = []
+      for (const entry of parsed) {
+        if (typeof entry === 'string' && entry.length > 0 && !seen.has(entry)) {
+          seen.add(entry)
+          valid.push(entry)
+          if (valid.length >= MAX_AGENT_SIDE_CHATS) break
+        }
+      }
+      return valid
+    } catch {
+      return []
+    }
+  }
+
+  const writeAgentChats = (ids: string[]) => {
+    const trimmed = ids.slice(0, MAX_AGENT_SIDE_CHATS)
+    memoryAgentChats = trimmed
+    if (!storageKey || !storage) return
+    try {
+      if (trimmed.length) storage.setItem(storageKey, JSON.stringify(trimmed))
+      else storage.removeItem(storageKey)
+      storageWritable = true
+    } catch {
+      // Storage disabled, full, or unavailable: keep marks in memory for this session.
+      storageWritable = false
+    }
+  }
+
+  const hasAgentChat = (id: string | undefined): boolean =>
+    Boolean(id && readAgentChats().includes(id))
+
+  const threadIdOfSide = (id: string): string | undefined =>
+    conversation.sideChats().find((entry) => entry.conversationId === id)
+      ?.threadId
+
+  /** Keep one storage entry per side chat, preferring its durable thread id when known. */
+  const recordAgentChat = (id: string, previousId?: string) => {
+    const key = threadIdOfSide(id) ?? id
+    if (!key) return
+    const next = [
+      key,
+      ...readAgentChats().filter(
+        (entry) => entry !== key && entry !== id && entry !== previousId,
+      ),
+    ]
+    writeAgentChats(next)
+  }
+
+  const isMarkedAgentSideChat = (id: string): boolean => {
+    const stored = threadIdOfSide(id)
+    if (stored && hasAgentChat(stored)) return true
+    if (hasAgentChat(id)) {
+      if (stored && stored !== id) recordAgentChat(stored, id)
+      return true
+    }
+    return false
+  }
+
+  const isCodingAgentSideChat = (id: string): boolean =>
+    pendingCodeStarts.has(id) || isMarkedAgentSideChat(id)
 
   /** A side chat's snapshot, named by its announced id and carrying its own revision sequence. */
   const sideMessage = (id: string, snapshot: ConversationSnapshot) =>
-    snapshotMessage(project, { ...snapshot, conversationId: id })
+    snapshotMessage(project, {
+      ...snapshot,
+      conversationId: id,
+      codingAgent: isCodingAgentSideChat(id),
+    })
 
   const emit = (message: HostMessage) => {
     for (const listener of [...listeners]) listener(message)
+  }
+
+  const emitOpenSideSnapshots = () => {
+    for (const [id, { chat }] of sides)
+      emit(sideMessage(id, chat.conversation.snapshot()))
   }
 
   return {
@@ -97,6 +243,13 @@ export function createConversationPort({
     canAttach: conversation.canAttach,
     canPickModel: conversation.canPickModel,
     addFiles: (files) => conversation.addFiles(files),
+    clearStoredMarks: () => {
+      pendingCodeStarts.clear()
+      memoryAgentChats = []
+      storageWritable = true
+      if (account) clearAgentSideChats(account, storage)
+      emitOpenSideSnapshots()
+    },
 
     async perform(effect, requestId) {
       const thread = threadOf(effect.resource)
@@ -107,9 +260,6 @@ export function createConversationPort({
         requestId,
         ...(!side && thread ? { conversationId: thread } : {}),
       }
-      // A side chat an agent run opened or sent words to is watched for that run.
-      if (side && effect.actor?.type === 'agent')
-        sessions.acted(thread!, effect.actor.runId, SIDE_CHAT)
       const opened = ({ conversationId: id }: { conversationId: string }) => ({
         value: { type: 'conversationOpened', conversationId: id } as const,
       })
@@ -137,8 +287,15 @@ export function createConversationPort({
           if (done.outcome !== 'accepted') return reply(done)
           const chat = done.value
           const id = chat.conversationId
-          if (effect.actor?.type === 'agent')
-            sessions.acted(id, effect.actor.runId, SIDE_CHAT)
+          const openedByCodeStart =
+            effect.actor?.type === 'agent' &&
+            effect.payload.codingAgent === true &&
+            !effect.payload.reopen
+          if (openedByCodeStart) pendingCodeStarts.add(id)
+          const codingAgent =
+            openedByCodeStart ||
+            hasAgentChat(effect.payload.reopen) ||
+            isMarkedAgentSideChat(id)
           const stopSnapshots = chat.conversation.subscribe((snapshot) => {
             emit(sideMessage(id, snapshot))
             const state = sessionState(snapshot.run)
@@ -160,7 +317,11 @@ export function createConversationPort({
           emit(sideMessage(id, chat.conversation.snapshot()))
           return {
             outcome: 'accepted',
-            value: { type: 'conversationSideOpened', conversationId: id },
+            value: {
+              type: 'conversationSideOpened',
+              conversationId: id,
+              ...(codingAgent ? { codingAgent: true } : {}),
+            },
           }
         }
         case 'conversationSideList':
@@ -177,6 +338,7 @@ export function createConversationPort({
               'unknown_conversation',
               `No side chat ${thread ?? ''} is open`,
             )
+          pendingCodeStarts.delete(thread!)
           side.stop()
           side.chat.close()
           sides.delete(thread!)
@@ -226,26 +388,43 @@ export function createConversationPort({
             opened,
           )
         case 'conversationSend': {
+          if (side && effect.actor?.type === 'agent') {
+            if (!isCodingAgentSideChat(thread!)) {
+              emit(sideMessage(thread!, side.chat.conversation.snapshot()))
+              return refusal(
+                'unavailable',
+                'code.send only sends to a side chat started with code.start.',
+              )
+            }
+          }
           const { clientMessageId, text, attachments, references, draftKey } =
             effect.payload
           // An id the draft holds is sent from the draft; any other names a file already uploaded.
           const draft = new Set(target.attachments().map(({ id }) => id))
           const named = attachments.filter(({ id }) => draft.has(id))
           const uploaded = attachments.filter(({ id }) => !draft.has(id))
-          return reply(
-            await target.send({
-              ...request,
-              clientMessageId,
-              text,
-              ...(draftKey !== undefined ? { draftKey } : {}),
-              ...(uploaded.length
-                ? { attachments: uploaded.map(attachment) }
-                : {}),
-              ...(named.length ? { draftIds: named.map(({ id }) => id) } : {}),
-              ...(references?.length ? { references } : {}),
-            }),
-            sent,
-          )
+          const done = await target.send({
+            ...request,
+            clientMessageId,
+            text,
+            ...(draftKey !== undefined ? { draftKey } : {}),
+            ...(uploaded.length
+              ? { attachments: uploaded.map(attachment) }
+              : {}),
+            ...(named.length ? { draftIds: named.map(({ id }) => id) } : {}),
+            ...(references?.length ? { references } : {}),
+          })
+          if (
+            done.outcome === 'accepted' &&
+            side &&
+            effect.actor?.type === 'agent'
+          ) {
+            if (pendingCodeStarts.delete(thread!)) {
+              recordAgentChat(thread!)
+            }
+            sessions.acted(thread!, effect.actor.runId, SIDE_CHAT)
+          }
+          return reply(done, sent)
         }
         case 'conversationAttachPick':
           return reply(await target.attachPick(request))
@@ -266,23 +445,53 @@ export function createConversationPort({
           return reply(
             await target.setEffort({ ...request, level: effect.payload.level }),
           )
-        case 'conversationInput':
-          return reply(
-            await target.input({ ...request, ...effect.payload }),
-            sent,
-          )
+        case 'conversationInput': {
+          if (side && effect.actor?.type === 'agent') {
+            if (!isMarkedAgentSideChat(thread!)) {
+              emit(sideMessage(thread!, side.chat.conversation.snapshot()))
+              return refusal(
+                'unavailable',
+                'code.send only sends to a side chat started with code.start.',
+              )
+            }
+          }
+          const done = await target.input({ ...request, ...effect.payload })
+          if (
+            done.outcome === 'accepted' &&
+            side &&
+            effect.actor?.type === 'agent'
+          ) {
+            sessions.acted(thread!, effect.actor.runId, SIDE_CHAT)
+          }
+          return reply(done, sent)
+        }
         case 'conversationDismissInput':
           return reply(await target.dismissInput({ ...request, ...effect.payload }))
-        case 'conversationCancel':
-          return reply(
-            await target.stop({ ...request, ...effect.payload }),
-            ({ runId }) => ({
-              value: {
-                type: 'conversationStopped',
-                ...(runId ? { runId } : {}),
-              },
-            }),
-          )
+        case 'conversationCancel': {
+          if (side && effect.actor?.type === 'agent') {
+            if (!isMarkedAgentSideChat(thread!)) {
+              emit(sideMessage(thread!, side.chat.conversation.snapshot()))
+              return refusal(
+                'unavailable',
+                'code.stop only stops a side chat started with code.start.',
+              )
+            }
+          }
+          const done = await target.stop({ ...request, ...effect.payload })
+          if (
+            done.outcome === 'accepted' &&
+            side &&
+            effect.actor?.type === 'agent'
+          ) {
+            sessions.acted(thread!, effect.actor.runId, SIDE_CHAT)
+          }
+          return reply(done, ({ runId }) => ({
+            value: {
+              type: 'conversationStopped',
+              ...(runId ? { runId } : {}),
+            },
+          }))
+        }
         case 'conversationRetry':
           return reply(
             await target.retry({ ...request, ...effect.payload }),
@@ -338,8 +547,27 @@ export function createConversationPort({
       const offEnded = conversation.onRunsEnded((runs) =>
         listener({ type: 'runsEnded', runs }),
       )
+      const onStorage = (event: StorageEvent) => {
+        if (event.key !== null && event.key !== storageKey) return
+        let cleared = false
+        try {
+          cleared = Boolean(storageKey && !storage?.getItem(storageKey))
+        } catch {
+          cleared = true
+        }
+        if (cleared) {
+          pendingCodeStarts.clear()
+          memoryAgentChats = []
+          storageWritable = true
+        }
+        emitOpenSideSnapshots()
+      }
+      const listeningStorage =
+        Boolean(storageKey) && typeof window !== 'undefined'
+      if (listeningStorage) window.addEventListener('storage', onStorage)
       return () => {
         listeners.delete(listener)
+        if (listeningStorage) window.removeEventListener('storage', onStorage)
         off()
         offAttachments()
         offModels()

@@ -371,6 +371,10 @@ pub fn actions() -> Vec<ActionDescriptor> {
             if let Some(capability) = d.requires {
                 action = action.requires(capability);
             }
+            // It fills the box the person sends from.
+            if d.choice == Choice::AddSelection {
+                action = action.human_only();
+            }
             action
         })
         .collect()

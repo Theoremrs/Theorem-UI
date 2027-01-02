@@ -19,6 +19,10 @@ use crate::semantics::Role;
 /// file a block wrote. They change only what the panel shows, so they are not registered as tools.
 pub const ACTION_THEO_VIEW: &str = "theo.view.";
 
+/// The actions on a queued message, one id for each row: retrying sends it and
+/// removing drops it. The person's alone.
+pub const ACTION_THEO_QUEUE: &str = "theo.view.queue.";
+
 struct Spec {
     kind: &'static str,
     title: &'static str,
@@ -108,20 +112,28 @@ pub fn registry() -> Registry {
             ActionDescriptor::new("theo.focus", "Theo", Focus),
             // Turns and thread changes start work: none is a Focus or Open
             // action, and none is reachable from the picker.
-            ActionDescriptor::new("theo.send", "Send", Start).emits(EffectKind::ConversationSend),
+            // What these send counts as the person's message, so an agent is
+            // refused them: it has its reply.
+            ActionDescriptor::new("theo.send", "Send", Start)
+                .emits(EffectKind::ConversationSend)
+                .human_only(),
             ActionDescriptor::new("theo.retry", "Retry", Start)
-                .emits(EffectKind::ConversationRetry),
+                .emits(EffectKind::ConversationRetry)
+                .human_only(),
             ActionDescriptor::new("theo.edit", "Edit and resend", Start)
-                .emits(EffectKind::ConversationEdit),
+                .emits(EffectKind::ConversationEdit)
+                .human_only(),
             ActionDescriptor::new("theo.switch", "Switch conversation", Start)
                 .emits(EffectKind::ConversationSwitch),
             ActionDescriptor::new("theo.branch", "Select branch", Start)
                 .emits(EffectKind::ConversationSwitchBranch),
             // The composer's controls: each exists only where the host can do
-            // what it asks, and is the person's to use or the agent's to call.
+            // what it asks. Attaching adds to what the person sends next, so it
+            // is theirs; the others are also the agent's to call.
             ActionDescriptor::new("theo.attach", "Attach files", Start)
                 .emits(EffectKind::ConversationAttachPick)
-                .requires("conversation.attach"),
+                .requires("conversation.attach")
+                .human_only(),
             ActionDescriptor::new("theo.model", "Choose model", Start)
                 .emits(EffectKind::ConversationModels)
                 .emits(EffectKind::ConversationSetModel)
@@ -238,7 +250,8 @@ pub fn registry() -> Registry {
                 .glyph("\u{2295}")
                 .key("Mod+Alt+L", KeyScope::Global),
             ActionDescriptor::new("side-chat.create", "New side chat", Create)
-                .emits(EffectKind::ConversationCreate),
+                .emits(EffectKind::ConversationCreate)
+                .human_only(),
         ]),
         Spec {
             kind: "document",

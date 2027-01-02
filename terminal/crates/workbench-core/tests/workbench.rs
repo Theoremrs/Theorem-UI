@@ -4972,6 +4972,75 @@ fn rename_and_delete_act_on_the_highlighted_saved_layout_and_delete_asks_once() 
 }
 
 #[test]
+fn an_agent_can_raise_the_delete_question_and_cannot_answer_it() {
+    let asked = || {
+        let (mut m, _) = new_model();
+        action(&mut m, "note.open");
+        keep(&mut m, "Prose", 1);
+        action(&mut m, "workbench.layouts");
+        let at = layout_rows(&m).iter().position(|t| t == "Prose").unwrap();
+        select_row(&mut m, at);
+        m
+    };
+    let agent = |m: &mut Model, id: ActionId| {
+        let actor = Actor::Agent { run_id: "r".into() };
+        send(m, Msg::Action { id, actor })
+    };
+    let delete = || ActionId::new("picker.layout.delete");
+    let kept = |m: &mut Model| {
+        action(m, "workbench.layouts");
+        layout_rows(m).contains(&"Prose".to_owned())
+    };
+    let m = asked();
+    let rows: Vec<ActionId> = m
+        .picker()
+        .rows(m.registry(), m.capabilities(), m.pinned())
+        .into_iter()
+        .map(|r| r.action)
+        .collect();
+    // Naming any row, or asking again, answers nothing.
+    for answer in rows.into_iter().chain([delete()]) {
+        let mut m = asked();
+        agent(&mut m, delete());
+        assert!(m.picker().reason().unwrap().contains("Delete \"Prose\""));
+        agent(&mut m, answer.clone());
+        assert!(kept(&mut m), "{answer:?}");
+    }
+    // The person's Enter is what answers, so the fixture can delete.
+    let mut m = asked();
+    action(&mut m, "picker.layout.delete");
+    key(&mut m, Key::Enter, Mods::NONE);
+    assert!(!kept(&mut m));
+}
+
+#[test]
+fn an_agent_cannot_retry_or_remove_a_queued_message() {
+    let (mut m, log) = new_model_with_theo();
+    action(&mut m, "theo.focus");
+    for (sent, id) in ["theo.view.queue.retry.c1", "theo.view.queue.remove.c1"]
+        .into_iter()
+        .enumerate()
+    {
+        let fx = send(
+            &mut m,
+            Msg::Action {
+                id: ActionId::new(id),
+                actor: Actor::Agent { run_id: "r".into() },
+            },
+        );
+        assert!(fx.is_empty());
+        assert!(matches!(
+            m.take_notice(),
+            Some(Notice::Refused(Refusal::HumanOnly { .. }))
+        ));
+        assert_eq!(action_msgs(&log, "theo", id), 0, "{sent}: {id}");
+        // The person's own reaches the conversation.
+        action(&mut m, id);
+        assert_eq!(action_msgs(&log, "theo", id), 1, "{id}");
+    }
+}
+
+#[test]
 fn a_saved_arrangement_restores_groups_sizes_tabs_active_tab_and_focus() {
     let (mut m, _) = new_model();
     action(&mut m, "note.open");
